@@ -1,78 +1,157 @@
 // Evaluated on stdin inside each image so imports resolve to that runtime.
 import assert from "node:assert/strict";
+import { randomUUID } from "node:crypto";
+import { fingerprintEvent } from "@sentrybox/domain";
+import { normalizeEvent } from "@sentrybox/protocol";
 import { openDatabase } from "./dist/src/storage/database.js";
+import { EventRepository } from "./dist/src/storage/event-repository.js";
+import { IssueRepository } from "./dist/src/storage/issue-repository.js";
+import { ProjectRepository } from "./dist/src/storage/project-repository.js";
 import {
   CURRENT_MIGRATION_VERSION,
   migrateDatabase,
 } from "./dist/src/storage/migrate.js";
 
 const db = openDatabase("/data/error-hub.sqlite");
+const projects = new ProjectRepository(db);
+const issues = new IssueRepository(db);
+const events = new EventRepository(db);
 const now = new Date().toISOString();
-const fingerprint = "1".repeat(64);
+const key = "schema-rehearsal-fixture";
+const origin = "https://fixture.invalid";
+const message = "checkpoint event";
+const eventId = (sequence) => sequence.toString(16).padStart(32, "0");
+const accounting =
+  CURRENT_MIGRATION_VERSION >= 6
+    ? await import("./dist/src/retention/accounting.js")
+    : null;
+
+function recordEvent(sequence) {
+  const input = {
+    event_id: eventId(sequence),
+    timestamp: now,
+    environment: "fixture",
+    level: "error",
+    message,
+    exception: { values: [{ type: "Error", value: message }] },
+  };
+  const normalized = normalizeEvent(input, now);
+  assert(normalized.accepted);
+  const result = issues.recordOccurrence({
+    projectId: 1,
+    event: normalized.event,
+    fingerprint: fingerprintEvent(input),
+    buildOutbox: () => ({
+      mode: "disabled",
+      deliveryId: randomUUID(),
+      targetUrl: null,
+      secretRef: null,
+      signature: null,
+      body: Buffer.from("{}"),
+    }),
+  });
+  assert.equal(result.issueId, 1);
+  assert.equal(result.duplicate, false);
+}
+
+function verifyRows(expectedCount) {
+  assert.equal(
+    db.pragma("user_version", { simple: true }),
+    CURRENT_MIGRATION_VERSION,
+  );
+  const issue = issues.getById(1);
+  assert.equal(issue.title, message);
+  assert.equal(issue.status, "unresolved");
+  assert.equal(issue.occurrenceCount, expectedCount);
+  assert.equal(
+    db.prepare("SELECT COUNT(*) FROM events").pluck().get(),
+    expectedCount,
+  );
+
+  let compressedBytes = 0;
+  for (let sequence = 1; sequence <= expectedCount; sequence++) {
+    const event = events.getByProjectAndEventId(1, eventId(sequence));
+    assert.equal(event.issueId, issue.id);
+    assert.equal(event.payload.id, eventId(sequence));
+    assert.equal(event.payload.exception?.value, message);
+    assert.equal(event.payload.environment, "fixture");
+    compressedBytes += event.compressedPayloadBytes;
+  }
+  if (accounting !== null) {
+    assert.equal(
+      accounting.readRetentionStorageAccounting(db).logicalPayloadBytes,
+      compressedBytes,
+    );
+  }
+  const credential = projects.verifyIngestKey(1, key);
+  assert.equal(credential.projectSlug, "fixture");
+  assert.equal(credential.environment, "fixture");
+  assert.deepEqual(credential.allowedOrigins, [origin]);
+  assert.equal(credential.forwardingMode, "disabled");
+  assert.equal(credential.webhookMode, "disabled");
+}
+
 try {
   switch (process.argv[2]) {
     case "seed":
       migrateDatabase(db);
-      db.prepare(
-        "INSERT INTO projects VALUES (1, 'fixture', 'Fixture', 1, ?, ?)",
-      ).run(now, now);
-      db.prepare(
-        `INSERT INTO project_ingest_keys(project_id,environment,public_key_hash,cors_origins_json,
-        forwarding_mode,webhook_mode,created_at,updated_at) VALUES (1,'fixture',?,?,'disabled','disabled',?,?)`,
-      ).run(Buffer.alloc(32, 17), '["https://fixture.invalid"]', now, now);
-      db.prepare(
-        `INSERT INTO issues(project_id,fingerprint_version,fingerprint,fingerprint_explanation_json,
-        title,status,generation,occurrence_count,first_seen,last_seen,last_received_at,highest_level,created_at,updated_at)
-        VALUES (1,1,?,'[]','checkpoint issue','unresolved',1,1,?,?,?,'error',?,?)`,
-      ).run(fingerprint, now, now, now, now, now);
-      db.prepare(
-        `INSERT INTO events(event_id,issue_id,project_id,issue_generation,environment,level,title,occurred_at,
-        received_at,fingerprint_version,fingerprint,payload_gzip,payload_bytes,compressed_payload_bytes,truncated)
-        VALUES ('original',1,1,1,'fixture','error','checkpoint event',?,?,1,?,X'01',1,1,0)`,
-      ).run(now, now, fingerprint);
+      projects.create({
+        id: 1,
+        slug: "fixture",
+        name: "Fixture",
+        enabled: true,
+        createdAt: now,
+      });
+      projects.setIngestKey({
+        projectId: 1,
+        environment: "fixture",
+        publicKey: key,
+        allowedOrigins: [origin],
+        forwardingMode: "disabled",
+        forwardingSecretRef: null,
+        webhookMode: "disabled",
+        webhookTargetUrl: null,
+        webhookSecretRef: null,
+        enabledAt: null,
+      });
+      recordEvent(1);
+      recordEvent(2);
+      if (accounting !== null) {
+        assert.equal(
+          accounting.reconcileRetentionAccountingStep(db, 1).complete,
+          false,
+        );
+      }
       break;
-    case "post-upgrade":
-      db.prepare(
-        "UPDATE events SET title = 'written after upgrade' WHERE event_id = 'original'",
-      ).run();
-      assert.equal(
-        db.prepare("SELECT title FROM events").pluck().get(),
-        "written after upgrade",
-      );
-      break;
-    case "inspect":
-      assert.equal(
-        db.pragma("user_version", { simple: true }),
-        CURRENT_MIGRATION_VERSION,
-      );
-      assert.deepEqual(
-        db.prepare("SELECT title,status,occurrence_count FROM issues").all(),
-        [
-          {
-            title: "checkpoint issue",
-            status: "unresolved",
-            occurrence_count: 1,
-          },
-        ],
-      );
-      assert.deepEqual(db.prepare("SELECT event_id,title FROM events").all(), [
-        { event_id: "original", title: "checkpoint event" },
-      ]);
-      assert.deepEqual(
-        db
+    case "post-upgrade": {
+      if (Number(process.env.REHEARSAL_PREVIOUS_SCHEMA) >= 6) {
+        const progress = db
           .prepare(
-            "SELECT environment,hex(public_key_hash) AS key,cors_origins_json,webhook_mode FROM project_ingest_keys",
+            "SELECT reconciliation_cursor_id, reconciliation_max_event_id FROM retention_accounting WHERE singleton = 1",
           )
-          .all(),
-        [
-          {
-            environment: "fixture",
-            key: "11".repeat(32),
-            cors_origins_json: '["https://fixture.invalid"]',
-            webhook_mode: "disabled",
-          },
-        ],
-      );
+          .get();
+        assert.deepEqual(progress, {
+          reconciliation_cursor_id: 1,
+          reconciliation_max_event_id: 2,
+        });
+      }
+      recordEvent(3);
+      verifyRows(3);
+      if (accounting !== null) {
+        let step;
+        for (let i = 0; i < 3 && !step?.complete; i++) {
+          step = accounting.reconcileRetentionAccountingStep(db, 1);
+        }
+        assert(
+          step.complete,
+          "interrupted retention reconciliation must converge",
+        );
+      }
+      break;
+    }
+    case "inspect":
+      verifyRows(2);
+      assert.equal(events.getByProjectAndEventId(1, eventId(3)), null);
       console.log(CURRENT_MIGRATION_VERSION);
       break;
     default:

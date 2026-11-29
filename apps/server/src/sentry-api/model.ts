@@ -2,6 +2,7 @@ import type { NormalizedEvent } from "@sentrybox/protocol";
 import type { ErrorHubDatabase } from "../storage/database.js";
 import {
   EventRepository,
+  eventSearchSummary,
   type StoredEvent,
 } from "../storage/event-repository.js";
 import {
@@ -182,7 +183,7 @@ export function sentryNotFound(reply: import("fastify").FastifyReply) {
     .send({ detail: "Unsupported endpoint" });
 }
 
-function issueIdFromLocator(locator: string): number | null {
+export function issueIdFromLocator(locator: string): number | null {
   const raw = locator.match(/^INTEXURA-HUB-([1-9]\d*)$/u)?.[1] ?? locator;
   if (!/^[1-9]\d*$/u.test(raw)) return null;
   const id = Number(raw);
@@ -196,7 +197,7 @@ function issuePermalink(options: SentryFacadeOptions, issueId: number): string {
   ).toString();
 }
 
-function eventPermalink(
+export function eventPermalink(
   options: SentryFacadeOptions,
   issueId: number,
   eventId: string,
@@ -208,16 +209,7 @@ function eventPermalink(
 }
 
 function eventCulprit(event: StoredEvent): string | null {
-  const frames = event.payload.exception?.frames ?? [];
-  for (let index = frames.length - 1; index >= 0; index -= 1) {
-    const frame = frames[index];
-    if (frame?.in_app !== true) continue;
-    for (const key of ["function", "module", "filename"] as const) {
-      const value = frame[key];
-      if (typeof value === "string" && value.length > 0) return value;
-    }
-  }
-  return event.culprit;
+  return eventSearchSummary(event.payload, event.culprit).culprit;
 }
 
 function sentryFrame(frame: Readonly<Record<string, unknown>>) {

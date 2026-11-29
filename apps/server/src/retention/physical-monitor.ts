@@ -20,29 +20,37 @@ export class PhysicalSafetyMonitor {
 
   public async sample(signal?: AbortSignal): Promise<boolean> {
     try {
-      throwIfAborted(signal);
-      const before = readRetentionMutationRevision(this.options.database);
-      const physical = await abortableSample(
-        this.options.readPhysicalUsage(signal),
-        signal,
-      );
-      throwIfAborted(signal);
-      const accounting = readRetentionStorageAccounting(this.options.database);
-      if (accounting.mutationRevision !== before) {
-        this.options.operations.storageSafety.observePhysicalUsage(physical);
-        this.options.operations.metrics.recordPhysicalMonitor("unstable");
-        return false;
+      for (let attempt = 0; attempt < 2; attempt++) {
+        throwIfAborted(signal);
+        const before = readRetentionMutationRevision(this.options.database);
+        const physical = await abortableSample(
+          this.options.readPhysicalUsage(signal),
+          signal,
+        );
+        throwIfAborted(signal);
+        const accounting = readRetentionStorageAccounting(
+          this.options.database,
+        );
+        if (accounting.mutationRevision !== before) {
+          this.options.operations.storageSafety.observePhysicalUsage(
+            physical,
+            attempt === 0,
+          );
+          this.options.operations.metrics.recordPhysicalMonitor("unstable");
+          continue;
+        }
+        this.options.operations.storageSafety.observeUsage(
+          physical,
+          accounting.logicalPayloadBytes,
+          accounting.oldestEventReceivedAt,
+        );
+        this.options.operations.storageSafety.markPhysicalMonitorSuccess(
+          this.now(),
+        );
+        this.options.operations.metrics.recordPhysicalMonitor("success");
+        return true;
       }
-      this.options.operations.storageSafety.observeUsage(
-        physical,
-        accounting.logicalPayloadBytes,
-        accounting.oldestEventReceivedAt,
-      );
-      this.options.operations.storageSafety.markPhysicalMonitorSuccess(
-        this.now(),
-      );
-      this.options.operations.metrics.recordPhysicalMonitor("success");
-      return true;
+      return false;
     } catch (error) {
       if (signal?.aborted === true) throw error;
       this.options.operations.storageSafety.markPhysicalMonitorFailure(

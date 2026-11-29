@@ -722,6 +722,55 @@ describe("RetentionSweeper", () => {
     expect(eventIds()).toHaveLength(3);
   });
 
+  it("finishes a warm scan within its initial frontier while writes use reserved headroom on every yield", async () => {
+    for (let i = 0; i < 5; i++) record({ receivedAt: NOW });
+    const state = new StorageSafetyState(DEFAULT_RETENTION_CONFIG);
+    const sweeper = createSweeper({
+      safetyState: state,
+      config: { batchSize: 1 },
+    });
+    expect((await sweeper.run()).success).toBe(true);
+    let yields = 0;
+    const run = await createSweeper({
+      safetyState: state,
+      config: { batchSize: 1 },
+      yieldControl() {
+        expect(state.snapshot().acceptingIngest).toBe(true);
+        expect(state.reserveIngest()).not.toBeNull();
+        record({ receivedAt: NOW });
+        if (++yields > 5)
+          throw new Error("warm scan restarted after appending");
+      },
+    }).run();
+    expect(run.success).toBe(true);
+    expect(yields).toBe(4);
+    expect(eventIds()).toHaveLength(9);
+  });
+
+  it("finishes the current scan after two overlapping samples by closing only until a verified sample and scan", async () => {
+    record({ receivedAt: NOW });
+    const state = new StorageSafetyState(DEFAULT_RETENTION_CONFIG);
+    expect((await createSweeper({ safetyState: state }).run()).success).toBe(
+      true,
+    );
+    let calls = 0;
+    const observed: boolean[] = [];
+    const result = await createSweeper({
+      safetyState: state,
+      readPhysicalUsage() {
+        observed.push(state.snapshot().acceptingIngest);
+        if (++calls <= 2) {
+          expect(state.reserveIngest()).not.toBeNull();
+          record({ receivedAt: NOW });
+        }
+        return usage();
+      },
+    }).run();
+    expect(observed.slice(0, 3)).toEqual([true, true, false]);
+    expect(result.success).toBe(true);
+    expect(state.snapshot().acceptingIngest).toBe(true);
+  });
+
   it("drains bounded reconciliation despite insert and delete mutations between steps", async () => {
     const removed = record({
       fingerprint: "a",
@@ -738,7 +787,7 @@ describe("RetentionSweeper", () => {
 
     const result = await createSweeper({
       safetyState: state,
-      config: { batchSize: 2 },
+      config: { batchSize: 1 },
       yieldControl: async () => {
         safetyDuringVerification.push(state.snapshot());
         if (safetyDuringVerification.length === 1) {
@@ -755,10 +804,10 @@ describe("RetentionSweeper", () => {
     }).run();
 
     expect(result).toMatchObject({ success: true, batches: 0 });
-    expect(safetyDuringVerification).toHaveLength(3);
+    expect(safetyDuringVerification).toHaveLength(4);
     expect(
       safetyDuringVerification.every(
-        (snapshot) => snapshot.acceptingIngest === false,
+        (snapshot) => snapshot.acceptingIngest === true,
       ),
     ).toBe(true);
     expect(

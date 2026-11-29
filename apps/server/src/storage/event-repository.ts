@@ -97,9 +97,9 @@ export class EventRepository {
            release, service, level, platform, title, message, exception_type,
            culprit, occurred_at, received_at, request_id, trace_id, task_id,
            fingerprint_version, fingerprint, payload_gzip, payload_bytes,
-           compressed_payload_bytes, truncated
+           compressed_payload_bytes, truncated, search_summary_json
          ) VALUES (
-           ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?
+           ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?
          )`,
       )
       .run(
@@ -127,6 +127,7 @@ export class EventRepository {
         Buffer.byteLength(payload.json, "utf8"),
         payload.gzip.byteLength,
         input.event.truncated ? 1 : 0,
+        JSON.stringify(eventSearchSummary(input.event)),
       );
     const rowId = safeInteger(result.lastInsertRowid, "event row id");
 
@@ -264,12 +265,35 @@ function deterministicJson(value: unknown): string {
   return serialize(value, false) ?? "null";
 }
 
+export interface EventSearchSummary {
+  readonly culprit: string | null;
+  readonly exceptionValue: string | null;
+}
+
+export function eventSearchSummary(
+  event: NormalizedEvent,
+  fallback: string | null = null,
+): EventSearchSummary {
+  return {
+    exceptionValue: event.exception?.value ?? null,
+    culprit:
+      frameCulprit(event, ["function", "module", "filename"]) ?? fallback,
+  };
+}
+
 function eventCulprit(event: NormalizedEvent): string | null {
+  return frameCulprit(event, ["module", "function", "filename"]);
+}
+
+function frameCulprit(
+  event: NormalizedEvent,
+  fields: readonly string[],
+): string | null {
   const frames = event.exception?.frames ?? [];
   for (let index = frames.length - 1; index >= 0; index -= 1) {
     const frame = frames[index];
     if (frame?.in_app !== true) continue;
-    for (const key of ["module", "function", "filename"] as const) {
+    for (const key of fields) {
       const value = frame[key];
       if (typeof value === "string" && value.length > 0) return value;
     }

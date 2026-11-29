@@ -199,8 +199,12 @@ export class StorageSafetyState {
     };
   }
 
-  public observePhysicalUsage(physicalUsage: PhysicalStorageUsage): void {
+  public observePhysicalUsage(
+    physicalUsage: PhysicalStorageUsage,
+    preserveAdmission = false,
+  ): void {
     const physical = validatePhysicalUsage(physicalUsage);
+    const previouslyAccepting = this.#snapshot.acceptingIngest;
     const physicallyCritical =
       physical.totalBytes >= this.#config.physicalCriticalBytes ||
       physical.freeBytes < this.#config.minimumFreeBytes;
@@ -210,6 +214,18 @@ export class StorageSafetyState {
       acceptingIngest: false,
       physicalUsage: physical,
     };
+    if (
+      preserveAdmission &&
+      previouslyAccepting &&
+      !physicallyCritical &&
+      this.#snapshot.safety !== "critical" &&
+      this.#snapshot.safety !== "unsafe"
+    ) {
+      this.#snapshot = {
+        ...this.#snapshot,
+        acceptingIngest: this.canReserve(this.reservationBytes(1)),
+      };
+    }
   }
 
   public markSuccess(

@@ -282,13 +282,22 @@ Retention is based on `received_at`, not an untrusted SDK timestamp:
 - WAL checkpoint and incremental vacuum follow mutating retention work; and
 - downloads stream and do not create files in the live data directory.
 
+Issue downloads and filtered exports capture the highest event row ID at the
+start of the request. They stream earlier inserts in occurrence-time, event-ID,
+then row-ID order. Later inserts are excluded even if backdated. Each batch
+uses current issue status and skips rows deleted before that batch. A status
+change can add or remove matching rows ahead of the cursor. Rows already read
+into a batch can still be delivered. Slow clients apply stream backpressure,
+and no SQLite read transaction spans batches or waits for network I/O.
+
 Age retention is not a promise that every event remains for 30 days. A logical
 payload high-water mark of 4 GiB triggers oldest-first eviction to a 3.6 GiB
 target. The live data directory has a 5 GiB safety budget covering database,
 WAL/SHM, temporary, and other live-data files. At 4.75 GiB physical usage, or
 when free space falls below 256 MiB, storage becomes critical; SentryBox attempts
 reclamation and rejects ingest when safety cannot be established. This budget
-does not describe the size of an installation or external backup storage.
+does not describe the size of an installation or external backup storage. See the
+[storage workload and measured availability](reference/storage-workload.md).
 
 The shipped executable uses these fixed thresholds and exposes no retention overrides.
 The status API reports physical usage, logical payload bytes, oldest retained

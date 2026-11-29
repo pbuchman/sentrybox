@@ -1,4 +1,4 @@
-import { Readable } from "node:stream";
+import { pipeline, Readable } from "node:stream";
 import { createGunzip, createGzip, gunzipSync } from "node:zlib";
 import type { FastifyInstance, FastifyReply } from "fastify";
 import type { ErrorHubDatabase } from "../storage/database.js";
@@ -57,7 +57,12 @@ export function registerExportRoutes(
     const issueId = positiveId(request.params.id, "issue id");
     if (new IssueRepository(database).getById(issueId) === null)
       throw notFound("Issue not found");
-    const readBatch = issueBatchReader(database, issueId, batchSize);
+    const readBatch = payloadBatchReader(
+      database,
+      "e.issue_id = ?",
+      [issueId],
+      batchSize,
+    );
     return sendNdjsonGzip(
       request.raw,
       reply,
@@ -109,7 +114,9 @@ function sendNdjsonGzip(
   return sendAbortable(
     request,
     reply,
-    Readable.from(jsonLines()).pipe(createGzip({ level: 9 })),
+    pipeline(Readable.from(jsonLines()), createGzip({ level: 9 }), () => {
+      // Fastify observes errors on the reply stream; pipeline also closes the reader.
+    }),
   );
 }
 
@@ -117,35 +124,6 @@ interface PayloadCursor {
   readonly occurredAt: string;
   readonly eventId: string;
   readonly id: number;
-}
-
-function issueBatchReader(
-  database: ErrorHubDatabase,
-  issueId: number,
-  batchSize: number,
-): (cursor: PayloadCursor | null) => readonly PayloadRow[] {
-  const upper = exportUpperBound(database, "e.issue_id = ?", [issueId]);
-  if (upper === null) return () => [];
-  return (cursor) => {
-    const lowerSql =
-      cursor === null
-        ? ""
-        : "AND (e.occurred_at, e.event_id, e.id) > (?, ?, ?)";
-    const parameters: unknown[] = [issueId];
-    if (cursor !== null)
-      parameters.push(cursor.occurredAt, cursor.eventId, cursor.id);
-    parameters.push(upper.occurredAt, upper.eventId, upper.id, batchSize);
-    return database
-      .prepare(
-        `SELECT e.id, e.occurred_at, e.event_id, e.payload_gzip
-         FROM events AS e
-         WHERE e.issue_id = ? ${lowerSql}
-           AND (e.occurred_at, e.event_id, e.id) <= (?, ?, ?)
-         ORDER BY e.occurred_at, e.event_id, e.id
-         LIMIT ?`,
-      )
-      .all(...parameters) as PayloadRow[];
-  };
 }
 
 function filteredBatchReader(
@@ -160,54 +138,44 @@ function filteredBatchReader(
   });
   const joins =
     "INNER JOIN issues AS i ON i.id = e.issue_id INNER JOIN projects AS p ON p.id = e.project_id";
-  const upper = exportUpperBound(
+  return payloadBatchReader(
     database,
     predicate.sql,
     predicate.parameters,
+    batchSize,
     joins,
   );
-  if (upper === null) return () => [];
+}
+
+function payloadBatchReader(
+  database: ErrorHubDatabase,
+  predicate: string,
+  filterParameters: readonly unknown[],
+  batchSize: number,
+  joins = "",
+): (cursor: PayloadCursor | null) => readonly PayloadRow[] {
+  // AUTOINCREMENT IDs are never reused for later ingested events, even after deletion.
+  const watermark = database
+    .prepare("SELECT COALESCE(MAX(id), 0) FROM events")
+    .pluck()
+    .get() as number;
   return (cursor) => {
-    const lowerSql =
+    const lower =
       cursor === null
         ? ""
         : "AND (e.occurred_at, e.event_id, e.id) > (?, ?, ?)";
-    const parameters: unknown[] = [...predicate.parameters];
+    const parameters = [...filterParameters, watermark];
     if (cursor !== null)
       parameters.push(cursor.occurredAt, cursor.eventId, cursor.id);
-    parameters.push(upper.occurredAt, upper.eventId, upper.id, batchSize);
     return database
       .prepare(
         `SELECT e.id, e.occurred_at, e.event_id, e.payload_gzip
-         FROM events AS e ${joins}
-         WHERE ${predicate.sql} ${lowerSql}
-           AND (e.occurred_at, e.event_id, e.id) <= (?, ?, ?)
-         ORDER BY e.occurred_at, e.event_id, e.id
-         LIMIT ?`,
-      )
-      .all(...parameters) as PayloadRow[];
-  };
-}
-
-function exportUpperBound(
-  database: ErrorHubDatabase,
-  predicate: string,
-  parameters: readonly unknown[],
-  joins = "",
-): PayloadCursor | null {
-  const row = database
-    .prepare(
-      `SELECT e.id, e.occurred_at, e.event_id
        FROM events AS e ${joins}
-       WHERE ${predicate}
-       ORDER BY e.occurred_at DESC, e.event_id DESC, e.id DESC
-       LIMIT 1`,
-    )
-    .get(...parameters) as
-    { id: number; occurred_at: string; event_id: string } | undefined;
-  return row === undefined
-    ? null
-    : { occurredAt: row.occurred_at, eventId: row.event_id, id: row.id };
+       WHERE ${predicate} AND e.id <= ? ${lower}
+       ORDER BY e.occurred_at, e.event_id, e.id LIMIT ?`,
+      )
+      .all(...parameters, batchSize) as PayloadRow[];
+  };
 }
 
 function sendAbortable(

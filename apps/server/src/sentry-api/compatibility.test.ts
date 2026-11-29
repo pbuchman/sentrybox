@@ -7,7 +7,7 @@ import { fileURLToPath } from "node:url";
 import { Client } from "@modelcontextprotocol/sdk/client/index.js";
 import { StdioClientTransport } from "@modelcontextprotocol/sdk/client/stdio.js";
 import type { NormalizedEvent } from "@sentrybox/protocol";
-import { afterEach, beforeEach, describe, expect, it } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { createPrivateApp } from "../private-app.js";
 import { createOperationsContext } from "../operations.js";
 import { openDatabase, type ErrorHubDatabase } from "../storage/database.js";
@@ -47,6 +47,65 @@ describe("Sentry worker evidence API", () => {
   afterEach(async () => {
     await app.close();
     database.close();
+  });
+
+  it("lists a 100-row page with constant query count and the complete MCP projection", async () => {
+    const repository = new IssueRepository(database);
+    for (let sequence = 3; sequence <= 100; sequence++) {
+      repository.recordOccurrence(
+        evidenceOccurrence(
+          sequence.toString(16).padStart(32, "0"),
+          NOW,
+          "release-3",
+          sequence,
+        ),
+      );
+    }
+    const prepare = vi.spyOn(database, "prepare");
+    const url = `/api/0/organizations/${ORGANIZATION}/issues/${String(issueId)}/events/?sort=timestamp&per_page=`;
+    const single = await sentryGet(url + "1");
+    const singles = prepare.mock.calls.length;
+    prepare.mockClear();
+    const page = await sentryGet(url + "100");
+    expect(page.json()).toHaveLength(100);
+    expect(prepare.mock.calls.length).toBe(singles);
+    expect(singles).toBe(2);
+    expect(single.json()).toEqual([
+      {
+        id: EVENT_ONE,
+        eventID: EVENT_ONE,
+        issue: `INTEXURA-HUB-${String(issueId)}`,
+        project: PROJECT_SLUG,
+        title: "TypeError: worker failed",
+        level: "error",
+        "error.type": "TypeError",
+        "error.value": "worker failed",
+        message: "worker failed 1",
+        culprit: "run",
+        timestamp: "2026-07-28T09:00:00.000Z",
+        environment: "prod",
+        release: "release-1",
+        service: "code-agent",
+        "count()": 100,
+        permalink: `${PRIVATE_ORIGIN}/organizations/${ORGANIZATION}/issues/${String(issueId)}/events/${EVENT_ONE}/`,
+      },
+    ]);
+    expect(page.json()[0]).toEqual(single.json()[0]);
+  });
+
+  it("preserves legacy and projected fields on the same event page", async () => {
+    const url = `/api/0/organizations/${ORGANIZATION}/issues/${String(issueId)}/events/`;
+    const expected = (await sentryGet(url)).json();
+    database
+      .prepare(
+        "UPDATE events SET search_summary_json = NULL WHERE event_id = ?",
+      )
+      .run(EVENT_ONE);
+    // An unreadable body in a projected row proves even the latest event is not decoded.
+    database
+      .prepare("UPDATE events SET payload_gzip = ? WHERE event_id = ?")
+      .run(Buffer.from("unused"), EVENT_TWO);
+    expect((await sentryGet(url)).json()).toEqual(expected);
   });
 
   it("implements exactly the five successful trailing-slash GET routes", async () => {

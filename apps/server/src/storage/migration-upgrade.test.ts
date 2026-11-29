@@ -6,7 +6,7 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import { listIssues } from "../api/read-model.js";
 import { parseFilters } from "../api/query.js";
 import { openDatabase, type ErrorHubDatabase } from "./database.js";
-import { migrateDatabase } from "./migrate.js";
+import { CURRENT_MIGRATION_VERSION, migrateDatabase } from "./migrate.js";
 import { OutboxRepository } from "./outbox-repository.js";
 import { WebhookDispatcher } from "../webhooks/dispatcher.js";
 import { createOperationsContext } from "../operations.js";
@@ -47,6 +47,31 @@ describe("ordered database migration upgrade", () => {
     );
   });
 
+  it("adds the search projection without visiting previously stored events", () => {
+    const database = openDatabase(":memory:");
+    databases.push(database);
+    const checkRow = vi.fn(() => 1);
+    database.function("check_row", { deterministic: true }, checkRow);
+    database.exec(`
+      CREATE TABLE events(id INTEGER PRIMARY KEY CHECK (check_row()));
+      INSERT INTO events VALUES (1), (2);
+    `);
+    checkRow.mockClear();
+    database.exec(migrationSql("008_event_search_projection.sql"));
+    expect(checkRow).not.toHaveBeenCalled();
+    expect(
+      database.prepare("SELECT search_summary_json FROM events").pluck().all(),
+    ).toEqual([null, null]);
+
+    for (const sql of [
+      "INSERT INTO events(search_summary_json) VALUES ('invalid')",
+      "UPDATE events SET search_summary_json = 'invalid' WHERE id = 1",
+    ]) {
+      expect(() => database.exec(sql)).toThrow();
+    }
+    database.exec("UPDATE events SET search_summary_json = '{}' WHERE id = 1");
+  });
+
   it("initializes trusted retention accounting from populated historical events", () => {
     const database = openDatabase(":memory:");
     databases.push(database);
@@ -77,7 +102,9 @@ describe("ordered database migration upgrade", () => {
 
     migrateDatabase(database, "2026-07-28T10:04:00.000Z");
 
-    expect(database.pragma("user_version", { simple: true })).toBe(6);
+    expect(database.pragma("user_version", { simple: true })).toBe(
+      CURRENT_MIGRATION_VERSION,
+    );
     expect(
       database
         .prepare(
@@ -94,7 +121,7 @@ describe("ordered database migration upgrade", () => {
     });
   });
 
-  it("upgrades a populated v1 database through v6 without changing historical rows", async () => {
+  it("upgrades a populated v1 database through current schema without changing historical rows", async () => {
     const directory = mkdtempSync(join(tmpdir(), "error-hub-v1-upgrade-"));
     directories.push(directory);
     const database = openDatabase(join(directory, "error-hub.sqlite"));
@@ -116,7 +143,9 @@ describe("ordered database migration upgrade", () => {
 
     migrateDatabase(database, "2026-07-28T10:05:00.000Z");
 
-    expect(database.pragma("user_version", { simple: true })).toBe(6);
+    expect(database.pragma("user_version", { simple: true })).toBe(
+      CURRENT_MIGRATION_VERSION,
+    );
     expect(
       database
         .prepare("SELECT version, name FROM schema_migrations ORDER BY version")
@@ -128,6 +157,8 @@ describe("ordered database migration upgrade", () => {
       { version: 4, name: "004_private_api_order" },
       { version: 5, name: "005_retention_indexes" },
       { version: 6, name: "006_retention_accounting" },
+      { version: 7, name: "007_reconciliation_appends" },
+      { version: 8, name: "008_event_search_projection" },
     ]);
     expect(historicalRows(database)).toEqual(before);
     const outbox = new OutboxRepository(database);
@@ -189,10 +220,12 @@ describe("ordered database migration upgrade", () => {
     expect(() => migrateDatabase(database, "2026-07-28T10:06:00.000Z")).toThrow(
       /002_webhook_delivery checksum/u,
     );
-    expect(database.pragma("user_version", { simple: true })).toBe(6);
+    expect(database.pragma("user_version", { simple: true })).toBe(
+      CURRENT_MIGRATION_VERSION,
+    );
   });
 
-  it("upgrades populated v2 to v6 with indexed bounded dispatcher, private API, and retention frontiers", () => {
+  it("upgrades populated v2 to current schema with indexed bounded dispatcher, private API, and retention frontiers", () => {
     const directory = mkdtempSync(join(tmpdir(), "error-hub-v2-upgrade-"));
     directories.push(directory);
     const database = openDatabase(join(directory, "error-hub.sqlite"));
@@ -222,7 +255,9 @@ describe("ordered database migration upgrade", () => {
 
     migrateDatabase(database, "2026-07-28T10:07:00.000Z");
 
-    expect(database.pragma("user_version", { simple: true })).toBe(6);
+    expect(database.pragma("user_version", { simple: true })).toBe(
+      CURRENT_MIGRATION_VERSION,
+    );
     expect(
       database
         .prepare("SELECT version, name FROM schema_migrations ORDER BY version")
@@ -234,6 +269,8 @@ describe("ordered database migration upgrade", () => {
       { version: 4, name: "004_private_api_order" },
       { version: 5, name: "005_retention_indexes" },
       { version: 6, name: "006_retention_accounting" },
+      { version: 7, name: "007_reconciliation_appends" },
+      { version: 8, name: "008_event_search_projection" },
     ]);
     expect(
       database.prepare("SELECT * FROM webhook_outbox ORDER BY id").all(),
@@ -256,7 +293,7 @@ describe("ordered database migration upgrade", () => {
     expectRetentionPlans(database);
   });
 
-  it("upgrades populated v3 to v6 without changing rows and adds operation indexes", () => {
+  it("upgrades populated v3 to current schema without changing rows and adds operation indexes", () => {
     const directory = mkdtempSync(join(tmpdir(), "error-hub-v3-upgrade-"));
     directories.push(directory);
     const database = openDatabase(join(directory, "error-hub.sqlite"));
@@ -285,7 +322,9 @@ describe("ordered database migration upgrade", () => {
 
     migrateDatabase(database, "2026-07-28T10:08:00.000Z");
 
-    expect(database.pragma("user_version", { simple: true })).toBe(6);
+    expect(database.pragma("user_version", { simple: true })).toBe(
+      CURRENT_MIGRATION_VERSION,
+    );
     expect(historicalRows(database)).toEqual(before);
     expect(
       database
@@ -298,12 +337,14 @@ describe("ordered database migration upgrade", () => {
       { version: 4, name: "004_private_api_order" },
       { version: 5, name: "005_retention_indexes" },
       { version: 6, name: "006_retention_accounting" },
+      { version: 7, name: "007_reconciliation_appends" },
+      { version: 8, name: "008_event_search_projection" },
     ]);
     expectPrivateApiPlans(database);
     expectRetentionPlans(database);
   });
 
-  it("upgrades populated v4 to v6 without changing rows and adds retention operations", () => {
+  it("upgrades populated v4 to current schema without changing rows and adds retention operations", () => {
     const directory = mkdtempSync(join(tmpdir(), "error-hub-v4-upgrade-"));
     directories.push(directory);
     const database = openDatabase(join(directory, "error-hub.sqlite"));
@@ -340,12 +381,14 @@ describe("ordered database migration upgrade", () => {
 
     migrateDatabase(database, "2026-07-28T10:09:00.000Z");
 
-    expect(database.pragma("user_version", { simple: true })).toBe(6);
+    expect(database.pragma("user_version", { simple: true })).toBe(
+      CURRENT_MIGRATION_VERSION,
+    );
     expect(historicalRows(database)).toEqual(before);
     expectRetentionPlans(database);
   });
 
-  it("upgrades populated v5 directly to v6 with accounting backfill and live triggers", () => {
+  it("upgrades populated v5 directly to current schema with accounting backfill and live triggers", () => {
     const database = openDatabase(":memory:");
     databases.push(database);
     database.exec(migrationSql("001_initial.sql"));
@@ -385,9 +428,14 @@ describe("ordered database migration upgrade", () => {
 
     migrateDatabase(database, "2026-07-28T10:10:00.000Z");
 
-    expect(database.pragma("user_version", { simple: true })).toBe(6);
+    expect(database.pragma("user_version", { simple: true })).toBe(
+      CURRENT_MIGRATION_VERSION,
+    );
     expect(database.prepare("SELECT * FROM events ORDER BY id").all()).toEqual(
-      before,
+      before.map((row) => ({
+        ...(row as Record<string, unknown>),
+        search_summary_json: null,
+      })),
     );
     expect(
       database
