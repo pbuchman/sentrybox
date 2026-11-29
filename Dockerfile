@@ -1,6 +1,19 @@
 ARG NODE_IMAGE=node:22.23.5-bookworm-slim@sha256:e9f565d32859f0cbfb52125eafe8be39390f24dac302dc3cdf566e8ba3ab21ee
 
-FROM ${NODE_IMAGE} AS builder
+FROM ${NODE_IMAGE} AS patched-base
+
+# Keep the pinned Node runtime while applying Debian's fixes for CVE-2025-6020
+# and CVE-2026-124851, which are absent from the upstream image.
+RUN apt-get update \
+  && DEBIAN_FRONTEND=noninteractive apt-get install --yes --no-install-recommends --only-upgrade \
+    libpam-modules=1.5.2-6+deb12u3 \
+    libpam-modules-bin=1.5.2-6+deb12u3 \
+    libpam-runtime=1.5.2-6+deb12u3 \
+    libpam0g=1.5.2-6+deb12u3 \
+    libzstd1=1.5.4+dfsg2-5+deb12u1 \
+  && rm -rf /var/lib/apt/lists/*
+
+FROM patched-base AS builder
 
 ENV PNPM_HOME=/pnpm
 ENV PATH=${PNPM_HOME}:${PATH}
@@ -59,7 +72,7 @@ RUN pnpm build \
     /opt/sentrybox/scripts/admin/ \
   && cp /workspace/LICENSE /opt/sentrybox/LICENSE
 
-FROM ${NODE_IMAGE} AS runtime
+FROM patched-base AS runtime
 
 ENV NODE_ENV=production
 WORKDIR /app
