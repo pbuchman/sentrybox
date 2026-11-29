@@ -16,6 +16,7 @@ const listIssue = {
   count: 143,
   occurrenceCount: 143,
   matchingCount: 18,
+  matchingEventId: "event-sdk-id",
   firstSeen: "2026-07-29T08:00:00.000Z",
   lastSeen: occurredAt,
   lastReceivedAt: "2026-07-29T11:58:01.000Z",
@@ -234,7 +235,10 @@ async function json(route: Route, body: unknown, status = 200): Promise<void> {
   });
 }
 
-async function installPrivateApi(page: Page): Promise<void> {
+async function installPrivateApi(
+  page: Page,
+  handle?: (route: Route, url: URL) => boolean | Promise<boolean>,
+): Promise<void> {
   let status = "unresolved";
   await page.route(
     (url) => url.pathname.startsWith("/api/"),
@@ -242,6 +246,7 @@ async function installPrivateApi(page: Page): Promise<void> {
       const request = route.request();
       const url = new URL(request.url());
       const path = url.pathname;
+      if (await handle?.(route, url)) return;
       if (path === "/api/system/status") {
         return json(route, {
           status: "ok",
@@ -263,6 +268,12 @@ async function installPrivateApi(page: Page): Promise<void> {
       }
       if (path === "/api/issues/41/events") {
         return json(route, { items: [eventSummary], nextCursor: null });
+      }
+      if (
+        path === "/api/issues/41/events/by-id" &&
+        url.searchParams.get("eventId") === eventDetail.eventId
+      ) {
+        return json(route, eventDetail);
       }
       if (path === "/api/events/501") return json(route, eventDetail);
       if (path === "/api/issues/41/resolve") {
@@ -396,7 +407,7 @@ test("desktop operator scopes by project, filters, sorts, and inspects evidence"
   await expect(page).toHaveURL(/sort=events-desc/);
 
   await page.getByRole("link", { name: listIssue.title }).click();
-  await expect(page).toHaveURL("http://127.0.0.1:4173/?issue=41");
+  await expect(page).toHaveURL(/issue=41&event=event-sdk-id/);
   await expect(
     page.getByRole("complementary", { name: "Occurrences" }),
   ).toBeVisible();
@@ -480,3 +491,191 @@ test("390px mobile uses an accessible filter sheet and article cards without pag
   await expect(dialog).toBeHidden();
   await expectNoDocumentOverflow(page);
 });
+
+for (const staleStatus of [200, 503]) {
+  test(`a late project page with status ${String(staleStatus)} leaves the current page and request alone`, async ({
+    page,
+  }) => {
+    const oldPage = Promise.withResolvers<void>();
+    const currentPage = Promise.withResolvers<void>();
+    const billing = {
+      ...listIssue,
+      id: 51,
+      title: "Invoice export failed",
+      project: { id: "2", slug: "billing", name: "Billing Portal" },
+    };
+    const billingNext = { ...billing, id: 52, title: "Provider rate limit" };
+    const oldEntry = { ...listIssue, id: 42, title: "Delayed stale row" };
+    const catalog = {
+      ...facets,
+      project: [
+        ...facets.project,
+        {
+          value: "billing",
+          queryValue: "billing",
+          label: "Billing Portal",
+          count: 2,
+        },
+      ],
+    };
+    const cursors: string[] = [];
+    await installPrivateApi(page, async (route, url) => {
+      if (url.pathname === "/api/facets") {
+        await json(route, catalog);
+        return true;
+      }
+      if (url.pathname !== "/api/issues") return false;
+      const cursor = url.searchParams.get("cursor");
+      if (cursor !== null) cursors.push(cursor);
+      if (url.searchParams.get("project") === "billing") {
+        if (cursor === "billing-next") await currentPage.promise;
+        await json(route, {
+          items: [cursor === null ? billing : billingNext],
+          nextCursor: cursor === null ? "billing-next" : null,
+          facets: catalog,
+        });
+      } else {
+        if (cursor === "old-next") await oldPage.promise;
+        await json(
+          route,
+          {
+            items: [cursor === null ? listIssue : oldEntry],
+            nextCursor: cursor === null ? "old-next" : "stale-cursor",
+            facets,
+          },
+          cursor === null ? 200 : staleStatus,
+        );
+      }
+      return true;
+    });
+    await page.goto("/?project=intexuraos-backend&status=unresolved");
+    const oldRequest = page.waitForRequest((request) =>
+      request.url().includes("cursor=old-next"),
+    );
+    await page.getByRole("button", { name: "Load more" }).click();
+    await oldRequest;
+    await page.getByRole("button", { name: "Billing Portal" }).click();
+    await expect(page.getByRole("link", { name: billing.title })).toBeVisible();
+    await expect(page.getByText("1 issue+")).toBeVisible();
+    const currentRequest = page.waitForRequest((request) =>
+      request.url().includes("cursor=billing-next"),
+    );
+    await page.getByRole("button", { name: "Load more" }).click();
+    await currentRequest;
+    const staleResponse = page.waitForResponse((response) =>
+      response.url().includes("cursor=old-next"),
+    );
+    oldPage.resolve();
+    await (await staleResponse).finished();
+    await page.evaluate(
+      () =>
+        new Promise<void>((resolve) =>
+          requestAnimationFrame(() => requestAnimationFrame(() => resolve())),
+        ),
+    );
+    await expect(page.getByRole("button", { name: "Loading…" })).toBeDisabled();
+    await expect(page.getByText("1 issue+")).toBeVisible();
+    await expect(page.getByRole("link", { name: oldEntry.title })).toHaveCount(
+      0,
+    );
+    await expect(page.getByRole("alert")).toHaveCount(0);
+    currentPage.resolve();
+    await expect(
+      page.getByRole("link", { name: billingNext.title }),
+    ).toBeVisible();
+    await expect(page.getByText("2 issues", { exact: true })).toBeVisible();
+    await expect(page.getByRole("button", { name: "Load more" })).toHaveCount(
+      0,
+    );
+    expect(cursors).toEqual(["old-next", "billing-next"]);
+  });
+}
+
+for (const width of [1440, 390]) {
+  for (const status of [204, 503]) {
+    test(`delete focus stays in the pending dialog at ${String(width)}px and restores after status ${String(status)}`, async ({
+      page,
+    }) => {
+      const deletion = Promise.withResolvers<void>();
+      await page.setViewportSize({ width, height: 844 });
+      await installPrivateApi(page, async (route, url) => {
+        if (url.pathname === "/api/issues/41/events") {
+          const older = [1, 2].map((index) => ({
+            ...eventSummary,
+            id: `event-${String(index)}`,
+            rowId: 501 - index,
+            occurredAt: `2026-07-29T11:5${String(8 - index)}:00.000Z`,
+          }));
+          await json(route, {
+            items: [eventSummary, ...older],
+            nextCursor: null,
+          });
+          return true;
+        }
+        if (
+          url.pathname !== "/api/issues/41" ||
+          route.request().method() !== "DELETE"
+        )
+          return false;
+        await deletion.promise;
+        if (status === 204) await route.fulfill({ status });
+        else
+          await json(route, { error: { message: "Deletion failed" } }, status);
+        return true;
+      });
+      await page.goto("/");
+      const row = page.getByRole("link", { name: listIssue.title });
+      await row.focus();
+      await page.keyboard.press("Enter");
+      await expect(
+        page.getByRole("heading", { name: listIssue.title }),
+      ).toBeFocused();
+      const rail = page.getByRole("complementary", { name: "Occurrences" });
+      for (const minute of ["58", "57", "56"]) {
+        const occurrence = rail.getByRole("button", {
+          name: new RegExp(`11:${minute}:00 UTC`),
+        });
+        await occurrence.scrollIntoViewIfNeeded();
+        await expect(occurrence.locator(".time-exact")).toBeInViewport();
+      }
+      await page.getByLabel("More issue actions").click();
+      const trigger = page.getByRole("button", { name: "Delete permanently" });
+      await trigger.focus();
+      await page.keyboard.press("Enter");
+      const dialog = page.getByRole("dialog", {
+        name: "Delete issue permanently?",
+      });
+      const cancel = dialog.getByRole("button", { name: "Cancel" });
+      const confirm = dialog.getByRole("button", {
+        name: /Delete \d events permanently/,
+      });
+      await expect(cancel).toBeFocused();
+      await page.keyboard.press("Shift+Tab");
+      await expect(confirm).toBeFocused();
+      await page.keyboard.press("Tab");
+      await expect(cancel).toBeFocused();
+      await page.keyboard.press("Shift+Tab");
+      await page.keyboard.press("Enter");
+      await expect(
+        dialog.getByRole("button", { name: "Deleting…" }),
+      ).toBeDisabled();
+      for (const key of ["Tab", "Shift+Tab", "Escape"]) {
+        await page.keyboard.press(key);
+        await expect(dialog).toBeFocused();
+      }
+      deletion.resolve();
+      await expect(dialog).toBeHidden();
+      if (status === 204) {
+        await expect(
+          page.getByRole("heading", { name: "Issues" }),
+        ).toBeFocused();
+      } else {
+        await expect(
+          page.getByText("Deletion failed", { exact: true }),
+        ).toBeVisible();
+        await expect(trigger).toBeFocused();
+      }
+      await expectNoDocumentOverflow(page);
+    });
+  }
+}

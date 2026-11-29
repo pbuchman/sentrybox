@@ -1,4 +1,10 @@
-import { useCallback, useEffect, useRef, useState } from "react";
+import {
+  useCallback,
+  useEffect,
+  useLayoutEffect,
+  useRef,
+  useState,
+} from "react";
 import type {
   EventDetail,
   EventSummary,
@@ -10,6 +16,7 @@ import type {
 } from "../api/client.js";
 import { AppShell } from "../components/app-shell.js";
 import { ConfirmDeleteDialog } from "../components/confirm-delete-dialog.js";
+import { DownloadLink } from "../components/download-link.js";
 import { EventDetails } from "../components/event-details.js";
 import { Icon } from "../components/icons.js";
 import { TimeValue } from "../components/time-value.js";
@@ -18,6 +25,8 @@ interface IssueDetailProps {
   readonly api: OperatorApi;
   readonly issueId: number;
   readonly requestedEventId: string | undefined;
+  readonly returnPath: string | undefined;
+  readonly headingRef: (heading: HTMLHeadingElement | null) => void;
   readonly onNavigate: (path: string) => void;
   readonly readOnly?: boolean;
 }
@@ -36,6 +45,8 @@ export function IssueDetail({
   api,
   issueId,
   requestedEventId,
+  returnPath,
+  headingRef,
   onNavigate,
   readOnly = false,
 }: IssueDetailProps) {
@@ -47,10 +58,16 @@ export function IssueDetail({
   const [pendingAction, setPendingAction] = useState<string | null>(null);
   const [deleteOpen, setDeleteOpen] = useState(false);
   const deleteButton = useRef<HTMLButtonElement>(null);
+  const wasDeleteOpen = useRef(false);
   const [retryingDelivery, setRetryingDelivery] = useState<number | null>(null);
   const [loadingMoreEvents, setLoadingMoreEvents] = useState(false);
   const [occurrenceError, setOccurrenceError] = useState(false);
   const selectionRequest = useRef(0);
+
+  useLayoutEffect(() => {
+    if (wasDeleteOpen.current && !deleteOpen) deleteButton.current?.focus();
+    wasDeleteOpen.current = deleteOpen;
+  }, [deleteOpen]);
 
   useEffect(() => {
     let active = true;
@@ -62,30 +79,23 @@ export function IssueDetail({
       api.listIssueEvents(issueId),
       safeRead(() => api.getFacets(new URLSearchParams())),
       safeRead(() => api.getSystemStatus()),
+      requestedEventId === undefined
+        ? null
+        : api.getIssueEvent(issueId, requestedEventId),
     ])
-      .then(async ([issue, firstPage, facets, system]) => {
-        const events = [...firstPage.items];
-        let nextEventCursor = firstPage.nextCursor;
-        let selected =
-          requestedEventId === undefined
-            ? events[0]
-            : events.find((item) => item.id === requestedEventId);
-        const seenCursors = new Set<string>();
-        while (
-          requestedEventId !== undefined &&
-          selected === undefined &&
-          nextEventCursor !== null &&
-          !seenCursors.has(nextEventCursor)
-        ) {
-          seenCursors.add(nextEventCursor);
-          const page = await api.listIssueEvents(issueId, nextEventCursor);
-          events.push(...page.items);
-          selected = page.items.find((item) => item.id === requestedEventId);
-          nextEventCursor = page.nextCursor;
-        }
-        const event =
-          selected === undefined ? null : await api.getEvent(selected.rowId);
+      .then(async ([issue, firstPage, facets, system, requestedEvent]) => {
         if (!active) return;
+        const latest = firstPage.items[0];
+        const event =
+          requestedEventId === undefined && latest !== undefined
+            ? await api.getEvent(latest.rowId)
+            : requestedEvent;
+        if (!active) return;
+        const events =
+          event !== null &&
+          !firstPage.items.some((item) => item.rowId === event.id)
+            ? [...firstPage.items, summaryFromDetail(event, issue.project.slug)]
+            : firstPage.items;
         const fallbackProject: FacetValue = {
           value: issue.project.slug,
           queryValue: issue.project.slug,
@@ -96,9 +106,9 @@ export function IssueDetail({
           issue,
           events,
           event,
-          nextEventCursor,
+          nextEventCursor: firstPage.nextCursor,
           requestedEventMissing:
-            requestedEventId !== undefined && selected === undefined,
+            requestedEventId !== undefined && event === null,
           projects: facets?.project.length ? facets.project : [fallbackProject],
           system,
         });
@@ -108,6 +118,7 @@ export function IssueDetail({
       });
     return () => {
       active = false;
+      selectionRequest.current += 1;
     };
   }, [api, issueId, requestedEventId, retry]);
 
@@ -151,10 +162,13 @@ export function IssueDetail({
           ? null
           : { ...current, event, requestedEventMissing: false },
       );
+      const query = new URLSearchParams(window.location.search);
+      query.set("issue", String(issueId));
+      query.set("event", event.eventId);
       window.history.replaceState(
-        {},
+        window.history.state,
         "",
-        `/?${new URLSearchParams({ issue: String(issueId), event: event.eventId }).toString()}`,
+        `/?${query.toString()}`,
       );
     } catch {
       if (selectionRequest.current === request)
@@ -176,7 +190,7 @@ export function IssueDetail({
           ? null
           : {
               ...current,
-              events: [...current.events, ...page.items],
+              events: mergeOccurrences(current.events, page.items),
               nextEventCursor: page.nextCursor,
             },
       );
@@ -220,18 +234,15 @@ export function IssueDetail({
 
   const cancelDelete = useCallback((): void => {
     setDeleteOpen(false);
-    window.setTimeout(() => deleteButton.current?.focus(), 0);
   }, []);
 
   const deleteIssue = async (): Promise<void> => {
-    if (readOnly || state === null) return;
+    if (readOnly || state === null || pendingAction !== null) return;
     setPendingAction("delete");
     setActionError(null);
     try {
       await api.deleteIssue(issueId);
-      onNavigate(
-        `/?${new URLSearchParams({ project: state.issue.project.slug, status: "unresolved" }).toString()}`,
-      );
+      onNavigate(issueListPath(state.issue.project.slug, returnPath));
     } catch (cause) {
       setDeleteOpen(false);
       setActionError(
@@ -239,7 +250,6 @@ export function IssueDetail({
           ? cause.message
           : "Delete failed. No data was removed.",
       );
-      window.setTimeout(() => deleteButton.current?.focus(), 0);
     } finally {
       setPendingAction(null);
     }
@@ -251,7 +261,9 @@ export function IssueDetail({
     return (
       <main id="main-content" className="standalone-state" role="alert">
         <Icon name="error" size={34} />
-        <h1>Issue details could not be loaded</h1>
+        <h1 ref={headingRef} tabIndex={-1}>
+          Issue details could not be loaded
+        </h1>
         <p>Check the private deployment connection and try again.</p>
         <button
           className="button button-primary"
@@ -265,155 +277,172 @@ export function IssueDetail({
   }
   if (state === null) return null;
 
-  const projectQuery = new URLSearchParams({
-    project: state.issue.project.slug,
-    status: "unresolved",
-  });
-  const listPath = `/?${projectQuery.toString()}`;
+  const listPath = issueListPath(state.issue.project.slug, returnPath);
   const navigateList = (): void => onNavigate(listPath);
-  const selectedRowId = state.event?.id ?? -1;
+  const latestOccurrence = state.events[0];
 
   return (
-    <AppShell
-      projects={state.projects}
-      activeProjectSlug={state.issue.project.slug}
-      system={state.system}
-      onSelectProject={(slug) =>
-        onNavigate(
-          `/?${new URLSearchParams({ project: slug, status: "unresolved" }).toString()}`,
-        )
-      }
-    >
-      <main id="main-content" className="detail-page">
-        {readOnly ? (
-          <p className="read-only-note" role="status">
-            Live deployment preview · destructive actions are disabled locally.
-          </p>
-        ) : null}
-        <nav className="detail-breadcrumbs" aria-label="Breadcrumb">
-          <button type="button" onClick={navigateList}>
-            <Icon name="back" size={18} /> Issues
-          </button>
-          <span aria-hidden="true">/</span>
-          <span>{state.issue.project.name}</span>
-          <span aria-hidden="true">/</span>
-          <span>Issue #{String(state.issue.id)}</span>
-        </nav>
-        <header className="issue-detail-header">
-          <div className="detail-title-block">
-            <div className="detail-state-line">
-              <span className={`status status-${state.issue.status}`}>
-                {state.issue.status === "resolved" ? "Resolved" : "Open"}
-              </span>
-              <span className={`severity severity-${state.issue.highestLevel}`}>
-                {severityLabel(state.issue.highestLevel)}
-              </span>
-            </div>
-            <h1>{state.issue.title}</h1>
-            <dl className="detail-summary">
-              <div>
-                <dt>Events</dt>
-                <dd>{String(state.issue.occurrenceCount)}</dd>
-              </div>
-              <div>
-                <dt>First seen</dt>
-                <dd>
-                  <TimeValue value={state.issue.firstSeen} compact />
-                </dd>
-              </div>
-              <div>
-                <dt>Last seen</dt>
-                <dd>
-                  <TimeValue value={state.issue.lastSeen} compact />
-                </dd>
-              </div>
-            </dl>
-          </div>
-          <div className="detail-actions" aria-label="Issue actions">
-            <button
-              className="button button-primary"
-              type="button"
-              disabled={pendingAction !== null || readOnly}
-              onClick={() =>
-                void mutateStatus(
-                  state.issue.status === "unresolved"
-                    ? "resolved"
-                    : "unresolved",
-                )
-              }
-            >
-              {pendingAction === "resolved"
-                ? "Resolving…"
-                : pendingAction === "unresolved"
-                  ? "Reopening…"
-                  : state.issue.status === "unresolved"
-                    ? "Resolve"
-                    : "Reopen"}
+    <>
+      <AppShell
+        inert={deleteOpen}
+        projects={state.projects}
+        activeProjectSlug={state.issue.project.slug}
+        system={state.system}
+        onSelectProject={(slug) =>
+          onNavigate(
+            `/?${new URLSearchParams({ project: slug, status: "unresolved" }).toString()}`,
+          )
+        }
+      >
+        <main id="main-content" className="detail-page">
+          {readOnly ? (
+            <p className="read-only-note" role="status">
+              Live deployment preview · destructive actions are disabled
+              locally.
+            </p>
+          ) : null}
+          <nav className="detail-breadcrumbs" aria-label="Breadcrumb">
+            <button type="button" onClick={navigateList}>
+              <Icon name="back" size={18} /> Issues
             </button>
-            <details className="action-menu">
-              <summary className="icon-button" aria-label="More issue actions">
-                <Icon name="more" size={20} />
-              </summary>
-              <div className="action-menu-panel">
-                <a href={api.issueDownloadUrl(issueId)} download>
-                  <Icon name="download" size={17} /> Download issue
-                </a>
-                <button
-                  ref={deleteButton}
-                  type="button"
-                  disabled={readOnly}
-                  onClick={() => setDeleteOpen(true)}
+            <span aria-hidden="true">/</span>
+            <span>{state.issue.project.name}</span>
+            <span aria-hidden="true">/</span>
+            <span>Issue #{String(state.issue.id)}</span>
+          </nav>
+          <header className="issue-detail-header">
+            <div className="detail-title-block">
+              <div className="detail-state-line">
+                <span className={`status status-${state.issue.status}`}>
+                  {state.issue.status === "resolved" ? "Resolved" : "Open"}
+                </span>
+                <span
+                  className={`severity severity-${state.issue.highestLevel}`}
                 >
-                  <Icon name="error" size={17} /> Delete permanently
-                </button>
+                  {severityLabel(state.issue.highestLevel)}
+                </span>
               </div>
-            </details>
-          </div>
-        </header>
-        {feedback === null ? null : (
-          <p className="action-feedback" role="status">
-            {feedback}
-          </p>
-        )}
-        {actionError === null ? null : (
-          <p className="notice notice-error" role="alert">
-            {actionError}
-          </p>
-        )}
-        {state.requestedEventMissing ? (
-          <div className="state-panel state-error" role="alert">
-            <h2>Occurrence no longer retained</h2>
-            <p>
-              The issue is available, but this event is outside the retention
-              window.
+              <h1 ref={headingRef} tabIndex={-1}>
+                {state.issue.title}
+              </h1>
+              <dl className="detail-summary">
+                <div>
+                  <dt>Events</dt>
+                  <dd>{String(state.issue.occurrenceCount)}</dd>
+                </div>
+                <div>
+                  <dt>First seen</dt>
+                  <dd>
+                    <TimeValue value={state.issue.firstSeen} compact />
+                  </dd>
+                </div>
+                <div>
+                  <dt>Last seen</dt>
+                  <dd>
+                    <TimeValue value={state.issue.lastSeen} compact />
+                  </dd>
+                </div>
+              </dl>
+            </div>
+            <div className="detail-actions" aria-label="Issue actions">
+              <button
+                className="button button-primary"
+                type="button"
+                disabled={pendingAction !== null || readOnly}
+                onClick={() =>
+                  void mutateStatus(
+                    state.issue.status === "unresolved"
+                      ? "resolved"
+                      : "unresolved",
+                  )
+                }
+              >
+                {pendingAction === "resolved"
+                  ? "Resolving…"
+                  : pendingAction === "unresolved"
+                    ? "Reopening…"
+                    : state.issue.status === "unresolved"
+                      ? "Resolve"
+                      : "Reopen"}
+              </button>
+              <details className="action-menu">
+                <summary
+                  className="icon-button"
+                  aria-label="More issue actions"
+                >
+                  <Icon name="more" size={20} />
+                </summary>
+                <div className="action-menu-panel">
+                  <DownloadLink source={api.issueDownload(issueId)}>
+                    <Icon name="download" size={17} /> Download issue
+                  </DownloadLink>
+                  <button
+                    ref={deleteButton}
+                    type="button"
+                  disabled={readOnly || pendingAction !== null}
+                    onClick={() => setDeleteOpen(true)}
+                  >
+                    <Icon name="error" size={17} /> Delete permanently
+                  </button>
+                </div>
+              </details>
+            </div>
+          </header>
+          {feedback === null ? null : (
+            <p className="action-feedback" role="status">
+              {feedback}
             </p>
-          </div>
-        ) : state.event === null ? (
-          <div className="state-panel">
-            <h2>No retained evidence</h2>
-            <p>
-              Issue metadata remains available, but every occurrence has
-              expired.
+          )}
+          {actionError === null ? null : (
+            <p className="notice notice-error" role="alert">
+              {actionError}
             </p>
-          </div>
-        ) : (
-          <EventDetails
-            api={api}
-            issue={state.issue}
-            event={state.event}
-            events={state.events}
-            selectedRowId={selectedRowId}
-            onSelectEvent={(rowId) => void selectEvent(rowId)}
-            nextEventCursor={state.nextEventCursor}
-            loadingMoreEvents={loadingMoreEvents}
-            occurrenceError={occurrenceError}
-            onLoadMoreEvents={() => void loadMoreEvents()}
-            onRetryDelivery={retryDelivery}
-            retryingDelivery={retryingDelivery}
-            readOnly={readOnly}
-          />
-        )}
-      </main>
+          )}
+          {state.requestedEventMissing ? (
+            <div className="state-panel state-error" role="alert">
+              <h2>Occurrence no longer retained</h2>
+              <p>
+                This event is unavailable in the retained history for this
+                issue.
+              </p>
+              {latestOccurrence === undefined ? null : (
+                <button
+                  className="button"
+                  type="button"
+                  disabled={pendingAction !== null}
+                  onClick={() => void selectEvent(latestOccurrence.rowId)}
+                >
+                  Open latest retained occurrence
+                </button>
+              )}
+            </div>
+          ) : null}
+          {state.event === null && state.events.length === 0 ? (
+            <div className="state-panel">
+              <h2>No retained evidence</h2>
+              <p>
+                Issue metadata remains available, but every occurrence has
+                expired.
+              </p>
+            </div>
+          ) : (
+            <EventDetails
+              api={api}
+              issue={state.issue}
+              event={state.event}
+              events={state.events}
+              onSelectEvent={(rowId) => void selectEvent(rowId)}
+              nextEventCursor={state.nextEventCursor}
+              loadingMoreEvents={loadingMoreEvents}
+              occurrenceError={occurrenceError}
+              onLoadMoreEvents={() => void loadMoreEvents()}
+              onRetryDelivery={retryDelivery}
+              retryingDelivery={retryingDelivery}
+              readOnly={readOnly}
+            />
+          )}
+        </main>
+      </AppShell>
       {deleteOpen ? (
         <ConfirmDeleteDialog
           eventCount={state.issue.occurrenceCount}
@@ -422,7 +451,36 @@ export function IssueDetail({
           onConfirm={() => void deleteIssue()}
         />
       ) : null}
-    </AppShell>
+    </>
+  );
+}
+
+function issueListPath(
+  project: string,
+  returnPath: string | undefined,
+): string {
+  const defaults = new URLSearchParams({ project, status: "unresolved" });
+  return returnPath ?? `/?${defaults.toString()}`;
+}
+
+function summaryFromDetail(
+  event: EventDetail,
+  projectSlug: string,
+): EventSummary {
+  return { ...event, id: event.eventId, rowId: event.id, projectSlug };
+}
+
+function mergeOccurrences(
+  current: readonly EventSummary[],
+  page: readonly EventSummary[],
+) {
+  const byId = new Map(
+    [...current, ...page].map((event) => [event.rowId, event]),
+  );
+  return [...byId.values()].sort(
+    (left, right) =>
+      right.occurredAt.localeCompare(left.occurredAt) ||
+      right.id.localeCompare(left.id),
   );
 }
 

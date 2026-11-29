@@ -9,11 +9,20 @@ export default defineConfig({
     baseURL: "http://127.0.0.1:4173",
     trace: "retain-on-failure",
   },
-  webServer: {
-    command: "VITE_SENTRYBOX_ALLOW_MUTATIONS=1 pnpm dev",
-    url: "http://127.0.0.1:4173",
-    reuseExistingServer: false,
-  },
+  webServer: [
+    {
+      command:
+        "SENTRYBOX_DEV_API_TARGET= VITE_SENTRYBOX_FIXTURES=0 VITE_SENTRYBOX_ALLOW_MUTATIONS=1 pnpm dev",
+      url: "http://127.0.0.1:4173",
+      reuseExistingServer: false,
+    },
+    {
+      command:
+        "SENTRYBOX_DEV_API_TARGET=http://127.0.0.1:1 VITE_SENTRYBOX_FIXTURES=1 pnpm dev --port 4174",
+      url: "http://127.0.0.1:4174",
+      reuseExistingServer: false,
+    },
+  ],
   projects: [
     {
       name: "chromium",

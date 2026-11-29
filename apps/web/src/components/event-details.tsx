@@ -1,4 +1,4 @@
-import { useEffect, useState } from "react";
+import { useState } from "react";
 import type {
   EventDetail,
   EventSummary,
@@ -7,15 +7,15 @@ import type {
   OperatorApi,
   WebhookDelivery,
 } from "../api/client.js";
+import { DownloadLink } from "./download-link.js";
 import { Icon } from "./icons.js";
 import { TimeValue } from "./time-value.js";
 
 interface EventDetailsProps {
   readonly api: OperatorApi;
   readonly issue: IssueDetail;
-  readonly event: EventDetail;
+  readonly event: EventDetail | null;
   readonly events: readonly EventSummary[];
-  readonly selectedRowId: number;
   readonly onSelectEvent: (rowId: number) => void;
   readonly nextEventCursor: string | null;
   readonly loadingMoreEvents: boolean;
@@ -33,7 +33,6 @@ export function EventDetails({
   issue,
   event,
   events,
-  selectedRowId,
   onSelectEvent,
   nextEventCursor,
   loadingMoreEvents,
@@ -43,31 +42,6 @@ export function EventDetails({
   retryingDelivery,
   readOnly = false,
 }: EventDetailsProps) {
-  const exception = event.normalized.exception;
-  const frames = exception?.frames ?? [];
-  const applicationFrames = frames.filter((frame) => frame.in_app === true);
-  const libraryFrames = frames.filter((frame) => frame.in_app !== true);
-  const breadcrumbs = event.normalized.breadcrumbs ?? [];
-  const [showAllBreadcrumbs, setShowAllBreadcrumbs] = useState(false);
-  const [copyState, setCopyState] = useState<string | null>(null);
-
-  useEffect(() => {
-    setShowAllBreadcrumbs(false);
-    setCopyState(null);
-  }, [event.id]);
-
-  const copyQuery = async (): Promise<void> => {
-    if (event.logLocator.query === null) return;
-    try {
-      await navigator.clipboard.writeText(event.logLocator.query);
-      setCopyState("Log query copied.");
-    } catch {
-      setCopyState(
-        "Could not copy automatically. Select the query and copy it.",
-      );
-    }
-  };
-
   return (
     <div className="evidence-workspace">
       <aside className="occurrence-rail" aria-labelledby="occurrences-heading">
@@ -86,12 +60,12 @@ export function EventDetails({
               <li
                 key={occurrence.rowId}
                 className={
-                  occurrence.rowId === selectedRowId ? "is-selected" : undefined
+                  occurrence.rowId === event?.id ? "is-selected" : undefined
                 }
               >
                 <button
                   type="button"
-                  aria-pressed={occurrence.rowId === selectedRowId}
+                  aria-pressed={occurrence.rowId === event?.id}
                   onClick={() => onSelectEvent(occurrence.rowId)}
                 >
                   <span
@@ -100,7 +74,7 @@ export function EventDetails({
                   />
                   <span className="occurrence-copy">
                     <strong>
-                      <TimeValue value={occurrence.occurredAt} compact />
+                      <TimeValue value={occurrence.occurredAt} />
                     </strong>
                     <span>
                       {shortRelease(occurrence.release)} ·{" "}
@@ -109,14 +83,13 @@ export function EventDetails({
                   </span>
                   <Icon name="chevron" size={17} />
                 </button>
-                <a
+                <DownloadLink
                   className="occurrence-download"
-                  href={api.eventDownloadUrl(occurrence.rowId)}
-                  download
-                  aria-label={`Download occurrence from ${occurrence.occurredAt}`}
+                  source={api.eventDownload(occurrence.rowId)}
+                  label={`Download occurrence from ${occurrence.occurredAt}`}
                 >
                   <Icon name="download" size={15} />
-                </a>
+                </DownloadLink>
               </li>
             ))}
           </ol>
@@ -140,220 +113,261 @@ export function EventDetails({
         )}
       </aside>
 
-      <div className="evidence-main">
-        <section
-          className="evidence-card evidence-primary"
-          aria-labelledby="exception-heading"
+      {event === null ? null : (
+        <EventEvidence
+          key={event.id}
+          issue={issue}
+          event={event}
+          onRetryDelivery={onRetryDelivery}
+          retryingDelivery={retryingDelivery}
+          readOnly={readOnly}
+        />
+      )}
+    </div>
+  );
+}
+
+function EventEvidence({
+  issue,
+  event,
+  onRetryDelivery,
+  retryingDelivery,
+  readOnly,
+}: Pick<EventDetailsProps, "issue" | "onRetryDelivery" | "retryingDelivery"> & {
+  readonly event: EventDetail;
+  readonly readOnly: boolean;
+}) {
+  const exception = event.normalized.exception;
+  const frames = exception?.frames ?? [];
+  const applicationFrames = frames.filter((frame) => frame.in_app === true);
+  const libraryFrames = frames.filter((frame) => frame.in_app !== true);
+  const breadcrumbs = event.normalized.breadcrumbs ?? [];
+  const [showAllBreadcrumbs, setShowAllBreadcrumbs] = useState(false);
+  const [copyState, setCopyState] = useState<string | null>(null);
+
+  const copyQuery = async (): Promise<void> => {
+    if (event.logLocator.query === null) return;
+    try {
+      await navigator.clipboard.writeText(event.logLocator.query);
+      setCopyState("Log query copied.");
+    } catch {
+      setCopyState(
+        "Could not copy automatically. Select the query and copy it.",
+      );
+    }
+  };
+
+  return (
+    <div className="evidence-main">
+      <section
+        className="evidence-card evidence-primary"
+        aria-labelledby="exception-heading"
+      >
+        <div
+          className="event-meta-strip"
+          aria-label="Selected occurrence metadata"
         >
-          <div
-            className="event-meta-strip"
-            aria-label="Selected occurrence metadata"
-          >
-            <span>
-              <strong>Occurred</strong>
-              <TimeValue value={event.occurredAt} compact />
-            </span>
-            <span>
-              <strong>Release</strong>
-              {shortRelease(event.release)}
-            </span>
-            <span>
-              <strong>Environment</strong>
-              {event.environment}
-            </span>
-            <span>
-              <strong>Service</strong>
-              {event.service ?? "Not supplied"}
-            </span>
-          </div>
-          <header className="evidence-heading">
-            <p className="eyebrow">Stack evidence</p>
-            <h2 id="exception-heading">
-              {asText(exception?.type, event.exceptionType ?? "Exception")}
-            </h2>
-            <p>{asText(exception?.value, event.message ?? event.title)}</p>
-          </header>
-          {applicationFrames.length === 0 ? (
-            <p className="empty-inline">
-              The SDK did not mark an application frame.
-            </p>
-          ) : (
-            <FrameList
-              frames={applicationFrames}
-              label="Application stack frames"
-            />
-          )}
-          {libraryFrames.length === 0 ? null : (
-            <details className="compact-disclosure">
-              <summary>
-                Library frames <span>{String(libraryFrames.length)}</span>
-              </summary>
-              <FrameList frames={libraryFrames} label="Library stack frames" />
-            </details>
-          )}
-          {event.truncated ? (
-            <p className="notice notice-warn">
-              This event reached a retention limit. The raw record contains
-              truncation details.
-            </p>
-          ) : null}
-        </section>
-
-        <section
-          className="evidence-card log-evidence"
-          aria-labelledby="logs-heading"
-        >
-          <header className="evidence-heading evidence-heading-inline">
-            <div>
-              <p className="eyebrow">
-                {confidenceLabel(event.logLocator.confidence)}
-              </p>
-              <h2 id="logs-heading">Matching logs</h2>
-            </div>
-            <div className="inline-actions">
-              {event.logLocator.grafanaUrl === null ? null : (
-                <a
-                  className="button button-primary"
-                  href={event.logLocator.grafanaUrl}
-                  target="_blank"
-                  rel="noreferrer"
-                >
-                  Open logs <Icon name="external" size={16} />
-                </a>
-              )}
-              {event.logLocator.query === null ? null : (
-                <button
-                  className="button"
-                  type="button"
-                  onClick={() => void copyQuery()}
-                >
-                  <Icon name="copy" size={16} /> Copy query
-                </button>
-              )}
-            </div>
-          </header>
-          <p>{event.logLocator.explanation}</p>
-          {event.logLocator.query === null ? (
-            <p className="empty-inline">
-              No server-log query is expected for this occurrence.
-            </p>
-          ) : (
-            <details className="query-disclosure">
-              <summary>View LogQL query</summary>
-              <pre className="code-panel">
-                <code>{event.logLocator.query}</code>
-              </pre>
-            </details>
-          )}
-          {copyState === null ? null : (
-            <p className="action-feedback" role="status">
-              {copyState}
-            </p>
-          )}
-        </section>
-
-        <section
-          className="evidence-card"
-          aria-labelledby="breadcrumbs-heading"
-        >
-          <header className="evidence-heading evidence-heading-inline">
-            <div>
-              <p className="eyebrow">Timeline</p>
-              <h2 id="breadcrumbs-heading">Breadcrumbs</h2>
-            </div>
-            <span className="section-count">{String(breadcrumbs.length)}</span>
-          </header>
-          {breadcrumbs.length === 0 ? (
-            <p className="empty-inline">The SDK retained no breadcrumbs.</p>
-          ) : (
-            <ol className="breadcrumb-list">
-              {breadcrumbs
-                .slice(0, showAllBreadcrumbs ? undefined : BREADCRUMB_PREVIEW)
-                .map((breadcrumb, index) => {
-                  const timestamp = breadcrumbTimestamp(breadcrumb.timestamp);
-                  return (
-                    <li key={`${timestamp ?? "untimed"}-${String(index)}`}>
-                      <span className="breadcrumb-marker" aria-hidden="true" />
-                      <div>
-                        <strong>{asText(breadcrumb.category, "event")}</strong>
-                        <span>{asText(breadcrumb.message, "Breadcrumb")}</span>
-                      </div>
-                      {timestamp === null ? (
-                        <span className="time-missing">No timestamp</span>
-                      ) : (
-                        <TimeValue value={timestamp} compact />
-                      )}
-                    </li>
-                  );
-                })}
-            </ol>
-          )}
-          {breadcrumbs.length <= BREADCRUMB_PREVIEW ? null : (
-            <button
-              className="button button-quiet show-more"
-              type="button"
-              onClick={() => setShowAllBreadcrumbs((value) => !value)}
-            >
-              {showAllBreadcrumbs
-                ? "Show less"
-                : `Show ${String(breadcrumbs.length - BREADCRUMB_PREVIEW)} more`}
-            </button>
-          )}
-        </section>
-
-        <details className="evidence-card evidence-disclosure">
-          <summary>
-            <span>
-              <Icon name="chevron" size={18} />
-              <strong>Context & extras</strong>
-            </span>
-            <span>Redacted</span>
-          </summary>
-          <div className="code-grid">
-            <div>
-              <h3>Contexts</h3>
-              <pre className="code-panel">
-                <code>{pretty(event.normalized.payload?.contexts ?? {})}</code>
-              </pre>
-            </div>
-            <div>
-              <h3>Extras</h3>
-              <pre className="code-panel">
-                <code>{pretty(event.normalized.payload?.extras ?? {})}</code>
-              </pre>
-            </div>
-          </div>
-        </details>
-
-        <details className="evidence-card evidence-disclosure">
-          <summary>
-            <span>
-              <Icon name="chevron" size={18} />
-              <strong>Delivery</strong>
-            </span>
-            <span>{deliverySummary(issue.deliveries)}</span>
-          </summary>
-          <DeliveryList
-            deliveries={issue.deliveries}
-            retryingDelivery={retryingDelivery}
-            onRetryDelivery={onRetryDelivery}
-            readOnly={readOnly}
+          <span>
+            <strong>Occurred</strong>
+            <TimeValue value={event.occurredAt} compact />
+          </span>
+          <span>
+            <strong>Release</strong>
+            {shortRelease(event.release)}
+          </span>
+          <span>
+            <strong>Environment</strong>
+            {event.environment}
+          </span>
+          <span>
+            <strong>Service</strong>
+            {event.service ?? "Not supplied"}
+          </span>
+        </div>
+        <header className="evidence-heading">
+          <p className="eyebrow">Stack evidence</p>
+          <h2 id="exception-heading">
+            {asText(exception?.type, event.exceptionType ?? "Exception")}
+          </h2>
+          <p>{asText(exception?.value, event.message ?? event.title)}</p>
+        </header>
+        {applicationFrames.length === 0 ? (
+          <p className="empty-inline">
+            The SDK did not mark an application frame.
+          </p>
+        ) : (
+          <FrameList
+            frames={applicationFrames}
+            label="Application stack frames"
           />
-        </details>
+        )}
+        {libraryFrames.length === 0 ? null : (
+          <details className="compact-disclosure">
+            <summary>
+              Library frames <span>{String(libraryFrames.length)}</span>
+            </summary>
+            <FrameList frames={libraryFrames} label="Library stack frames" />
+          </details>
+        )}
+        {event.truncated ? (
+          <p className="notice notice-warn">
+            This event reached a retention limit. The raw record contains
+            truncation details.
+          </p>
+        ) : null}
+      </section>
 
-        <details className="evidence-card evidence-disclosure raw-event">
-          <summary>
-            <span>
-              <Icon name="chevron" size={18} />
-              <strong>Raw event data</strong>
-            </span>
-            <span>Normalized JSON</span>
-          </summary>
-          <pre className="code-panel">
-            <code>{pretty(event.normalized)}</code>
-          </pre>
-        </details>
-      </div>
+      <section
+        className="evidence-card log-evidence"
+        aria-labelledby="logs-heading"
+      >
+        <header className="evidence-heading evidence-heading-inline">
+          <div>
+            <p className="eyebrow">
+              {confidenceLabel(event.logLocator.confidence)}
+            </p>
+            <h2 id="logs-heading">Matching logs</h2>
+          </div>
+          <div className="inline-actions">
+            {event.logLocator.grafanaUrl === null ? null : (
+              <a
+                className="button button-primary"
+                href={event.logLocator.grafanaUrl}
+                target="_blank"
+                rel="noreferrer"
+              >
+                Open logs <Icon name="external" size={16} />
+              </a>
+            )}
+            {event.logLocator.query === null ? null : (
+              <button
+                className="button"
+                type="button"
+                onClick={() => void copyQuery()}
+              >
+                <Icon name="copy" size={16} /> Copy query
+              </button>
+            )}
+          </div>
+        </header>
+        <p>{event.logLocator.explanation}</p>
+        {event.logLocator.query === null ? (
+          <p className="empty-inline">
+            No server-log query is expected for this occurrence.
+          </p>
+        ) : (
+          <details className="query-disclosure">
+            <summary>View LogQL query</summary>
+            <pre className="code-panel">
+              <code>{event.logLocator.query}</code>
+            </pre>
+          </details>
+        )}
+        {copyState === null ? null : (
+          <p className="action-feedback" role="status">
+            {copyState}
+          </p>
+        )}
+      </section>
+
+      <section className="evidence-card" aria-labelledby="breadcrumbs-heading">
+        <header className="evidence-heading evidence-heading-inline">
+          <div>
+            <p className="eyebrow">Timeline</p>
+            <h2 id="breadcrumbs-heading">Breadcrumbs</h2>
+          </div>
+          <span className="section-count">{String(breadcrumbs.length)}</span>
+        </header>
+        {breadcrumbs.length === 0 ? (
+          <p className="empty-inline">The SDK retained no breadcrumbs.</p>
+        ) : (
+          <ol className="breadcrumb-list">
+            {breadcrumbs
+              .slice(0, showAllBreadcrumbs ? undefined : BREADCRUMB_PREVIEW)
+              .map((breadcrumb, index) => {
+                const timestamp = breadcrumbTimestamp(breadcrumb.timestamp);
+                return (
+                  <li key={`${timestamp ?? "untimed"}-${String(index)}`}>
+                    <span className="breadcrumb-marker" aria-hidden="true" />
+                    <div>
+                      <strong>{asText(breadcrumb.category, "event")}</strong>
+                      <span>{asText(breadcrumb.message, "Breadcrumb")}</span>
+                    </div>
+                    {timestamp === null ? (
+                      <span className="time-missing">No timestamp</span>
+                    ) : (
+                      <TimeValue value={timestamp} compact />
+                    )}
+                  </li>
+                );
+              })}
+          </ol>
+        )}
+        {breadcrumbs.length <= BREADCRUMB_PREVIEW ? null : (
+          <button
+            className="button button-quiet show-more"
+            type="button"
+            onClick={() => setShowAllBreadcrumbs((value) => !value)}
+          >
+            {showAllBreadcrumbs
+              ? "Show less"
+              : `Show ${String(breadcrumbs.length - BREADCRUMB_PREVIEW)} more`}
+          </button>
+        )}
+      </section>
+
+      <details className="evidence-card evidence-disclosure">
+        <summary>
+          <span>
+            <Icon name="chevron" size={18} />
+            <strong>Context & extras</strong>
+          </span>
+          <span>Redacted</span>
+        </summary>
+        <div className="code-grid">
+          <div>
+            <h3>Contexts</h3>
+            <pre className="code-panel">
+              <code>{pretty(event.normalized.payload?.contexts ?? {})}</code>
+            </pre>
+          </div>
+          <div>
+            <h3>Extras</h3>
+            <pre className="code-panel">
+              <code>{pretty(event.normalized.payload?.extras ?? {})}</code>
+            </pre>
+          </div>
+        </div>
+      </details>
+
+      <details className="evidence-card evidence-disclosure">
+        <summary>
+          <span>
+            <Icon name="chevron" size={18} />
+            <strong>Delivery</strong>
+          </span>
+          <span>{deliverySummary(issue.deliveries)}</span>
+        </summary>
+        <DeliveryList
+          deliveries={issue.deliveries}
+          retryingDelivery={retryingDelivery}
+          onRetryDelivery={onRetryDelivery}
+          readOnly={readOnly}
+        />
+      </details>
+
+      <details className="evidence-card evidence-disclosure raw-event">
+        <summary>
+          <span>
+            <Icon name="chevron" size={18} />
+            <strong>Raw event data</strong>
+          </span>
+          <span>Normalized JSON</span>
+        </summary>
+        <pre className="code-panel">
+          <code>{pretty(event.normalized)}</code>
+        </pre>
+      </details>
     </div>
   );
 }

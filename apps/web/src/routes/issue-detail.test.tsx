@@ -112,6 +112,12 @@ function makeApi(overrides: Partial<OperatorApi> = {}): OperatorApi {
     getEvent: vi.fn(async (rowId) =>
       rowId === older.rowId ? olderEvent : latestEvent,
     ),
+    getIssueEvent: vi.fn(
+      async (_issueId, eventId) =>
+        [latestEvent, olderEvent].find(
+          (candidate) => candidate.eventId === eventId,
+        ) ?? null,
+    ),
     resolveIssue: vi.fn(async () => {
       current = { ...current, status: "resolved", resolvedAt: occurredAt };
       return current;
@@ -131,8 +137,10 @@ function makeApi(overrides: Partial<OperatorApi> = {}): OperatorApi {
       attemptedAt: null,
       lastError: null,
     })),
-    eventDownloadUrl: (rowId) => `/api/events/${String(rowId)}/download`,
-    issueDownloadUrl: (id) => `/api/issues/${String(id)}/download`,
+    eventDownload: (rowId) => ({
+      href: `/api/events/${String(rowId)}/download`,
+    }),
+    issueDownload: (id) => ({ href: `/api/issues/${String(id)}/download` }),
     ...overrides,
   };
 }
@@ -285,10 +293,30 @@ describe("project-scoped issue detail", () => {
     unmount();
 
     window.history.replaceState({}, "", "/?issue=41&event=missing");
-    render(<App api={makeApi()} />);
+    const api = makeApi({
+      listIssueEvents: vi.fn(async () => ({
+        items: [latest],
+        nextCursor: "older",
+      })),
+    });
+    render(<App api={api} />);
     expect(
       await screen.findByText("Occurrence no longer retained"),
     ).not.toBeNull();
+    expect(api.listIssueEvents).toHaveBeenCalledExactlyOnceWith(41);
+    expect(api.getEvent).not.toHaveBeenCalled();
+    expect(
+      screen.getByRole("complementary", { name: "Occurrences" }),
+    ).not.toBeNull();
+    await userEvent.click(
+      screen.getByRole("button", { name: "Open latest retained occurrence" }),
+    );
+    expect(
+      await screen.findByRole("heading", { name: "TypeError" }),
+    ).not.toBeNull();
+    expect(new URLSearchParams(window.location.search).get("event")).toBe(
+      "event-latest",
+    );
   });
 
   it("names a core loading failure and recovers", async () => {

@@ -5,12 +5,36 @@ import { TimeValue } from "./time-value.js";
 
 interface IssueRowProps {
   readonly issue: IssueListItem;
+  readonly filters: URLSearchParams;
   readonly variant: "table" | "card";
   readonly onNavigate: (path: string) => void;
 }
 
-export function IssueRow({ issue, variant, onNavigate }: IssueRowProps) {
-  const path = `/?${new URLSearchParams({ issue: String(issue.id) }).toString()}`;
+const OCCURRENCE_FILTERS = [
+  "release",
+  "service",
+  "environment",
+  "level",
+  "from",
+  "to",
+  "query",
+];
+
+export function IssueRow({
+  issue,
+  filters,
+  variant,
+  onNavigate,
+}: IssueRowProps) {
+  const next = new URLSearchParams(filters);
+  next.set("issue", String(issue.id));
+  if (
+    issue.matchingEventId !== undefined &&
+    OCCURRENCE_FILTERS.some((key) => filters.has(key))
+  ) {
+    next.set("event", issue.matchingEventId);
+  }
+  const path = `/?${next.toString()}`;
   const navigate = (event: MouseEvent<HTMLAnchorElement>): void => {
     if (
       event.button !== 0 ||

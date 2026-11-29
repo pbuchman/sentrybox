@@ -130,7 +130,7 @@ describe("project-first issue list", () => {
         "Message delivery returned an invalid response",
       );
       expect(links[2]?.textContent).toContain(
-        "TimeoutError: upstream request exceeded 10s",
+        "TypeError: Cannot read properties of undefined",
       );
     });
     expect(window.location.search).toContain("sort=events-asc");

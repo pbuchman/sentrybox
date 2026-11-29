@@ -1,4 +1,4 @@
-import { useEffect, useId, useRef } from "react";
+import { useId, useLayoutEffect, useRef } from "react";
 import type { KeyboardEvent as ReactKeyboardEvent } from "react";
 
 interface ConfirmDeleteDialogProps {
@@ -17,21 +17,37 @@ export function ConfirmDeleteDialog({
   const titleId = useId();
   const descriptionId = useId();
   const cancel = useRef<HTMLButtonElement>(null);
+  const dialog = useRef<HTMLElement>(null);
 
-  useEffect(() => {
-    cancel.current?.focus();
+  useLayoutEffect(() => {
+    const focusInside = (): void =>
+      (pending ? dialog.current : cancel.current)?.focus();
+    focusInside();
     const escape = (event: KeyboardEvent): void => {
       if (event.key === "Escape" && !pending) onCancel();
     };
+    const contain = (event: FocusEvent): void => {
+      if (
+        event.target instanceof Node &&
+        !dialog.current?.contains(event.target)
+      )
+        focusInside();
+    };
     document.addEventListener("keydown", escape);
-    return () => document.removeEventListener("keydown", escape);
+    document.addEventListener("focusin", contain);
+    return () => {
+      document.removeEventListener("keydown", escape);
+      document.removeEventListener("focusin", contain);
+    };
   }, [onCancel, pending]);
 
   return (
     <div className="dialog-backdrop">
       <section
+        ref={dialog}
         className="confirm-dialog"
         role="dialog"
+        tabIndex={-1}
         aria-modal="true"
         aria-labelledby={titleId}
         aria-describedby={descriptionId}
@@ -79,7 +95,11 @@ function trapFocus(event: ReactKeyboardEvent<HTMLElement>): void {
   );
   const first = controls[0];
   const last = controls.at(-1);
-  if (first === undefined || last === undefined) return;
+  if (first === undefined || last === undefined) {
+    event.preventDefault();
+    event.currentTarget.focus();
+    return;
+  }
   if (event.shiftKey && document.activeElement === first) {
     event.preventDefault();
     last.focus();

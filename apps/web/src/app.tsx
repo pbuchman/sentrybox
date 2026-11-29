@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { createApiClient, type OperatorApi } from "./api/client.js";
 import { IssueDetail } from "./routes/issue-detail.js";
 import { IssueList } from "./routes/issue-list.js";
@@ -21,20 +21,31 @@ interface LocationState {
 interface IssueRoute {
   readonly issueId: number;
   readonly eventId: string | undefined;
+  readonly returnPath: string | undefined;
 }
 
 export function App({ api: suppliedApi, readOnly = false }: AppProps) {
   const api = useMemo(() => suppliedApi ?? createApiClient(), [suppliedApi]);
   const [location, setLocation] = useState(readLocation);
+  const focusOnRoute = useRef(issueRoute(location) !== null);
+  const headingRef = useCallback((heading: HTMLHeadingElement | null): void => {
+    if (heading === null || !focusOnRoute.current) return;
+    focusOnRoute.current = false;
+    heading.focus({ preventScroll: true });
+  }, []);
 
   useEffect(() => {
-    const navigate = (): void => setLocation(readLocation());
+    const navigate = (): void => {
+      focusOnRoute.current = true;
+      setLocation(readLocation());
+    };
     window.addEventListener("popstate", navigate);
     return () => window.removeEventListener("popstate", navigate);
   }, []);
 
   const navigate = (next: string): void => {
     window.history.pushState({}, "", next);
+    focusOnRoute.current = true;
     setLocation(readLocation());
     if (!navigator.userAgent.includes("jsdom")) {
       window.scrollTo({ top: 0, behavior: "instant" });
@@ -48,12 +59,20 @@ export function App({ api: suppliedApi, readOnly = false }: AppProps) {
         Skip to main content
       </a>
       {route === null ? (
-        <IssueList api={api} onNavigate={navigate} />
+        <IssueList
+          key={location.search}
+          api={api}
+          headingRef={headingRef}
+          onNavigate={navigate}
+        />
       ) : (
         <IssueDetail
+          key={`${String(route.issueId)}:${route.eventId ?? ""}`}
           api={api}
           issueId={route.issueId}
           requestedEventId={route.eventId}
+          returnPath={route.returnPath}
+          headingRef={headingRef}
           readOnly={readOnly}
           onNavigate={navigate}
         />
@@ -75,16 +94,19 @@ function issueRoute(location: LocationState): IssueRoute | null {
     return {
       issueId: Number(sentryMatch[1]),
       eventId: decodePathSegment(sentryMatch[2]),
+      returnPath: undefined,
     };
   }
   if (location.pathname !== "/") return null;
   const query = new URLSearchParams(location.search);
   const issueId = query.get("issue");
   if (issueId === null || !/^[1-9]\d*$/u.test(issueId)) return null;
-  return {
-    issueId: Number(issueId),
-    eventId: query.get("event") ?? undefined,
-  };
+  const eventId = query.get("event") ?? undefined;
+  query.delete("issue");
+  query.delete("event");
+  query.delete("cursor");
+  const returnPath = query.has("project") ? `/?${query.toString()}` : undefined;
+  return { issueId: Number(issueId), eventId, returnPath };
 }
 
 function decodePathSegment(value: string | undefined): string | undefined {
