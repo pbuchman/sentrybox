@@ -131,6 +131,10 @@ stores only the bounded data needed to diagnose an admitted failure:
 - selected, redacted contexts and extras; and
 - request, trace, and task correlation identifiers selected from safe aliases.
 
+The display title uses a nonblank SDK title, then message, exception value, or
+exception type. If none is available, it describes the exception or names the
+event level.
+
 Recursive redaction treats credential, authorization, cookie, token, password,
 secret, API-key, request-body, user-content, and content-preview fields as
 sensitive without regard to key case. Diagnostic strings also pass through
@@ -170,7 +174,9 @@ Fingerprint version 1 uses this precedence:
 2. For exceptions: exception type, normalized exception message, service, and
    up to five relevant application frames. This exception strategy applies only
    when the selected exception has a usable string `type` or `value`.
-3. Otherwise: logger, service, and a normalized title/message template. A
+3. Otherwise: logger, service, and a normalized message template. SentryBox
+   selects a nonblank string `message`, `message.formatted`, or
+   `message.message` before falling back to the SDK title. A
    stacktrace-only or otherwise nonempty exception without a usable string type
    or value falls through to this generic logger, service, and title/message
    strategy.
@@ -181,9 +187,13 @@ removed only when the path contains a stable `app`, `apps`, `lib`, `packages`, o
 `src` anchor; an unanchored absolute root remains part of the fingerprint and two
 different roots remain distinct. Query strings, UUIDs, common hash lengths,
 timestamps, and standalone numeric identifiers are normalized before hashing.
-The raw explanation and algorithm version are stored. A future algorithm change
-must use a new version and must not silently re-key existing issues. This is a
-SentryBox algorithm; parity with Sentry grouping is not implied.
+The explanation and algorithm version are stored. A future change to the hash
+or templating algorithm requires a new version. The message selection correction
+keeps version 1 and gives equivalent structured and plain messages the same
+fingerprint. Existing issue IDs and occurrences are preserved. If a structured
+message previously grouped by its title or an empty template, new occurrences
+may join a different issue. Retries of event IDs still present in storage keep
+their original issue. SentryBox defines and maintains this grouping algorithm.
 
 Issue states are `unresolved` and `resolved`:
 

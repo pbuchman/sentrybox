@@ -84,6 +84,11 @@ export type NormalizationResult =
   | { readonly accepted: true; readonly event: NormalizedEvent };
 
 const MAX_DIAGNOSTIC_STRING_BYTES = MAX_TAG_VALUE_BYTES;
+const LEVEL_TITLES: Readonly<Record<ErrorLevel, string>> = {
+  warn: "Warning event",
+  error: "Error event",
+  fatal: "Fatal event",
+};
 const DUMMY_URL_ORIGIN = "https://sentrybox.invalid";
 const REQUEST_HEADERS = new Set([
   "content-type",
@@ -151,13 +156,25 @@ export function normalizeEvent(
   const reasons = new Set<string>();
   const tags = normalizeTags(asRecord(input.tags), reasons);
   const exception = normalizeException(input.exception, reasons);
-  const message = normalizeMessage(input.message, reasons);
+  const message = normalizedString(
+    selectEventMessage(input.message),
+    MAX_MESSAGE_BYTES,
+    "message_bytes",
+    reasons,
+  );
   const title = bounded(
-    normalizedString(input.title, MAX_TITLE_BYTES, "title_bytes", reasons) ??
-      message ??
-      exception?.value ??
-      exception?.type ??
-      "",
+    normalizedString(
+      meaningfulString(input.title)?.trim(),
+      MAX_TITLE_BYTES,
+      "title_bytes",
+      reasons,
+    ) ??
+      meaningfulString(message)?.trim() ??
+      meaningfulString(exception?.value)?.trim() ??
+      meaningfulString(exception?.type)?.trim() ??
+      (exception === null
+        ? LEVEL_TITLES[admission.level]
+        : "Exception without a type or message"),
     MAX_TITLE_BYTES,
     "title_bytes",
     reasons,
@@ -698,25 +715,18 @@ function normalizedString(
   return bounded(String(redaction.value), limit, reason, reasons);
 }
 
-function normalizeMessage(value: unknown, reasons: Set<string>): string | null {
+export function selectEventMessage(value: unknown): string | null {
   if (typeof value === "string") {
-    return normalizedString(value, MAX_MESSAGE_BYTES, "message_bytes", reasons);
+    return meaningfulString(value);
   }
   const message = asRecord(value);
   return (
-    normalizedString(
-      message.formatted,
-      MAX_MESSAGE_BYTES,
-      "message_bytes",
-      reasons,
-    ) ??
-    normalizedString(
-      message.message,
-      MAX_MESSAGE_BYTES,
-      "message_bytes",
-      reasons,
-    )
+    meaningfulString(message.formatted) ?? meaningfulString(message.message)
   );
+}
+
+function meaningfulString(value: unknown): string | null {
+  return typeof value === "string" && value.trim().length > 0 ? value : null;
 }
 
 function enforceNormalizedEventLimit(
@@ -769,7 +779,7 @@ function enforceNormalizedEventLimit(
     event.id = null;
     event.occurredAt = "";
     event.receivedAt = "";
-    event.title = "";
+    event.title = LEVEL_TITLES[event.level];
     event.payload = nullRecord();
     refreshMetadata(event, reasons);
   }

@@ -44,6 +44,10 @@ describe("normalizeEvent", () => {
   it.each([
     [{ formatted: "formatted Sentry message" }, "formatted Sentry message"],
     [{ message: "fallback Sentry message" }, "fallback Sentry message"],
+    [
+      { formatted: " \t", message: "nonblank Sentry message" },
+      "nonblank Sentry message",
+    ],
     ["plain Sentry message", "plain Sentry message"],
   ])("retains %o as the bounded message and title", (message, expected) => {
     const result = normalizeEvent(

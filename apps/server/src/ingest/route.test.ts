@@ -1,7 +1,7 @@
 import { execFile } from "node:child_process";
 import { fileURLToPath } from "node:url";
 import { promisify } from "node:util";
-import { randomBytes } from "node:crypto";
+import { randomBytes, randomUUID } from "node:crypto";
 import { gzipSync } from "node:zlib";
 import { readFileSync } from "node:fs";
 import { afterEach, describe, expect, it, vi } from "vitest";
@@ -11,10 +11,10 @@ import { openDatabase, type ErrorHubDatabase } from "../storage/database.js";
 import { EventRepository } from "../storage/event-repository.js";
 import { IssueRepository } from "../storage/issue-repository.js";
 import { migrateDatabase } from "../storage/migrate.js";
-import type { OutboxDraft } from "../storage/outbox-repository.js";
 import { ProjectRepository } from "../storage/project-repository.js";
 import { createPublicApp, type PublicAppOptions } from "../public-app.js";
 import { ErrorHubMetrics } from "../metrics.js";
+import { buildCodeAgentOutboxDraft } from "../webhooks/payload.js";
 import {
   createOperationsContext,
   type OperationsContext,
@@ -533,6 +533,129 @@ describe("public Sentry envelope ingest", () => {
     expect(count(fixture.database, "events")).toBe(1);
     expect(count(fixture.database, "webhook_outbox")).toBe(1);
   });
+
+  it("separates unrelated structured messages and deduplicates retries", async () => {
+    const fixture = createFixture();
+    const messages = [
+      { formatted: "job 101 failed" },
+      { formatted: "Queue stalled" },
+      { formatted: "job 202 failed" },
+      "job 303 failed",
+    ];
+    const envelopes = messages.map((message, index) =>
+      eventEnvelope({
+        event_id: eventId(300 + index),
+        environment: "fixture",
+        level: "error",
+        logger: "worker",
+        server_name: "api",
+        message,
+      }),
+    );
+
+    for (const envelope of [...envelopes, envelopes[0]!]) {
+      expect((await postEnvelope(fixture.app, envelope)).statusCode).toBe(200);
+    }
+
+    const issueIds = messages.map(
+      (_, index) =>
+        fixture.events.getByProjectAndEventId(1, eventId(300 + index))?.issueId,
+    );
+    expect(issueIds[0]).toBeDefined();
+    expect(issueIds[1]).not.toBe(issueIds[0]);
+    expect(issueIds.slice(2)).toEqual([issueIds[0], issueIds[0]]);
+    expect(fixture.issues.getById(issueIds[0]!)).toMatchObject({
+      fingerprintVersion: 1,
+      occurrenceCount: 3,
+    });
+    expect(count(fixture.database, "events")).toBe(4);
+    expect(count(fixture.database, "webhook_outbox")).toBe(2);
+  });
+
+  it.each(["disabled", "live"] as const)(
+    "stores useful creation and regression titles through the %s webhook builder",
+    async (webhookMode) => {
+      const fixture = createFixture({ webhookMode });
+      const examples = [
+        {
+          input: {
+            exception: {
+              values: [
+                { stacktrace: { frames: [{ filename: "src/worker.ts" }] } },
+              ],
+            },
+          },
+          title: "Exception without a type or message",
+        },
+        {
+          input: {
+            title: " ",
+            level: "error",
+            message: { formatted: "Queue stalled" },
+          },
+          title: "Queue stalled",
+        },
+      ];
+
+      for (const [index, example] of examples.entries()) {
+        const event = {
+          ...example.input,
+          environment: "fixture",
+          fingerprint: [`title-example-${index}`],
+        };
+        const createdId = eventId(320 + index * 2);
+        const regressedId = eventId(321 + index * 2);
+        expect(
+          (
+            await postEnvelope(
+              fixture.app,
+              eventEnvelope({ ...event, event_id: createdId }),
+            )
+          ).statusCode,
+        ).toBe(200);
+        const created = fixture.events.getByProjectAndEventId(1, createdId);
+        expect(created?.title).toBe(example.title);
+        expect(
+          fixture.issues.resolve(created!.issueId, RECEIVED_AT),
+        ).toMatchObject({ status: "resolved" });
+        expect(
+          (
+            await postEnvelope(
+              fixture.app,
+              eventEnvelope({ ...event, event_id: regressedId }),
+            )
+          ).statusCode,
+        ).toBe(200);
+
+        expect(fixture.issues.getById(created!.issueId)).toMatchObject({
+          title: example.title,
+          status: "unresolved",
+          generation: 2,
+        });
+        const deliveries = fixture.database
+          .prepare(
+            "SELECT cause, state, body FROM webhook_outbox WHERE issue_id = ? ORDER BY id",
+          )
+          .all(created!.issueId) as {
+          cause: string;
+          state: string;
+          body: Buffer;
+        }[];
+        expect(deliveries.map(({ cause }) => cause)).toEqual([
+          "created",
+          "regressed",
+        ]);
+        for (const { state, body } of deliveries) {
+          expect(state).toBe(webhookMode === "live" ? "pending" : "suppressed");
+          expect(JSON.parse(body.toString())).toMatchObject({
+            data: {
+              event: { title: example.title, issue: { title: example.title } },
+            },
+          });
+        }
+      }
+    },
+  );
 
   it("returns a bounded Sentry 400 surface for malformed envelopes and event IDs", async () => {
     const fixture = createFixture();
@@ -1127,6 +1250,7 @@ interface FixtureOptions {
   readonly projectEnabled?: boolean;
   readonly environment?: string;
   readonly forwardingMode?: "disabled" | "shadow";
+  readonly webhookMode?: "disabled" | "live";
   readonly forwardingSecretRef?: string | null;
   readonly shadowResult?: ReturnType<ShadowForwarder["enqueue"]>;
   readonly shadowThrows?: boolean;
@@ -1147,6 +1271,10 @@ function createFixture(options: FixtureOptions = {}): {
   readonly metrics: ErrorHubMetrics;
   readonly operations: OperationsContext;
 } {
+  const webhookSecrets = {
+    references: () => ["HOOK_SECRET"],
+    resolve: () => "synthetic-webhook-secret",
+  };
   const database = openDatabase(":memory:");
   openDatabases.push(database);
   migrateDatabase(database, RECEIVED_AT);
@@ -1172,10 +1300,20 @@ function createFixture(options: FixtureOptions = {}): {
     allowedOrigins: [ALLOWED_ORIGIN],
     forwardingMode: options.forwardingMode ?? "disabled",
     forwardingSecretRef: options.forwardingSecretRef ?? null,
-    webhookMode: "disabled",
-    webhookTargetUrl: null,
-    webhookSecretRef: null,
-    enabledAt: null,
+    ...(options.webhookMode === "live"
+      ? {
+          webhookMode: "live",
+          webhookTargetUrl: "https://code-agent.test/api/code/webhooks/sentry",
+          webhookSecretRef: "HOOK_SECRET",
+          webhookSecrets,
+          enabledAt: RECEIVED_AT,
+        }
+      : {
+          webhookMode: "disabled",
+          webhookTargetUrl: null,
+          webhookSecretRef: null,
+          enabledAt: null,
+        }),
   });
   projects.setIngestKey({
     projectId: 1,
@@ -1243,17 +1381,14 @@ function createFixture(options: FixtureOptions = {}): {
     database,
     operations,
     shadowForwarder,
-    buildOutbox({ transition }): OutboxDraft {
-      return {
-        mode: "disabled",
-        deliveryId: `suppressed-${String(transition.issueId)}-${String(
-          transition.generation,
-        )}`,
-        targetUrl: null,
-        secretRef: null,
-        signature: null,
-        body: Buffer.from('{"action":"triggered"}'),
-      };
+    buildOutbox(input) {
+      return buildCodeAgentOutboxDraft({
+        ...input,
+        privateHubOrigin: new URL("https://hub.test"),
+        organizationSlug: "example",
+        deliveryId: randomUUID(),
+        secrets: webhookSecrets,
+      });
     },
     now: options.now ?? (() => new Date(RECEIVED_AT)),
     onOperationalMetric(metric) {
