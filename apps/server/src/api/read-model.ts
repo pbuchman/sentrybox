@@ -30,6 +30,7 @@ interface IssueListRow {
   generation: number;
   occurrence_count: number;
   matching_count: number;
+  matching_event_id: string;
   first_seen: string;
   last_seen: string;
   last_received_at: string;
@@ -98,6 +99,7 @@ export function listIssues(
   const parameters: unknown[] = [
     ...countPredicate.parameters,
     ...existencePredicate.parameters,
+    ...existencePredicate.parameters,
   ];
   if (status !== null) parameters.push(status);
   if (cursor !== null)
@@ -111,6 +113,12 @@ export function listIssues(
                FROM events AS count_event
                WHERE count_event.issue_id = i.id
                  AND ${countPredicate.sql}) AS matching_count,
+              (SELECT matching_event.event_id
+               FROM events AS matching_event
+               WHERE matching_event.issue_id = i.id
+                 AND ${existencePredicate.sql}
+               ORDER BY matching_event.occurred_at DESC, matching_event.event_id DESC
+               LIMIT 1) AS matching_event_id,
               i.first_seen, i.last_seen,
               i.last_received_at, i.highest_level, i.resolved_at,
               i.created_at, i.updated_at
@@ -225,6 +233,21 @@ export function getEventByLocator(
 ): StoredEvent {
   const event = new EventRepository(database).getByRowId(rowId);
   if (event === null) throw notFound("Event not found");
+  return event;
+}
+
+export function getIssueEventById(
+  database: ErrorHubDatabase,
+  issueId: number,
+  eventId: string,
+): StoredEvent {
+  const issue = new IssueRepository(database).getById(issueId);
+  if (issue === null) throw notFound("Issue not found");
+  const event = new EventRepository(database).getByProjectAndEventId(
+    issue.projectId,
+    eventId,
+  );
+  if (event?.issueId !== issueId) throw notFound("Event not found");
   return event;
 }
 
@@ -381,6 +404,7 @@ function mapIssueListRow(row: IssueListRow) {
     count: row.occurrence_count,
     occurrenceCount: row.occurrence_count,
     matchingCount: row.matching_count,
+    matchingEventId: row.matching_event_id,
     firstSeen: row.first_seen,
     lastSeen: row.last_seen,
     lastReceivedAt: row.last_received_at,
