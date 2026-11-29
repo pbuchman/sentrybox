@@ -39,8 +39,7 @@ export function resolveIssueContext(
   const project = options.database
     .prepare("SELECT id, slug, name FROM projects WHERE id = ?")
     .get(issue.projectId) as
-    | { id: number; slug: string; name: string }
-    | undefined;
+    { id: number; slug: string; name: string } | undefined;
   const latestRow = options.database
     .prepare(
       `SELECT id FROM events

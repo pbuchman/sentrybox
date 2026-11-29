@@ -1,3 +1,6 @@
+import { execFile } from "node:child_process";
+import { fileURLToPath } from "node:url";
+import { promisify } from "node:util";
 import { randomBytes } from "node:crypto";
 import { gzipSync } from "node:zlib";
 import { readFileSync } from "node:fs";
@@ -78,6 +81,40 @@ describe("public Sentry envelope ingest", () => {
       "intexuraos-backend",
     );
   });
+
+  it.each([
+    ["baseline", "8.55.0"],
+    ["current", "10.69.0"],
+  ])(
+    "stores the %s real Node SDK event (%s)",
+    async (flow, version) => {
+      const publicKey = randomBytes(16).toString("hex");
+      const fixture = createFixture({ environment: "dev", publicKey });
+      const address = await fixture.app.listen({ host: "127.0.0.1", port: 0 });
+      const helper = fileURLToPath(
+        new URL("../../test/e2e/emit-sdk-event.fixture.mjs", import.meta.url),
+      );
+      const { stdout } = await promisify(execFile)(
+        process.execPath,
+        [helper, flow, new URL(address).port, publicKey],
+        { env: {}, timeout: 15_000 },
+      );
+      const { eventId, sdk } = JSON.parse(stdout) as {
+        eventId: string;
+        sdk: { name: string; version: string };
+      };
+      expect(sdk).toEqual({ name: "sentry.javascript.node", version });
+      expect(fixture.events.getByProjectAndEventId(1, eventId)).toMatchObject({
+        eventId,
+        projectId: 1,
+        level: "error",
+        environment: "dev",
+        service: "sentrybox-acceptance",
+        release: "intexuraos-sentrybox-acceptance@1.0.0",
+      });
+    },
+    20_000,
+  );
 
   it("registers only ingest, OPTIONS, and minimal liveness on the public listener", async () => {
     const fixture = createFixture();
@@ -1086,6 +1123,7 @@ describe("public Sentry envelope ingest", () => {
 });
 
 interface FixtureOptions {
+  readonly publicKey?: string;
   readonly projectEnabled?: boolean;
   readonly environment?: string;
   readonly forwardingMode?: "disabled" | "shadow";
@@ -1130,7 +1168,7 @@ function createFixture(options: FixtureOptions = {}): {
   projects.setIngestKey({
     projectId: 1,
     environment: options.environment ?? "fixture",
-    publicKey: PUBLIC_KEY,
+    publicKey: options.publicKey ?? PUBLIC_KEY,
     allowedOrigins: [ALLOWED_ORIGIN],
     forwardingMode: options.forwardingMode ?? "disabled",
     forwardingSecretRef: options.forwardingSecretRef ?? null,

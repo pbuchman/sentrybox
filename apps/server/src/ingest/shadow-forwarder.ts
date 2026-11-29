@@ -36,10 +36,7 @@ export interface ShadowHttpResponse {
 export type ShadowForwardMetric =
   | {
       readonly outcome:
-        | "disabled"
-        | "saturated"
-        | "environment_mismatch"
-        | "invalid_target";
+        "disabled" | "saturated" | "environment_mismatch" | "invalid_target";
       readonly environment: string;
     }
   | {

@@ -21,8 +21,7 @@ export function registerSentryProjectRoutes(
            ORDER BY id LIMIT 1`,
         )
         .get(request.params.project, request.params.project) as
-        | { id: number; slug: string; name: string }
-        | undefined;
+        { id: number; slug: string; name: string } | undefined;
       return row === undefined
         ? sentryNotFound(reply)
         : {

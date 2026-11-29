@@ -46,11 +46,7 @@ export interface StoredOutboxRow {
   readonly body: Buffer;
   readonly signature: string | null;
   readonly state:
-    | "pending"
-    | "retry"
-    | "delivered"
-    | "dead_letter"
-    | "suppressed";
+    "pending" | "retry" | "delivered" | "dead_letter" | "suppressed";
   readonly attempts: number;
   readonly nextAttempt: string | null;
   readonly lastError: string | null;

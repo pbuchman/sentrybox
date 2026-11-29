@@ -91,8 +91,7 @@ function applyMigration(
           "SELECT name, checksum FROM schema_migrations WHERE version = ?",
         )
         .get(migration.version) as
-        | { name: string; checksum: string }
-        | undefined)
+        { name: string; checksum: string } | undefined)
     : undefined;
   if (existing !== undefined) {
     if (existing.name !== migration.name || existing.checksum !== checksum) {

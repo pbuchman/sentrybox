@@ -48,8 +48,7 @@ export interface RetentionSweeperOptions {
   readonly operations: OperationsContext;
   readonly clock?: () => Date;
   readonly readPhysicalUsage: () =>
-    | PhysicalStorageUsage
-    | Promise<PhysicalStorageUsage>;
+    PhysicalStorageUsage | Promise<PhysicalStorageUsage>;
   readonly checkpoint?: () => WalCheckpointResult;
   readonly emergencyCheckpoint?: () => WalCheckpointResult;
   readonly incrementalVacuum?: (pages: number) => void;

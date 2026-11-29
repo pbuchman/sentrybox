@@ -52,11 +52,7 @@ export interface IssueListResponse {
 }
 
 export type DeliveryState =
-  | "pending"
-  | "retry"
-  | "delivered"
-  | "dead_letter"
-  | "suppressed";
+  "pending" | "retry" | "delivered" | "dead_letter" | "suppressed";
 
 export interface WebhookRedrive {
   readonly id: number;
@@ -127,9 +123,7 @@ export interface EventListResponse {
 }
 
 export type LogCorrelationConfidence =
-  | "exact_identifier"
-  | "time_message_fallback"
-  | "not_applicable";
+  "exact_identifier" | "time_message_fallback" | "not_applicable";
 
 export interface LogLocator {
   readonly confidence: LogCorrelationConfidence;

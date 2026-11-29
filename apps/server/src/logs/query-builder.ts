@@ -1,7 +1,5 @@
 export type LogCorrelationConfidence =
-  | "exact_identifier"
-  | "time_message_fallback"
-  | "not_applicable";
+  "exact_identifier" | "time_message_fallback" | "not_applicable";
 
 export type LogIdentifierKind = "traceId" | "requestId" | "taskId";
 

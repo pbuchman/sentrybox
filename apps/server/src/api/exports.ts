@@ -204,8 +204,7 @@ function exportUpperBound(
        LIMIT 1`,
     )
     .get(...parameters) as
-    | { id: number; occurred_at: string; event_id: string }
-    | undefined;
+    { id: number; occurred_at: string; event_id: string } | undefined;
   return row === undefined
     ? null
     : { occurredAt: row.occurred_at, eventId: row.event_id, id: row.id };
