@@ -86,6 +86,8 @@ the current runbooks.
 - [Documentation index](docs/README.md)
 - [Product and architecture contract](docs/specification.md)
 - [Normative Sentry compatibility](docs/reference/sentry-compatibility.md)
+- [Contributor guide](CONTRIBUTING.md)
+- [Report a security issue privately](SECURITY.md)
 - [License](LICENSE)
 
 ## Development
