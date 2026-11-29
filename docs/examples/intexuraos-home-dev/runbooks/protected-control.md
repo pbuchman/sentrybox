@@ -154,14 +154,14 @@ sudo stat -c '%a:%U:%G:%h' /etc/sentrybox/worker-relay.env
 
 The file metadata must read `600:root:root:1`. The installer compares the
 operator origin with the online peer's `Self.DNSName` and installs a separate
-private Tailscale Serve mapping from port `8444` to `127.0.0.1:8142`. A
+private Tailscale Serve mapping from port `18442` to `127.0.0.1:8142`. A
 pre-existing conflict or public Funnel on that port stops the installation
 before the control selector, installed units or relay target change. The
 installer checks the mapping again before activating the relay. Existing
 mappings on other ports are preserved.
 
 An ordinary control upgrade detects an enabled relay, stops its old socket and
-proxy, and replaces the target with the same MagicDNS hostname on port `8444`.
+proxy, and replaces the target with the same MagicDNS hostname on port `18442`.
 The worker still uses its existing HTTPS origin and bridge port `8443`. On
 activation the proxy waits for the exact worker readiness response before
 forwarding. If the matching application image is installed later, a waiting
@@ -182,8 +182,8 @@ socket activation before running its installer:
 ```bash
 sudo systemctl stop sentrybox-worker-relay.socket sentrybox-worker-relay.service
 sudo systemctl disable sentrybox-worker-relay.socket
-# After verifying that 8444 is the SentryBox worker mapping:
-sudo tailscale serve --yes --https=8444 off
+# After verifying that 18442 is the SentryBox worker mapping:
+sudo tailscale serve --yes --https=18442 off
 sudo rm -f /etc/systemd/system/sentrybox-worker-relay.socket \
   /etc/systemd/system/sentrybox-worker-relay.service /etc/sentrybox/worker-relay.env
 sudo systemctl daemon-reload

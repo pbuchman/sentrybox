@@ -15,7 +15,7 @@ readonly key=/fixture/test.key
 
 prepare() {
   install -d -m 0700 /etc/sentrybox
-  printf 'SENTRYBOX_WORKER_RELAY_TARGET=%s:8444\n' "${hostname}" >/etc/sentrybox/worker-relay.env
+  printf 'SENTRYBOX_WORKER_RELAY_TARGET=%s:18442\n' "${hostname}" >/etc/sentrybox/worker-relay.env
   chmod 0600 /etc/sentrybox/worker-relay.env
   cat >/etc/systemd/system/relay-fixture-bridge.service <<'UNIT'
 [Unit]
@@ -174,7 +174,7 @@ class Worker(BaseHTTPRequestHandler):
             pathlib.Path("/fixture/worker-requested").touch()
             self.wfile.write(b"scoped fixture")
 
-server = ThreadingHTTPServer(("127.0.0.2", 8444), Worker)
+server = ThreadingHTTPServer(("127.0.0.2", 18442), Worker)
 context = ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER)
 context.load_cert_chain(*sys.argv[1:])
 server.socket = context.wrap_socket(server.socket, server_side=True)
@@ -250,7 +250,7 @@ PYTHON
 }
 
 upstream_listening() {
-  ss -H -4 -ltn 'sport = :8444' | grep -q '127.0.0.2:8444'
+  ss -H -4 -ltn 'sport = :18442' | grep -q '127.0.0.2:18442'
 }
 
 assert_proxy_exited() {

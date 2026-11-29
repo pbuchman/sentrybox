@@ -521,7 +521,7 @@ printf 'tailscale %s\n' "$*" >>"${ERROR_HUB_COMMAND_LOG}"
 case "$*" in
   'serve status --json')
     if [ -f "${ERROR_HUB_FAKE_STATE}/worker-serve" ]; then
-      printf '%s\n' '{"TCP":{"8444":{"HTTPS":true}},"Web":{"home-dev.example.ts.net:8444":{"Handlers":{"/":{"Proxy":"http://127.0.0.1:8142"}}}}}'
+      printf '%s\n' '{"TCP":{"18442":{"HTTPS":true}},"Web":{"home-dev.example.ts.net:18442":{"Handlers":{"/":{"Proxy":"http://127.0.0.1:8142"}}}}}'
     elif [ -n "${ERROR_HUB_FAKE_WORKER_SERVE_AFTER_CHECK:-}" ] && [ -f "${ERROR_HUB_FAKE_STATE}/worker-serve-checked" ]; then
       printf '%s\n' "${ERROR_HUB_FAKE_WORKER_SERVE_AFTER_CHECK}"
     elif [ -n "${ERROR_HUB_FAKE_WORKER_SERVE:-}" ]; then
@@ -531,7 +531,7 @@ case "$*" in
     fi
     touch "${ERROR_HUB_FAKE_STATE}/worker-serve-checked"
     exit 0 ;;
-  'serve --yes --bg --https=8444 http://127.0.0.1:8142')
+  'serve --yes --bg --https=18442 http://127.0.0.1:8142')
     touch "${ERROR_HUB_FAKE_STATE}/worker-serve"; exit 0 ;;
 esac
 [ "$*" = 'status --json' ] || exit 1
@@ -610,7 +610,7 @@ EOF
   [ "${status}" -eq 0 ]
   relay_environment="${fixture_root}/etc/sentrybox/worker-relay.env"
   [ "$(stat -c '%a:%u:%g:%h' "${relay_environment}")" = "600:0:0:1" ]
-  [ "$(cat "${relay_environment}")" = 'SENTRYBOX_WORKER_RELAY_TARGET=home-dev.example.ts.net:8444' ]
+  [ "$(cat "${relay_environment}")" = 'SENTRYBOX_WORKER_RELAY_TARGET=home-dev.example.ts.net:18442' ]
   grep -F 'systemd-analyze verify' "${ERROR_HUB_COMMAND_LOG}" \
     | grep -F 'sentrybox-worker-relay.socket' | grep -F 'sentrybox-worker-relay.service'
   [ -f "${fixture_root}/etc/systemd/system/sentrybox-worker-relay.socket" ]
@@ -636,13 +636,25 @@ EOF
   printf '%s\n' 'SENTRYBOX_WORKER_RELAY_TARGET=home-dev.example.ts.net:8443' >"${fixture_root}/etc/sentrybox/worker-relay.env"
   run "${repository_root}/deploy/home-dev/install.sh" --private-origin "${ERROR_HUB_PRIVATE_ORIGIN}"
   [ "${status}" -eq 0 ]
-  [ "$(cat "${fixture_root}/etc/sentrybox/worker-relay.env")" = 'SENTRYBOX_WORKER_RELAY_TARGET=home-dev.example.ts.net:8444' ]
+  [ "$(cat "${fixture_root}/etc/sentrybox/worker-relay.env")" = 'SENTRYBOX_WORKER_RELAY_TARGET=home-dev.example.ts.net:18442' ]
   grep -Fx 'systemctl stop sentrybox-worker-relay.socket sentrybox-worker-relay.service' "${ERROR_HUB_COMMAND_LOG}"
-  grep -Fx 'tailscale serve --yes --bg --https=8444 http://127.0.0.1:8142' "${ERROR_HUB_COMMAND_LOG}"
+  grep -Fx 'tailscale serve --yes --bg --https=18442 http://127.0.0.1:8142' "${ERROR_HUB_COMMAND_LOG}"
+}
+
+@test "read-only worker preflight ignores TCP, Web and Funnel mappings on other ports" {
+  export ERROR_HUB_FAKE_WORKER_SERVE='{
+    "TCP":{"8443":{"HTTPS":true},"8444":{"HTTPS":true},"8445":{"TCPForward":"127.0.0.1:9001"}},
+    "Web":{"home-dev.example.ts.net:8443":{"Handlers":{"/":{"Proxy":"http://127.0.0.1:8141"}}},
+           "home-dev.example.ts.net:8444":{"Handlers":{"/":{"Proxy":"http://127.0.0.1:9000"}}}},
+    "AllowFunnel":{"home-dev.example.ts.net:8444":true}
+  }'
+  run "${repository_root}/deploy/home-dev/configure-worker-serve.sh" --check home-dev.example.ts.net:18442
+  [ "${status}" -eq 0 ]
+  [ "$(cat "${ERROR_HUB_COMMAND_LOG}")" = 'tailscale serve status --json' ]
 }
 
 @test "a conflicting or public worker Serve mapping prevents relay activation" {
-  for mapping in '{"TCP":{"8444":{"HTTPS":true}},"Web":{"home-dev.example.ts.net:8444":{"Handlers":{"/":{"Proxy":"http://127.0.0.1:8141"}}}}}' '{"AllowFunnel":{"home-dev.example.ts.net:8444":true}}'; do
+  for mapping in '{"TCP":{"18442":{"HTTPS":true}},"Web":{"home-dev.example.ts.net:18442":{"Handlers":{"/":{"Proxy":"http://127.0.0.1:8141"}}}}}' '{"AllowFunnel":{"home-dev.example.ts.net:18442":true}}'; do
     export ERROR_HUB_FAKE_WORKER_SERVE="${mapping}"
     run "${repository_root}/deploy/home-dev/install.sh" --private-origin "${ERROR_HUB_PRIVATE_ORIGIN}" --enable-worker-relay
     [ "${status}" -ne 0 ]
@@ -667,7 +679,7 @@ EOF
     touch "${ERROR_HUB_FAKE_STATE}/active-${unit}"
   done
   touch "${ERROR_HUB_FAKE_STATE}/enabled-sentrybox-worker-relay.socket"
-  export ERROR_HUB_FAKE_WORKER_SERVE='{"TCP":{"8444":{"HTTPS":true}},"Web":{"home-dev.example.ts.net:8444":{"Handlers":{"/":{"Proxy":"http://127.0.0.1:8141"}}}}}'
+  export ERROR_HUB_FAKE_WORKER_SERVE='{"TCP":{"18442":{"HTTPS":true}},"Web":{"home-dev.example.ts.net:18442":{"Handlers":{"/":{"Proxy":"http://127.0.0.1:8141"}}}}}'
 
   run "${candidate}/install.sh" --private-origin "${ERROR_HUB_PRIVATE_ORIGIN}"
 
@@ -687,11 +699,11 @@ EOF
   run "${candidate}/install.sh" --private-origin "${ERROR_HUB_PRIVATE_ORIGIN}"
   [ "${status}" -eq 0 ]
   [ "$(readlink "${control}/current")" = "releases/${new_sha}" ]
-  [ "$(cat "${target}")" = 'SENTRYBOX_WORKER_RELAY_TARGET=home-dev.example.ts.net:8444' ]
+  [ "$(cat "${target}")" = 'SENTRYBOX_WORKER_RELAY_TARGET=home-dev.example.ts.net:18442' ]
 }
 
 @test "relay activation rechecks a mapping which changed after the read-only preflight" {
-  export ERROR_HUB_FAKE_WORKER_SERVE_AFTER_CHECK='{"AllowFunnel":{"home-dev.example.ts.net:8444":true}}'
+  export ERROR_HUB_FAKE_WORKER_SERVE_AFTER_CHECK='{"AllowFunnel":{"home-dev.example.ts.net:18442":true}}'
   run "${repository_root}/deploy/home-dev/install.sh" --private-origin "${ERROR_HUB_PRIVATE_ORIGIN}" --enable-worker-relay
   [ "${status}" -ne 0 ]
   [[ "${output}" == *'conflicting or public mapping'* ]]

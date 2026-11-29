@@ -246,7 +246,7 @@ if (( enable_worker_relay == 1 )); then
     printf 'SentryBox private origin must match the online local Tailscale peer on port 8443.\n' >&2
     exit 1
   fi
-  worker_relay_target="${worker_relay_target%:8443}:8444"
+  worker_relay_target="${worker_relay_target%:8443}:18442"
   if [[ -e "${worker_relay_environment}" || -L "${worker_relay_environment}" ]]; then
     error_hub_require_root_private_file "${worker_relay_environment}" "SentryBox worker relay environment"
   fi

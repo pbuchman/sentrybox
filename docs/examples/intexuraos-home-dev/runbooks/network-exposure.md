@@ -233,9 +233,9 @@ ingress to the worker subnet `fd00:172:28::/64`. Install and validate that
 firewall and the worker network before
 [enabling the relay](protected-control.md#enable-the-worker-relay).
 
-The relay forwards TCP to the local node's MagicDNS name on port `8444`.
+The relay forwards TCP to the local node's MagicDNS name on port `18442`.
 That private Tailscale Serve mapping terminates TLS and forwards to the scoped
-worker HTTP listener at `127.0.0.1:8142`. Keep `8444` private in the tailnet
+worker HTTP listener at `127.0.0.1:8142`. Keep `18442` private in the tailnet
 policy and keep its upstream loopback-only.
 The configured private HTTPS origin still supplies the request hostname,
 TLS server name, and certificate name. The worker changes only its connection
