@@ -123,6 +123,9 @@ The selector must read `releases/<reviewed-commit>`. Verify the systemd stop
 command uses `/opt/sentrybox-control/current/deploy/home-dev/runtime.sh`.
 For a control upgrade on a running host, reconcile the container with the new
 protected Compose project by running `sudo systemctl reload sentrybox.service`.
+If the installer reports pending routing recovery, resolve the failed
+deployment before retrying the control upgrade. The installer checks this
+under the deployment lock and preserves the active maintenance route.
 The installer restarts the webhook if it was active. Pass `--start-webhook`
 to enable a configured webhook when it was previously stopped.
 

@@ -554,6 +554,39 @@ EOF
   ! grep -Fq 'tailscale status' "${ERROR_HUB_COMMAND_LOG}"
 }
 
+@test "control installation preserves the selected release and maintenance route when recovery is pending under the deployment lock" {
+  control="${fixture_root}/opt/sentrybox-control"
+  selected="releases/${ERROR_HUB_FAKE_HEAD_SHA}"
+  mkdir -p "${control}/releases"
+  mv "${control}/current" "${control}/${selected}"
+  ln -s "${selected}" "${control}/current"
+  route="${fixture_root}/etc/caddy/Caddyfile.d/sentrybox.caddy"
+  maintenance="${control}/current/deploy/home-dev/caddy-sentrybox-maintenance.caddy"
+  cp "${maintenance}" "${route}"
+
+  # Model the previous lock holder leaving maintenance pending just as this
+  # installer acquires the lock. Checking before flock would miss the decision.
+  export TEST_REAL_FLOCK
+  TEST_REAL_FLOCK="$(command -v flock)"
+  cat >"${fixture_root}/fake-bin/flock" <<'EOF'
+#!/bin/sh
+"${TEST_REAL_FLOCK}" "$@" || exit $?
+if [ "$*" = '-n 9' ]; then
+  : >"${ERROR_HUB_TEST_ROOT}/var/lib/sentrybox-deploy/deploy-routing.pending"
+fi
+EOF
+  chmod +x "${fixture_root}/fake-bin/flock"
+  run "${repository_root}/deploy/home-dev/install.sh" --private-origin "${ERROR_HUB_PRIVATE_ORIGIN}"
+
+  [ "${status}" -ne 0 ]
+  [[ "${output}" == *'routing recovery is pending'* ]]
+  [ -f "${fixture_root}/var/lib/sentrybox-deploy/deploy-routing.pending" ]
+  [ "$(readlink "${control}/current")" = "${selected}" ]
+  cmp "${maintenance}" "${route}"
+  [ ! -e "${fixture_root}/etc/systemd/system/sentrybox.service" ]
+  ! grep -E 'systemd-analyze verify|systemctl reload caddy|systemctl daemon-reload' "${ERROR_HUB_COMMAND_LOG}"
+}
+
 @test "opt-in publishes the matching MagicDNS target privately and enables only the relay socket" {
   run "${repository_root}/deploy/home-dev/install.sh" \
     --private-origin "${ERROR_HUB_PRIVATE_ORIGIN}" --enable-worker-relay
