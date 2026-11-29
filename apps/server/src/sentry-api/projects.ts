@@ -1,5 +1,9 @@
 import type { FastifyInstance } from "fastify";
-import { sentryNotFound, type SentryFacadeOptions } from "./model.js";
+import {
+  projectInScope,
+  sentryNotFound,
+  type SentryFacadeOptions,
+} from "./model.js";
 
 interface ProjectParams {
   readonly Params: { readonly org: string; readonly project: string };
@@ -22,7 +26,7 @@ export function registerSentryProjectRoutes(
         )
         .get(request.params.project, request.params.project) as
         { id: number; slug: string; name: string } | undefined;
-      return row === undefined
+      return row === undefined || !projectInScope(options, row.slug)
         ? sentryNotFound(reply)
         : {
             id: String(row.id),

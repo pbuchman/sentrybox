@@ -518,6 +518,19 @@ EOF
   cat >"${fixture_root}/fake-bin/tailscale" <<'EOF'
 #!/bin/sh
 printf 'tailscale %s\n' "$*" >>"${ERROR_HUB_COMMAND_LOG}"
+case "$*" in
+  'serve status --json')
+    if [ -f "${ERROR_HUB_FAKE_STATE}/worker-serve" ]; then
+      printf '%s\n' '{"TCP":{"8444":{"HTTPS":true}},"Web":{"home-dev.example.ts.net:8444":{"Handlers":{"/":{"Proxy":"http://127.0.0.1:8142"}}}}}'
+    elif [ -n "${ERROR_HUB_FAKE_WORKER_SERVE:-}" ]; then
+      printf '%s\n' "${ERROR_HUB_FAKE_WORKER_SERVE}"
+    else
+      printf '%s\n' '{}'
+    fi
+    exit 0 ;;
+  'serve --yes --bg --https=8444 http://127.0.0.1:8142')
+    touch "${ERROR_HUB_FAKE_STATE}/worker-serve"; exit 0 ;;
+esac
 [ "$*" = 'status --json' ] || exit 1
 if [ -n "${ERROR_HUB_FAKE_TAILSCALE_STATUS:-}" ]; then
   printf '%s\n' "${ERROR_HUB_FAKE_TAILSCALE_STATUS}"
@@ -594,7 +607,7 @@ EOF
   [ "${status}" -eq 0 ]
   relay_environment="${fixture_root}/etc/sentrybox/worker-relay.env"
   [ "$(stat -c '%a:%u:%g:%h' "${relay_environment}")" = "600:0:0:1" ]
-  [ "$(cat "${relay_environment}")" = 'SENTRYBOX_WORKER_RELAY_TARGET=home-dev.example.ts.net:8443' ]
+  [ "$(cat "${relay_environment}")" = 'SENTRYBOX_WORKER_RELAY_TARGET=home-dev.example.ts.net:8444' ]
   grep -F 'systemd-analyze verify' "${ERROR_HUB_COMMAND_LOG}" \
     | grep -F 'sentrybox-worker-relay.socket' | grep -F 'sentrybox-worker-relay.service'
   [ -f "${fixture_root}/etc/systemd/system/sentrybox-worker-relay.socket" ]
@@ -612,6 +625,27 @@ EOF
   [ "${status}" -eq 0 ]
   grep -Fx 'systemctl restart sentrybox-worker-relay.socket' "${ERROR_HUB_COMMAND_LOG}"
   [ -f "${fixture_root}/etc/sentrybox/worker-relay.env" ]
+}
+
+@test "an enabled legacy relay migrates to the restricted mapping before reactivation" {
+  : >"${ERROR_HUB_FAKE_STATE}/enabled-sentrybox-worker-relay.socket"
+  install -d -m 0700 "${fixture_root}/etc/sentrybox"
+  printf '%s\n' 'SENTRYBOX_WORKER_RELAY_TARGET=home-dev.example.ts.net:8443' >"${fixture_root}/etc/sentrybox/worker-relay.env"
+  run "${repository_root}/deploy/home-dev/install.sh" --private-origin "${ERROR_HUB_PRIVATE_ORIGIN}"
+  [ "${status}" -eq 0 ]
+  [ "$(cat "${fixture_root}/etc/sentrybox/worker-relay.env")" = 'SENTRYBOX_WORKER_RELAY_TARGET=home-dev.example.ts.net:8444' ]
+  grep -Fx 'systemctl stop sentrybox-worker-relay.socket sentrybox-worker-relay.service' "${ERROR_HUB_COMMAND_LOG}"
+  grep -Fx 'tailscale serve --yes --bg --https=8444 http://127.0.0.1:8142' "${ERROR_HUB_COMMAND_LOG}"
+}
+
+@test "a conflicting or public worker Serve mapping prevents relay activation" {
+  for mapping in '{"TCP":{"8444":{"HTTPS":true}},"Web":{"home-dev.example.ts.net:8444":{"Handlers":{"/":{"Proxy":"http://127.0.0.1:8141"}}}}}' '{"AllowFunnel":{"home-dev.example.ts.net:8444":true}}'; do
+    export ERROR_HUB_FAKE_WORKER_SERVE="${mapping}"
+    run "${repository_root}/deploy/home-dev/install.sh" --private-origin "${ERROR_HUB_PRIVATE_ORIGIN}" --enable-worker-relay
+    [ "${status}" -ne 0 ]
+    ! grep -Fq 'tailscale serve --yes --bg' "${ERROR_HUB_COMMAND_LOG}"
+    [ ! -f "${ERROR_HUB_FAKE_STATE}/active-sentrybox-worker-relay.socket" ]
+  done
 }
 
 @test "opt-in rejects unrelated origins, unsupported ports, and an offline local peer before publishing units" {

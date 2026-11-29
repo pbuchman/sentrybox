@@ -1,11 +1,12 @@
 [Unit]
-Description=Forward SentryBox worker TLS to local Tailscale Serve
+Description=Forward SentryBox worker TLS to project-scoped Tailscale Serve
 BindsTo=sentrybox-worker-relay.socket
 After=sentrybox-worker-relay.socket
 
 [Service]
 Type=notify
 EnvironmentFile=/etc/sentrybox/worker-relay.env
+ExecStartPre=/opt/sentrybox-control/current/deploy/home-dev/wait-worker-endpoint.sh ${SENTRYBOX_WORKER_RELAY_TARGET}
 ExecStart=/usr/lib/systemd/systemd-socket-proxyd --connections-max=128 --exit-idle-time=5min ${SENTRYBOX_WORKER_RELAY_TARGET}
 DynamicUser=yes
 CapabilityBoundingSet=
@@ -13,4 +14,7 @@ AmbientCapabilities=
 NoNewPrivileges=yes
 ProtectSystem=strict
 ProtectHome=yes
+# A control update can precede the matching image. Accept queued connections
+# only after the worker listener identifies itself, including after boot.
+TimeoutStartSec=infinity
 TimeoutStopSec=5s

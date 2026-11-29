@@ -46,7 +46,7 @@ docker info >/dev/null
 docker compose version >/dev/null
 
 listener_output="$(ss -H -ltn 2>/dev/null || true)"
-for port in 8140 8141; do
+for port in 8140 8141 8142; do
   if printf '%s\n' "${listener_output}" | awk -v port=":${port}" '$4 ~ port "$" { found=1 } END { exit(found ? 0 : 1) }'; then
     container_id="$(
       ERROR_HUB_IMAGE="${candidate_image}" \

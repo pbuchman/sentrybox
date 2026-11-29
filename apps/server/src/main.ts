@@ -32,6 +32,18 @@ export async function runMain(
       host: environment.ERROR_HUB_PRIVATE_HOST ?? "127.0.0.1",
       port: port(environment.ERROR_HUB_PRIVATE_PORT, 8_141),
     },
+    ...(environment.ERROR_HUB_WORKER_PORT === undefined
+      ? {}
+      : {
+          worker: {
+            listener: {
+              host: environment.ERROR_HUB_WORKER_HOST ?? "127.0.0.1",
+              port: port(environment.ERROR_HUB_WORKER_PORT, 8_142),
+            },
+            projectSlug:
+              environment.ERROR_HUB_WORKER_PROJECT_SLUG?.trim() || null,
+          },
+        }),
     privateOrigin,
     organizationSlug: environment.ERROR_HUB_ORGANIZATION_SLUG ?? "intexuraos",
     allowedHosts: [privateOrigin.host],

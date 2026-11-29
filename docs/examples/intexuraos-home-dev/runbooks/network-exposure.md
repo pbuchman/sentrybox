@@ -233,7 +233,10 @@ ingress to the worker subnet `fd00:172:28::/64`. Install and validate that
 firewall and the worker network before
 [enabling the relay](protected-control.md#enable-the-worker-relay).
 
-The relay forwards TCP to the local node's MagicDNS name on port `8443`.
+The relay forwards TCP to the local node's MagicDNS name on port `8444`.
+That private Tailscale Serve mapping terminates TLS and forwards to the scoped
+worker HTTP listener at `127.0.0.1:8142`. Keep `8444` private in the tailnet
+policy and keep its upstream loopback-only.
 The configured private HTTPS origin still supplies the request hostname,
 TLS server name, and certificate name. The worker changes only its connection
 address. For example, from a disposable worker on `code-worker-net`:
@@ -244,11 +247,23 @@ curl --fail --silent --show-error --max-time 8 \
   https://example-node.example-tailnet.ts.net:8443/health/ready
 ```
 
-Use the real private origin in both hostname positions. Confirm the strict
-issue and latest-event MCP reads with the deployed worker image. Repeat
-connection denial checks through IPv4 and from outside the worker bridge.
-Keep SentryBox on its existing Compose network and leave Tailscale Serve on
-the Tailscale interface.
+Use the real private origin in both hostname positions. Require the worker
+probe to return `{"role":"worker","status":"ready"}`. Run the pinned MCP
+`get_issue_details` and `search_issue_events` against a known fixture issue
+in the assigned project. The reference Compose setting
+`ERROR_HUB_WORKER_PROJECT_SLUG=intexuraos-backend` permits that project's
+retained evidence across its environments. All clients on the bridge share
+this scope. A standalone deployment enables its worker listener with
+`ERROR_HUB_WORKER_PORT` and can set `ERROR_HUB_WORKER_HOST` (default loopback).
+An absent or unmatched project slug permits zero project reads.
+
+Through the same worker connection, require HTTP 404 from `/api/export`,
+`/api/issues`, and both a known unrelated issue and its project in the
+compatibility API. Verify operator export and UI on the direct operator
+tailnet endpoint. Repeat connection denial checks through IPv4 and from
+outside the worker bridge. Keep the worker network isolated from alternate
+paths to the operator endpoint, including direct tailnet port `8443`, the
+operator's Compose network and host loopback.
 
 ## Boundary acceptance
 

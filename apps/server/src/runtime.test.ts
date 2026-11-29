@@ -36,6 +36,7 @@ describe("Error Hub runtime", () => {
       staticRoot: directory,
       publicListener: { port: 0 },
       privateListener: { port: 0 },
+      worker: { listener: { port: 0 }, projectSlug: null },
       privateOrigin: new URL("https://hub.test:8443"),
       organizationSlug: "intexuraos",
       allowedHosts: ["hub.test:8443"],
@@ -53,6 +54,20 @@ describe("Error Hub runtime", () => {
       (await fetch(new URL("/health/live", runtime.publicUrl))).status,
     ).toBe(200);
 
+    expect(runtime.workerUrl).toBeInstanceOf(URL);
+    const worker = runtime.workerUrl;
+    if (worker === null) throw new Error("worker listener missing");
+    expect(
+      await (
+        await runtimePrivateRequest(runtime, "/health/ready", worker)
+      ).json(),
+    ).toEqual({ role: "worker", status: "ready" });
+    expect(
+      (await runtimePrivateRequest(runtime, "/api/export", worker)).status,
+    ).toBe(404);
+    expect((await runtimePrivateRequest(runtime, "/api/export")).status).toBe(
+      200,
+    );
     await runtime.close();
     await runtime.close();
     runtimes.pop();
@@ -399,8 +414,9 @@ async function waitUntil(condition: () => Promise<boolean>): Promise<void> {
 function runtimePrivateRequest(
   runtime: ErrorHubRuntime,
   path: string,
+  listener = runtime.privateUrl,
 ): Promise<Response> {
-  const url = new URL(path, runtime.privateUrl);
+  const url = new URL(path, listener);
   return new Promise((resolveResponse, rejectResponse) => {
     const outgoing = request(url, { headers: { Host: "hub.test:8443" } });
     outgoing.once("response", (incoming) => {
