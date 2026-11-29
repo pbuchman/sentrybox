@@ -130,3 +130,11 @@ pnpm build
 pnpm test
 pnpm test:integration
 ```
+
+Pull-request CI also builds the `linux/amd64` image and scans its operating-system
+and application packages for fixable HIGH/CRITICAL findings, as before publication.
+The pinned Node image receives narrowly scoped Debian security updates in a shared
+build stage; both the builder and final image inherit those updates. No packages
+are installed when the application starts. If Debian supersedes an exact package
+version in `Dockerfile`, refresh the pin and verify the built image's scan before
+merging. A passing dependency audit alone does not cover operating-system packages.
