@@ -4,12 +4,13 @@ on:
   push:
     branches: [main]
   pull_request:
+  workflow_call:
 
 permissions:
   contents: read
 
 concurrency:
-  group: ci-${{ github.ref }}
+  group: ci-${{ github.workflow }}-${{ github.ref }}
   cancel-in-progress: true
 
 jobs:
@@ -144,3 +145,7 @@ jobs:
           timeout: 10m
           cache: false
           version: v0.72.0
+      - name: Smoke test the packaged application
+        env:
+          SENTRYBOX_BROWSER_SMOKE: "1"
+        run: deploy/home-dev/verify-container.sh "sentrybox-ci:$GITHUB_SHA"

@@ -13,117 +13,9 @@ concurrency:
 
 jobs:
   verify:
-    runs-on: ubuntu-latest
-    timeout-minutes: 45
+    uses: ./.github/workflows/ci.yml
     permissions:
       contents: read
-    env:
-      CI: true
-      DOCKER_BUILD_RECORD_UPLOAD: false
-    steps:
-      - name: Check out tested commit
-        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          persist-credentials: false
-      - name: Set up pinned Node.js
-        uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
-        with:
-          node-version: 22.23.2
-          package-manager-cache: false
-      - name: Install pinned dependencies
-        run: |
-          corepack enable
-          pnpm install --frozen-lockfile
-      - name: Verify documentation contract
-        run: pnpm test:docs
-      - name: Install network contract tools
-        run: |
-          sudo apt-get update
-          sudo apt-get install --yes bats shellcheck
-      - name: Verify Home Dev network boundaries
-        run: |
-          shellcheck deploy/home-dev/configure-tailscale.sh deploy/home-dev/verify-container.sh deploy/home-dev/test/verify-caddy-routes.sh deploy/home-dev/test/read-http-request.sh
-          bats deploy/home-dev/test/network-contract.bats
-      - name: Verify repository and workflow contracts
-        run: node --test test/ci/workflow-policy.test.mjs test/container/runtime-contract.test.mjs
-      - name: Verify Home Dev deployment assets
-        run: |
-          node --test deploy/home-dev/database-operations.test.mjs
-          docker run --rm --entrypoint sh \
-            --volume "$PWD:/code:ro" --workdir /code \
-            bats/bats:1.12.0@sha256:0257e4f5326dd37046e94d4b8ce07c293447be80a9db6d6dfff1d50d07617e2e \
-            -c 'apk add --no-cache acl git jq python3 >/dev/null && bats deploy/home-dev/test/deploy.bats deploy/home-dev/test/backup-retention.bats'
-          shellcheck deploy/home-dev/*.sh
-      - name: Check formatting
-        run: pnpm format:check
-      - name: Lint
-        run: pnpm lint
-      - name: Typecheck
-        run: pnpm typecheck
-      - name: Build application and workspace packages
-        run: pnpm build
-      - name: Run unit, protocol, and MCP compatibility tests
-        run: pnpm test
-      - name: Run integration tests
-        run: pnpm test:integration
-      - name: Check production dependency licenses
-        env:
-          LICENSE_REPORT: ${{ runner.temp }}/licenses.json
-        run: |
-          test -s LICENSE
-          test -s apps/web/public/fonts/Atkinson-Hyperlegible-OFL.txt
-          test -s apps/web/public/fonts/JetBrains-Mono-OFL.txt
-          pnpm licenses list --prod --json > "$LICENSE_REPORT"
-          node --input-type=module <<'NODE'
-          import { readFileSync } from "node:fs";
-          const allowed = new Set([
-            "0BSD",
-            "Apache-2.0",
-            "BSD-2-Clause",
-            "BSD-3-Clause",
-            "BlueOak-1.0",
-            "CC0-1.0",
-            "ISC",
-            "MIT",
-            "MIT-0",
-            "Python-2.0",
-          ]);
-          const report = JSON.parse(readFileSync(process.env.LICENSE_REPORT, "utf8"));
-          const unsupported = Object.keys(report).filter((license) => !allowed.has(license));
-          if (unsupported.length > 0) {
-            throw new Error(`Unsupported production licenses: ${unsupported.join(", ")}`);
-          }
-          NODE
-      - name: Audit dependencies
-        run: pnpm audit --audit-level=high
-      - name: Scan repository for committed secrets
-        uses: aquasecurity/trivy-action@ed142fd0673e97e23eac54620cfb913e5ce36c25 # v0.36.0
-        with:
-          scan-type: fs
-          scan-ref: .
-          scanners: secret
-          skip-dirs: node_modules,dist,coverage,playwright-report,test-results
-          format: table
-          exit-code: "1"
-          hide-progress: true
-          timeout: 10m
-          cache: false
-          version: v0.72.0
-      - name: Install Chromium
-        run: pnpm --filter @sentrybox/web exec playwright install --with-deps chromium
-      - name: Run Playwright operator flow
-        run: pnpm --filter @sentrybox/web e2e
-      - name: Set up Docker Buildx
-        uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4.4.1
-      - name: Build linux/amd64 container without publishing
-        uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc # v7.4.0
-        with:
-          context: .
-          platforms: linux/amd64
-          pull: true
-          push: false
-          provenance: false
-          sbom: false
 
   release:
     needs: verify
@@ -132,7 +24,15 @@ jobs:
     permissions:
       contents: read
       packages: write
+    outputs:
+      digest: ${{ steps.build.outputs.digest }}
+    services:
+      registry:
+        image: registry:3@sha256:82f6ff4a7f982960c8aa51617fea3aabc485df6e55cce80d22deb1de36f1bc3c
+        ports:
+          - 127.0.0.1:5000:5000
     env:
+      LOCAL_REPO: 127.0.0.1:5000/sentrybox/candidate
       IMAGE_REF: ghcr.io/pbuchman/sentrybox:sha-${{ github.sha }}
       DOCKER_BUILD_RECORD_UPLOAD: false
     steps:
@@ -149,25 +49,41 @@ jobs:
         run: node scripts/ci/verify-image-ref.mjs "$IMAGE_REF" "$GITHUB_SHA"
       - name: Set up Docker Buildx
         uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4.4.1
-      - name: Build exact image for pre-publish scanning
+        with:
+          driver-opts: network=host
+          buildkitd-config-inline: |
+            [registry."127.0.0.1:5000"]
+              http = true
+      - name: Build attested candidate into the runner registry
+        id: build
         uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc # v7.4.0
         with:
           context: .
           platforms: linux/amd64
           pull: true
-          load: true
-          tags: ${{ env.IMAGE_REF }}
+          tags: ${{ env.LOCAL_REPO }}:candidate
           labels: |
             org.opencontainers.image.source=https://github.com/pbuchman/sentrybox
             org.opencontainers.image.revision=${{ github.sha }}
-          push: false
-          provenance: false
-          sbom: false
+          push: true
+          sbom: true
+          provenance: mode=max
+      - name: Install OCI promotion tool
+        run: sudo apt-get update && sudo apt-get install --yes skopeo
+      - name: Resolve and verify the runnable manifest and its attestations
+        id: candidate
+        env:
+          INDEX_DIGEST: ${{ steps.build.outputs.digest }}
+        run: |
+          runtime_digest="$(node scripts/ci/inspect-release-candidate.mjs http://127.0.0.1:5000/v2/sentrybox/candidate "$INDEX_DIGEST")"
+          docker pull "$LOCAL_REPO@$runtime_digest"
+          echo "runtime_ref=$LOCAL_REPO@$runtime_digest" >> "$GITHUB_OUTPUT"
+          echo "runtime_digest=$runtime_digest" >> "$GITHUB_OUTPUT"
       - name: Scan image before registry credentials are available
         uses: aquasecurity/trivy-action@ed142fd0673e97e23eac54620cfb913e5ce36c25 # v0.36.0
         with:
           scan-type: image
-          image-ref: ${{ env.IMAGE_REF }}
+          image-ref: ${{ steps.candidate.outputs.runtime_ref }}
           scanners: vuln
           vuln-type: os,library
           severity: HIGH,CRITICAL
@@ -178,14 +94,21 @@ jobs:
           timeout: 10m
           cache: false
           version: v0.72.0
-      - name: Refuse to overwrite an existing commit tag
+      - name: Prepare the packaged browser check
+        run: |
+          corepack enable
+          pnpm --filter @sentrybox/web install --frozen-lockfile
+          pnpm --filter @sentrybox/web exec playwright install --with-deps chromium
+      - name: Smoke test the scanned runtime
         env:
-          GHCR_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          SENTRYBOX_BROWSER_SMOKE: "1"
+          RUNTIME_REF: ${{ steps.candidate.outputs.runtime_ref }}
+        run: deploy/home-dev/verify-container.sh "$RUNTIME_REF"
+      - name: Refuse to overwrite an existing commit tag
         run: |
           set -euo pipefail
           registry_token="$({
             curl --fail --silent --show-error \
-              --user "$GITHUB_ACTOR:$GHCR_TOKEN" \
               "https://ghcr.io/token?service=ghcr.io&scope=repository:pbuchman/sentrybox:pull"
           } | node --input-type=module -e '
             import { readFileSync } from "node:fs";
@@ -199,9 +122,10 @@ jobs:
               --output /dev/null \
               --write-out "%{http_code}" \
               --request GET \
-              --header "Authorization: Bearer $registry_token" \
+              --config - \
               --header "Accept: application/vnd.oci.image.index.v1+json,application/vnd.oci.image.manifest.v1+json,application/vnd.docker.distribution.manifest.list.v2+json,application/vnd.docker.distribution.manifest.v2+json" \
-              "https://ghcr.io/v2/pbuchman/sentrybox/manifests/sha-$GITHUB_SHA"
+              "https://ghcr.io/v2/pbuchman/sentrybox/manifests/sha-$GITHUB_SHA" \
+              <<< "header = \"Authorization: Bearer $registry_token\""
           )"
           case "$manifest_status" in
             404) ;;
@@ -220,30 +144,31 @@ jobs:
           registry: ghcr.io
           username: ${{ github.actor }}
           password: ${{ secrets.GITHUB_TOKEN }}
-      - name: Publish immutable image with SBOM and provenance
-        id: publish
-        uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc # v7.4.0
-        with:
-          context: .
-          platforms: linux/amd64
-          pull: true
-          tags: ${{ env.IMAGE_REF }}
-          labels: |
-            org.opencontainers.image.source=https://github.com/pbuchman/sentrybox
-            org.opencontainers.image.revision=${{ github.sha }}
-          push: true
-          sbom: true
-          provenance: mode=max
-      - name: Verify and summarize published digest
+      - name: Promote the scanned release index without rebuilding
         env:
-          IMAGE_DIGEST: ${{ steps.publish.outputs.digest }}
+          INDEX_DIGEST: ${{ steps.build.outputs.digest }}
+          RUNTIME_DIGEST: ${{ steps.candidate.outputs.runtime_digest }}
         run: |
-          node scripts/ci/verify-image-ref.mjs "$IMAGE_REF" "$GITHUB_SHA" "$IMAGE_DIGEST"
+          skopeo copy --all --preserve-digests --src-tls-verify=false \
+            "docker://$LOCAL_REPO@$INDEX_DIGEST" "docker://$IMAGE_REF"
+          skopeo inspect --raw "docker://$IMAGE_REF" > "$RUNNER_TEMP/published-index.json"
+          published_digest="sha256:$(sha256sum "$RUNNER_TEMP/published-index.json" | cut -d' ' -f1)"
+          test "$published_digest" = "$INDEX_DIGEST"
+          node scripts/ci/verify-image-ref.mjs "$IMAGE_REF" "$GITHUB_SHA" "$published_digest"
           {
             echo "## SentryBox image"
-            echo
-            echo "- Reference: \`$IMAGE_REF\`"
-            echo "- Digest: \`$IMAGE_DIGEST\`"
-            echo "- Platform: \`linux/amd64\`"
-            echo "- Attestations: \`SBOM + provenance\`"
+            echo "- Reference: $IMAGE_REF"
+            echo "- Published index: $INDEX_DIGEST"
+            echo "- Scanned linux/amd64 runtime: $RUNTIME_DIGEST"
+            echo "- Attestations: SBOM + provenance"
           } >> "$GITHUB_STEP_SUMMARY"
+
+  record:
+    name: Approved release ${{ needs.release.outputs.digest }}
+    needs: release
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+    steps:
+      - name: Record the verified index for deployment
+        run: echo "Verified release for $GITHUB_SHA" >> "$GITHUB_STEP_SUMMARY"
