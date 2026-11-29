@@ -8,6 +8,7 @@ import { fileURLToPath, pathToFileURL, URL } from "node:url";
 
 import {
   validateDeliveryTransition,
+  validateHomeDevConfiguration,
   validateProjectConfiguration,
 } from "./validate-project-config.mjs";
 
@@ -118,7 +119,7 @@ export function applyAndWriteProjectConfiguration(options) {
 }
 
 export function enableCodeAgentDestinations(options) {
-  const configuration = validateProjectConfiguration(options.configuration);
+  const configuration = validateHomeDevConfiguration(options.configuration);
   const environment = codeAgentEnvironment(options.environment);
   const ingestKeys = configuration.ingestKeys.filter(
     (key) => key.environment === environment,
@@ -175,7 +176,7 @@ export function enableCodeAgentDestinations(options) {
 }
 
 export function disableCodeAgentDestinations(options) {
-  const configuration = validateProjectConfiguration(options.configuration);
+  const configuration = validateHomeDevConfiguration(options.configuration);
   const environment = codeAgentEnvironment(options.environment);
   const ingestKeys = configuration.ingestKeys.filter(
     (key) => key.environment === environment,
@@ -235,7 +236,7 @@ export function disableCodeAgentDestinations(options) {
 }
 
 export function disableLegacyForwarding(options) {
-  const configuration = validateProjectConfiguration(options.configuration);
+  const configuration = validateHomeDevConfiguration(options.configuration);
   const environment = codeAgentEnvironment(options.environment);
   const disabledAt = timestamp(
     options.disabledAt,
@@ -285,7 +286,9 @@ export function validateStoredProjectConfiguration(options) {
   const environment =
     options.environment === undefined
       ? null
-      : codeAgentEnvironment(options.environment);
+      : configuration.version === 1
+        ? codeAgentEnvironment(options.environment)
+        : options.environment;
   const expectedIngestKeys = configuration.ingestKeys.filter(
     (key) => environment === null || key.environment === environment,
   );
@@ -294,6 +297,8 @@ export function validateStoredProjectConfiguration(options) {
     ["disabled", "live"],
     "expected webhook mode",
   );
+  if (expectedMode === "live" && configuration.version !== 1)
+    throw new TypeError("live validation requires a Home Dev configuration");
   const expectedEnabledAt =
     options.enabledAt === undefined
       ? null

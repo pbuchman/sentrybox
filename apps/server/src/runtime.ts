@@ -171,7 +171,10 @@ export async function startRuntime(
       grafanaExploreUrl: options.grafanaExploreUrl ?? null,
       secrets: options.secrets,
     });
-    registerStaticUi(privateApp, { root: options.staticRoot });
+    registerStaticUi(privateApp, {
+      root: options.staticRoot,
+      organizationSlug: options.organizationSlug,
+    });
     await privateApp.listen(privateListener);
     await publicApp.listen(publicListener);
     const publicUrl = listenerUrl(publicApp, publicListener.host);

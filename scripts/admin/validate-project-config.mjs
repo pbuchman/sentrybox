@@ -12,17 +12,26 @@ const CODE_AGENT_TARGETS = {
 };
 const LOCAL_VITE_ORIGIN = "http://localhost:3000";
 
+// Version 1 is the existing Home Dev contract, including its exact matrix.
+export function validateHomeDevConfiguration(value) {
+  if (value?.version !== 1)
+    throw new TypeError("Home Dev configuration requires version 1");
+  return validateProjectConfiguration(value);
+}
+
 export function validateProjectConfiguration(value) {
   const input = record(value, "project configuration");
-  if (input.version !== 1) {
-    throw new TypeError("project configuration version must be 1");
+  const homeDev = input.version === 1;
+  if (!homeDev && input.version !== 2) {
+    throw new TypeError("project configuration version must be 1 or 2");
   }
   const publicBaseUrl = canonicalHttpsOrigin(
     input.publicBaseUrl,
     "publicBaseUrl",
   );
   const projects = array(input.projects, "projects");
-  if (projects.length !== 2) {
+  if (projects.length === 0) throw new TypeError("projects must not be empty");
+  if (homeDev && projects.length !== 2) {
     throw new TypeError("projects must contain exactly two records");
   }
 
@@ -31,7 +40,9 @@ export function validateProjectConfiguration(value) {
   const normalizedProjects = projects.map((candidate, index) => {
     const project = record(candidate, `projects[${String(index)}]`);
     const id = positiveInteger(project.id, "project id");
-    const slug = nonEmptyString(project.slug, "project slug");
+    const slug = homeDev
+      ? nonEmptyString(project.slug, "project slug")
+      : identifier(project.slug, "project slug");
     const name = nonEmptyString(project.name, "project name");
     if (project.enabled !== true) {
       throw new TypeError("every configured project must be enabled");
@@ -40,13 +51,15 @@ export function validateProjectConfiguration(value) {
     addUnique(projectSlugs, slug, "duplicate project slug");
     return { id, slug, name, enabled: true };
   });
-  requireExactSet(projectSlugs, PROJECT_SLUGS, "project slugs");
+  if (homeDev) requireExactSet(projectSlugs, PROJECT_SLUGS, "project slugs");
   const projectsById = new Map(
     normalizedProjects.map((project) => [project.id, project]),
   );
 
   const ingestCandidates = array(input.ingestKeys, "ingestKeys");
-  if (ingestCandidates.length !== 4) {
+  if (ingestCandidates.length === 0)
+    throw new TypeError("ingestKeys must not be empty");
+  if (homeDev && ingestCandidates.length !== 4) {
     throw new TypeError("ingestKeys must contain exactly four records");
   }
   const keyIds = new Set();
@@ -60,11 +73,9 @@ export function validateProjectConfiguration(value) {
     if (project === undefined) {
       throw new TypeError("ingest key references an unknown project");
     }
-    const environment = enumValue(
-      key.environment,
-      ENVIRONMENTS,
-      "ingest environment",
-    );
+    const environment = homeDev
+      ? enumValue(key.environment, ENVIRONMENTS, "ingest environment")
+      : identifier(key.environment, "ingest environment");
     addUnique(
       projectEnvironments,
       `${String(projectId)}\0${environment}`,
@@ -76,9 +87,28 @@ export function validateProjectConfiguration(value) {
         "ingest key identity does not match its project and environment",
       );
     }
-    const allowedOrigins = exactOrigins(key.allowedOrigins, environment);
-    const forwarding = validateForwarding(key.forwarding, environment);
-    const codeAgent = validateCodeAgent(key.codeAgent, environment);
+    const allowedOrigins = exactOrigins(
+      key.allowedOrigins,
+      environment,
+      homeDev,
+    );
+    if (
+      !homeDev &&
+      (key.codeAgent != null ||
+        (key.forwarding !== undefined &&
+          (key.forwarding?.mode !== "disabled" ||
+            key.forwarding.secretRef != null)))
+    ) {
+      throw new TypeError(
+        "standalone bootstrap requires disabled destinations",
+      );
+    }
+    const forwarding = homeDev
+      ? validateForwarding(key.forwarding, environment)
+      : { mode: "disabled", environment, secretRef: null };
+    const codeAgent = homeDev
+      ? validateCodeAgent(key.codeAgent, environment)
+      : null;
     return {
       id,
       projectId,
@@ -89,18 +119,22 @@ export function validateProjectConfiguration(value) {
     };
   });
 
-  const expectedPairs = normalizedProjects.flatMap((project) =>
-    ENVIRONMENTS.map((environment) => `${String(project.id)}\0${environment}`),
-  );
-  requireExactSet(
-    projectEnvironments,
-    expectedPairs,
-    "project/environment ingest keys",
-  );
-  validateEnvironmentSecretSeparation(normalizedIngestKeys);
+  if (homeDev) {
+    const expectedPairs = normalizedProjects.flatMap((project) =>
+      ENVIRONMENTS.map(
+        (environment) => `${String(project.id)}\0${environment}`,
+      ),
+    );
+    requireExactSet(
+      projectEnvironments,
+      expectedPairs,
+      "project/environment ingest keys",
+    );
+    validateEnvironmentSecretSeparation(normalizedIngestKeys);
+  }
 
   return {
-    version: 1,
+    version: input.version,
     publicBaseUrl,
     projects: normalizedProjects,
     ingestKeys: normalizedIngestKeys,
@@ -229,19 +263,43 @@ function canonicalCodeAgentTarget(value, environment) {
   return target;
 }
 
-function exactOrigins(value, environment) {
+function exactOrigins(value, environment, homeDev) {
   const origins = array(value, "allowedOrigins");
-  if (origins.length === 0) {
+  if (homeDev && origins.length === 0) {
     throw new TypeError("allowedOrigins must contain at least one origin");
   }
   const normalized = origins.map((origin) =>
-    canonicalAllowedOrigin(origin, environment),
+    homeDev
+      ? canonicalAllowedOrigin(origin, environment)
+      : standaloneOrigin(origin),
   );
   const unique = new Set(normalized);
   if (unique.size !== normalized.length) {
     throw new TypeError("allowedOrigins contains a duplicate origin");
   }
   return [...unique].sort(compareCodePoints);
+}
+
+function identifier(value, field) {
+  if (
+    typeof value !== "string" ||
+    !/^[a-z0-9][a-z0-9_-]{0,127}$/u.test(value)
+  ) {
+    throw new TypeError(`${field} must be a lowercase slug`);
+  }
+  return value;
+}
+
+function standaloneOrigin(value) {
+  const url = new URL(nonEmptyString(value, "allowedOrigins entry"));
+  if (url.origin !== value || url.hostname.includes("*"))
+    throw new TypeError("allowedOrigins entry must be an exact origin");
+  if (
+    url.protocol === "http:" &&
+    ["localhost", "127.0.0.1", "[::1]"].includes(url.hostname)
+  )
+    return url.origin;
+  return canonicalHttpsOrigin(value, "allowedOrigins entry");
 }
 
 function canonicalAllowedOrigin(value, environment) {
@@ -363,9 +421,11 @@ function compareCodePoints(left, right) {
 
 async function runCli() {
   const args = parseArguments(process.argv.slice(2));
-  const configuration = validateProjectConfiguration(
-    JSON.parse(readFileSync(args.config, "utf8")),
-  );
+  const validate =
+    process.env.SENTRYBOX_PROJECT_PROFILE === "home-dev"
+      ? validateHomeDevConfiguration
+      : validateProjectConfiguration;
+  const configuration = validate(JSON.parse(readFileSync(args.config, "utf8")));
   if (args.database !== null) {
     const { openAdminDatabase, validateStoredProjectConfiguration } =
       await import("./generate-project-config.mjs");
@@ -405,7 +465,7 @@ function parseArguments(argv) {
       webhookMode = enumValue(value, ["disabled", "live"], "webhook mode");
     } else if (flag === "--enabled-at") enabledAt = value;
     else if (flag === "--environment") {
-      environment = enumValue(value, ENVIRONMENTS, "environment");
+      environment = identifier(value, "environment");
     } else if (flag === "--forwarding-mode") {
       forwardingMode = enumValue(
         value,

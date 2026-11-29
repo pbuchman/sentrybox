@@ -4,6 +4,7 @@ import type { FastifyInstance, FastifyReply, FastifyRequest } from "fastify";
 
 export interface StaticUiOptions {
   readonly root: string;
+  readonly organizationSlug: string;
 }
 
 const CONTENT_TYPES = new Map([
@@ -12,9 +13,8 @@ const CONTENT_TYPES = new Map([
   [".woff2", "font/woff2"],
 ]);
 
-const ISSUE_PERMALINK = /^\/organizations\/intexuraos\/issues\/[1-9]\d*\/$/u;
-const EVENT_PERMALINK =
-  /^\/organizations\/intexuraos\/issues\/[1-9]\d*\/events\/[^/]+\/$/u;
+const PERMALINK =
+  /^\/organizations\/([^/]+)\/issues\/[1-9]\d*\/(?:events\/[^/]+\/)?$/u;
 
 export function registerStaticUi(
   app: FastifyInstance,
@@ -31,8 +31,7 @@ export function registerStaticUi(
       }
       if (
         pathname === "/" ||
-        ISSUE_PERMALINK.test(pathname) ||
-        EVENT_PERMALINK.test(pathname)
+        PERMALINK.exec(pathname)?.[1] === options.organizationSlug
       ) {
         return sendFile(request, reply, configuredRoot, "index.html", true);
       }
