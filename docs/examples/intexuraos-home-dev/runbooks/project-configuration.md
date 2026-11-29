@@ -24,10 +24,16 @@ The non-secret manifest at
 | `intexuraos-web` | 2 | `dev` | `http://localhost:3000`, `https://dev.intexuraos.cloud` |
 | `intexuraos-web` | 2 | `prod` | `https://intexuraos.cloud` |
 
-Each record has forwarding permanently `disabled` with no forwarding secret
-reference, and binds one environment to one Code Agent destination. Development
-and production use different Code Agent HMAC references. All Code Agent
-destinations start in `disabled` mode.
+Each record has `forwarding.mode` set to `disabled` and `forwarding.secretRef`
+set to `null`. Keep those settings for this deployment. An explicit opt-in on a
+separate migration deployment sends the original unredacted Envelope bytes to
+the legacy Sentry project selected by the configured DSN secret reference. See
+the [migration shadow forwarding contract](../../../specification.md#migration-shadow-forwarding)
+for the setting and destination details.
+
+Each record also binds one environment to one Code Agent destination.
+Development and production use different Code Agent HMAC references. All Code
+Agent destinations start in `disabled` mode.
 The single HTTP exception is the exact local Vite origin
 `http://localhost:3000`, and it is valid only on development keys. Production
 keys and localhost lookalikes remain invalid.

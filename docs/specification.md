@@ -39,18 +39,19 @@ One server process owns two independently registered HTTP applications and one
 SQLite database:
 
 ```text
-Sentry SDKs
-    |
-    v
-public ingest listener --> authenticate --> parse --> redact/normalize
-                                                    |
-                                                    v
-                                              group + SQLite
-                                                    |
-                       +----------------------------+------------------+
-                       |                            |                  |
-                       v                            v                  v
-              private UI/API              webhook outbox       retention
+Sentry SDKs --> public ingest listener --> authenticate + validate
+                                             |             |
+                                             |             +--> redact + normalize
+                                             |                        |
+                                      original Envelope               v
+                                             |                 group + SQLite
+                                             |                        |
+                                             |            private UI/API, outbox, retention
+                                             v
+                          successful local processing + shadow enabled
+                                             |
+                                             v
+                               configured legacy Sentry project
 ```
 
 The public listener registers only Envelope `POST`/`OPTIONS` routes and minimal
@@ -118,10 +119,21 @@ group into one issue. Exact transport states, item handling, admitted levels,
 responses, and tested SDK versions are defined in
 [Sentry compatibility](reference/sentry-compatibility.md).
 
-An ingest key may also select a fixed, trusted migration-forwarding destination.
-Forwarding never accepts a destination from request or event data, never stores
-the unredacted Envelope, and never changes the SDK response. It is a bounded,
-best-effort migration aid rather than durable product storage.
+### Migration shadow forwarding
+
+Forwarding is disabled by default. To opt in on a separate migration deployment,
+set `forwarding.mode` to `shadow` on the intended project and environment ingest
+key and set `forwarding.secretRef` to the service secret reference for that
+environment's trusted legacy Sentry HTTPS DSN. Provision that DSN in the service
+secret store and apply the project configuration. The project and host in the
+referenced DSN determine the destination.
+
+After successful local processing of an Envelope with a validated event item,
+shadow mode queues the original incoming Envelope bytes, including any items
+discarded locally and any personal or sensitive data present in the original.
+Local redaction applies only to the normalized representation. The bounded queue
+holds its copy in memory and forwards on a best-effort basis. Delivery outcomes
+do not change the SDK response.
 
 ## 5. Normalization and privacy
 

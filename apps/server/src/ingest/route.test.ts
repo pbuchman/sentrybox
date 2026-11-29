@@ -26,9 +26,11 @@ import {
   StorageSafetyState,
   type RetentionConfig,
 } from "../retention/storage-budget.js";
-import type {
-  ShadowForwardRequest,
-  ShadowForwarder,
+import {
+  createShadowForwarder,
+  type ShadowForwardRequest,
+  type ShadowForwarder,
+  type ShadowHttpRequest,
 } from "./shadow-forwarder.js";
 
 const NODE_FIXTURE = readFileSync(
@@ -1461,6 +1463,73 @@ describe("public Sentry envelope ingest", () => {
     ).not.toBeNull();
   });
 
+  it.each(["disabled", "shadow"] as const)(
+    "applies the %s migration forwarding setting after local redaction",
+    async (forwardingMode) => {
+      const deliveries: ShadowHttpRequest[] = [];
+      const shadowForwarder = createShadowForwarder({
+        secretResolver: {
+          resolve(reference) {
+            expect(reference).toBe("SYNTHETIC_LEGACY_DSN");
+            return "https://synthetic-public-key@legacy.example.test/9";
+          },
+        },
+        queueCapacity: 2,
+        concurrency: 1,
+        send: async (delivery) => {
+          deliveries.push(delivery);
+          return { statusCode: 200 };
+        },
+      });
+      const fixture = createFixture({
+        forwardingMode,
+        forwardingSecretRef:
+          forwardingMode === "shadow" ? "SYNTHETIC_LEGACY_DSN" : null,
+        shadowForwarder,
+      });
+      const id = eventId(350);
+      const original = gzipSync(
+        eventEnvelope({
+          event_id: id,
+          environment: "fixture",
+          level: "error",
+          message: "Synthetic event",
+          contexts: {
+            request: {
+              url: "/orders#synthetic-private-fragment",
+              body: "synthetic-private-body",
+            },
+          },
+        }),
+      );
+
+      const response = await postEnvelope(fixture.app, original, {
+        "content-encoding": "gzip",
+      });
+      await shadowForwarder.drain();
+
+      expect(response.statusCode).toBe(200);
+      const retained = fixture.events.getByProjectAndEventId(1, id)?.payload;
+      expect(retained?.payload.contexts).toMatchObject({
+        request: { url: "/orders" },
+      });
+      expect(JSON.stringify(retained)).not.toContain("synthetic-private");
+      if (forwardingMode === "shadow") {
+        expect(deliveries).toHaveLength(1);
+        expect(deliveries[0]?.url.href).toBe(
+          "https://legacy.example.test/api/9/envelope/?sentry_version=7&sentry_key=synthetic-public-key&sentry_client=fixture",
+        );
+        expect(deliveries[0]?.headers["content-encoding"]).toBe("gzip");
+        expect(deliveries[0]?.body).toEqual(original);
+        const upstreamBody = gunzipSync(deliveries[0]!.body).toString("utf8");
+        expect(upstreamBody).toContain("synthetic-private-body");
+        expect(upstreamBody).toContain("synthetic-private-fragment");
+      } else {
+        expect(deliveries).toEqual([]);
+      }
+    },
+  );
+
   it("keeps the SDK response successful when shadow enqueue throws after commit", async () => {
     const fixture = createFixture({
       forwardingMode: "shadow",
@@ -1487,6 +1556,7 @@ interface FixtureOptions {
   readonly forwardingMode?: "disabled" | "shadow";
   readonly webhookMode?: "disabled" | "live";
   readonly forwardingSecretRef?: string | null;
+  readonly shadowForwarder?: ShadowForwarder;
   readonly shadowResult?: ReturnType<ShadowForwarder["enqueue"]>;
   readonly shadowThrows?: boolean;
   readonly storageCritical?: boolean;
@@ -1576,7 +1646,7 @@ function createFixture(options: FixtureOptions = {}): {
   });
 
   const forwarded: ShadowForwardRequest[] = [];
-  const shadowForwarder: ShadowForwarder = {
+  const shadowForwarder: ShadowForwarder = options.shadowForwarder ?? {
     enqueue(request) {
       forwarded.push(request);
       if (options.shadowThrows === true) {
