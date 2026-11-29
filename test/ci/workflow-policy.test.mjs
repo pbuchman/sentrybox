@@ -118,6 +118,7 @@ test("pull-request CI is read-only and exercises every required gate", async () 
     "pnpm build",
     "pnpm test",
     "pnpm test:integration",
+    "pnpm test:starter",
     "playwright install --with-deps chromium",
     "pnpm licenses list --prod --json",
     "pnpm audit --audit-level=high",

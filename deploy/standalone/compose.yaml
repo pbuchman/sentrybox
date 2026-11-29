@@ -1,0 +1,44 @@
+services:
+  app:
+    image: ${SENTRYBOX_IMAGE:?Select a linux/amd64 SentryBox image digest}
+    platform: linux/amd64
+    user: "1000:1000"
+    init: true
+    command:
+      [
+        "sh",
+        "-ec",
+        "umask 077; : > /tmp/destinations.env; exec node dist/src/main.js",
+      ]
+    read_only: true
+    cap_drop: [ALL]
+    security_opt: [no-new-privileges:true]
+    tmpfs:
+      - /tmp:size=32m,mode=1777
+    environment:
+      ERROR_HUB_ENV_FILE: /tmp/destinations.env
+      ERROR_HUB_DATABASE_PATH: /data/error-hub.sqlite
+      ERROR_HUB_PUBLIC_HOST: 0.0.0.0
+      ERROR_HUB_PUBLIC_PORT: 8080
+      ERROR_HUB_PRIVATE_HOST: 0.0.0.0
+      ERROR_HUB_PRIVATE_PORT: 8081
+      ERROR_HUB_PRIVATE_ORIGIN: https://localhost:${SENTRYBOX_OPERATOR_PORT:-8444}
+      ERROR_HUB_PUBLIC_INGEST_HOSTS: localhost:${SENTRYBOX_INGEST_PORT:-8443}
+      ERROR_HUB_ORGANIZATION_SLUG: ${SENTRYBOX_ORGANIZATION:-example}
+    volumes:
+      - events:/data
+      - ${SENTRYBOX_PROJECT_CONFIG:-./projects.json}:/run/config/projects.json:ro
+    restart: unless-stopped
+  proxy:
+    image: caddy:2.10.2-alpine@sha256:4c6e91c6ed0e2fa03efd5b44747b625fec79bc9cd06ac5235a779726618e530d
+    ports:
+      - 127.0.0.1:${SENTRYBOX_INGEST_PORT:-8443}:8443
+      - 127.0.0.1:${SENTRYBOX_OPERATOR_PORT:-8444}:8444
+    volumes:
+      - ./Caddyfile:/etc/caddy/Caddyfile:ro
+      - tls:/data
+    depends_on: [app]
+    restart: unless-stopped
+volumes:
+  events:
+  tls:

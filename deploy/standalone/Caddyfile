@@ -1,0 +1,24 @@
+{
+	admin off
+	auto_https disable_redirects
+	skip_install_trust
+}
+
+https://localhost:8443 {
+	tls internal
+	@envelope {
+		method POST OPTIONS
+		path_regexp ^/api/[1-9][0-9]*/envelope/$
+	}
+	handle @envelope {
+		reverse_proxy app:8080
+	}
+	handle {
+		respond 404
+	}
+}
+
+https://localhost:8444 {
+	tls internal
+	reverse_proxy app:8081
+}

@@ -130,6 +130,10 @@ jobs:
           push: false
           provenance: false
           sbom: false
+      - name: Rehearse standalone HTTPS installation with Node and Chromium
+        env:
+          SENTRYBOX_IMAGE: sentrybox-ci:${{ github.sha }}
+        run: pnpm test:starter
       - name: Scan built image before merge
         uses: aquasecurity/trivy-action@ed142fd0673e97e23eac54620cfb913e5ce36c25 # v0.36.0
         with:
