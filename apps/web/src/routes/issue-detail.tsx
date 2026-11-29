@@ -379,7 +379,7 @@ export function IssueDetail({
                   <button
                     ref={deleteButton}
                     type="button"
-                  disabled={readOnly || pendingAction !== null}
+                    disabled={readOnly || pendingAction !== null}
                     onClick={() => setDeleteOpen(true)}
                   >
                     <Icon name="error" size={17} /> Delete permanently
