@@ -10,7 +10,10 @@ import {
 import type { FastifyInstance, FastifyReply, FastifyRequest } from "fastify";
 import type { PublicAppOptions, PublicIngestLimits } from "../public-app.js";
 import { SentryHttpError, sendSentryError } from "../http/sentry-errors.js";
-import { IssueRepository } from "../storage/issue-repository.js";
+import {
+  IssueRepository,
+  type RecordOccurrenceResult,
+} from "../storage/issue-repository.js";
 import {
   ProjectRepository,
   type VerifiedIngestKey,
@@ -197,14 +200,14 @@ export function registerIngestRoute(
           ),
         );
       }
-      const admittedEvents = prepared.events.filter(
-        (preparedEvent) => preparedEvent.event !== null,
-      ).length;
+      const admitted = prepared.events.flatMap(({ input, event }) =>
+        event === null ? [] : [{ input, event }],
+      );
       const reservation =
-        admittedEvents === 0
+        admitted.length === 0
           ? null
-          : options.operations.storageSafety.reserveIngest(admittedEvents);
-      if (admittedEvents > 0 && reservation === null) {
+          : options.operations.storageSafety.reserveIngest(admitted.length);
+      if (admitted.length > 0 && reservation === null) {
         return sendSentryError(
           reply,
           new SentryHttpError(
@@ -214,15 +217,13 @@ export function registerIngestRoute(
           ),
         );
       }
-      let persistedEvents = 0;
+      let results: readonly RecordOccurrenceResult[];
       try {
-        for (const preparedEvent of prepared.events) {
-          if (preparedEvent.event === null) continue;
-          const event = preparedEvent.event;
-          const result = issues.recordOccurrence({
+        results = issues.recordOccurrences(
+          admitted.map(({ input, event }) => ({
             projectId: ingestKey.projectId,
             event,
-            fingerprint: fingerprintEvent(preparedEvent.input),
+            fingerprint: fingerprintEvent(input),
             buildOutbox: (transition, destination) =>
               options.buildOutbox({
                 ingestKey,
@@ -230,16 +231,10 @@ export function registerIngestRoute(
                 transition,
                 destination,
               }),
-          });
-          options.operations.metrics.recordIngest("accepted");
-          options.operations.metrics.recordGrouping(result);
-          if (!result.duplicate) persistedEvents += 1;
-        }
-        for (let index = 0; index < prepared.discarded; index += 1) {
-          options.operations.metrics.recordIngest("discarded");
-        }
+          })),
+        );
       } catch {
-        reservation?.release(admittedEvents - persistedEvents);
+        reservation?.release(admitted.length);
         return sendSentryError(
           reply,
           new SentryHttpError(
@@ -249,7 +244,14 @@ export function registerIngestRoute(
           ),
         );
       }
-      reservation?.release(admittedEvents - persistedEvents);
+      reservation?.release(results.filter((result) => result.duplicate).length);
+      for (const result of results) {
+        options.operations.metrics.recordIngest("accepted");
+        options.operations.metrics.recordGrouping(result);
+      }
+      for (let index = 0; index < prepared.discarded; index += 1) {
+        options.operations.metrics.recordIngest("discarded");
+      }
 
       const eventEnvironment = prepared.events[0]?.environment;
       if (

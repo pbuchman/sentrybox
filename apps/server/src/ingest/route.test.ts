@@ -335,6 +335,119 @@ describe("public Sentry envelope ingest", () => {
     ).toBe(2 * growth);
   });
 
+  it("rolls back every event, transition, and counter when a later write fails", async () => {
+    const fixture = createFixture();
+    const repeated = {
+      environment: "fixture",
+      level: "error",
+      message: "Queue stalled",
+    };
+    const initialId = eventId(330);
+    const regressionId = eventId(331);
+    const creationId = eventId(332);
+    expect(
+      (
+        await postEnvelope(
+          fixture.app,
+          eventEnvelope({ ...repeated, event_id: initialId }),
+        )
+      ).statusCode,
+    ).toBe(200);
+    const issueId = fixture.events.getByProjectAndEventId(
+      1,
+      initialId,
+    )!.issueId;
+    fixture.issues.resolve(issueId, RECEIVED_AT);
+    const resolved = fixture.issues.getById(issueId);
+    const initialFacets = fixture.issues.listFacets(issueId);
+    const metrics = () =>
+      fixture.metrics.render({
+        database: fixture.database,
+        storage: fixture.operations.storageSafety,
+      });
+    const reservedBytes = () =>
+      fixture.operations.storageSafety.snapshot().unmeasuredIngestBytes;
+
+    const envelope = envelopeWithItems(null, [
+      { type: "event", payload: { ...repeated, event_id: regressionId } },
+      { type: "transaction", payload: {} },
+      {
+        type: "event",
+        payload: {
+          ...repeated,
+          message: "Cache unreachable",
+          event_id: creationId,
+        },
+      },
+    ]);
+    fixture.database.exec(`
+      CREATE TRIGGER fail_second_occurrence BEFORE INSERT ON events
+      WHEN NEW.event_id = '${creationId}'
+      BEGIN SELECT RAISE(ABORT, 'synthetic write failure'); END;
+    `);
+
+    const failed = await postEnvelope(fixture.app, envelope);
+
+    expectSentryError(failed, 503);
+    expect(failed.headers["retry-after"]).toBe("60");
+    expect(count(fixture.database, "events")).toBe(1);
+    expect(count(fixture.database, "issues")).toBe(1);
+    expect(count(fixture.database, "webhook_outbox")).toBe(1);
+    expect(fixture.issues.getById(issueId)).toEqual(resolved);
+    expect(fixture.issues.listFacets(issueId)).toEqual(initialFacets);
+    expect(reservedBytes()).toBe(MAX_UNMEASURED_EVENT_PHYSICAL_BYTES);
+    expect(metrics()).toContain(
+      'sentrybox_ingest_events_total{outcome="accepted"} 1\n',
+    );
+    expect(metrics()).toContain(
+      'sentrybox_ingest_events_total{outcome="discarded"} 0\n',
+    );
+    expect(metrics()).toContain(
+      'sentrybox_grouping_total{outcome="regressed"} 0\n',
+    );
+
+    fixture.database.exec("DROP TRIGGER fail_second_occurrence");
+    const retry = await postEnvelope(fixture.app, envelope);
+
+    expect(retry.statusCode).toBe(200);
+    expect(count(fixture.database, "events")).toBe(3);
+    expect(count(fixture.database, "issues")).toBe(2);
+    expect(fixture.issues.getById(issueId)).toMatchObject({
+      status: "unresolved",
+      generation: 2,
+      occurrenceCount: 2,
+    });
+    expect(
+      fixture.events.getByProjectAndEventId(1, regressionId)?.issueId,
+    ).toBe(issueId);
+    expect(fixture.events.getByProjectAndEventId(1, creationId)).not.toBeNull();
+    expect(
+      fixture.database
+        .prepare("SELECT event_id, cause FROM webhook_outbox ORDER BY id")
+        .all(),
+    ).toEqual([
+      { event_id: initialId, cause: "created" },
+      { event_id: regressionId, cause: "regressed" },
+      { event_id: creationId, cause: "created" },
+    ]);
+    expect(reservedBytes()).toBe(3 * MAX_UNMEASURED_EVENT_PHYSICAL_BYTES);
+    expect(metrics()).toContain(
+      'sentrybox_ingest_events_total{outcome="accepted"} 3\n',
+    );
+    expect(metrics()).toContain(
+      'sentrybox_ingest_events_total{outcome="discarded"} 1\n',
+    );
+    expect(metrics()).toContain(
+      'sentrybox_grouping_total{outcome="created"} 2\n',
+    );
+    expect(metrics()).toContain(
+      'sentrybox_grouping_total{outcome="regressed"} 1\n',
+    );
+    expect(metrics()).toContain(
+      'sentrybox_grouping_total{outcome="duplicate"} 0\n',
+    );
+  });
+
   it("allows only exact configured browser origins and emits complete preflight headers", async () => {
     const fixture = createFixture();
     const allowed = await postEnvelope(fixture.app, NODE_FIXTURE, {

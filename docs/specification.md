@@ -105,8 +105,12 @@ The ingest path has bounded body/decompression size, request time, concurrent
 parsing, source cardinality, and global/source/project rate limits. Credentials,
 origin, every event's environment and ID, storage admission, and complete
 Envelope validity are checked before persistence, forwarding, or outbox
-creation. An Envelope containing an invalid admitted event is rejected rather
-than partially persisted.
+creation. An Envelope containing an invalid admitted event is rejected before
+writing. Every admitted occurrence in a valid Envelope shares one SQLite
+transaction with its issue changes, facet aggregates, and webhook outbox rows.
+A write failure rolls back the Envelope and returns a retryable `503`.
+Accepted, discarded, and grouping counters are recorded after successful
+processing.
 
 SDK retries with the same event ID are idempotent and do not increment the
 occurrence count. Distinct event IDs remain distinct occurrences even when they
