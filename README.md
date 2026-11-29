@@ -43,11 +43,12 @@ this demo are synthetic and stay in your browser.
 | Notify another system when an issue starts or regresses | A transactional delivery queue and signed notifications                           | A receiver that authorizes its own actions. Linear and Code Agent are one reference integration      |
 | Share an operator console                               | A private listener behind your access controls                                    | Network or upstream identity controls. The console has no per-user accounts                          |
 
-The protocol tests exercise `@sentry/node@8.55.0` with a controlled custom transport
-and the same flow with `@sentry/node@10.69.0`. A captured
-`@sentry/react@8.55.0` Envelope fixture covers the recorded browser payload.
-See the [compatibility matrix](docs/reference/sentry-compatibility.md) for
-the exact client, transport and feature coverage.
+The standalone suite sends exceptions over HTTPS with the default transports of
+`@sentry/node@8.55.0`, `@sentry/node@10.69.0` and `@sentry/react@8.55.0` in
+Chromium. The Node clients trust the starter's local CA. The browser suite
+accepts the test certificate and verifies allowed and denied origins. A captured
+Envelope and controlled transport also cover the ingest protocol.
+[Client and protocol compatibility](docs/reference/sentry-compatibility.md)
 
 ```mermaid
 flowchart LR
@@ -72,34 +73,20 @@ flowchart LR
   [Migration runner](apps/server/src/storage/migrate.ts) ·
   [Populated upgrade tests](apps/server/src/storage/migration-upgrade.test.ts)
 
-## Current product status
+## Run it with your own application
 
-Ingest, storage, grouping, retention, the operator UI/API, and the underlying
-project model are implemented for multiple projects and environments. The
-current bundled configuration, organization slug, UI permalinks, public hosts,
-and project-configuration validator still contain IntexuraOS-specific defaults.
-Those defaults are visible constraints, not part of the independent product
-boundary. Their removal is tracked separately in
-[GitHub issue #27](https://github.com/pbuchman/sentrybox/issues/27).
+The Linux amd64 starter creates a backend project with one staging key, HTTPS
+ingest, a loopback operator console and a persistent SQLite volume. Send a real
+exception, open the returned event ID, download its redacted record and reopen
+it after a restart. You can choose your organization and add or rotate keys on
+an existing installation. [Standalone installation](docs/examples/standalone/README.md)
 
-The current evidence does not prove that an arbitrary application can move by
-changing only its DSN. It covers two pinned Node SDK versions through the
-controlled custom transport and a captured React Envelope fixture. Traces, transactions,
-spans, sessions, profiles, replay, feedback, attachments, and the rest of the
-Sentry platform remain outside the product boundary.
-
-## Compatibility summary
-
-SentryBox supports standard DSN authentication, newline-framed event Envelopes,
-identity and gzip bodies, browser CORS for configured origins, and the documented
-response outcomes. It provides a custom private UI and a small Sentry-shaped read
-facade for two tested MCP investigations.
-
-SentryBox is not a drop-in Sentry replacement and is not fully
-Sentry-compatible. It does not implement Sentry's UI, complete HTTP API,
-telemetry product suite, generic webhook platform, or a bundled MCP server. See
-the [normative compatibility matrix](docs/reference/sentry-compatibility.md)
-before directing a workload to SentryBox.
+The executable retains events for up to 30 days. Storage pressure can shorten
+that window and close admission. Retention thresholds are fixed in this release.
+The private API supports two MCP investigations. Traces, sessions, replay,
+attachments and source-map processing are outside the supported scope.
+[Storage and retention](docs/specification.md#8-storage-and-retention) ·
+[Compatibility matrix](docs/reference/sentry-compatibility.md)
 
 ## Reference deployment
 

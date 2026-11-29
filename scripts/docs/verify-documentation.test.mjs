@@ -461,6 +461,10 @@ test("the matrix distinguishes the default HTTPS trial, the controlled emitter, 
   assert.match(supported, /denied-origin/u);
   assert.match(compatibility, /custom transport/u);
   assert.match(compatibility, /captured browser Envelope/u);
+  const readme = await readFile(resolve(repositoryRoot, "README.md"), "utf8");
+  assert.match(readme, /default transports of\s+`@sentry\/node@8\.55\.0`/u);
+  assert.match(readme, /`@sentry\/react@8\.55\.0` in\s+Chromium/u);
+  assert.match(readme, /\(docs\/examples\/standalone\/README\.md\)/u);
 });
 
 test("defines the exception grouping fallback for unusable exception identity", async () => {
