@@ -1,44 +1,76 @@
 # SentryBox
 
-Application errors often contain the exact code paths and runtime context that a
-team is least willing to send to another service. SentryBox is for operators who
-want familiar Sentry SDK error reporting while keeping investigation data and its
-retention policy under their own control, without operating the full Sentry
-platform.
+SentryBox groups application errors from multiple projects and gives operators a
+private place to investigate them. It accepts a tested subset of Sentry SDK error
+events, redacts the diagnostics and stores them in SQLite on a host you operate.
 
-SentryBox is an independent, self-hosted error tracker. It accepts a deliberately
-limited Sentry event flow, redacts and normalizes events, groups them into issues,
-stores them in bounded local SQLite storage, and exposes a private investigation
-surface. One configured automation workflow can receive durable notifications
-when an issue is created or regresses.
+## Investigate a failing webhook
 
-## What it provides
+In the synthetic IntexuraOS project, 143 events share the same TypeError.
+Open the first issue to find which deployment failed and where the request stopped.
 
-- Tested acceptance of a real `@sentry/node@8.55.0` event Envelope delivered by
-  the repository's controlled custom transport. The same flow is tested with
-  `@sentry/node@10.69.0`. React coverage uses a captured
-  `@sentry/react@8.55.0` Envelope fixture.
-- Ownership of normalized error data, access boundaries, retention, and storage
-  policy.
-- A public write-only ingest surface separated from the private operator UI,
-  API, downloads, health details, and metrics.
-- Multi-project issue grouping, filters, occurrence history, resolve/reopen,
-  redacted exports, and permanent deletion.
-- Bounded retention and live-data safeguards, plus a transactional webhook
-  outbox for the supported automation contract.
+![The fixture issue list groups 143 TypeError events into a single issue alongside three other issues.](docs/images/fixture-issues.png)
 
-## From SDK to operator
+The selected occurrence is from `whatsapp-service` in production, release
+`2026.07.30-a`. The application frame points to `handleWebhook` at
+`src/routes/webhook.ts:119:9`. Open **View LogQL query** under **Matching logs**
+to copy the request-specific search for your external log store.
 
-1. A compatible application sends a supported Sentry event Envelope to a
-   project DSN.
-2. The public listener validates the DSN key, project, environment, origin, body
-   limits, and rate limits.
-3. SentryBox admits warning, error, and fatal events; redacts and bounds the
-   diagnostic payload; and stores each event idempotently.
-4. A versioned fingerprint groups the occurrence into an issue. New and
-   regressed issue generations can create durable webhook deliveries.
-5. An operator investigates through the private UI/API, filters by project and
-   runtime facets, downloads redacted evidence, and manages issue state.
+![The selected fixture occurrence shows its release, environment, two application stack frames and a request-ID log query.](docs/images/fixture-occurrence.png)
+
+Try the same investigation locally with Node.js 22 and Corepack:
+
+```bash
+git clone https://github.com/pbuchman/sentrybox.git
+cd sentrybox
+corepack enable
+pnpm install --frozen-lockfile
+pnpm dev:web:fixtures
+```
+
+Open [the local fixture](http://127.0.0.1:4173/), select **IntexuraOS**, then open
+**TypeError: Cannot read properties of undefined**. You can filter by release,
+download a redacted occurrence or resolve an issue. All records and downloads in
+this demo are synthetic and stay in your browser.
+
+## Where it fits
+
+| You need to…                                            | What SentryBox provides                                                           | What you operate or supply                                                                           |
+| ------------------------------------------------------- | --------------------------------------------------------------------------------- | ---------------------------------------------------------------------------------------------------- |
+| Group repeated errors across several projects           | Project-scoped issues, occurrence history, status and filters                     | One writable SQLite database on a persistent volume                                                  |
+| Keep diagnostics on your infrastructure                 | A public write-only intake and private UI, JSON and compressed issue exports      | HTTPS, private operator access, disk capacity and retention settings                                 |
+| Investigate a release or request ID                     | Release and environment filters, application frames and a query for matching logs | An external log store. Source-map processing and distributed tracing are outside the supported scope |
+| Notify another system when an issue starts or regresses | A transactional delivery queue and signed notifications                           | A receiver that authorizes its own actions. Linear and Code Agent are one reference integration      |
+| Share an operator console                               | A private listener behind your access controls                                    | Network or upstream identity controls. The console has no per-user accounts                          |
+
+The protocol tests exercise `@sentry/node@8.55.0` with a controlled custom transport
+and the same flow with `@sentry/node@10.69.0`. A captured
+`@sentry/react@8.55.0` Envelope fixture covers the recorded browser payload.
+See the [compatibility matrix](docs/reference/sentry-compatibility.md) for
+the exact client, transport and feature coverage.
+
+```mermaid
+flowchart LR
+  SDK["Application SDK"] --> Ingest["Public envelope intake"]
+  Ingest --> Process["Validate, redact and group"]
+  Process --> DB[("Local SQLite")]
+  DB --> UI["Private investigation and downloads"]
+  DB -->|Optional signed notification| Receiver["Configured receiver"]
+  Ingest -. Optional original envelope .-> Shadow["Configured shadow destination"]
+```
+
+## Two engineering decisions
+
+- **An issue and its notification commit together.** An admitted occurrence can
+  open or regress an issue. Its notification must survive a restart along with the
+  issue. Both records use one SQLite transaction, and delivery runs after commit.
+  [Issue repository](apps/server/src/storage/issue-repository.ts) ·
+  [Transaction regression tests](apps/server/src/storage/issue-repository.test.ts)
+- **Test upgrades with existing records.** Historical issue, event and delivery
+  rows have to survive a schema change. The upgrade suite starts from populated
+  older schemas and verifies the rows and indexes after migration.
+  [Migration runner](apps/server/src/storage/migrate.ts) ·
+  [Populated upgrade tests](apps/server/src/storage/migration-upgrade.test.ts)
 
 ## Current product status
 
@@ -94,17 +126,7 @@ the current runbooks.
 
 Development requires Node.js `>=22.22.2 <23` and pnpm `10.29.3`.
 
-The fastest frontend loop is fully local and does not require the server or a
-Home Dev deployment:
-
-```bash
-pnpm dev:web:fixtures
-```
-
-Open `http://127.0.0.1:4173`. Fixture mode provides synthetic projects, issues,
-occurrences, delivery failures, and UI mutations. Filtering and downloads use
-the same synthetic records. All fixture data and downloads stay in the browser,
-and the development proxy is disabled in this mode.
+Use the [fixture walkthrough](#investigate-a-failing-webhook) for frontend development.
 
 To inspect retained data through the read-only development proxy, explicitly
 set the private API origin:
