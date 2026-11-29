@@ -1,4 +1,4 @@
-import { compose, Readable } from "node:stream";
+import { pipeline, Readable } from "node:stream";
 import { createGunzip, createGzip, gunzipSync } from "node:zlib";
 import type { FastifyInstance, FastifyReply } from "fastify";
 import type { ErrorHubDatabase } from "../storage/database.js";
@@ -114,7 +114,9 @@ function sendNdjsonGzip(
   return sendAbortable(
     request,
     reply,
-    compose(Readable.from(jsonLines()), createGzip({ level: 9 })),
+    pipeline(Readable.from(jsonLines()), createGzip({ level: 9 }), () => {
+      // Fastify observes errors on the reply stream; pipeline also closes the reader.
+    }),
   );
 }
 
