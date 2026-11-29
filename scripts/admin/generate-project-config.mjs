@@ -431,11 +431,11 @@ function generatePublicKeys(keys, randomBytes) {
   return generated;
 }
 
-function hashPublicKey(publicKey) {
+export function hashPublicKey(publicKey) {
   return createHash("sha256").update(publicKey, "utf8").digest();
 }
 
-function buildDsn(publicBaseUrl, projectId, publicKey) {
+export function buildDsn(publicBaseUrl, projectId, publicKey) {
   const dsn = new URL(publicBaseUrl);
   dsn.username = publicKey;
   dsn.pathname = `/${String(projectId)}`;
