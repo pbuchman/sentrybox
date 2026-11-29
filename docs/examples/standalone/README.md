@@ -4,13 +4,21 @@ This starter runs one SentryBox process, SQLite and a Caddy HTTPS proxy on a Lin
 
 ## Start the two containers
 
-Use a checked-out SentryBox release, Docker Engine with Compose v2 or later, Bash, curl, jq, and Node.js 22 with npm for the sample client. Run these commands from the repository root. The release workflow summary supplies the image digest for the chosen commit. Replace the placeholder with its 64 hexadecimal characters.
+Use a checked-out SentryBox release, Docker Engine with Compose v2 or later, Bash, curl, jq, and Node.js 22 with npm for the sample client. Run these commands from the repository root. Choose a tagged preview and check out its matching source before running Compose. The release notes list the exact Linux amd64 image. Download its small JSON manifest to select the same index without copying a digest by hand. [GitHub Releases](https://github.com/pbuchman/sentrybox/releases)
 
 ```bash
 umask 077
 state="${XDG_STATE_HOME:-$HOME/.local/state}/sentrybox-starter"
 mkdir -p "$state"
-export SENTRYBOX_IMAGE='ghcr.io/pbuchman/sentrybox@sha256:<release-digest>'
+preview_tag="$(git describe --tags --exact-match HEAD)"
+curl --fail --silent --show-error --location \
+  "https://github.com/pbuchman/sentrybox/releases/download/$preview_tag/release-manifest.json" \
+  --output "$state/release-manifest.json"
+SENTRYBOX_IMAGE="$(jq -er --arg sha "$(git rev-parse HEAD)" --arg tag "$preview_tag" '
+  select(.commit == $sha and .tag == $tag and .platform == "linux/amd64") |
+  .image | select(test("^ghcr[.]io/pbuchman/sentrybox@sha256:[0-9a-f]{64}$"))
+' "$state/release-manifest.json")"
+export SENTRYBOX_IMAGE
 docker pull --platform linux/amd64 "$SENTRYBOX_IMAGE"
 docker image inspect "$SENTRYBOX_IMAGE" --format '{{.Os}}/{{.Architecture}}'
 ```
