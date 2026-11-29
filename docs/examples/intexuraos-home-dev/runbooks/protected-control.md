@@ -155,7 +155,9 @@ sudo stat -c '%a:%U:%G:%h' /etc/sentrybox/worker-relay.env
 The file metadata must read `600:root:root:1`. The installer compares the
 operator origin with the online peer's `Self.DNSName` and installs a separate
 private Tailscale Serve mapping from port `8444` to `127.0.0.1:8142`. A
-conflicting mapping or public Funnel on that port stops activation. Existing
+pre-existing conflict or public Funnel on that port stops the installation
+before the control selector, installed units or relay target change. The
+installer checks the mapping again before activating the relay. Existing
 mappings on other ports are preserved.
 
 An ordinary control upgrade detects an enabled relay, stops its old socket and

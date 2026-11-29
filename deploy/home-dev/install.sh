@@ -250,6 +250,7 @@ if (( enable_worker_relay == 1 )); then
   if [[ -e "${worker_relay_environment}" || -L "${worker_relay_environment}" ]]; then
     error_hub_require_root_private_file "${worker_relay_environment}" "SentryBox worker relay environment"
   fi
+  "${script_directory}/configure-worker-serve.sh" --check "${worker_relay_target}"
 fi
 
 if (( migrate == 1 )); then
@@ -483,9 +484,9 @@ publish_asset() {
     return 1
   fi
 }
-if [[ -z "${error_hub_prefix}" ]]; then
+release_directory="${script_directory%/deploy/home-dev}"
+if [[ "${release_directory%/*}" == "${error_hub_control_root}/releases" ]]; then
   selector_directory="$(mktemp -d "${error_hub_control_root}/selector.XXXXXX")"
-  release_directory="${script_directory%/deploy/home-dev}"
   ln -s "releases/${release_directory##*/}" "${selector_directory}/current"
   mv -fT "${selector_directory}/current" "${error_hub_control_root}/current"
   rmdir "${selector_directory}"

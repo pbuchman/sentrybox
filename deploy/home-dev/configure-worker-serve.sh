@@ -2,7 +2,16 @@
 set -euo pipefail
 
 # install.sh supplies the canonical online peer after validating the operator origin.
-readonly target="${1:?worker TLS target required}"
+check_only=0
+if [[ "${1:-}" == --check ]]; then
+  check_only=1
+  shift
+fi
+if (( $# != 1 )); then
+  printf 'Usage: %s [--check] peer.ts.net:8444\n' "${0##*/}" >&2
+  exit 2
+fi
+readonly target="$1"
 readonly proxy=http://127.0.0.1:8142
 [[ "${target}" =~ ^[a-z0-9.-]+\.ts\.net:8444$ ]]
 
@@ -22,6 +31,7 @@ case "${state}" in
   absent) ;;
   *) printf 'Worker Serve port 8444 has a conflicting or public mapping.\n' >&2; exit 1 ;;
 esac
+if (( check_only )); then exit 0; fi
 
 tailscale serve --yes --bg --https=8444 "${proxy}" >/dev/null
 if [[ "$(mapping_state)" != exact ]]; then
