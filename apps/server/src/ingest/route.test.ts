@@ -2,7 +2,7 @@ import { execFile } from "node:child_process";
 import { fileURLToPath } from "node:url";
 import { promisify } from "node:util";
 import { randomBytes, randomUUID } from "node:crypto";
-import { gzipSync } from "node:zlib";
+import { gunzipSync, gzipSync } from "node:zlib";
 import { readFileSync } from "node:fs";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import type { FastifyInstance } from "fastify";
@@ -13,6 +13,7 @@ import { IssueRepository } from "../storage/issue-repository.js";
 import { migrateDatabase } from "../storage/migrate.js";
 import { ProjectRepository } from "../storage/project-repository.js";
 import { createPublicApp, type PublicAppOptions } from "../public-app.js";
+import { createPrivateApp } from "../private-app.js";
 import { ErrorHubMetrics } from "../metrics.js";
 import { buildCodeAgentOutboxDraft } from "../webhooks/payload.js";
 import {
@@ -646,6 +647,127 @@ describe("public Sentry envelope ingest", () => {
     expect(count(fixture.database, "events")).toBe(1);
     expect(count(fixture.database, "webhook_outbox")).toBe(1);
   });
+
+  it.each([
+    {
+      url: "https://demo-user:demo-password@service.test/orders?%74oken=query-private&page=2#request-fragment-private",
+      safeUrl: "https://service.test/orders?page=2",
+    },
+    {
+      url: "https://demo-user:demo-password@[broken?token=query-private&page=2#request-fragment-private",
+      safeUrl: undefined,
+    },
+  ])(
+    "keeps sensitive names and URL data out of storage, detail and downloads for $url",
+    async ({ url, safeUrl }) => {
+      const fixture = createFixture();
+      const privateOrigin = new URL("https://hub.test");
+      const privateApp = createPrivateApp({
+        database: fixture.database,
+        operations: fixture.operations,
+        privateOrigin,
+        organizationSlug: "example",
+        allowedHosts: [privateOrigin.host],
+        allowedOrigins: [privateOrigin.origin],
+        publicIngestHosts: ["ingest.test"],
+      });
+      openApplications.push(privateApp);
+      const id = eventId(345);
+      const ingest = await postEnvelope(
+        fixture.app,
+        eventEnvelope({
+          event_id: id,
+          environment: "fixture",
+          level: "error",
+          tags: {
+            "test-person@example.test": "private-tag-value",
+            service: "worker",
+          },
+          contexts: { request: { method: "GET", url } },
+          exception: {
+            values: [
+              {
+                type: "ExampleError",
+                stacktrace: {
+                  frames: [
+                    {
+                      filename:
+                        "https://demo-user:demo-password@source.test/src/worker.ts?token=frame-private#frame-fragment-private",
+                    },
+                    {
+                      filename: "./src/ordinary.ts",
+                      abs_path:
+                        "http://demo-user:demo-password@[broken?token=frame-private",
+                    },
+                  ],
+                },
+              },
+            ],
+          },
+        }),
+      );
+      expect(ingest.statusCode).toBe(200);
+      const event = fixture.events.getByProjectAndEventId(1, id)!;
+      const stored = fixture.database
+        .prepare("SELECT payload_gzip FROM events WHERE id = ?")
+        .get(event.rowId) as { payload_gzip: Buffer };
+      expect(
+        fixture.database
+          .prepare(
+            "SELECT tag_key, tag_value FROM event_tags WHERE event_row_id = ?",
+          )
+          .all(event.rowId),
+      ).toEqual([{ tag_key: "service", tag_value: "worker" }]);
+      const get = async (url: string) => {
+        const response = await privateApp.inject({
+          method: "GET",
+          url,
+          headers: { host: privateOrigin.host },
+        });
+        expect(response.statusCode).toBe(200);
+        return response;
+      };
+      const detail = await get(`/api/events/${event.rowId}`);
+      const download = await get(`/api/events/${event.rowId}/download`);
+      const issueDownload = await get(`/api/issues/${event.issueId}/download`);
+      const filteredExport = await get("/api/export?environment=fixture");
+
+      for (const payload of [
+        JSON.parse(gunzipSync(stored.payload_gzip).toString()),
+        detail.json<{ normalized: unknown }>().normalized,
+        download.json(),
+        JSON.parse(gunzipSync(issueDownload.rawPayload).toString()),
+        JSON.parse(gunzipSync(filteredExport.rawPayload).toString()),
+      ]) {
+        expect(payload).toMatchObject({
+          id,
+          tags: { service: "worker" },
+          payload: { contexts: { request: { method: "GET" } } },
+          exception: {
+            frames: [
+              { filename: "https://source.test/src/worker.ts" },
+              { filename: "./src/ordinary.ts" },
+            ],
+          },
+        });
+        expect(payload.payload.contexts.request.url).toBe(safeUrl);
+        const serialized = JSON.stringify(payload);
+        for (const marker of [
+          "test-person@example.test",
+          "private-tag-value",
+          "demo-user",
+          "demo-password",
+          "query-private",
+          "request-fragment-private",
+          "frame-private",
+          "frame-fragment-private",
+          "[broken",
+        ]) {
+          expect(serialized).not.toContain(marker);
+        }
+      }
+    },
+  );
 
   it("separates unrelated structured messages and deduplicates retries", async () => {
     const fixture = createFixture();

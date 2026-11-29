@@ -142,10 +142,14 @@ event level.
 Recursive redaction treats credential, authorization, cookie, token, password,
 secret, API-key, request-body, user-content, and content-preview fields as
 sensitive without regard to key case. Diagnostic strings also pass through
-secret-pattern redaction. Request context retains only a sanitized URL, method,
-and an allowlist of diagnostic headers; URL credentials and sensitive query
-values are removed. SentryBox never stores the unredacted request body or the
-original Envelope as product data.
+secret-pattern redaction. SentryBox omits sensitive tag names and their values
+before applying tag limits or resolving truncated-name collisions. Request
+context retains a sanitized URL, method, and an allowlist of diagnostic headers.
+For request URLs and stack frame `filename` and `abs_path`, SentryBox removes URL
+credentials, fragments, and sensitive query fields. It retains ordinary source
+paths and diagnostic query fields, masks recognized secrets in remaining query
+values and path segments, and drops malformed absolute URLs. SentryBox stores a
+bounded projection of the original Envelope and discards request bodies.
 
 | Normalized field      | Limit         |
 | --------------------- | ------------- |
@@ -162,6 +166,15 @@ Truncation is deterministic, recorded with the normalized event, and visible to
 consumers. Downloads and exports contain only this redacted stored model. Known
 differences from Sentry event fidelity are documented explicitly in the
 [compatibility matrix](reference/sentry-compatibility.md#compatibility-matrix).
+
+These rules apply when new events are ingested. Older rows and previously
+downloaded exports keep the data captured by the rules in effect at ingest.
+Operators can use issue deletion to remove affected retained events and
+deliveries, or let normal retention expire the data. Review the separate
+inventory of SQLite backups, snapshots, and exports and restrict, expire, or
+remove affected copies under the deployment's retention policy. Restoring an old
+backup can reintroduce these rows. Review the restored data before granting
+operator access or serving downloads.
 
 ## 6. Grouping and issue lifecycle
 
