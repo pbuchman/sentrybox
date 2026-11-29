@@ -61,6 +61,13 @@ test("every workflow job is GitHub-hosted and PR payloads cannot control command
     );
 
     for (const job of jobBlocks(workflow)) {
+      if (job.name === "verify" && name === "release-image.yml") {
+        assert.match(
+          job.source,
+          /^    uses: \.\/\.github\/workflows\/ci\.yml$/mu,
+        );
+        continue;
+      }
       assert.match(
         job.source,
         /^    runs-on:\s*ubuntu-latest\s*$/mu,
@@ -83,6 +90,7 @@ test("every external action is pinned to a full commit SHA", async () => {
     );
     assert.ok(references.length > 0, `${name} has no action references`);
     for (const reference of references) {
+      if (reference === "./.github/workflows/ci.yml") continue;
       assert.match(
         reference,
         /^[a-zA-Z0-9_.-]+\/[a-zA-Z0-9_.-]+@[0-9a-f]{40}$/u,
@@ -136,10 +144,8 @@ test("normal checks run verifier unit tests and the live documentation scan befo
     "pnpm test does not run the documentation contract",
   );
 
-  for (const path of [
-    ".github/workflows/ci.yml",
-    ".github/workflows/release-image.yml",
-  ]) {
+  {
+    const path = ".github/workflows/ci.yml";
     const workflow = await source(path);
     const documentationStep = workflow.indexOf(
       "      - name: Verify documentation contract\n        run: pnpm test:docs",
@@ -188,10 +194,8 @@ test("CI executes the Home Dev network contract with pinned Caddy", async () => 
 });
 
 test("CI and release isolate Alpine deploy tests and run network contracts on the host", async () => {
-  for (const path of [
-    ".github/workflows/ci.yml",
-    ".github/workflows/release-image.yml",
-  ]) {
+  {
+    const path = ".github/workflows/ci.yml";
     const workflow = await source(path);
     assert.match(workflow, /sudo apt-get install --yes bats shellcheck/u);
     assert.match(
@@ -228,20 +232,9 @@ test("main-only release publishes one immutable SentryBox amd64 tag with attesta
   assert.doesNotMatch(workflow, /\bworkflow_dispatch\b/u);
   assert.doesNotMatch(workflow, /(?:^|[:@])latest(?:$|\s)/mu);
 
-  const packageFilters = Array.from(
-    workflow.matchAll(/\bpnpm --filter (\S+)/gu),
-    (match) => match[1],
-  );
-  assert.deepEqual(packageFilters, ["@sentrybox/web", "@sentrybox/web"]);
-  assert.deepEqual(
-    Array.from(
-      workflow.matchAll(/org\.opencontainers\.image\.source=(\S+)/gu),
-      (match) => match[1],
-    ),
-    [
-      "https://github.com/pbuchman/sentrybox",
-      "https://github.com/pbuchman/sentrybox",
-    ],
+  assert.match(
+    workflow,
+    /org\.opencontainers\.image\.source=https:\/\/github\.com\/pbuchman\/sentrybox/u,
   );
   assert.deepEqual(
     Array.from(
@@ -302,7 +295,7 @@ test("main-only release publishes one immutable SentryBox amd64 tag with attesta
     workflow,
     /manifests\/sha-\$GITHUB_SHA[\s\S]*?404\)[\s\S]*?200\)/u,
   );
-  assert.match(workflow, /steps\.publish\.outputs\.digest/u);
+  assert.match(workflow, /steps\.build\.outputs\.digest/u);
   assert.match(workflow, /GITHUB_STEP_SUMMARY/u);
 });
 
@@ -392,4 +385,27 @@ test("network runbook uses the canonical installer and verifies live fragments",
     networkRunbook,
     /(?:sudo\s+)?(?:cp|install)\s+[^\n]*caddy-sentrybox/u,
   );
+});
+
+test("release verification reuses PR quality gates and promotes the scanned runtime by digest", async () => {
+  const ci = await source(".github/workflows/ci.yml");
+  const workflow = await source(".github/workflows/release-image.yml");
+  assert.match(ci, /^  workflow_call:/mu);
+  assert.match(workflow, /^    uses: \.\/\.github\/workflows\/ci\.yml$/mu);
+  const release = jobBlocks(workflow).find(
+    (job) => job.name === "release",
+  ).source;
+  assert.equal(
+    [...release.matchAll(/uses: docker\/build-push-action@/gu)].length,
+    1,
+  );
+  const scan = release.indexOf("uses: aquasecurity/trivy-action@");
+  const smoke = release.indexOf('verify-container.sh "$RUNTIME_REF"');
+  const promote = release.indexOf("skopeo copy --all --preserve-digests");
+  assert.ok(scan > 0 && smoke > 0 && promote > scan && promote > smoke);
+  assert.match(
+    release,
+    /image-ref: \$\{\{ steps\.candidate\.outputs\.runtime_ref \}\}/u,
+  );
+  assert.match(release, /test "\$published_digest" = "\$INDEX_DIGEST"/u);
 });

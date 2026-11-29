@@ -149,6 +149,10 @@ if [[ ! -s "${verify_temp}/data/error-hub.sqlite" ]]; then
   exit 1
 fi
 
+if [[ "${SENTRYBOX_BROWSER_SMOKE:-0}" == "1" ]]; then
+  node "${verify_root}/apps/web/e2e/packaged-smoke.mjs" "${verify_private_host}" "${private_port}" "${verify_temp}"
+fi
+
 docker stop --time 20 "${verify_container}" >/dev/null
 exit_code="$(docker inspect --format '{{.State.ExitCode}}' "${verify_container}")"
 readonly exit_code
