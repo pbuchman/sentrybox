@@ -25,7 +25,7 @@ describe("private static UI", () => {
     await writeFile(join(root, "fonts", "hub.woff2"), "font");
     const app = Fastify({ exposeHeadRoutes: false });
     app.get("/api/issues", async () => ({ source: "api" }));
-    registerStaticUi(app, { root });
+    registerStaticUi(app, { root, organizationSlug: "example-lab" });
     await app.listen({ host: "127.0.0.1", port: 0 });
     try {
       const address = app.server.address();
@@ -35,8 +35,8 @@ describe("private static UI", () => {
       const origin = `http://127.0.0.1:${String(address.port)}`;
       for (const path of [
         "/",
-        "/organizations/intexuraos/issues/41/",
-        "/organizations/intexuraos/issues/41/events/event-sdk-id/",
+        "/organizations/example-lab/issues/41/",
+        "/organizations/example-lab/issues/41/events/event-sdk-id/",
       ]) {
         const response = await fetch(`${origin}${path}`);
         expect(response.status).toBe(200);
@@ -64,6 +64,7 @@ describe("private static UI", () => {
       expect(await head.text()).toBe("");
       for (const path of [
         "/missing",
+        "/organizations/intexuraos/issues/41/",
         "/assets/missing.js",
         "/assets/app-abc123.html",
         "/metrics",
@@ -88,7 +89,7 @@ describe("private static UI", () => {
     await writeFile(join(outside, "secret.js"), "do-not-serve");
     await symlink(join(outside, "secret.js"), join(root, "assets", "link.js"));
     const app = Fastify({ exposeHeadRoutes: false });
-    registerStaticUi(app, { root });
+    registerStaticUi(app, { root, organizationSlug: "example-lab" });
     await app.listen({ host: "127.0.0.1", port: 0 });
     try {
       const address = app.server.address();

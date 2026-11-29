@@ -83,6 +83,7 @@ docker run --rm --interactive \
 docker run --rm \
   --read-only \
   --tmpfs /tmp:size=16m,mode=1777 \
+  --env SENTRYBOX_PROJECT_PROFILE=home-dev \
   --mount "type=bind,src=${error_hub_project_config},dst=/run/config/projects.json,readonly" \
   --entrypoint node \
   "${candidate_image}" \

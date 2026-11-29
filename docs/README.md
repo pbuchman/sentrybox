@@ -1,7 +1,7 @@
 # SentryBox documentation
 
 This index separates the stable product contract from compatibility reference,
-the current example deployment, and historical implementation records.
+the example deployments, and historical implementation records.
 
 ## Product
 
@@ -20,7 +20,9 @@ the current example deployment, and historical implementation records.
 
 ## Example deployment and operations
 
-IntexuraOS on Home Dev is the current reference deployment. These runbooks
+Start with the [standalone installation and first error](examples/standalone/README.md) to run a backend project, generate a DSN, download an event and rotate its key.
+
+IntexuraOS on Home Dev is the reference deployment. These runbooks
 describe that concrete installation; they are not requirements for every
 SentryBox deployment.
 

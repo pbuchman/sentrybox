@@ -132,7 +132,7 @@ if docker exec "${verify_container}" sh -c \
   printf 'Runtime image contains an unused package manager.\n' >&2
   exit 1
 fi
-if ! docker exec "${verify_container}" node \
+if ! docker exec --env SENTRYBOX_PROJECT_PROFILE=home-dev "${verify_container}" node \
   scripts/admin/validate-project-config.mjs \
   --config /run/config/sentrybox-projects.json >/dev/null; then
   printf 'Runtime project configuration validator failed.\n' >&2

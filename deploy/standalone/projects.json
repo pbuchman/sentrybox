@@ -1,0 +1,15 @@
+{
+  "version": 2,
+  "publicBaseUrl": "https://localhost:8443",
+  "projects": [
+    { "id": 1, "slug": "checkout", "name": "Checkout", "enabled": true }
+  ],
+  "ingestKeys": [
+    {
+      "id": "checkout-staging",
+      "projectId": 1,
+      "environment": "staging",
+      "allowedOrigins": []
+    }
+  ]
+}

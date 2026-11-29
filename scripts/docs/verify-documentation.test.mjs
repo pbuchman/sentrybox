@@ -452,73 +452,19 @@ test("permits a clause-scoped maintainer-intent replacement disclaimer", async (
 
 const repositoryRoot = resolve(import.meta.dirname, "../..");
 
-test("states the distinct Node runtime and React fixture evidence", async () => {
+test("the matrix distinguishes the default HTTPS trial, the controlled emitter, and fixture evidence", async () => {
+  const compatibility = await readFile(resolve(repositoryRoot, "docs/reference/sentry-compatibility.md"), "utf8");
+  const supported = compatibility.split("\n").find((line) => line.startsWith("| SDK and DSN") && line.includes("**Supported**"));
+  assert.ok(supported);
+  assert.match(supported, /default HTTPS transport/u);
+  assert.match(supported, /default browser transport/u);
+  assert.match(supported, /denied-origin/u);
+  assert.match(compatibility, /custom transport/u);
+  assert.match(compatibility, /captured browser Envelope/u);
   const readme = await readFile(resolve(repositoryRoot, "README.md"), "utf8");
-  const compatibility = await readFile(
-    resolve(repositoryRoot, "docs/reference/sentry-compatibility.md"),
-    "utf8",
-  );
-  const archivedDesign = await readFile(
-    resolve(
-      repositoryRoot,
-      "docs/archive/design/2026-07-30-documentation-redesign.md",
-    ),
-    "utf8",
-  );
-
-  assert.match(
-    readme,
-    /@sentry\/node@8\.55\.0[^.]*controlled custom transport/isu,
-  );
-  assert.match(
-    readme,
-    /default transport[^.]*not (?:been )?verified|does not prove[^.]*changing only its DSN/isu,
-  );
-  assert.match(
-    readme,
-    /captured\s+`@sentry\/react@8\.55\.0` Envelope fixture/iu,
-  );
-  assert.match(
-    readme,
-    /\[GitHub issue #27\]\(https:\/\/github\.com\/pbuchman\/sentrybox\/issues\/27\)/u,
-  );
-
-  const supportedSdkRow = compatibility
-    .split("\n")
-    .find(
-      (line) =>
-        line.startsWith("| SDK and DSN") && line.includes("**Supported**"),
-  );
-  assert.ok(supportedSdkRow);
-  assert.match(readme, /@sentry\/node@10\.69\.0/u);
-  assert.match(supportedSdkRow, /@sentry\/node@8\.55\.0/u);
-  assert.match(supportedSdkRow, /@sentry\/node@10\.69\.0/u);
-  assert.match(supportedSdkRow, /custom (?:acceptance )?transport/iu);
-  assert.match(
-    supportedSdkRow,
-    /does not prove the SDK's default transport/iu,
-  );
-  assert.doesNotMatch(supportedSdkRow, /@sentry\/react/u);
-  assert.match(
-    compatibility,
-    /Default Node\/React transport behavior and DSN-only application migration are therefore unverified/iu,
-  );
-  assert.match(
-    compatibility,
-    /captured Envelope labelled as `@sentry\/react@8\.55\.0` is parsed and exercised through ingest/iu,
-  );
-  assert.match(
-    compatibility,
-    /does not install or execute that React SDK/iu,
-  );
-  assert.match(
-    archivedDesign,
-    /captured `@sentry\/react@8\.55\.0` Envelope fixture/iu,
-  );
-  assert.doesNotMatch(
-    archivedDesign,
-    /DSN-only migration for the verified Node and React SDK event flow/iu,
-  );
+  assert.match(readme, /default transports of\s+`@sentry\/node@8\.55\.0`/u);
+  assert.match(readme, /`@sentry\/react@8\.55\.0` in\s+Chromium/u);
+  assert.match(readme, /\(docs\/examples\/standalone\/README\.md\)/u);
 });
 
 test("defines the exception grouping fallback for unusable exception identity", async () => {
@@ -583,6 +529,7 @@ test("the matrix names the exact MCP, Node SDK and captured React fixture versio
   const matrix = await fromRepository("docs/reference/sentry-compatibility.md");
   const root = JSON.parse(await fromRepository("package.json"));
   const server = JSON.parse(await fromRepository("apps/server/package.json"));
+  const web = JSON.parse(await fromRepository("apps/web/package.json"));
   const fixture = await fromRepository("packages/protocol/test/fixtures/browser-event.envelope");
   const fixtureSdk = JSON.parse(fixture.split("\n", 1)[0]).sdk;
 
@@ -597,5 +544,6 @@ test("the matrix names the exact MCP, Node SDK and captured React fixture versio
     root.devDependencies["sentry-node-v8"].split("@").at(-1),
   ].sort());
   assert.equal(fixtureSdk.name, "sentry.javascript.react");
-  assert.deepEqual(documentedVersions("@sentry/react"), [fixtureSdk.version]);
+  assert.equal(web.devDependencies["@sentry/react"], fixtureSdk.version);
+  assert.deepEqual(documentedVersions("@sentry/react"), [web.devDependencies["@sentry/react"]]);
 });

@@ -19,6 +19,7 @@ import {
 } from "./generate-project-config.mjs";
 import {
   validateDeliveryTransition,
+  validateHomeDevConfiguration,
   validateProjectConfiguration,
 } from "./validate-project-config.mjs";
 
@@ -30,6 +31,47 @@ const CONFIG = JSON.parse(
     "utf8",
   ),
 );
+
+test("standalone bootstrap accepts an independent staging project and empty browser origins", () => {
+  const configuration = JSON.parse(
+    readFileSync(
+      new URL("../../deploy/standalone/projects.json", import.meta.url),
+      "utf8",
+    ),
+  );
+  const database = fixtureDatabase();
+  try {
+    const { dsns } = applyProjectConfiguration({
+      database,
+      configuration,
+      createdAt: CREATED_AT,
+    });
+    assert.equal(dsns.length, 1);
+    assert.equal(dsns[0].environment, "staging");
+    assert.equal(new URL(dsns[0].dsn).origin, configuration.publicBaseUrl);
+    validateStoredProjectConfiguration({
+      database,
+      configuration,
+      environment: "staging",
+      expectedWebhookMode: "disabled",
+    });
+    assert.throws(
+      () => validateHomeDevConfiguration(configuration),
+      /version 1/u,
+    );
+    for (const origin of [
+      "https://*.example.com",
+      "https://example.com/path",
+      "http://example.com",
+    ]) {
+      const invalid = clone(configuration);
+      invalid.ingestKeys[0].allowedOrigins = [origin];
+      assert.throws(() => validateProjectConfiguration(invalid));
+    }
+  } finally {
+    database.close();
+  }
+});
 
 test("the canonical configuration defines two projects and four environment-bound keys", () => {
   const configuration = validateProjectConfiguration(CONFIG);
@@ -617,3 +659,91 @@ function fixtureDatabase() {
 function clone(value) {
   return JSON.parse(JSON.stringify(value));
 }
+
+test("add and rotate retry against their prepared predecessor and preserve unrelated settings", async () => {
+  const { prepareKeyChange, applyKeyChange } =
+    await import("./manage-ingest-key.mjs");
+  const configuration = JSON.parse(
+    readFileSync(
+      new URL("../../deploy/standalone/projects.json", import.meta.url),
+      "utf8",
+    ),
+  );
+  const database = fixtureDatabase();
+  try {
+    applyProjectConfiguration({
+      database,
+      configuration,
+      createdAt: CREATED_AT,
+    });
+    const first = configuration.ingestKeys[0];
+    configuration.projects.push({
+      id: 22,
+      slug: "worker",
+      name: "Worker",
+      enabled: true,
+    });
+    configuration.ingestKeys.push({
+      ...first,
+      id: "worker-preview",
+      projectId: 22,
+      environment: "preview",
+    });
+    const worker = prepareKeyChange(
+      database,
+      configuration,
+      "worker-preview",
+      "add",
+    );
+    const apply = (receipt) => applyKeyChange(database, configuration, receipt);
+    apply(worker);
+    apply(worker);
+    database
+      .prepare(
+        "UPDATE project_ingest_keys SET webhook_mode='live', webhook_target_url='https://example.test/hook',webhook_secret_ref='TEST_HOOK',enabled_at=? WHERE project_id=1",
+      )
+      .run(CREATED_AT);
+    const rows = () =>
+      database
+        .prepare("SELECT * FROM project_ingest_keys ORDER BY project_id")
+        .all();
+    const before = rows();
+    const rotation = prepareKeyChange(
+      database,
+      configuration,
+      first.id,
+      "rotate",
+    );
+    const competing = prepareKeyChange(
+      database,
+      configuration,
+      first.id,
+      "rotate",
+    );
+    apply(rotation);
+    apply(rotation);
+    assert.throws(() => apply(competing), /changed after preparation/u);
+    const after = rows();
+    assert.equal(after.length, 2);
+    assert.deepEqual(after[1], before[1]);
+    assert.notDeepEqual(after[0].public_key_hash, before[0].public_key_hash);
+    assert.deepEqual(
+      {
+        ...after[0],
+        public_key_hash: before[0].public_key_hash,
+        updated_at: before[0].updated_at,
+      },
+      before[0],
+    );
+    const second = prepareKeyChange(
+      database,
+      configuration,
+      first.id,
+      "rotate",
+    );
+    apply(second);
+    assert.throws(() => apply(rotation), /changed after preparation/u);
+  } finally {
+    database.close();
+  }
+});

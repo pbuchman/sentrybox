@@ -97,13 +97,17 @@ jobs:
       - name: Prepare the packaged browser check
         run: |
           corepack enable
-          pnpm --filter @sentrybox/web install --frozen-lockfile
+          pnpm install --frozen-lockfile
           pnpm --filter @sentrybox/web exec playwright install --with-deps chromium
       - name: Smoke test the scanned runtime
         env:
           SENTRYBOX_BROWSER_SMOKE: "1"
           RUNTIME_REF: ${{ steps.candidate.outputs.runtime_ref }}
         run: deploy/home-dev/verify-container.sh "$RUNTIME_REF"
+      - name: Rehearse standalone installation against the scanned runtime
+        env:
+          SENTRYBOX_IMAGE: ${{ steps.candidate.outputs.runtime_ref }}
+        run: pnpm test:starter
       - name: Refuse to overwrite an existing commit tag
         run: |
           set -euo pipefail

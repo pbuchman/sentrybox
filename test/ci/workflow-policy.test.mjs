@@ -118,6 +118,7 @@ test("pull-request CI is read-only and exercises every required gate", async () 
     "pnpm build",
     "pnpm test",
     "pnpm test:integration",
+    "pnpm test:starter",
     "playwright install --with-deps chromium",
     "pnpm licenses list --prod --json",
     "pnpm audit --audit-level=high",
@@ -402,7 +403,13 @@ test("release verification reuses PR quality gates and promotes the scanned runt
   const scan = release.indexOf("uses: aquasecurity/trivy-action@");
   const smoke = release.indexOf('verify-container.sh "$RUNTIME_REF"');
   const promote = release.indexOf("skopeo copy --all --preserve-digests");
-  assert.ok(scan > 0 && smoke > 0 && promote > scan && promote > smoke);
+  const starter = release.indexOf("run: pnpm test:starter");
+  assert.ok(scan > 0 && smoke > scan && starter > smoke && promote > starter);
+  assert.match(release, /pnpm install --frozen-lockfile/u);
+  assert.match(
+    release,
+    /SENTRYBOX_IMAGE: \$\{\{ steps\.candidate\.outputs\.runtime_ref \}\}\s+run: pnpm test:starter/u,
+  );
   assert.match(
     release,
     /image-ref: \$\{\{ steps\.candidate\.outputs\.runtime_ref \}\}/u,

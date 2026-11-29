@@ -33,7 +33,7 @@ export async function runMain(
       port: port(environment.ERROR_HUB_PRIVATE_PORT, 8_141),
     },
     privateOrigin,
-    organizationSlug: "intexuraos",
+    organizationSlug: environment.ERROR_HUB_ORGANIZATION_SLUG ?? "intexuraos",
     allowedHosts: [privateOrigin.host],
     allowedOrigins: [privateOrigin.origin],
     publicIngestHosts: commaSeparated(
