@@ -38,6 +38,29 @@ function exceptionEvent(
 }
 
 describe("fingerprintEvent", () => {
+  it("uses the existing string-message fingerprint for equivalent structured messages", () => {
+    const event = { logger: "worker", server_name: "api", title: "SDK title" };
+    const plain = fingerprintEvent({ ...event, message: "job 101 failed" });
+
+    expect(plain.version).toBe(1);
+    expect(
+      fingerprintEvent({
+        ...event,
+        message: { formatted: "job 202 failed", message: "unused template" },
+      }),
+    ).toEqual(plain);
+    expect(
+      fingerprintEvent({
+        ...event,
+        message: { formatted: " ", message: "job 303 failed" },
+      }),
+    ).toEqual(plain);
+    expect(
+      fingerprintEvent({ ...event, message: { formatted: "Queue stalled" } })
+        .digest,
+    ).not.toBe(plain.digest);
+  });
+
   it("uses ordered non-default explicit fingerprints without exposing their values", () => {
     const first = fingerprintEvent(
       exceptionEvent({ fingerprint: ["tenant-7", "workflow:invoice"] }),

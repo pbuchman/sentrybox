@@ -44,6 +44,10 @@ describe("normalizeEvent", () => {
   it.each([
     [{ formatted: "formatted Sentry message" }, "formatted Sentry message"],
     [{ message: "fallback Sentry message" }, "fallback Sentry message"],
+    [
+      { formatted: " \t", message: "nonblank Sentry message" },
+      "nonblank Sentry message",
+    ],
     ["plain Sentry message", "plain Sentry message"],
   ])("retains %o as the bounded message and title", (message, expected) => {
     const result = normalizeEvent(
@@ -430,16 +434,77 @@ describe("normalizeEvent", () => {
       "2026-07-28T12:01:00.000Z",
     );
 
-    for (const serialized of [
-      JSON.stringify(relative),
-      JSON.stringify(malformed),
-    ]) {
-      expect(serialized).not.toContain("relative-secret");
-      expect(serialized).not.toContain("malformed-secret");
-      expect(serialized).not.toContain("password");
-      expect(serialized).toContain("page=2");
-    }
-    expect(JSON.stringify(relative)).toContain("/orders?");
+    expect(relative).toMatchObject({
+      event: { payload: { contexts: { request: { url: "/orders?page=2" } } } },
+    });
+    expect(malformed).toMatchObject({ event: { payload: { contexts: {} } } });
+    expect(JSON.stringify(malformed)).not.toContain("[broken");
+    expect(JSON.stringify(malformed)).not.toContain("malformed-secret");
+    expect(JSON.stringify(malformed)).not.toContain("password");
+  });
+
+  it("omits sensitive tag names before resolving truncated-key collisions", () => {
+    const prefix = "x".repeat(200);
+    const result = normalizeEvent(
+      {
+        level: "error",
+        tags: {
+          [`${prefix}-a-token`]: "sensitive-value",
+          [`${prefix}-z-stage`]: "safe-value",
+          "victim@example.test": "private-label",
+          "victim%40example.test": "encoded-private-label",
+          authorization: "private-auth",
+        },
+      },
+      "2026-07-28T12:01:00.000Z",
+    );
+
+    expect(result.accepted && result.event.tags).toEqual({
+      [prefix]: "safe-value",
+    });
+  });
+
+  it("scrubs frame URL credentials, query fields and fragments while preserving source paths", () => {
+    const result = normalizeEvent(
+      {
+        level: "error",
+        exception: {
+          values: [
+            {
+              type: "Error",
+              stacktrace: {
+                frames: [
+                  {
+                    filename:
+                      "webpack:///./src/app.ts?build=stable&build=next&access_token=private#private-fragment",
+                  },
+                  {
+                    filename: "node:internal/process/task_queues",
+                    abs_path: "C:\\app\\src\\worker.ts",
+                  },
+                  { filename: "http://user:password@[broken?api_key=private" },
+                  {
+                    abs_path:
+                      "https://staff:secret@example.test/src/victim%40example.test/worker.ts?other%40example.test=hide&page=2",
+                  },
+                ],
+              },
+            },
+          ],
+        },
+      },
+      "2026-07-28T12:01:00.000Z",
+    );
+
+    expect(result.accepted && result.event.exception?.frames).toEqual([
+      { filename: "webpack:///src/app.ts?build=stable&build=next" },
+      {
+        filename: "node:internal/process/task_queues",
+        abs_path: "C:\\app\\src\\worker.ts",
+      },
+      {},
+      { abs_path: "https://example.test/src/%5BREDACTED%5D/worker.ts?page=2" },
+    ]);
   });
 
   it.each(["requestId", "traceId", "taskId", "dispatchAttemptId"] as const)(

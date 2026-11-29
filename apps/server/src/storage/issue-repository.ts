@@ -128,8 +128,17 @@ export class IssueRepository {
   public recordOccurrence(
     input: RecordOccurrenceInput,
   ): RecordOccurrenceResult {
+    return this.recordOccurrences([input])[0]!;
+  }
+
+  public recordOccurrences(
+    inputs: readonly RecordOccurrenceInput[],
+  ): readonly RecordOccurrenceResult[] {
+    if (inputs.length === 0) return [];
     return this.database
-      .transaction(() => this.recordOccurrenceInTransaction(input))
+      .transaction(() =>
+        inputs.map((input) => this.recordOccurrenceInTransaction(input)),
+      )
       .immediate();
   }
 

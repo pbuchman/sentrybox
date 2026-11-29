@@ -1,5 +1,8 @@
 import { createHash } from "node:crypto";
-import type { NormalizedEventInput } from "@sentrybox/protocol";
+import {
+  selectEventMessage,
+  type NormalizedEventInput,
+} from "@sentrybox/protocol";
 import { normalizeMessageTemplate } from "./message-normalization.js";
 
 export interface FingerprintResult {
@@ -68,7 +71,7 @@ export function fingerprintEvent(
       [
         "message",
         normalizeMessageTemplate(
-          text(event.message) ?? text(event.title) ?? "",
+          selectEventMessage(event.message) ?? text(event.title) ?? "",
         ),
       ],
     ],

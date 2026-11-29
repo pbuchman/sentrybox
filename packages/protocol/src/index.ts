@@ -1,7 +1,7 @@
 export { decompressEnvelope } from "./decompression.js";
 export { parseEnvelope } from "./envelope.js";
 export { redactValue } from "./redact.js";
-export { admitEvent, normalizeEvent } from "./normalize.js";
+export { admitEvent, normalizeEvent, selectEventMessage } from "./normalize.js";
 export {
   DEFAULT_MAX_DECOMPRESSION_RATIO,
   EnvelopeProtocolError,

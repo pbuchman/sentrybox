@@ -84,6 +84,11 @@ export type NormalizationResult =
   | { readonly accepted: true; readonly event: NormalizedEvent };
 
 const MAX_DIAGNOSTIC_STRING_BYTES = MAX_TAG_VALUE_BYTES;
+const LEVEL_TITLES: Readonly<Record<ErrorLevel, string>> = {
+  warn: "Warning event",
+  error: "Error event",
+  fatal: "Fatal event",
+};
 const DUMMY_URL_ORIGIN = "https://sentrybox.invalid";
 const REQUEST_HEADERS = new Set([
   "content-type",
@@ -151,13 +156,25 @@ export function normalizeEvent(
   const reasons = new Set<string>();
   const tags = normalizeTags(asRecord(input.tags), reasons);
   const exception = normalizeException(input.exception, reasons);
-  const message = normalizeMessage(input.message, reasons);
+  const message = normalizedString(
+    selectEventMessage(input.message),
+    MAX_MESSAGE_BYTES,
+    "message_bytes",
+    reasons,
+  );
   const title = bounded(
-    normalizedString(input.title, MAX_TITLE_BYTES, "title_bytes", reasons) ??
-      message ??
-      exception?.value ??
-      exception?.type ??
-      "",
+    normalizedString(
+      meaningfulString(input.title)?.trim(),
+      MAX_TITLE_BYTES,
+      "title_bytes",
+      reasons,
+    ) ??
+      meaningfulString(message)?.trim() ??
+      meaningfulString(exception?.value)?.trim() ??
+      meaningfulString(exception?.type)?.trim() ??
+      (exception === null
+        ? LEVEL_TITLES[admission.level]
+        : "Exception without a type or message"),
     MAX_TITLE_BYTES,
     "title_bytes",
     reasons,
@@ -308,7 +325,15 @@ function normalizeFrames(
     reasons.add("exception_frames");
   }
   return value.slice(0, MAX_EXCEPTION_FRAMES).map((frame) => {
-    const redacted = redactRecord(frame, reasons);
+    const source = asRecord(frame);
+    const redacted = redactRecord(
+      {
+        ...source,
+        abs_path: sanitizeDiagnosticUrl(source.abs_path, "source"),
+        filename: sanitizeDiagnosticUrl(source.filename, "source"),
+      },
+      reasons,
+    );
     return pickDiagnosticScalars(
       redacted,
       [
@@ -419,9 +444,15 @@ function normalizeTags(
   reasons: Set<string>,
 ): Readonly<Record<string, string>> {
   const result = nullRecord() as Record<string, string>;
-  const entries = Object.entries(value).sort(([left], [right]) =>
-    compareCodePoints(left, right),
-  );
+  const entries = Object.entries(value)
+    .filter(([key]) => {
+      if (key === "contentPreview") reasons.add("tags");
+      return (
+        !isSensitiveDynamicKey(key) &&
+        !isSensitiveDynamicKey(safeDecode(key) ?? key)
+      );
+    })
+    .sort(([left], [right]) => compareCodePoints(left, right));
   if (entries.length > MAX_TAGS) {
     reasons.add("tags");
   }
@@ -429,18 +460,13 @@ function normalizeTags(
     if (Object.keys(result).length >= MAX_TAGS) {
       break;
     }
-    if (key === "contentPreview") {
-      reasons.add("tags");
-      continue;
-    }
     const boundedKey = bounded(key, MAX_TAG_KEY_BYTES, "tags", reasons);
     if (Object.hasOwn(result, boundedKey)) {
       reasons.add("tags");
       continue;
     }
-    const raw = isSensitiveKey(key) ? "[REDACTED]" : rawValue;
     const value =
-      normalizedString(raw, MAX_TAG_VALUE_BYTES, "tags", reasons) ?? "";
+      normalizedString(rawValue, MAX_TAG_VALUE_BYTES, "tags", reasons) ?? "";
     result[boundedKey] = value;
   }
   return result;
@@ -575,64 +601,72 @@ function sanitizeContexts(
     ...contexts,
     request: {
       method: request.method,
-      url:
-        typeof request.url === "string"
-          ? sanitizeRequestUrl(request.url)
-          : undefined,
+      url: sanitizeDiagnosticUrl(request.url, "request"),
       headers,
     },
   };
 }
 
-function sanitizeRequestUrl(value: string): string {
+function sanitizeDiagnosticUrl(
+  value: unknown,
+  field: "request" | "source",
+): string | undefined {
+  if (typeof value !== "string") return undefined;
+  const [location = ""] = value.trim().split("#", 1);
+  const queryStart = location.indexOf("?");
+  const path = queryStart === -1 ? location : location.slice(0, queryStart);
+  const scheme = /^[a-z][a-z\d+.-]*:/iu.exec(path)?.[0];
+  const hasAuthority = /^[\\/]{2}/u.test(path);
+  if (
+    field === "source" &&
+    ((scheme === undefined && !hasAuthority) ||
+      /^[a-z]:[\\/]/iu.test(path) ||
+      /^node:[\w./-]+$/u.test(path))
+  ) {
+    return `${redactUrlPath(path)}${sanitizeUrlQuery(queryStart === -1 ? "" : location.slice(queryStart))}`;
+  }
+  if (scheme !== undefined && !path.slice(scheme.length).startsWith("//")) {
+    return undefined;
+  }
   try {
-    const url = new URL(value, DUMMY_URL_ORIGIN);
+    const url = new URL(location, DUMMY_URL_ORIGIN);
     url.username = "";
     url.password = "";
-    redactSearchParameters(url.searchParams);
-    return url.origin === DUMMY_URL_ORIGIN
-      ? `${url.pathname}${url.search}${url.hash}`
-      : url.toString();
+    url.pathname = redactUrlPath(url.pathname);
+    url.search = sanitizeUrlQuery(url.search);
+    if (scheme !== undefined) return url.toString();
+    if (hasAuthority) return `//${url.host}${url.pathname}${url.search}`;
+    return `${url.pathname}${url.search}`;
   } catch {
-    return sanitizeMalformedUrl(value);
+    return undefined;
   }
 }
 
-function sanitizeMalformedUrl(value: string): string {
-  const withoutUserInfo = value.replace(/(\/\/)[^/?#@]*@/u, "$1");
-  const parts = withoutUserInfo.split("#", 2);
-  const beforeHash = parts[0] ?? "";
-  const hash = parts[1] ?? "";
-  const questionMark = beforeHash.indexOf("?");
-  if (questionMark === -1) {
-    return redactString(withoutUserInfo);
-  }
-  const path = beforeHash.slice(0, questionMark);
-  const query = beforeHash
-    .slice(questionMark + 1)
-    .split("&")
-    .map((part) => {
-      const equals = part.indexOf("=");
-      const key = equals === -1 ? part : part.slice(0, equals);
-      const rawValue = equals === -1 ? "" : part.slice(equals + 1);
-      return isSensitiveUrlParameter(safeDecode(key))
-        ? `${key}=%5BREDACTED%5D`
-        : `${key}${equals === -1 ? "" : `=${redactString(rawValue)}`}`;
-    });
-  return `${path}?${query.join("&")}${hash === "" ? "" : `#${hash}`}`;
+function redactUrlPath(path: string): string {
+  return path
+    .split(/([/\\])/u)
+    .map((segment) => {
+      const decoded = safeDecode(segment);
+      return decoded === null ||
+        redactString(decoded) !== decoded ||
+        redactString(segment) !== segment
+        ? "%5BREDACTED%5D"
+        : segment;
+    })
+    .join("");
 }
 
-function redactSearchParameters(parameters: URLSearchParams): void {
-  for (const [key, value] of parameters) {
-    parameters.set(
-      key,
-      isSensitiveUrlParameter(key) ? "[REDACTED]" : redactString(value),
-    );
+function sanitizeUrlQuery(query: string): string {
+  const parameters = new URLSearchParams();
+  for (const [key, value] of new URLSearchParams(query)) {
+    if (isSensitiveDynamicKey(key)) continue;
+    parameters.append(key, redactString(value));
   }
+  return parameters.size === 0 ? "" : `?${parameters.toString()}`;
 }
 
-function isSensitiveUrlParameter(key: string): boolean {
-  return isSensitiveKey(key);
+function isSensitiveDynamicKey(key: string): boolean {
+  return isSensitiveKey(key) || redactString(key) !== key;
 }
 
 function pickDiagnosticScalars(
@@ -698,25 +732,18 @@ function normalizedString(
   return bounded(String(redaction.value), limit, reason, reasons);
 }
 
-function normalizeMessage(value: unknown, reasons: Set<string>): string | null {
+export function selectEventMessage(value: unknown): string | null {
   if (typeof value === "string") {
-    return normalizedString(value, MAX_MESSAGE_BYTES, "message_bytes", reasons);
+    return meaningfulString(value);
   }
   const message = asRecord(value);
   return (
-    normalizedString(
-      message.formatted,
-      MAX_MESSAGE_BYTES,
-      "message_bytes",
-      reasons,
-    ) ??
-    normalizedString(
-      message.message,
-      MAX_MESSAGE_BYTES,
-      "message_bytes",
-      reasons,
-    )
+    meaningfulString(message.formatted) ?? meaningfulString(message.message)
   );
+}
+
+function meaningfulString(value: unknown): string | null {
+  return typeof value === "string" && value.trim().length > 0 ? value : null;
 }
 
 function enforceNormalizedEventLimit(
@@ -769,7 +796,7 @@ function enforceNormalizedEventLimit(
     event.id = null;
     event.occurredAt = "";
     event.receivedAt = "";
-    event.title = "";
+    event.title = LEVEL_TITLES[event.level];
     event.payload = nullRecord();
     refreshMetadata(event, reasons);
   }
@@ -833,11 +860,11 @@ function compareCodePoints(left: string, right: string): number {
   return leftPoints.length - rightPoints.length;
 }
 
-function safeDecode(value: string): string {
+function safeDecode(value: string): string | null {
   try {
     return decodeURIComponent(value);
   } catch {
-    return value;
+    return null;
   }
 }
 

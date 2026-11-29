@@ -39,18 +39,19 @@ One server process owns two independently registered HTTP applications and one
 SQLite database:
 
 ```text
-Sentry SDKs
-    |
-    v
-public ingest listener --> authenticate --> parse --> redact/normalize
-                                                    |
-                                                    v
-                                              group + SQLite
-                                                    |
-                       +----------------------------+------------------+
-                       |                            |                  |
-                       v                            v                  v
-              private UI/API              webhook outbox       retention
+Sentry SDKs --> public ingest listener --> authenticate + validate
+                                             |             |
+                                             |             +--> redact + normalize
+                                             |                        |
+                                      original Envelope               v
+                                             |                 group + SQLite
+                                             |                        |
+                                             |            private UI/API, outbox, retention
+                                             v
+                          successful local processing + shadow enabled
+                                             |
+                                             v
+                               configured legacy Sentry project
 ```
 
 The public listener registers only Envelope `POST`/`OPTIONS` routes and minimal
@@ -105,8 +106,12 @@ The ingest path has bounded body/decompression size, request time, concurrent
 parsing, source cardinality, and global/source/project rate limits. Credentials,
 origin, every event's environment and ID, storage admission, and complete
 Envelope validity are checked before persistence, forwarding, or outbox
-creation. An Envelope containing an invalid admitted event is rejected rather
-than partially persisted.
+creation. An Envelope containing an invalid admitted event is rejected before
+writing. Every admitted occurrence in a valid Envelope shares one SQLite
+transaction with its issue changes, facet aggregates, and webhook outbox rows.
+A write failure rolls back the Envelope and returns a retryable `503`.
+Accepted, discarded, and grouping counters are recorded after successful
+processing.
 
 SDK retries with the same event ID are idempotent and do not increment the
 occurrence count. Distinct event IDs remain distinct occurrences even when they
@@ -114,10 +119,21 @@ group into one issue. Exact transport states, item handling, admitted levels,
 responses, and tested SDK versions are defined in
 [Sentry compatibility](reference/sentry-compatibility.md).
 
-An ingest key may also select a fixed, trusted migration-forwarding destination.
-Forwarding never accepts a destination from request or event data, never stores
-the unredacted Envelope, and never changes the SDK response. It is a bounded,
-best-effort migration aid rather than durable product storage.
+### Migration shadow forwarding
+
+Forwarding is disabled by default. To opt in on a separate migration deployment,
+set `forwarding.mode` to `shadow` on the intended project and environment ingest
+key and set `forwarding.secretRef` to the service secret reference for that
+environment's trusted legacy Sentry HTTPS DSN. Provision that DSN in the service
+secret store and apply the project configuration. The project and host in the
+referenced DSN determine the destination.
+
+After successful local processing of an Envelope with a validated event item,
+shadow mode queues the original incoming Envelope bytes, including any items
+discarded locally and any personal or sensitive data present in the original.
+Local redaction applies only to the normalized representation. The bounded queue
+holds its copy in memory and forwards on a best-effort basis. Delivery outcomes
+do not change the SDK response.
 
 ## 5. Normalization and privacy
 
@@ -131,13 +147,21 @@ stores only the bounded data needed to diagnose an admitted failure:
 - selected, redacted contexts and extras; and
 - request, trace, and task correlation identifiers selected from safe aliases.
 
+The display title uses a nonblank SDK title, then message, exception value, or
+exception type. If none is available, it describes the exception or names the
+event level.
+
 Recursive redaction treats credential, authorization, cookie, token, password,
 secret, API-key, request-body, user-content, and content-preview fields as
 sensitive without regard to key case. Diagnostic strings also pass through
-secret-pattern redaction. Request context retains only a sanitized URL, method,
-and an allowlist of diagnostic headers; URL credentials and sensitive query
-values are removed. SentryBox never stores the unredacted request body or the
-original Envelope as product data.
+secret-pattern redaction. SentryBox omits sensitive tag names and their values
+before applying tag limits or resolving truncated-name collisions. Request
+context retains a sanitized URL, method, and an allowlist of diagnostic headers.
+For request URLs and stack frame `filename` and `abs_path`, SentryBox removes URL
+credentials, fragments, and sensitive query fields. It retains ordinary source
+paths and diagnostic query fields, masks recognized secrets in remaining query
+values and path segments, and drops malformed absolute URLs. SentryBox stores a
+bounded projection of the original Envelope and discards request bodies.
 
 | Normalized field      | Limit         |
 | --------------------- | ------------- |
@@ -155,6 +179,15 @@ consumers. Downloads and exports contain only this redacted stored model. Known
 differences from Sentry event fidelity are documented explicitly in the
 [compatibility matrix](reference/sentry-compatibility.md#compatibility-matrix).
 
+These rules apply when new events are ingested. Older rows and previously
+downloaded exports keep the data captured by the rules in effect at ingest.
+Operators can use issue deletion to remove affected retained events and
+deliveries, or let normal retention expire the data. Review the separate
+inventory of SQLite backups, snapshots, and exports and restrict, expire, or
+remove affected copies under the deployment's retention policy. Restoring an old
+backup can reintroduce these rows. Review the restored data before granting
+operator access or serving downloads.
+
 ## 6. Grouping and issue lifecycle
 
 The issue key is:
@@ -170,7 +203,9 @@ Fingerprint version 1 uses this precedence:
 2. For exceptions: exception type, normalized exception message, service, and
    up to five relevant application frames. This exception strategy applies only
    when the selected exception has a usable string `type` or `value`.
-3. Otherwise: logger, service, and a normalized title/message template. A
+3. Otherwise: logger, service, and a normalized message template. SentryBox
+   selects a nonblank string `message`, `message.formatted`, or
+   `message.message` before falling back to the SDK title. A
    stacktrace-only or otherwise nonempty exception without a usable string type
    or value falls through to this generic logger, service, and title/message
    strategy.
@@ -181,9 +216,13 @@ removed only when the path contains a stable `app`, `apps`, `lib`, `packages`, o
 `src` anchor; an unanchored absolute root remains part of the fingerprint and two
 different roots remain distinct. Query strings, UUIDs, common hash lengths,
 timestamps, and standalone numeric identifiers are normalized before hashing.
-The raw explanation and algorithm version are stored. A future algorithm change
-must use a new version and must not silently re-key existing issues. This is a
-SentryBox algorithm; parity with Sentry grouping is not implied.
+The explanation and algorithm version are stored. A future change to the hash
+or templating algorithm requires a new version. The message selection correction
+keeps version 1 and gives equivalent structured and plain messages the same
+fingerprint. Existing issue IDs and occurrences are preserved. If a structured
+message previously grouped by its title or an empty template, new occurrences
+may join a different issue. Retries of event IDs still present in storage keep
+their original issue. SentryBox defines and maintains this grouping algorithm.
 
 Issue states are `unresolved` and `resolved`:
 
