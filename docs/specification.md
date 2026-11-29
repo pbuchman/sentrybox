@@ -287,6 +287,7 @@ when free space falls below 256 MiB, storage becomes critical; SentryBox attempt
 reclamation and rejects ingest when safety cannot be established. This budget
 does not describe the size of an installation or external backup storage.
 
+The shipped executable uses these fixed thresholds and exposes no retention overrides.
 The status API reports physical usage, logical payload bytes, oldest retained
 event, retention outcomes, and whether ingest is accepting traffic.
 
@@ -342,10 +343,9 @@ The following invariants define a conforming SentryBox release:
 
 ### Reporting and privacy
 
-- The separately stated Node SDK and captured React Envelope evidence remains
-  accepted within the exact
-  [compatibility boundary](reference/sentry-compatibility.md); default SDK
-  transport and DSN-only migration are not inferred from that evidence.
+- The standalone HTTPS rehearsal checks exact event IDs using the pinned Node
+  SDKs and Chromium browser SDK with their default transports. Tested versions
+  and limitations are recorded in the [compatibility boundary](reference/sentry-compatibility.md).
 - Project and environment authority comes from the verified ingest key; payload
   metadata cannot cross that boundary.
 - Gzip and identity event Envelopes are bounded before persistence.
