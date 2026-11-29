@@ -203,6 +203,28 @@ if [[ -e "${error_hub_current_state}" || -L "${error_hub_current_state}" ]]; the
   had_previous=1
   previous_image="${ERROR_HUB_STATE_IMAGE}"
   private_origin="${ERROR_HUB_STATE_PRIVATE_ORIGIN}"
+  if [[ "${ERROR_HUB_STATE_SHA}" == "${request_sha}" ]]; then
+    if [[ "${previous_image}" != "${resolved_image}" ]]; then
+      printf 'The committed image for this SHA differs from the approved release.\n' >&2
+      exit 1
+    fi
+    if [[ -e "${error_hub_routing_pending}" ]]; then
+      printf 'Routing recovery is pending for the committed release.\n' >&2
+      exit 1
+    fi
+    # A second valid delivery must not make the running release its own
+    # rollback target. Check the actual Compose container before acknowledging it.
+    container_id="$(ERROR_HUB_IMAGE="${resolved_image}" ERROR_HUB_PRIVATE_ORIGIN="${private_origin}" \
+      error_hub_docker_compose ps -q sentrybox)"
+    if [[ -z "${container_id}" ]] || [[ "$(docker inspect --type container \
+      --format '{{.Config.Image}} {{.State.Status}} {{if .State.Health}}{{.State.Health.Status}}{{end}}' \
+      "${container_id}")" != "${resolved_image} running healthy" ]]; then
+      printf 'The running Compose service does not match the healthy committed release.\n' >&2
+      exit 1
+    fi
+    printf 'SentryBox is already running the approved release %s.\n' "${request_sha}"
+    exit 0
+  fi
 else
   readonly private_origin_file="${error_hub_state_directory}/private-origin"
   if ! error_hub_require_root_private_file \

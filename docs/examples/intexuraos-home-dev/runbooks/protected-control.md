@@ -271,3 +271,9 @@ request before maintenance. Check the release attempt and journal before
 retrying. Install this protected control revision after the first image release
 that produces the approval job. Local manual rollback uses the already
 committed image and checkpoint.
+
+A second valid request for the committed SHA verifies the approval and tag
+again. It preserves the existing rollback checkpoint and succeeds only when
+the committed digest matches the running, healthy Compose container and no
+routing recovery is pending. On a mismatch, inspect the running service and
+the deployment journal before reconciling the runtime.

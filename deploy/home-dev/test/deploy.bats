@@ -125,7 +125,14 @@ case "$1 $2 $3" in
   "info  "|"compose version ") exit 0 ;;
 esac
 if printf ' %s ' "$*" | grep -q ' compose .* ps -q sentrybox '; then
-  [ "${ERROR_HUB_FAKE_PORTS_BUSY:-0}" = 1 ] && printf 'existing-container\n'
+  if [ -f "${ERROR_HUB_FAKE_STATE}/running-image" ] || [ "${ERROR_HUB_FAKE_PORTS_BUSY:-0}" = 1 ]; then
+    printf 'existing-container\n'
+  fi
+  exit 0
+fi
+if [ "$1 $2 $3" = 'inspect --type container' ]; then
+  [ -f "${ERROR_HUB_FAKE_STATE}/running-image" ] || exit 1
+  printf '%s %s\n' "$(cat "${ERROR_HUB_FAKE_STATE}/running-image")" "${ERROR_HUB_FAKE_CONTAINER_STATE:-running healthy}"
   exit 0
 fi
 if [ "$1" = inspect ]; then
@@ -252,6 +259,7 @@ if printf ' %s ' "$*" | grep -q ' compose .* up -d --wait --remove-orphans '; th
     exit 1
   fi
   [ "${ERROR_HUB_FAKE_UP_FAIL:-0}" = 1 ] && [ "${count}" -eq 1 ] && exit 1
+  printf '%s\n' "${ERROR_HUB_IMAGE}" >"${ERROR_HUB_FAKE_STATE}/running-image"
   exit 0
 fi
 exit 0
@@ -2604,4 +2612,70 @@ EOF
   run "${repository_root}/deploy/home-dev/deploy.sh"
   [ "${status}" -ne 0 ]
   ! grep -F ' pull ' "${ERROR_HUB_COMMAND_LOG}"
+}
+
+commit_candidate_and_repeat_request() {
+  write_runtime_state
+  printf 'initial database\n' >"${fixture_root}/var/lib/sentrybox/data/error-hub.sqlite"
+  "${repository_root}/deploy/home-dev/deploy.sh"
+  state="${fixture_root}/var/lib/sentrybox-deploy/current.env"
+  checkpoint="${fixture_root}/var/lib/sentrybox/backups/$(sed -n 's/^ERROR_HUB_ROLLBACK_GENERATION=//p' "${state}")"
+  grep -Fx "ERROR_HUB_DEPLOYED_SHA=${ERROR_HUB_FAKE_HEAD_SHA}" "${checkpoint}/previous.env"
+  sha256sum "${state}" "${checkpoint}/previous.env" "${checkpoint}/predeploy.sqlite" >"${fixture_root}/before-repeat"
+  : >"${ERROR_HUB_COMMAND_LOG}"
+  write_valid_request
+}
+
+@test "a second valid request for the running release preserves its original rollback checkpoint" {
+  commit_candidate_and_repeat_request
+  run "${repository_root}/deploy/home-dev/deploy.sh"
+  [ "${status}" -eq 0 ]
+  sha256sum -c "${fixture_root}/before-repeat"
+  grep -F 'api.github.com/repos/pbuchman/sentrybox/actions/runs/' "${ERROR_HUB_COMMAND_LOG}"
+  grep -F ' pull ' "${ERROR_HUB_COMMAND_LOG}"
+  ! grep -E 'systemctl reload caddy| up -d |sentrybox-check=backup' "${ERROR_HUB_COMMAND_LOG}"
+  [ ! -e "${fixture_root}/var/lib/sentrybox-deploy/deploy-request.json" ]
+  run "${repository_root}/deploy/home-dev/rollback.sh"
+  [ "${status}" -eq 0 ]
+  grep -Fx "ERROR_HUB_DEPLOYED_SHA=${ERROR_HUB_FAKE_HEAD_SHA}" "${state}"
+}
+
+@test "a repeated release fails with its checkpoint intact on runtime or routing drift" {
+  commit_candidate_and_repeat_request
+  running_image="${ERROR_HUB_FAKE_STATE}/running-image"
+  approved_image="$(cat "${running_image}")"
+  pending="${fixture_root}/var/lib/sentrybox-deploy/deploy-routing.pending"
+  for problem in wrong-image unhealthy missing pending-route; do
+    printf '%s\n' "${approved_image}" >"${running_image}"
+    case "${problem}" in
+      wrong-image) printf 'unrelated-image\n' >"${running_image}" ;;
+      unhealthy) export ERROR_HUB_FAKE_CONTAINER_STATE='running unhealthy' ;;
+      missing) rm "${running_image}" ;;
+      pending-route) : >"${pending}" ;;
+    esac
+    write_valid_request
+    run "${repository_root}/deploy/home-dev/deploy.sh"
+    [ "${status}" -ne 0 ]
+    sha256sum -c "${fixture_root}/before-repeat"
+    unset ERROR_HUB_FAKE_CONTAINER_STATE
+  done
+  [ -f "${pending}" ]
+  ! grep -E 'systemctl reload caddy| up -d ' "${ERROR_HUB_COMMAND_LOG}"
+}
+
+@test "a repeated release checks registry approval and the committed identity before accepting the runtime" {
+  commit_candidate_and_repeat_request
+  export ERROR_HUB_FAKE_TAG_DIGEST='sha256:cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc'
+  run "${repository_root}/deploy/home-dev/deploy.sh"
+  [ "${status}" -ne 0 ]
+  [[ "${output}" == *'differs from the approved release digest'* ]]
+  sha256sum -c "${fixture_root}/before-repeat"
+  ! grep -E ' compose | inspect ' "${ERROR_HUB_COMMAND_LOG}"
+  write_valid_request
+  export ERROR_HUB_FAKE_APPROVED_DIGEST="${ERROR_HUB_FAKE_TAG_DIGEST}"
+  run "${repository_root}/deploy/home-dev/deploy.sh"
+  [ "${status}" -ne 0 ]
+  [[ "${output}" == *'committed image for this SHA differs'* ]]
+  sha256sum -c "${fixture_root}/before-repeat"
+  ! grep -E ' compose | inspect ' "${ERROR_HUB_COMMAND_LOG}"
 }
