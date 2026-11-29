@@ -12,6 +12,8 @@ the current example deployment, and historical implementation records.
 
 ## Reference
 
+- [Image build inputs and verification](reference/image-builds.md) — pinned runtime, update procedure and measured clean rebuild results.
+
 - [Normative Sentry compatibility](reference/sentry-compatibility.md) — tested
   SDK and protocol coverage, explicit unsupported capabilities, fidelity gaps,
   API and MCP limits, and storage semantics.
