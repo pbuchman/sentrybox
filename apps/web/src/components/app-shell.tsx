@@ -8,6 +8,7 @@ interface AppShellProps {
   readonly activeProjectSlug: string | null;
   readonly system: SystemStatus | null;
   readonly onSelectProject: (slug: string) => void;
+  readonly inert?: boolean;
   readonly children: ReactNode;
 }
 
@@ -16,6 +17,7 @@ export function AppShell({
   activeProjectSlug,
   system,
   onSelectProject,
+  inert,
   children,
 }: AppShellProps) {
   const mobile = useMedia("(max-width: 760px)");
@@ -28,7 +30,7 @@ export function AppShell({
     system.outbox.deadLetter === 0;
 
   return (
-    <div className="product-shell">
+    <div className="product-shell" inert={inert}>
       {mobile ? null : (
         <aside className="project-rail" aria-label="Project navigation">
           <a className="brand" href="/">

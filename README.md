@@ -101,23 +101,20 @@ Home Dev deployment:
 pnpm dev:web:fixtures
 ```
 
-Open `http://127.0.0.1:4173`. Fixture mode provides several projects, issues,
-occurrences, delivery failures, and working UI mutations so that project
-selection, filters, sorting, evidence, and destructive confirmations can be
-verified immediately.
+Open `http://127.0.0.1:4173`. Fixture mode provides synthetic projects, issues,
+occurrences, delivery failures, and UI mutations. Filtering and downloads use
+the same synthetic records. All fixture data and downloads stay in the browser,
+and the development proxy is disabled in this mode.
 
-To inspect real retained data without rebuilding or deploying the server, use
-the read-only Home Dev proxy:
+To inspect retained data through the read-only development proxy, explicitly
+set the private API origin:
 
 ```bash
-pnpm dev:web
+SENTRYBOX_DEV_API_TARGET=https://example:8443 pnpm dev:web
 ```
 
-The proxy targets the current reference deployment at
-`https://home-dev.taild6ad57.ts.net:8443` by default. Override it without
-changing source files with `SENTRYBOX_DEV_API_TARGET=https://example:8443`.
-Local proxy mode disables resolve, reopen, delete, and delivery retry actions;
-use fixture mode to exercise them safely.
+Substitute the approved origin for your deployment. Use fixture mode to
+exercise resolve, reopen, delete, and delivery retry actions.
 
 The repository includes `.node-version` for the pinned local runtime. Run the
 complete verification before publishing a change:

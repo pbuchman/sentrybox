@@ -1,6 +1,6 @@
 import type {
   EventDetail,
-  EventListResponse,
+  EventSummary,
   Facets,
   IssueDetail,
   IssueListItem,
@@ -23,14 +23,12 @@ const seedIssues: readonly IssueListItem[] = [
     "TypeError: Cannot read properties of undefined",
     "error",
     143,
-    18,
   ),
   makeIssue(
     42,
     0,
     "TimeoutError: upstream request exceeded 10s",
     "fatal",
-    38,
     38,
     22,
   ),
@@ -40,7 +38,6 @@ const seedIssues: readonly IssueListItem[] = [
     "Message delivery returned an invalid response",
     "warn",
     12,
-    12,
     79,
   ),
   makeIssue(
@@ -48,7 +45,6 @@ const seedIssues: readonly IssueListItem[] = [
     0,
     "Authentication token is no longer valid",
     "error",
-    7,
     7,
     150,
     "resolved",
@@ -59,12 +55,15 @@ const seedIssues: readonly IssueListItem[] = [
     "Invoice export failed during PDF rendering",
     "error",
     24,
-    24,
     11,
   ),
-  makeIssue(52, 1, "Payment provider rate limit reached", "warn", 9, 9, 64),
-  makeIssue(61, 2, "Failed to preload the product image", "warn", 17, 17, 7),
+  makeIssue(52, 1, "Payment provider rate limit reached", "warn", 9, 64),
+  makeIssue(61, 2, "Failed to preload the product image", "warn", 17, 7),
 ];
+
+const seedOccurrences = new Map(
+  seedIssues.map((issue) => [issue.id, makeOccurrences(issue)]),
+);
 
 export function createFixtureApi(): OperatorApi {
   let issues = [...seedIssues];
@@ -74,18 +73,18 @@ export function createFixtureApi(): OperatorApi {
     return {
       ...issue,
       facets: {
-        environment: [
-          issueFacet("production", issue.occurrenceCount, issue.lastSeen),
-        ],
-        release: [
-          issueFacet(releaseFor(issue), issue.occurrenceCount, issue.lastSeen),
-        ],
-        service: [
-          issueFacet(serviceFor(issue), issue.occurrenceCount, issue.lastSeen),
-        ],
-        level: [
-          issueFacet(issue.highestLevel, issue.occurrenceCount, issue.lastSeen),
-        ],
+        environment: aggregate(occurrencesFor(id), (item) => item.environment),
+        release: aggregate(
+          occurrencesFor(id),
+          (item) => item.release,
+          "release",
+        ),
+        service: aggregate(
+          occurrencesFor(id),
+          (item) => item.service,
+          "service",
+        ),
+        level: aggregate(occurrencesFor(id), (item) => item.level),
       },
       deliveries:
         id === 42
@@ -110,14 +109,34 @@ export function createFixtureApi(): OperatorApi {
 
   return {
     async listIssues(filters) {
-      const filtered = filterIssues(issues, filters);
-      return { items: filtered, nextCursor: null, facets: facetsFor(filtered) };
+      const matches = filterOccurrences(issues, filters);
+      const sorted = issues.toSorted(
+        (a, b) => b.lastSeen.localeCompare(a.lastSeen) || b.id - a.id,
+      );
+      const filtered = sorted.flatMap((issue) => {
+        const events = matches.filter((match) => match.issue.id === issue.id);
+        const first = events[0];
+        return first === undefined
+          ? []
+          : [
+              {
+                ...issue,
+                matchingCount: events.length,
+                matchingEventId: first.event.id,
+              },
+            ];
+      });
+      return {
+        ...paginate(
+          filtered,
+          filters.get("cursor"),
+          Number(filters.get("limit") ?? 50),
+        ),
+        facets: facetsFor(matches),
+      };
     },
     async getFacets(filters) {
-      const scoped = filters.has("project")
-        ? filterIssues(issues, filters)
-        : issues;
-      return facetsFor(scoped);
+      return facetsFor(filterOccurrences(issues, filters));
     },
     async getSystemStatus() {
       return {
@@ -130,13 +149,18 @@ export function createFixtureApi(): OperatorApi {
     async getIssue(id) {
       return detailFor(id);
     },
-    async listIssueEvents(id): Promise<EventListResponse> {
+    async listIssueEvents(id, cursor) {
       requiredIssue(issues, id);
-      return { items: occurrencesFor(id), nextCursor: null };
+      return paginate(occurrencesFor(id), cursor ?? null, 50);
+    },
+    async getIssueEvent(id, eventId) {
+      const issue = requiredIssue(issues, id);
+      const event = occurrencesFor(id).find((item) => item.id === eventId);
+      return event === undefined ? null : eventFor(issue, event);
     },
     async getEvent(rowId) {
-      const issueId = Math.floor(rowId / 10);
-      return eventFor(detailFor(issueId), rowId);
+      const issue = requiredIssue(issues, Math.floor(rowId / 1_000));
+      return eventFor(issue, occurrenceFor(issue.id, rowId));
     },
     async resolveIssue(id) {
       issues = updateStatus(issues, id, "resolved");
@@ -162,8 +186,37 @@ export function createFixtureApi(): OperatorApi {
         lastError: null,
       };
     },
-    eventDownloadUrl: (rowId) => `/api/events/${String(rowId)}/download`,
-    issueDownloadUrl: (id) => `/api/issues/${String(id)}/download`,
+    eventDownload(rowId) {
+      const issue = requiredIssue(issues, Math.floor(rowId / 1_000));
+      const occurrence = occurrenceFor(issue.id, rowId);
+      return {
+        filename: `event-${occurrence.id}.json`,
+        createBlob: async () =>
+          new Blob([JSON.stringify(eventFor(issue, occurrence).normalized)], {
+            type: "application/json",
+          }),
+      };
+    },
+    issueDownload(id) {
+      const issue = requiredIssue(issues, id);
+      return {
+        filename: `issue-${String(id)}.ndjson.gz`,
+        async createBlob() {
+          const records = occurrencesFor(id)
+            .toReversed()
+            .map(
+              (occurrence) =>
+                `${JSON.stringify(eventFor(issue, occurrence).normalized)}\n`,
+            );
+          const compressed = new Blob(records)
+            .stream()
+            .pipeThrough(new CompressionStream("gzip"));
+          return new Blob([await new Response(compressed).arrayBuffer()], {
+            type: "application/gzip",
+          });
+        },
+      };
+    },
   };
 }
 
@@ -173,13 +226,13 @@ function makeIssue(
   title: string,
   highestLevel: IssueListItem["highestLevel"],
   occurrenceCount: number,
-  matchingCount: number,
   minutesAgo = 2,
   status: IssueStatus = "unresolved",
 ): IssueListItem {
   const lastSeen = new Date(
     Date.UTC(2026, 6, 30, 11, 58) - minutesAgo * 60_000,
   ).toISOString();
+  const firstSeen = occurrenceTime(lastSeen, occurrenceCount - 1);
   return {
     id,
     project: projects[projectIndex] ?? projects[0]!,
@@ -188,76 +241,158 @@ function makeIssue(
     generation: 1,
     count: occurrenceCount,
     occurrenceCount,
-    matchingCount,
-    firstSeen: new Date(Date.parse(lastSeen) - 3 * 86_400_000).toISOString(),
+    matchingCount: occurrenceCount,
+    firstSeen,
     lastSeen,
     lastReceivedAt: new Date(Date.parse(lastSeen) + 1_000).toISOString(),
     highestLevel,
     resolvedAt: status === "resolved" ? lastSeen : null,
-    createdAt: new Date(Date.parse(lastSeen) - 3 * 86_400_000).toISOString(),
+    createdAt: firstSeen,
     updatedAt: lastSeen,
   };
 }
 
-function filterIssues(
-  items: readonly IssueListItem[],
+interface OccurrenceMatch {
+  readonly issue: IssueListItem;
+  readonly event: EventSummary;
+}
+
+function filterOccurrences(
+  issues: readonly IssueListItem[],
   filters: URLSearchParams,
-) {
-  const project = filters.get("project");
-  const query = filters.get("query")?.toLocaleLowerCase();
-  return items.filter((issue) => {
-    if (project !== null && issue.project.slug !== project) return false;
-    if (query !== undefined && !issue.title.toLocaleLowerCase().includes(query))
-      return false;
-    for (const status of filters.getAll("status")) {
-      if (status !== issue.status) return false;
-    }
-    const levels = filters.getAll("level");
-    if (levels.length > 0 && !levels.includes(issue.highestLevel)) return false;
-    return true;
+): readonly OccurrenceMatch[] {
+  const projects = filters.getAll("project");
+  const statuses = filters.getAll("status");
+  const releases = filters.getAll("release");
+  const environments = filters.getAll("environment");
+  const services = filters.getAll("service");
+  const levels = filters.getAll("level");
+  const from = filters.get("from");
+  const to = filters.get("to");
+  const query = filters.get("query")?.trim().toLowerCase() ?? "";
+  return issues.flatMap((issue) => {
+    if (
+      (projects.length > 0 &&
+        !projects.includes(issue.project.slug) &&
+        !projects.includes(issue.project.id)) ||
+      (statuses.length > 0 && !statuses.includes(issue.status))
+    )
+      return [];
+    return occurrencesFor(issue.id)
+      .filter(
+        (event) =>
+          includesNullable(releases, event.release) &&
+          includesNullable(services, event.service) &&
+          (environments.length === 0 ||
+            environments.includes(event.environment)) &&
+          (levels.length === 0 || levels.includes(event.level)) &&
+          (from === null || event.occurredAt >= from) &&
+          (to === null || event.occurredAt <= to) &&
+          (query.length === 0 ||
+            [
+              issue.title,
+              event.title,
+              event.message,
+              event.exceptionType,
+              event.culprit,
+            ].some((value) => value?.toLowerCase().includes(query) === true)),
+      )
+      .map((event) => ({ issue, event }));
   });
 }
 
-function facetsFor(items: readonly IssueListItem[]): Facets {
+function includesNullable(
+  values: readonly string[],
+  value: string | null,
+): boolean {
+  return (
+    values.length === 0 ||
+    values.includes(nullableQueryValue(value)) ||
+    (value !== null && values.includes(value))
+  );
+}
+
+function facetsFor(items: readonly OccurrenceMatch[]): Facets {
   return {
-    project: projects.map((project) =>
-      facet(
-        project.slug,
-        project.name,
-        items.filter((item) => item.project.slug === project.slug).length,
-      ),
+    project: aggregate(
+      items.map(({ issue, event }) => ({ ...event, issue })),
+      (item) => item.issue.project.slug,
+    ).map((item) => ({
+      ...item,
+      label:
+        projects.find((project) => project.slug === item.value)?.name ??
+        item.label,
+    })),
+    release: aggregate(
+      items.map(({ event }) => event),
+      (item) => item.release,
+      "release",
     ),
-    release: aggregate(items, releaseFor),
-    environment:
-      items.length === 0
-        ? []
-        : [facet("production", "production", items.length)],
-    service: aggregate(items, serviceFor),
-    level: aggregate(items, (item) => item.highestLevel),
-    status: aggregate(items, (item) => item.status),
+    environment: aggregate(
+      items.map(({ event }) => event),
+      (item) => item.environment,
+    ),
+    service: aggregate(
+      items.map(({ event }) => event),
+      (item) => item.service,
+      "service",
+    ),
+    level: aggregate(
+      items.map(({ event }) => event),
+      (item) => item.level,
+    ),
+    status: aggregate(
+      items.map(({ issue, event }) => ({ ...event, status: issue.status })),
+      (item) => item.status,
+    ),
   };
 }
 
-function aggregate(
-  items: readonly IssueListItem[],
-  valueFor: (item: IssueListItem) => string,
+function aggregate<Event extends EventSummary>(
+  events: readonly Event[],
+  valueFor: (event: Event) => string | null,
+  nullable?: "release" | "service",
 ) {
-  const counts = new Map<string, number>();
-  for (const item of items)
-    counts.set(valueFor(item), (counts.get(valueFor(item)) ?? 0) + 1);
-  return [...counts].map(([value, count]) => facet(value, value, count));
+  const groups = new Map<string | null, { count: number; lastSeen: string }>();
+  for (const event of events) {
+    const value = valueFor(event);
+    const group = groups.get(value);
+    groups.set(value, {
+      count: (group?.count ?? 0) + 1,
+      lastSeen:
+        group !== undefined && group.lastSeen > event.occurredAt
+          ? group.lastSeen
+          : event.occurredAt,
+    });
+  }
+  return [...groups].map(([value, group]) => ({
+    ...group,
+    value,
+    queryValue:
+      nullable === undefined ? (value ?? "") : nullableQueryValue(value),
+    label: value ?? (nullable === "release" ? "Unknown version" : null),
+  }));
 }
 
-function facet(value: string, label: string, count: number) {
-  return { value, queryValue: value, label, count };
+function nullableQueryValue(value: string | null): string {
+  if (value === null) return "~v1:n";
+  const bytes = Array.from(new TextEncoder().encode(value), (byte) =>
+    String.fromCharCode(byte),
+  ).join("");
+  return `~v1:s:${btoa(bytes).replaceAll("+", "-").replaceAll("/", "_").replace(/=+$/u, "")}`;
 }
 
-function issueFacet(value: string, count: number, lastSeen: string) {
-  return { ...facet(value, value, count), lastSeen };
-}
-
-function releaseFor(issue: Pick<IssueListItem, "project" | "id">): string {
-  return issue.project.slug === "website" ? "web-2026.07.30" : "2026.07.30-a";
+function paginate<T>(
+  items: readonly T[],
+  cursor: string | null,
+  limit: number,
+) {
+  const start = cursor === null ? 0 : Number(cursor);
+  const end = start + limit;
+  return {
+    items: items.slice(start, end),
+    nextCursor: end < items.length ? String(end) : null,
+  };
 }
 
 function serviceFor(issue: Pick<IssueListItem, "project" | "id">): string {
@@ -266,49 +401,63 @@ function serviceFor(issue: Pick<IssueListItem, "project" | "id">): string {
   return issue.id === 42 ? "gateway-service" : "whatsapp-service";
 }
 
-function occurrencesFor(issueId: number) {
-  const issue = requiredIssue(seedIssues, issueId);
-  return [0, 1, 2].map((offset) => ({
-    id: `fixture-${String(issueId)}-${String(offset)}`,
-    rowId: issueId * 10 + offset,
-    issueId,
-    projectId: Number(issue.project.id),
-    projectSlug: issue.project.slug,
-    issueGeneration: 1,
-    environment: "production",
-    release: releaseFor(issue),
-    service: serviceFor(issue),
-    level: issue.highestLevel,
-    platform: "node",
-    title: issue.title,
-    message: "The operation did not complete successfully.",
-    exceptionType: issue.title.split(":")[0] ?? "Error",
-    culprit: "processRequest",
-    occurredAt: new Date(
-      Date.parse(issue.lastSeen) - offset * 25 * 60_000,
-    ).toISOString(),
-    receivedAt: issue.lastReceivedAt,
-    requestId: `req-${String(issueId)}-${String(offset)}`,
-    traceId: null,
-    taskId: null,
-    truncated: false,
-  }));
+function occurrencesFor(issueId: number): readonly EventSummary[] {
+  return seedOccurrences.get(issueId) ?? [];
 }
 
-function eventFor(issue: IssueDetail, rowId: number): EventDetail {
-  const occurrence = occurrencesFor(issue.id).find(
-    (item) => item.rowId === rowId,
-  );
-  if (occurrence === undefined) throw new Error("Fixture occurrence not found");
-  const query = `{environment="production",service="${serviceFor(issue)}"} |= "${occurrence.requestId}"`;
+function occurrenceFor(issueId: number, rowId: number): EventSummary {
+  const event = occurrencesFor(issueId).find((item) => item.rowId === rowId);
+  if (event === undefined) throw new Error("Fixture occurrence not found");
+  return event;
+}
+
+function occurrenceTime(lastSeen: string, offset: number): string {
+  return new Date(Date.parse(lastSeen) - offset * 25 * 60_000).toISOString();
+}
+
+function makeOccurrences(issue: IssueListItem): readonly EventSummary[] {
+  const currentRelease =
+    issue.project.slug === "website" ? "web-2026.07.30" : "2026.07.30-a";
+  return Array.from({ length: issue.occurrenceCount }, (_, offset) => {
+    const variant = issue.id === 41 ? offset % 3 : 0;
+    const occurredAt = occurrenceTime(issue.lastSeen, offset);
+    return {
+      id: `fixture-${String(issue.id)}-${String(offset)}`,
+      rowId: issue.id * 1_000 + offset,
+      issueId: issue.id,
+      projectId: Number(issue.project.id),
+      projectSlug: issue.project.slug,
+      issueGeneration: 1,
+      environment: variant === 1 ? "staging" : "production",
+      release:
+        variant === 1 ? "2026.07.29-b" : variant === 2 ? null : currentRelease,
+      service: variant === 1 ? "worker-service" : serviceFor(issue),
+      level: issue.highestLevel,
+      platform: "node",
+      title: issue.title,
+      message: "The operation did not complete successfully.",
+      exceptionType: issue.title.split(":")[0] ?? "Error",
+      culprit: "processRequest",
+      occurredAt,
+      receivedAt: new Date(Date.parse(occurredAt) + 1_000).toISOString(),
+      requestId: `req-${String(issue.id)}-${String(offset)}`,
+      traceId: null,
+      taskId: null,
+      truncated: false,
+    };
+  });
+}
+
+function eventFor(issue: IssueListItem, occurrence: EventSummary): EventDetail {
+  const query = `{environment="${occurrence.environment}",service="${occurrence.service ?? ""}"} |= "${occurrence.requestId}"`;
   return {
     ...occurrence,
-    id: rowId,
+    id: occurrence.rowId,
     eventId: occurrence.id,
     logLocator: {
       confidence: "exact_identifier",
       query,
-      grafanaUrl: "https://grafana.example/explore",
+      grafanaUrl: null,
       from: new Date(Date.parse(occurrence.occurredAt) - 120_000).toISOString(),
       to: new Date(Date.parse(occurrence.occurredAt) + 120_000).toISOString(),
       criteria: {

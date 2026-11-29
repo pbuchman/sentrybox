@@ -27,6 +27,7 @@ export interface IssueListItem {
   readonly count: number;
   readonly occurrenceCount: number;
   readonly matchingCount: number;
+  readonly matchingEventId?: string;
   readonly firstSeen: string;
   readonly lastSeen: string;
   readonly lastReceivedAt: string;
@@ -81,7 +82,7 @@ export interface WebhookDelivery {
 
 export interface IssueDetail extends Omit<
   IssueListItem,
-  "matchingCount" | "project"
+  "matchingCount" | "matchingEventId" | "project"
 > {
   readonly project: Project;
   readonly facets: {
@@ -208,19 +209,24 @@ export interface SystemStatus {
   readonly outbox: { readonly deadLetter: number };
 }
 
+export type DownloadSource =
+  | { readonly href: string }
+  | { readonly filename: string; readonly createBlob: () => Promise<Blob> };
+
 export interface OperatorApi {
   listIssues(filters: URLSearchParams): Promise<IssueListResponse>;
   getFacets(filters: URLSearchParams): Promise<Facets>;
   getSystemStatus(): Promise<SystemStatus>;
   getIssue(id: number): Promise<IssueDetail>;
   listIssueEvents(id: number, cursor?: string): Promise<EventListResponse>;
+  getIssueEvent(id: number, eventId: string): Promise<EventDetail | null>;
   getEvent(rowId: number): Promise<EventDetail>;
   resolveIssue(id: number): Promise<IssueDetail>;
   reopenIssue(id: number): Promise<IssueDetail>;
   deleteIssue(id: number): Promise<void>;
   retryDelivery(id: number): Promise<WebhookRedrive>;
-  eventDownloadUrl(rowId: number): string;
-  issueDownloadUrl(id: number): string;
+  eventDownload(rowId: number): DownloadSource;
+  issueDownload(id: number): DownloadSource;
 }
 
 export function createReadOnlyApi(api: OperatorApi): OperatorApi {
@@ -307,6 +313,17 @@ export function createApiClient(
         READ_OPTIONS,
       );
     },
+    async getIssueEvent(id, eventId) {
+      const query = new URLSearchParams({ eventId });
+      const path = `/api/issues/${String(id)}/events/by-id?${query.toString()}`;
+      try {
+        return await requestJson<EventDetail>(fetcher, path, READ_OPTIONS);
+      } catch (error) {
+        if (error instanceof ApiRequestError && error.status === 404)
+          return null;
+        throw error;
+      }
+    },
     async resolveIssue(id) {
       return requestJson<IssueDetail>(
         fetcher,
@@ -338,13 +355,22 @@ export function createApiClient(
         JSON_MUTATION_OPTIONS,
       );
     },
-    eventDownloadUrl(rowId) {
-      return `/api/events/${String(rowId)}/download`;
+    eventDownload(rowId) {
+      return { href: `/api/events/${String(rowId)}/download` };
     },
-    issueDownloadUrl(id) {
-      return `/api/issues/${String(id)}/download`;
+    issueDownload(id) {
+      return { href: `/api/issues/${String(id)}/download` };
     },
   };
+}
+
+class ApiRequestError extends Error {
+  constructor(
+    public readonly status: number,
+    message: string,
+  ) {
+    super(message);
+  }
 }
 
 async function requestJson<Result>(
@@ -374,5 +400,5 @@ async function request(
   } catch {
     // Keep the bounded status message when an intermediary returns non-JSON.
   }
-  throw new Error(message);
+  throw new ApiRequestError(response.status, message);
 }

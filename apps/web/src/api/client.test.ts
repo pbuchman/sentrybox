@@ -87,7 +87,23 @@ describe("private API client", () => {
       "/api/events/501",
       expect.objectContaining({ headers: { Accept: "application/json" } }),
     );
-    expect(api.eventDownloadUrl(501)).toBe("/api/events/501/download");
+    expect(api.eventDownload(501)).toEqual({
+      href: "/api/events/501/download",
+    });
+  });
+
+  it("returns null only for a missing occurrence and encodes its SDK id", async () => {
+    const fetcher = vi
+      .fn()
+      .mockResolvedValueOnce(new Response(null, { status: 404 }))
+      .mockResolvedValueOnce(new Response(null, { status: 503 }));
+    const api = createApiClient(fetcher);
+    await expect(api.getIssueEvent(41, "sdk/id?x")).resolves.toBeNull();
+    expect(fetcher).toHaveBeenCalledWith(
+      "/api/issues/41/events/by-id?eventId=sdk%2Fid%3Fx",
+      expect.objectContaining({ headers: { Accept: "application/json" } }),
+    );
+    await expect(api.getIssueEvent(41, "sdk/id?x")).rejects.toThrow("503");
   });
 
   it("passes an opaque cursor when loading another occurrence page", async () => {

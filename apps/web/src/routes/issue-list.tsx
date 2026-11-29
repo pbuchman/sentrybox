@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import type {
   Facets,
   IssueListItem,
@@ -14,6 +14,7 @@ import { issueSort, type IssueSort } from "../issue-sort.js";
 
 interface IssueListProps {
   readonly api: OperatorApi;
+  readonly headingRef: (heading: HTMLHeadingElement | null) => void;
   readonly onNavigate: (path: string) => void;
 }
 
@@ -37,7 +38,7 @@ const EMPTY_FACETS: Facets = {
   status: [],
 };
 
-export function IssueList({ api, onNavigate }: IssueListProps) {
+export function IssueList({ api, headingRef, onNavigate }: IssueListProps) {
   const mobile = useMedia("(max-width: 760px)");
   const [filters, setFilters] = useState(defaultFilters);
   const [catalog, setCatalog] = useState<CatalogState | null>(null);
@@ -47,6 +48,7 @@ export function IssueList({ api, onNavigate }: IssueListProps) {
   const [retry, setRetry] = useState(0);
   const [loadingMore, setLoadingMore] = useState(false);
   const [loadMoreError, setLoadMoreError] = useState(false);
+  const requestScope = useRef<symbol | null>(null);
   const activeProjectSlug = filters.get("project");
   const activeProject = catalog?.projects.find(
     (project) => project.queryValue === activeProjectSlug,
@@ -74,15 +76,25 @@ export function IssueList({ api, onNavigate }: IssueListProps) {
     };
   }, [api, retry]);
 
-  const selectProject = useCallback((slug: string): void => {
-    const next = new URLSearchParams();
-    next.set("project", slug);
-    next.set("status", "unresolved");
+  const applyFilters = useCallback((next: URLSearchParams): void => {
+    requestScope.current = null;
     updateQuery(next);
-    setFilters(next);
     setState(null);
+    setError(false);
+    setLoadingMore(false);
     setLoadMoreError(false);
+    setFilters(new URLSearchParams(next));
   }, []);
+
+  const selectProject = useCallback(
+    (slug: string): void => {
+      const next = new URLSearchParams();
+      next.set("project", slug);
+      next.set("status", "unresolved");
+      applyFilters(next);
+    },
+    [applyFilters],
+  );
 
   useEffect(() => {
     if (
@@ -99,15 +111,20 @@ export function IssueList({ api, onNavigate }: IssueListProps) {
       setState(null);
       return;
     }
-    let active = true;
+    const scope = Symbol();
+    requestScope.current = scope;
+    const isCurrent = () => requestScope.current === scope;
     setError(false);
     setState(null);
     const sort = issueSort(filters.get("sort"));
     const apiFilters = apiFiltersFor(filters);
     const facetsRequest = api.getFacets(facetCatalogScope(filters));
-    void Promise.all([listForSort(api, apiFilters, sort), facetsRequest])
+    void Promise.all([
+      listForSort(api, apiFilters, sort, isCurrent),
+      facetsRequest,
+    ])
       .then(([page, facets]) => {
-        if (!active) return;
+        if (!isCurrent()) return;
         setState({
           items: sortIssues(page.items, sort),
           facets,
@@ -115,19 +132,12 @@ export function IssueList({ api, onNavigate }: IssueListProps) {
         });
       })
       .catch(() => {
-        if (active) setError(true);
+        if (isCurrent()) setError(true);
       });
     return () => {
-      active = false;
+      if (isCurrent()) requestScope.current = null;
     };
   }, [activeProjectSlug, api, catalog, filters, retry]);
-
-  const applyFilters = useCallback((next: URLSearchParams): void => {
-    updateQuery(next);
-    setState(null);
-    setLoadMoreError(false);
-    setFilters(new URLSearchParams(next));
-  }, []);
 
   const clearFilters = useCallback((): void => {
     if (activeProjectSlug === null) return;
@@ -139,13 +149,21 @@ export function IssueList({ api, onNavigate }: IssueListProps) {
   }, [activeProjectSlug, applyFilters]);
 
   const loadMore = async (): Promise<void> => {
-    if (state?.nextCursor === null || state === null) return;
+    const scope = requestScope.current;
+    if (
+      scope === null ||
+      loadingMore ||
+      state === null ||
+      state.nextCursor === null
+    )
+      return;
     setLoadingMore(true);
     setLoadMoreError(false);
     const next = apiFiltersFor(filters);
     next.set("cursor", state.nextCursor);
     try {
       const page = await api.listIssues(next);
+      if (requestScope.current !== scope) return;
       setState((current) => {
         if (current === null) return null;
         return {
@@ -155,9 +173,9 @@ export function IssueList({ api, onNavigate }: IssueListProps) {
         };
       });
     } catch {
-      setLoadMoreError(true);
+      if (requestScope.current === scope) setLoadMoreError(true);
     } finally {
-      setLoadingMore(false);
+      if (requestScope.current === scope) setLoadingMore(false);
     }
   };
 
@@ -173,6 +191,7 @@ export function IssueList({ api, onNavigate }: IssueListProps) {
   if (catalogError || catalog === null) {
     return (
       <ErrorScreen
+        headingRef={headingRef}
         title="Projects could not be loaded"
         message="SentryBox could not reach the private project catalog."
         onRetry={() => setRetry((value) => value + 1)}
@@ -190,6 +209,7 @@ export function IssueList({ api, onNavigate }: IssueListProps) {
       <main id="main-content" className="issues-page">
         {activeProject === undefined ? (
           <ProjectChooser
+            headingRef={headingRef}
             projects={catalog.projects}
             onSelectProject={selectProject}
           />
@@ -197,7 +217,9 @@ export function IssueList({ api, onNavigate }: IssueListProps) {
           <>
             <header className="issues-heading">
               <p className="project-context">{projectName}</p>
-              <h1>Issues</h1>
+              <h1 ref={headingRef} tabIndex={-1}>
+                Issues
+              </h1>
             </header>
             <FilterBar
               facets={state?.facets ?? EMPTY_FACETS}
@@ -262,6 +284,7 @@ export function IssueList({ api, onNavigate }: IssueListProps) {
                         <IssueRow
                           key={issue.id}
                           issue={issue}
+                          filters={filters}
                           variant="table"
                           onNavigate={onNavigate}
                         />
@@ -274,6 +297,7 @@ export function IssueList({ api, onNavigate }: IssueListProps) {
                       <IssueRow
                         key={issue.id}
                         issue={issue}
+                        filters={filters}
                         variant="card"
                         onNavigate={onNavigate}
                       />
@@ -317,16 +341,20 @@ export function IssueList({ api, onNavigate }: IssueListProps) {
 }
 
 function ProjectChooser({
+  headingRef,
   projects,
   onSelectProject,
 }: {
+  readonly headingRef: IssueListProps["headingRef"];
   readonly projects: Facets["project"];
   readonly onSelectProject: (slug: string) => void;
 }) {
   return (
     <section className="project-chooser">
       <Icon name="box" size={42} />
-      <h1>Choose a project</h1>
+      <h1 ref={headingRef} tabIndex={-1}>
+        Choose a project
+      </h1>
       <p>Issues, filters and releases are always scoped to one project.</p>
       {projects.length === 0 ? (
         <div className="empty-state">
@@ -376,17 +404,21 @@ function LoadingScreen({ label }: { readonly label: string }) {
 }
 
 function ErrorScreen({
+  headingRef,
   title,
   message,
   onRetry,
 }: {
+  readonly headingRef: IssueListProps["headingRef"];
   readonly title: string;
   readonly message: string;
   readonly onRetry: () => void;
 }) {
   return (
     <main id="main-content" className="standalone-state" role="alert">
-      <h1>{title}</h1>
+      <h1 ref={headingRef} tabIndex={-1}>
+        {title}
+      </h1>
       <p>{message}</p>
       <button className="button button-primary" type="button" onClick={onRetry}>
         Try again
@@ -419,13 +451,14 @@ async function listForSort(
   api: OperatorApi,
   filters: URLSearchParams,
   sort: IssueSort,
+  isCurrent: () => boolean,
 ) {
   const first = await api.listIssues(filters);
   if (sort === "last-desc" || first.nextCursor === null) return first;
   const items = [...first.items];
   let cursor: string | null = first.nextCursor;
   const seen = new Set<string>();
-  while (cursor !== null && !seen.has(cursor)) {
+  while (isCurrent() && cursor !== null && !seen.has(cursor)) {
     seen.add(cursor);
     const next = new URLSearchParams(filters);
     next.set("cursor", cursor);

@@ -75,5 +75,8 @@ function formatUtc(value: string): string {
   const hour = String(date.getUTCHours()).padStart(2, "0");
   const minute = String(date.getUTCMinutes()).padStart(2, "0");
   const second = String(date.getUTCSeconds()).padStart(2, "0");
-  return `${year}-${month}-${day} ${hour}:${minute}:${second} UTC`;
+  const milliseconds = date.getUTCMilliseconds();
+  const fraction =
+    milliseconds === 0 ? "" : `.${String(milliseconds).padStart(3, "0")}`;
+  return `${year}-${month}-${day} ${hour}:${minute}:${second}${fraction} UTC`;
 }

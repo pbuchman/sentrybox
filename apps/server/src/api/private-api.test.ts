@@ -183,6 +183,7 @@ describe("private operator API", () => {
         id: firstIssueId,
         count: 3,
         matchingCount: 3,
+        matchingEventId: eventId(3),
         firstSeen: "2026-07-28T09:00:00.000Z",
         lastSeen: "2026-07-28T11:00:00.000Z",
         project: {
@@ -192,6 +193,17 @@ describe("private operator API", () => {
         },
       }),
     ]);
+
+    const olderRelease = await privateGet(
+      `/api/issues?release=${encodeURIComponent(NULL_FACET_QUERY)}`,
+    );
+    expect(olderRelease.json<{ items: unknown[] }>().items).toContainEqual(
+      expect.objectContaining({
+        id: firstIssueId,
+        matchingCount: 1,
+        matchingEventId: eventId(1),
+      }),
+    );
     expect(firstBody.nextCursor).toBeTypeOf("string");
     expect(firstBody.facets).toBeTypeOf("object");
 
@@ -296,6 +308,21 @@ describe("private operator API", () => {
         normalized: expect.objectContaining({ release: null }),
       }),
     );
+  });
+
+  it("looks up an exact occurrence within its issue regardless of event page boundaries", async () => {
+    const lookup = (issueId: number, sdkId: string) =>
+      privateGet(
+        `/api/issues/${String(issueId)}/events/by-id?${new URLSearchParams({ eventId: sdkId }).toString()}`,
+      );
+    const exact = await lookup(firstIssueId, eventId(1));
+    expect(exact.statusCode).toBe(200);
+    expect(exact.json()).toEqual(
+      (await privateGet(`/api/events/${String(firstEventRowId)}`)).json(),
+    );
+    expect((await lookup(secondIssueId, eventId(1))).statusCode).toBe(404);
+    expect((await lookup(firstIssueId, eventId(999))).statusCode).toBe(404);
+    expect((await lookup(firstIssueId, "")).statusCode).toBe(400);
   });
 
   it("returns a transported log title fallback when only an SDK trace context exists", async () => {
