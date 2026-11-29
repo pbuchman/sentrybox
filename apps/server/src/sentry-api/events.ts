@@ -9,6 +9,7 @@ import {
   eventPayload,
   findEventForIssue,
   resolveIssueContext,
+  projectInScope,
   sentryNotFound,
   type SentryFacadeOptions,
   issueIdFromLocator,
@@ -80,7 +81,8 @@ export function registerSentryEventRoutes(
            AND EXISTS (SELECT 1 FROM events WHERE issue_id = i.id)`,
         )
         .get(issueId) as { occurrence_count: number; slug: string } | undefined;
-      if (context === undefined) return sentryNotFound(reply);
+      if (context === undefined || !projectInScope(options, context.slug))
+        return sentryNotFound(reply);
       const query = parseListQuery(request.query, options);
       const rows = options.database
         .prepare(
