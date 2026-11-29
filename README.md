@@ -75,6 +75,11 @@ flowchart LR
 
 ## Run it with your own application
 
+Choose a tagged build from [GitHub Releases](https://github.com/pbuchman/sentrybox/releases).
+Each preview identifies the Linux amd64 image by its full OCI digest. The
+[container package](https://github.com/pbuchman/sentrybox/pkgs/container/sentrybox)
+also lists commit-addressed images.
+
 The Linux amd64 starter creates a backend project with one staging key, HTTPS
 ingest, a loopback operator console and a persistent SQLite volume. Send a real
 exception, open the returned event ID, download its redacted record and reopen
