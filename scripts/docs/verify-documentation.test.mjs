@@ -577,3 +577,25 @@ test("documents the hardened one-time bootstrap token source", async () => {
   assert.match(runbook, /not a scheduled rotation credential/isu);
   assert.doesNotMatch(runbook, /systemd credential/iu);
 });
+
+test("the matrix names the exact MCP, Node SDK and captured React fixture versions", async () => {
+  const fromRepository = (file) => readFile(resolve(repositoryRoot, file), "utf8");
+  const matrix = await fromRepository("docs/reference/sentry-compatibility.md");
+  const root = JSON.parse(await fromRepository("package.json"));
+  const server = JSON.parse(await fromRepository("apps/server/package.json"));
+  const fixture = await fromRepository("packages/protocol/test/fixtures/browser-event.envelope");
+  const fixtureSdk = JSON.parse(fixture.split("\n", 1)[0]).sdk;
+
+  const documentedVersions = (name) =>
+    [...new Set([...matrix.matchAll(/`(@sentry\/[a-z-]+)@([0-9.]+)`/gu)]
+      .filter(([, packageName]) => packageName === name)
+      .map(([, , version]) => version))].sort();
+
+  assert.deepEqual(documentedVersions("@sentry/mcp-server"), [server.devDependencies["@sentry/mcp-server"]]);
+  assert.deepEqual(documentedVersions("@sentry/node"), [
+    root.devDependencies["@sentry/node"],
+    root.devDependencies["sentry-node-v8"].split("@").at(-1),
+  ].sort());
+  assert.equal(fixtureSdk.name, "sentry.javascript.react");
+  assert.deepEqual(documentedVersions("@sentry/react"), [fixtureSdk.version]);
+});

@@ -16,6 +16,7 @@ export default defineConfig({
   test: {
     projects: [
       {
+        extends: true,
         test: {
           name: "@sentrybox/server",
           include: [

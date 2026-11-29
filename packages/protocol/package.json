@@ -19,7 +19,6 @@
     "typecheck": "pnpm --dir ../.. exec tsc --build packages/protocol/tsconfig.json",
     "lint": "pnpm --dir ../.. exec eslint packages/protocol",
     "test": "pnpm --dir ../.. exec vitest run --config vitest.workspace.ts --project @sentrybox/protocol",
-    "test:integration": "pnpm --dir ../.. exec vitest run --passWithNoTests --dir packages/protocol/test/integration",
     "build": "pnpm --dir ../.. exec tsc --build packages/protocol/tsconfig.json"
   },
   "devDependencies": {
