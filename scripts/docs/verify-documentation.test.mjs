@@ -476,7 +476,7 @@ test("states the distinct Node runtime and React fixture evidence", async () => 
   );
   assert.match(
     readme,
-    /captured\s+`@sentry\/react@8\.55\.0` Envelope coverage/iu,
+    /captured\s+`@sentry\/react@8\.55\.0` Envelope fixture/iu,
   );
   assert.match(
     readme,
@@ -490,7 +490,9 @@ test("states the distinct Node runtime and React fixture evidence", async () => 
         line.startsWith("| SDK and DSN") && line.includes("**Supported**"),
   );
   assert.ok(supportedSdkRow);
+  assert.match(readme, /@sentry\/node@10\.69\.0/u);
   assert.match(supportedSdkRow, /@sentry\/node@8\.55\.0/u);
+  assert.match(supportedSdkRow, /@sentry\/node@10\.69\.0/u);
   assert.match(supportedSdkRow, /custom (?:acceptance )?transport/iu);
   assert.match(
     supportedSdkRow,

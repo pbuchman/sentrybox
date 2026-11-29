@@ -59,7 +59,7 @@ export function validateDevDsn(value) {
 export async function emitControlledIssue(options) {
   const identity = deriveControlledIdentity(options.runId, options.phase);
   const dsn = validateDevDsn(options.dsn);
-  const sdk = options.sdk ?? (await import("@sentry/node"));
+  const sdk = options.sdk ?? (await import("sentry-node-v8"));
   const fetchImpl = options.fetchImpl ?? globalThis.fetch;
   if (typeof fetchImpl !== "function") {
     throw new TypeError("fetch implementation is unavailable");

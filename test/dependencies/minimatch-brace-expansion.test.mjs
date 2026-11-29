@@ -31,7 +31,7 @@ test("ESLint's minimatch v3 matches brace alternatives", () => {
   assert.equal(minimatch("src/project.ts", "src/{event,issue}.ts"), false);
 });
 
-test("typescript-eslint's minimatch v9 matches brace alternatives", () => {
+test("typescript-eslint's minimatch matches brace alternatives", () => {
   const minimatch = loadTypescriptEslintMinimatch();
 
   assert.equal(minimatch("src/issue.ts", "src/{event,issue}.ts"), true);

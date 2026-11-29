@@ -15,9 +15,9 @@ when an issue is created or regresses.
 ## What it provides
 
 - Tested acceptance of a real `@sentry/node@8.55.0` event Envelope delivered by
-  the repository's controlled custom transport, plus captured
-  `@sentry/react@8.55.0` Envelope coverage. These are deliberately different
-  evidence levels; neither is a blanket DSN-only migration claim.
+  the repository's controlled custom transport. The same flow is tested with
+  `@sentry/node@10.69.0`. React coverage uses a captured
+  `@sentry/react@8.55.0` Envelope fixture.
 - Ownership of normalized error data, access boundaries, retention, and storage
   policy.
 - A public write-only ingest surface separated from the private operator UI,
@@ -51,8 +51,8 @@ boundary. Their removal is tracked separately in
 [GitHub issue #27](https://github.com/pbuchman/sentrybox/issues/27).
 
 The current evidence does not prove that an arbitrary application can move by
-changing only its DSN. It covers one pinned Node SDK flow through the controlled
-custom transport and a captured React Envelope fixture. Traces, transactions,
+changing only its DSN. It covers two pinned Node SDK versions through the
+controlled custom transport and a captured React Envelope fixture. Traces, transactions,
 spans, sessions, profiles, replay, feedback, attachments, and the rest of the
 Sentry platform remain outside the product boundary.
 

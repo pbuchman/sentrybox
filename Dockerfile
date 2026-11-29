@@ -27,19 +27,19 @@ COPY LICENSE LICENSE
 
 RUN pnpm install --frozen-lockfile
 
-RUN sqlite_dir=/workspace/node_modules/.pnpm/better-sqlite3@13.0.1/node_modules/better-sqlite3 \
+RUN sqlite_dir=/workspace/node_modules/.pnpm/better-sqlite3@13.0.2/node_modules/better-sqlite3 \
   && rm -rf "${sqlite_dir}/prebuilds" "${sqlite_dir}/build" \
   && cd "${sqlite_dir}" \
   && /workspace/node_modules/.bin/node-gyp rebuild --release --force_build=1 --nodedir=/usr/local
 
 RUN pnpm build \
   && pnpm --filter @sentrybox/server deploy --legacy --prod /opt/sentrybox \
-  && rm -rf /opt/sentrybox/node_modules/.pnpm/better-sqlite3@13.0.1/node_modules/better-sqlite3/prebuilds \
-    /opt/sentrybox/node_modules/.pnpm/better-sqlite3@13.0.1/node_modules/better-sqlite3/build \
-  && mkdir -p /opt/sentrybox/node_modules/.pnpm/better-sqlite3@13.0.1/node_modules/better-sqlite3/build/Release \
+  && rm -rf /opt/sentrybox/node_modules/.pnpm/better-sqlite3@13.0.2/node_modules/better-sqlite3/prebuilds \
+    /opt/sentrybox/node_modules/.pnpm/better-sqlite3@13.0.2/node_modules/better-sqlite3/build \
+  && mkdir -p /opt/sentrybox/node_modules/.pnpm/better-sqlite3@13.0.2/node_modules/better-sqlite3/build/Release \
   && install -m 0555 \
-    /workspace/node_modules/.pnpm/better-sqlite3@13.0.1/node_modules/better-sqlite3/build/Release/better_sqlite3.node \
-    /opt/sentrybox/node_modules/.pnpm/better-sqlite3@13.0.1/node_modules/better-sqlite3/build/Release/better_sqlite3.node \
+    /workspace/node_modules/.pnpm/better-sqlite3@13.0.2/node_modules/better-sqlite3/build/Release/better_sqlite3.node \
+    /opt/sentrybox/node_modules/.pnpm/better-sqlite3@13.0.2/node_modules/better-sqlite3/build/Release/better_sqlite3.node \
   && rm -rf /opt/sentrybox/src /opt/sentrybox/test /opt/sentrybox/dist/test \
     /opt/sentrybox/tsconfig.json \
   && find /opt/sentrybox/dist -type f \( \

@@ -5,10 +5,7 @@ import type { StorageSafetyState } from "./retention/storage-budget.js";
 type IngestOutcome = "accepted" | "discarded" | "rejected";
 type RetentionOutcome = "success" | "failure";
 export type DispatchOutcome =
-  | "delivered"
-  | "retry"
-  | "dead_letter"
-  | "stale_lease";
+  "delivered" | "retry" | "dead_letter" | "stale_lease";
 export type PhysicalMonitorOutcome = "success" | "failure" | "unstable";
 type IngestResponseStatus = 429 | 503;
 
