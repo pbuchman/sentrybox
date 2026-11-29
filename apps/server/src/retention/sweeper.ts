@@ -556,7 +556,10 @@ export class RetentionSweeper {
   private async samplePhysicalOnly(
     warm: boolean,
   ): Promise<PhysicalOnlyStorageSample> {
-    for (let attempt = 0; attempt < 2; attempt++) {
+    for (let attempt = 0; attempt < 3; attempt++) {
+      // A busy server may overlap both reads. Gate the final measurement so
+      // a healthy store can recover in this sweep instead of the next hour.
+      if (attempt === 2) this.#operations.storageSafety.beginVerification();
       const before = readRetentionMutationRevision(this.#database);
       const physical = await this.#readPhysicalUsage();
       const mutationRevision = readRetentionMutationRevision(this.#database);

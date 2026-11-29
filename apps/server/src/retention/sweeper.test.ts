@@ -747,6 +747,30 @@ describe("RetentionSweeper", () => {
     expect(eventIds()).toHaveLength(9);
   });
 
+  it("finishes the current scan after two overlapping samples by closing only until a verified sample and scan", async () => {
+    record({ receivedAt: NOW });
+    const state = new StorageSafetyState(DEFAULT_RETENTION_CONFIG);
+    expect((await createSweeper({ safetyState: state }).run()).success).toBe(
+      true,
+    );
+    let calls = 0;
+    const observed: boolean[] = [];
+    const result = await createSweeper({
+      safetyState: state,
+      readPhysicalUsage() {
+        observed.push(state.snapshot().acceptingIngest);
+        if (++calls <= 2) {
+          expect(state.reserveIngest()).not.toBeNull();
+          record({ receivedAt: NOW });
+        }
+        return usage();
+      },
+    }).run();
+    expect(observed.slice(0, 3)).toEqual([true, true, false]);
+    expect(result.success).toBe(true);
+    expect(state.snapshot().acceptingIngest).toBe(true);
+  });
+
   it("drains bounded reconciliation despite insert and delete mutations between steps", async () => {
     const removed = record({
       fingerprint: "a",
