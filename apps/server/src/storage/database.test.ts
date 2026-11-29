@@ -3,7 +3,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
 import { openDatabase, type ErrorHubDatabase } from "./database.js";
-import { migrateDatabase } from "./migrate.js";
+import { CURRENT_MIGRATION_VERSION, migrateDatabase } from "./migrate.js";
 import {
   hashPublicKey,
   matchesPublicKeyHash,
@@ -49,7 +49,7 @@ describe("SQLite database and migrations", () => {
     expect(pragmaScalar(first, "wal_autocheckpoint")).toBe(1_000);
     expect(
       first.prepare("SELECT COUNT(*) AS count FROM schema_migrations").get(),
-    ).toEqual({ count: 6 });
+    ).toEqual({ count: CURRENT_MIGRATION_VERSION });
 
     first.close();
     openConnections.pop();

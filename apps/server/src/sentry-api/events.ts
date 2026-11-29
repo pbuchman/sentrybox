@@ -1,7 +1,8 @@
 import type { FastifyInstance } from "fastify";
 import {
-  EventRepository,
-  type StoredEvent,
+  decodeNormalizedPayload,
+  eventSearchSummary,
+  type EventSearchSummary,
 } from "../storage/event-repository.js";
 import { PrivateApiError } from "../api/query.js";
 import {
@@ -10,7 +11,9 @@ import {
   resolveIssueContext,
   sentryNotFound,
   type SentryFacadeOptions,
-  type SentryIssueContext,
+  issueIdFromLocator,
+  issueShortId,
+  eventPermalink,
 } from "./model.js";
 
 interface IssueParams {
@@ -67,58 +70,75 @@ export function registerSentryEventRoutes(
   app.get<IssueParams>(
     "/api/0/organizations/:org/issues/:issueId/events/",
     async (request, reply) => {
-      const context = resolveIssueContext(
-        options,
-        request.params.org,
-        request.params.issueId,
-      );
-      if (context === null) return sentryNotFound(reply);
+      const issueId = issueIdFromLocator(request.params.issueId);
+      if (request.params.org !== options.organizationSlug || issueId === null)
+        return sentryNotFound(reply);
+      const context = options.database
+        .prepare(
+          `SELECT i.occurrence_count, p.slug FROM issues i
+         JOIN projects p ON p.id = i.project_id WHERE i.id = ?
+           AND EXISTS (SELECT 1 FROM events WHERE issue_id = i.id)`,
+        )
+        .get(issueId) as { occurrence_count: number; slug: string } | undefined;
+      if (context === undefined) return sentryNotFound(reply);
       const query = parseListQuery(request.query, options);
       const rows = options.database
         .prepare(
-          `SELECT id FROM events
-           WHERE issue_id = ? ${query.whereSql}
-           ORDER BY occurred_at ${query.direction}, event_id ${query.direction}, id ${query.direction}
-           LIMIT ?`,
+          `SELECT event_id, title, level, exception_type, message, culprit, occurred_at,
+                environment, release, service, search_summary_json,
+                CASE WHEN search_summary_json IS NULL THEN payload_gzip END AS legacy_payload
+         FROM events WHERE issue_id = ? ${query.whereSql}
+         ORDER BY occurred_at ${query.direction}, event_id ${query.direction}, id ${query.direction}
+         LIMIT ?`,
         )
-        .all(context.issue.id, ...query.parameters, query.limit) as {
-        id: number;
-      }[];
-      const repository = new EventRepository(options.database);
-      const events = rows
-        .map((row) => repository.getByRowId(row.id))
-        .filter((event): event is StoredEvent => event !== null)
-        .map((event) => flatSearchEvent(options, context, event));
+        .all(issueId, ...query.parameters, query.limit) as EventListRow[];
+      const events = rows.map((row) => {
+        const summary: EventSearchSummary =
+          row.legacy_payload !== null
+            ? eventSearchSummary(
+                decodeNormalizedPayload(row.legacy_payload),
+                row.culprit,
+              )
+            : (JSON.parse(row.search_summary_json) as EventSearchSummary);
+        return {
+          id: row.event_id,
+          eventID: row.event_id,
+          issue: issueShortId(issueId),
+          project: context.slug,
+          title: row.title,
+          level: row.level,
+          "error.type": row.exception_type,
+          "error.value": summary.exceptionValue,
+          message: row.message,
+          culprit: summary.culprit,
+          timestamp: row.occurred_at,
+          environment: row.environment,
+          release: row.release,
+          service: row.service,
+          "count()": context.occurrence_count,
+          permalink: eventPermalink(options, issueId, row.event_id),
+        };
+      });
       return reply.type("application/json; charset=utf-8").send(events);
     },
   );
 }
 
-function flatSearchEvent(
-  options: SentryFacadeOptions,
-  context: SentryIssueContext,
-  event: StoredEvent,
-) {
-  const payload = eventPayload(options, context, event);
-  return {
-    id: event.eventId,
-    eventID: event.eventId,
-    issue: payload.issue,
-    project: payload.project,
-    title: event.title,
-    level: event.level,
-    "error.type": event.exceptionType,
-    "error.value": event.payload.exception?.value ?? null,
-    message: event.message,
-    culprit: payload.culprit,
-    timestamp: event.occurredAt,
-    environment: event.environment,
-    release: event.release,
-    service: event.service,
-    "count()": context.issue.occurrenceCount,
-    permalink: payload.permalink,
-  };
-}
+type EventListRow = {
+  readonly event_id: string;
+  readonly title: string;
+  readonly level: string;
+  readonly exception_type: string | null;
+  readonly message: string | null;
+  readonly culprit: string | null;
+  readonly occurred_at: string;
+  readonly environment: string;
+  readonly release: string | null;
+  readonly service: string | null;
+} & (
+  | { readonly legacy_payload: Buffer; readonly search_summary_json: null }
+  | { readonly legacy_payload: null; readonly search_summary_json: string }
+);
 
 function parseListQuery(
   query: unknown,

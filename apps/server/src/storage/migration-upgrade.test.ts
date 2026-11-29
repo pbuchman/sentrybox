@@ -133,6 +133,7 @@ describe("ordered database migration upgrade", () => {
       { version: 5, name: "005_retention_indexes" },
       { version: 6, name: "006_retention_accounting" },
       { version: 7, name: "007_reconciliation_appends" },
+      { version: 8, name: "008_event_search_projection" },
     ]);
     expect(historicalRows(database)).toEqual(before);
     const outbox = new OutboxRepository(database);
@@ -244,6 +245,7 @@ describe("ordered database migration upgrade", () => {
       { version: 5, name: "005_retention_indexes" },
       { version: 6, name: "006_retention_accounting" },
       { version: 7, name: "007_reconciliation_appends" },
+      { version: 8, name: "008_event_search_projection" },
     ]);
     expect(
       database.prepare("SELECT * FROM webhook_outbox ORDER BY id").all(),
@@ -311,6 +313,7 @@ describe("ordered database migration upgrade", () => {
       { version: 5, name: "005_retention_indexes" },
       { version: 6, name: "006_retention_accounting" },
       { version: 7, name: "007_reconciliation_appends" },
+      { version: 8, name: "008_event_search_projection" },
     ]);
     expectPrivateApiPlans(database);
     expectRetentionPlans(database);
@@ -404,7 +407,10 @@ describe("ordered database migration upgrade", () => {
       CURRENT_MIGRATION_VERSION,
     );
     expect(database.prepare("SELECT * FROM events ORDER BY id").all()).toEqual(
-      before,
+      before.map((row) => ({
+        ...(row as Record<string, unknown>),
+        search_summary_json: null,
+      })),
     );
     expect(
       database
