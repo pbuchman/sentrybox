@@ -99,6 +99,41 @@ Every request carries all four headers:
 | `Sentry-Hook-Signature`  | 64 lowercase hexadecimal characters: HMAC-SHA256 of the exact stored body bytes using the configured webhook secret           |
 | `X-Error-Hub-Delivery`   | A lowercase UUID identifying this delivery; the same value, stored body, and stored signature are reused for automatic retries |
 
+### Receiver authorization for automated actions
+
+Verify the HMAC over the exact request bytes using the receiver's secret for
+this destination. Bind the signature to the configured SentryBox origin,
+organization, allowed project ID and slug, and environment. Check both project
+objects agree. SentryBox derives the project from its ingest-key binding and
+stored issue, and the environment from that key. Use locally configured
+repository, tenant, destination and permitted actions for this integration.
+
+An SDK sender can supply `task_id`, `dispatch_attempt_id`, `trace_id`, titles
+and event content. A valid signature preserves those claims during delivery.
+Before using a correlation to create, retry or attach work, look up the task in
+the receiver's own state. Verify the task belongs to the permitted tenant,
+repository, project and environment and the attempt belongs to this task and
+is eligible for the proposed action. Use trace IDs only to find evidence.
+If a claimed task or attempt is unknown, stale or unrelated, acknowledge and
+record the decision with zero new tasks, retries, reservations or external
+side effects. Never fall back to creating an uncorrelated task for such an
+alert. For alerts without correlations, enable fresh issue work only under a
+separate explicit receiver policy for that project and environment.
+
+Reserve an idempotency key based on signed event identity and the receiver's
+authorized action. The delivery UUID header is outside the signed body and a
+redrive can use a new UUID. Persist the reservation and budget charge atomically
+with the work item or a transactional outbox. Check duplicates before charging.
+The receiver owns the per-project action rate, maximum concurrent work, spend
+budget, reset period and handling for exhausted limits. A retry of an accepted
+event results in the same work item. Exhausted limits create zero new work.
+
+The [synthetic contract tests](../../apps/server/test/receiver-contract.test.ts)
+send real SentryBox body bytes and signatures to an in-memory receiver with two
+project assignments and one unit of budget. The integration owner must repeat
+the observations against its own task store, dispatcher and queue before
+enabling automated actions. See the [acceptance procedure](../examples/intexuraos-home-dev/runbooks/automation-acceptance.md#verify-receiver-authorization).
+
 ## Upgrade rule
 
 Changing either SDK evidence fixture/version, the external MCP package version,

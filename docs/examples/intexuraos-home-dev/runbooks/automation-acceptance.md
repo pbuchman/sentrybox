@@ -14,6 +14,30 @@ backend-dev DSN -> SentryBox ingest/grouping/outbox -> signed Code Agent webhook
 Production SentryBox webhook destinations and production Sentry webhook
 sources remain unchanged throughout this procedure.
 
+## Verify receiver authorization
+
+Run the integration owner's receiver and isolated task store with a synthetic
+webhook secret. Seed tasks in two projects with distinct attempts and assign
+one allowed project/environment to this signing destination. Configure its work
+budget to one. Use the [signed fixture cases](../../../../apps/server/test/receiver-contract.test.ts)
+and inspect the receiver's durable task, queue, reservation, and external action
+counts after each delivery.
+
+| Delivery | Expected new work |
+| --- | --- |
+| Correctly signed alert for the allowed project claiming the other project's task and attempt | Zero |
+| Correctly signed alert naming the allowed task and the other task's attempt | Zero |
+| Authorized task and current attempt in the allowed project | One |
+| Retry of that body, including a redrive with a different delivery UUID | Zero additional work or budget charge |
+| New authorized event while the work budget is exhausted | Zero |
+| Valid body followed by a byte change after signing | Zero |
+
+Record the consumer revision, its rate/concurrency/spend limits, the observed
+counts and the test result. Keep automation disabled for unverified consumers.
+The local SentryBox fixture exercises the sender contract and a simulated
+receiver. The development run below separately checks the deployed receiver's
+permitted fresh-issue flow.
+
 ## Preconditions
 
 1. SentryBox readiness is healthy on the private Home Dev Tailscale origin.
