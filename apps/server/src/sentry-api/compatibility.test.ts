@@ -33,6 +33,7 @@ describe("Sentry worker evidence API", () => {
     issueId = seedEvidence(database);
     app = createPrivateApp({
       database,
+      workerScope: { projectSlug: PROJECT_SLUG },
       operations: createOperationsContext(),
       privateOrigin: new URL(PRIVATE_ORIGIN),
       organizationSlug: ORGANIZATION,
@@ -229,6 +230,113 @@ describe("Sentry worker evidence API", () => {
     }
   });
 
+  it("denies operator routes even with operator Host, Origin and JSON headers", async () => {
+    for (const [method, url] of [
+      ["GET", "/api/issues"],
+      ["GET", "/api/export"],
+      ["GET", `/api/issues/${String(issueId)}/download`],
+      ["GET", "/metrics"],
+      ["GET", "/api/system/status"],
+      ["GET", "/"],
+      ["POST", `/api/issues/${String(issueId)}/resolve`],
+      ["POST", `/api/issues/${String(issueId)}/reopen`],
+      ["POST", "/api/webhook-deliveries/1/retry"],
+      ["DELETE", `/api/issues/${String(issueId)}`],
+    ] as const) {
+      const response = await app.inject({
+        method,
+        url,
+        headers: {
+          host: "hub.test:8443",
+          origin: PRIVATE_ORIGIN,
+          "content-type": "application/json",
+        },
+        ...(method === "GET" ? {} : { payload: "{}" }),
+      });
+      expect(response.statusCode, `${method} ${url}`).toBe(404);
+    }
+    expect(new IssueRepository(database).getById(issueId)?.status).toBe(
+      "unresolved",
+    );
+  });
+
+  it("checks the stored project for every supported read and hides unassigned projects", async () => {
+    new ProjectRepository(database).create({
+      id: 2,
+      slug: "unrelated",
+      name: "Unrelated",
+      enabled: true,
+      createdAt: NOW,
+    });
+    new ProjectRepository(database).setIngestKey({
+      projectId: 2,
+      environment: "prod",
+      publicKey: "second-project",
+      allowedOrigins: [],
+      forwardingMode: "disabled",
+      forwardingSecretRef: null,
+      webhookMode: "disabled",
+      webhookTargetUrl: null,
+      webhookSecretRef: null,
+      enabledAt: null,
+    });
+    const occurrence = evidenceOccurrence("c".repeat(32), NOW, "release-3", 3);
+    const other = new IssueRepository(database).recordOccurrence({
+      ...occurrence,
+      projectId: 2,
+      buildOutbox: () => ({
+        ...occurrence.buildOutbox(),
+        deliveryId: "00000000-0000-4000-8000-000000000002",
+      }),
+    });
+    for (const locator of [
+      String(other.issueId),
+      `INTEXURA-HUB-${String(other.issueId)}`,
+    ]) {
+      for (const suffix of [
+        "",
+        "events/latest/",
+        "events/",
+        `events/${"c".repeat(32)}/`,
+      ]) {
+        const result = await sentryGet(
+          `/api/0/organizations/${ORGANIZATION}/issues/${locator}/${suffix}`,
+        );
+        expect(result.statusCode).toBe(404);
+        expect(result.json()).toEqual({ detail: "Unsupported endpoint" });
+      }
+    }
+    for (const locator of ["2", "unrelated"]) {
+      expect(
+        (await sentryGet(`/api/0/projects/${ORGANIZATION}/${locator}/`))
+          .statusCode,
+      ).toBe(404);
+    }
+    const unassigned = createPrivateApp({
+      database,
+      operations: createOperationsContext(),
+      privateOrigin: new URL(PRIVATE_ORIGIN),
+      organizationSlug: ORGANIZATION,
+      allowedHosts: ["hub.test:8443"],
+      allowedOrigins: [PRIVATE_ORIGIN],
+      publicIngestHosts: [],
+      workerScope: { projectSlug: null },
+    });
+    try {
+      for (const url of [
+        `/api/0/projects/${ORGANIZATION}/1/`,
+        `/api/0/organizations/${ORGANIZATION}/issues/${String(issueId)}/`,
+      ]) {
+        expect(
+          (await unassigned.inject({ url, headers: { host: "hub.test:8443" } }))
+            .statusCode,
+        ).toBe(404);
+      }
+    } finally {
+      await unassigned.close();
+    }
+  });
+
   async function sentryGet(url: string) {
     return app.inject({
       method: "GET",
@@ -349,6 +457,7 @@ describe("pinned official Sentry MCP compatibility", () => {
       const issueId = seedEvidence(activeDatabase);
       const activeApp = createPrivateApp({
         database: activeDatabase,
+        workerScope: { projectSlug: PROJECT_SLUG },
         operations: createOperationsContext(),
         privateOrigin: new URL(PRIVATE_ORIGIN),
         organizationSlug: ORGANIZATION,

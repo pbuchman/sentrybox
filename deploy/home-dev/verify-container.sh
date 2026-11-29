@@ -62,6 +62,7 @@ docker run --detach \
   --memory 512m \
   --publish 127.0.0.1::8080 \
   --publish 127.0.0.1::8081 \
+  --publish 127.0.0.1::8082 \
   --mount "type=bind,src=${verify_temp}/data,dst=/data" \
   --mount "type=bind,src=${verify_temp}/env,dst=/run/secrets/sentrybox-env,readonly" \
   --mount "type=bind,src=${verify_root}/deploy/home-dev/config.example.json,dst=/run/config/sentrybox-projects.json,readonly" \
@@ -72,6 +73,9 @@ docker run --detach \
   --env ERROR_HUB_PUBLIC_PORT=8080 \
   --env ERROR_HUB_PRIVATE_HOST=0.0.0.0 \
   --env ERROR_HUB_PRIVATE_PORT=8081 \
+  --env ERROR_HUB_WORKER_HOST=0.0.0.0 \
+  --env ERROR_HUB_WORKER_PORT=8082 \
+  --env ERROR_HUB_WORKER_PROJECT_SLUG=intexuraos-backend \
   --env ERROR_HUB_PUBLIC_INGEST_HOSTS=errors.intexuraos.cloud \
   --env ERROR_HUB_REQUIRED_SECRET_REFERENCES= \
   "${verify_image}" >/dev/null
@@ -80,6 +84,8 @@ public_port="$(docker port "${verify_container}" 8080/tcp | awk -F: 'NR==1 {prin
 readonly public_port
 private_port="$(docker port "${verify_container}" 8081/tcp | awk -F: 'NR==1 {print $NF}')"
 readonly private_port
+worker_port="$(docker port "${verify_container}" 8082/tcp | awk -F: 'NR==1 {print $NF}')"
+readonly worker_port
 
 ready=false
 for _attempt in {1..40}; do
@@ -97,6 +103,14 @@ if [[ "${ready}" != "true" ]]; then
   docker logs "${verify_container}" >&2
   exit 1
 fi
+
+curl --fail --silent --show-error --connect-timeout 2 --max-time 5 \
+  --header "Host: ${verify_private_host}" "http://127.0.0.1:${worker_port}/health/ready" \
+  | jq -e '. == {"role":"worker","status":"ready"}' >/dev/null
+worker_export_status="$(curl --silent --show-error --connect-timeout 2 --max-time 5 \
+  --header "Host: ${verify_private_host}" --output /dev/null --write-out '%{http_code}' \
+  "http://127.0.0.1:${worker_port}/api/export")"
+[[ "${worker_export_status}" == 404 ]]
 
 runtime_user="$(docker inspect --format '{{.Config.User}}' "${verify_container}")"
 readonly runtime_user
@@ -152,6 +166,22 @@ fi
 if [[ "${SENTRYBOX_BROWSER_SMOKE:-0}" == "1" ]]; then
   node "${verify_root}/apps/web/e2e/packaged-smoke.mjs" "${verify_private_host}" "${private_port}" "${verify_temp}"
 fi
+
+# Seed the disposable database after Chromium has checked the empty operator UI.
+# Discard the fixture's generated ingestion keys.
+docker exec "${verify_container}" node scripts/admin/generate-project-config.mjs \
+  --database /data/error-hub.sqlite --config /run/config/sentrybox-projects.json >/dev/null
+readonly project_path=/api/0/projects/intexuraos
+curl --fail --silent --show-error --connect-timeout 2 --max-time 5 \
+  --header "Host: ${verify_private_host}" "http://127.0.0.1:${worker_port}${project_path}/intexuraos-backend/" \
+  | jq -e '.id == "1" and .slug == "intexuraos-backend"' >/dev/null
+curl --fail --silent --show-error --connect-timeout 2 --max-time 5 \
+  --header "Host: ${verify_private_host}" "http://127.0.0.1:${private_port}${project_path}/intexuraos-web/" \
+  | jq -e '.id == "2" and .slug == "intexuraos-web"' >/dev/null
+worker_web_status="$(curl --silent --show-error --connect-timeout 2 --max-time 5 \
+  --header "Host: ${verify_private_host}" --output /dev/null --write-out '%{http_code}' \
+  "http://127.0.0.1:${worker_port}${project_path}/intexuraos-web/")"
+[[ "${worker_web_status}" == 404 ]]
 
 docker stop --time 20 "${verify_container}" >/dev/null
 exit_code="$(docker inspect --format '{{.State.ExitCode}}' "${verify_container}")"

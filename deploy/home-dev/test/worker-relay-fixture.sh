@@ -15,7 +15,7 @@ readonly key=/fixture/test.key
 
 prepare() {
   install -d -m 0700 /etc/sentrybox
-  printf 'SENTRYBOX_WORKER_RELAY_TARGET=%s:8443\n' "${hostname}" >/etc/sentrybox/worker-relay.env
+  printf 'SENTRYBOX_WORKER_RELAY_TARGET=%s:18442\n' "${hostname}" >/etc/sentrybox/worker-relay.env
   chmod 0600 /etc/sentrybox/worker-relay.env
   cat >/etc/systemd/system/relay-fixture-bridge.service <<'UNIT'
 [Unit]
@@ -155,9 +155,39 @@ verify() {
 
   openssl req -x509 -newkey rsa:2048 -nodes -days 1 -subj "/CN=${hostname}" \
     -addext "subjectAltName=DNS:${hostname}" -keyout "${key}" -out "${certificate}" >/dev/null 2>&1
-  openssl s_server -quiet -www -accept 127.0.0.2:8443 -cert "${certificate}" -key "${key}" \
-    >/fixture/tls-server.log 2>&1 &
+  cp "${certificate}" /usr/local/share/ca-certificates/worker-relay-fixture.crt
+  update-ca-certificates >/dev/null 2>&1
+  python3 - "${certificate}" "${key}" >/fixture/tls-server.log 2>&1 <<'PYTHON' &
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+import pathlib
+import ssl
+import sys
+
+class Worker(BaseHTTPRequestHandler):
+    def do_GET(self):
+        self.send_response(200)
+        self.end_headers()
+        if self.path == "/health/ready":
+            pathlib.Path("/fixture/worker-probed").touch()
+            self.wfile.write(b'{"role":"worker","status":"ready"}' if pathlib.Path("/fixture/worker-ready").exists() else b'{"status":"ready"}')
+        else:
+            pathlib.Path("/fixture/worker-requested").touch()
+            self.wfile.write(b"scoped fixture")
+
+server = ThreadingHTTPServer(("127.0.0.2", 18442), Worker)
+context = ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER)
+context.load_cert_chain(*sys.argv[1:])
+server.socket = context.wrap_socket(server.socket, server_side=True)
+server.serve_forever()
+PYTHON
   wait_until upstream_listening
+  # The previous runtime reports operator readiness. Its response must not arm
+  # the relay; publishing the worker image should recover this pending start.
+  request relay-worker "${hostname}" "[${gateway}]" >/dev/null 2>&1 && return 1
+  test -f /fixture/worker-probed
+  test ! -f /fixture/worker-requested
+  [[ "$(systemctl show "${proxy}" --property=SubState --value)" == start-pre ]]
+  touch /fixture/worker-ready
   request relay-worker "${hostname}" "[${gateway}]" >/dev/null
   request relay-worker wrong.example.ts.net "[${gateway}]" >/dev/null 2>&1 || code=$?
   [[ "${code}" == 60 ]]
@@ -220,7 +250,7 @@ verify() {
 }
 
 upstream_listening() {
-  ss -H -4 -ltn 'sport = :8443' | grep -q '127.0.0.2:8443'
+  ss -H -4 -ltn 'sport = :18442' | grep -q '127.0.0.2:18442'
 }
 
 assert_proxy_exited() {

@@ -14,6 +14,8 @@ export interface SentryFacadeOptions {
   readonly privateOrigin: URL;
   readonly organizationSlug: string;
   readonly now: () => Date;
+  /** Omitted on the operator surface. An unassigned worker may read no project. */
+  readonly workerScope?: { readonly projectSlug: string | null };
 }
 
 export interface SentryIssueContext {
@@ -40,6 +42,8 @@ export function resolveIssueContext(
     .prepare("SELECT id, slug, name FROM projects WHERE id = ?")
     .get(issue.projectId) as
     { id: number; slug: string; name: string } | undefined;
+  if (project === undefined || !projectInScope(options, project.slug))
+    return null;
   const latestRow = options.database
     .prepare(
       `SELECT id FROM events
@@ -48,9 +52,19 @@ export function resolveIssueContext(
        LIMIT 1`,
     )
     .get(issue.id) as { id: number } | undefined;
-  if (project === undefined || latestRow === undefined) return null;
+  if (latestRow === undefined) return null;
   const latest = new EventRepository(options.database).getByRowId(latestRow.id);
   return latest === null ? null : { issue, project, latest };
+}
+
+export function projectInScope(
+  options: SentryFacadeOptions,
+  slug: string,
+): boolean {
+  return (
+    options.workerScope === undefined ||
+    options.workerScope.projectSlug === slug
+  );
 }
 
 export function issuePayload(

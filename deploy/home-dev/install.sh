@@ -226,12 +226,12 @@ if systemctl is-enabled --quiet "${worker_relay_socket}"; then
   enable_worker_relay=1
 fi
 if (( enable_worker_relay == 1 )); then
-  if [[ ! -f "${script_directory}/wait-worker-relay-gateway.sh" \
-    || -L "${script_directory}/wait-worker-relay-gateway.sh" \
-    || ! -x "${script_directory}/wait-worker-relay-gateway.sh" ]]; then
-    printf 'Required Home Dev worker relay readiness executable is unavailable.\n' >&2
-    exit 1
-  fi
+  for asset in wait-worker-relay-gateway.sh configure-worker-serve.sh wait-worker-endpoint.sh; do
+    if [[ ! -f "${script_directory}/${asset}" || -L "${script_directory}/${asset}" || ! -x "${script_directory}/${asset}" ]]; then
+      printf 'Required Home Dev worker relay executable is unavailable: %s\n' "${asset}" >&2
+      exit 1
+    fi
+  done
   error_hub_require_command tailscale
   error_hub_require_command jq
   if ! worker_relay_target="$(
@@ -246,9 +246,11 @@ if (( enable_worker_relay == 1 )); then
     printf 'SentryBox private origin must match the online local Tailscale peer on port 8443.\n' >&2
     exit 1
   fi
+  worker_relay_target="${worker_relay_target%:8443}:18442"
   if [[ -e "${worker_relay_environment}" || -L "${worker_relay_environment}" ]]; then
     error_hub_require_root_private_file "${worker_relay_environment}" "SentryBox worker relay environment"
   fi
+  "${script_directory}/configure-worker-serve.sh" --check "${worker_relay_target}"
 fi
 
 if (( migrate == 1 )); then
@@ -482,22 +484,25 @@ publish_asset() {
     return 1
   fi
 }
-if [[ -z "${error_hub_prefix}" ]]; then
+release_directory="${script_directory%/deploy/home-dev}"
+if [[ "${release_directory%/*}" == "${error_hub_control_root}/releases" ]]; then
   selector_directory="$(mktemp -d "${error_hub_control_root}/selector.XXXXXX")"
-  release_directory="${script_directory%/deploy/home-dev}"
   ln -s "releases/${release_directory##*/}" "${selector_directory}/current"
   mv -fT "${selector_directory}/current" "${error_hub_control_root}/current"
   rmdir "${selector_directory}"
 fi
 publish_asset "${install_staging}/caddy/Caddyfile.d/sentrybox.caddy" "${error_hub_caddy_fragment}"
 publish_asset "${install_staging}/caddy/Caddyfile.d/sentrybox-deploy.caddy" "${error_hub_caddy_deploy_fragment}"
-if (( enable_worker_relay == 1 )); then
-  publish_asset "${install_staging}/worker-relay.env" "${worker_relay_environment}" 0600
-  error_hub_require_root_private_file "${worker_relay_environment}" "SentryBox worker relay environment"
+if (( worker_relay_was_enabled == 1 )); then
+  systemctl stop "${worker_relay_socket}" sentrybox-worker-relay.service
 fi
 for unit in "${units[@]}"; do
   publish_asset "${script_directory}/${unit}" "${systemd_directory}/${unit}"
 done
+if (( enable_worker_relay == 1 )); then
+  publish_asset "${install_staging}/worker-relay.env" "${worker_relay_environment}" 0600
+  error_hub_require_root_private_file "${worker_relay_environment}" "SentryBox worker relay environment"
+fi
 
 systemctl daemon-reload
 # Jobs that start after this point use only the protected control and paths.
@@ -562,6 +567,7 @@ done
 error_hub_validate_caddy >/dev/null
 systemctl reload caddy
 if (( enable_worker_relay == 1 )); then
+  "${script_directory}/configure-worker-serve.sh" "${worker_relay_target}"
   if (( worker_relay_was_enabled == 1 )); then
     systemctl restart "${worker_relay_socket}"
   else

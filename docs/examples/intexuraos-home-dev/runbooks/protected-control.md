@@ -136,6 +136,14 @@ This option requires the exact Code Worker bridge, the active
 [private Tailscale Serve](network-exposure.md#configure-private-tailscale-access).
 Pass the configured private HTTPS origin on port `8443`.
 
+For an upgrade from an operator-forwarding relay, stop the old socket and
+proxy before rolling out the new control or image. Preserve the enabled
+socket so the installer migrates it on an ordinary control upgrade.
+
+```bash
+sudo systemctl stop sentrybox-worker-relay.socket sentrybox-worker-relay.service
+```
+
 ```bash
 sudo "/opt/sentrybox-control/releases/${control_sha}/deploy/home-dev/install.sh" \
   --private-origin "${private_origin}" --enable-worker-relay
@@ -145,23 +153,37 @@ sudo stat -c '%a:%U:%G:%h' /etc/sentrybox/worker-relay.env
 ```
 
 The file metadata must read `600:root:root:1`. The installer compares the
-configured origin with the online node's `Self.DNSName` and stages only the
-verified hostname and port as `SENTRYBOX_WORKER_RELAY_TARGET`. The proxy starts
-on demand from the socket. Loss of the firewall or bridge stops both units and
-closes existing relay connections. An enabled socket rearms after the bridge
-and firewall are available and the exact IPv6 gateway is ready. Subsequent
-installs refresh an enabled relay even when the flag is omitted. Installations
-without the worker network can use the ordinary install command.
+operator origin with the online peer's `Self.DNSName` and installs a separate
+private Tailscale Serve mapping from port `18442` to `127.0.0.1:8142`. A
+pre-existing conflict or public Funnel on that port stops the installation
+before the control selector, installed units or relay target change. The
+installer checks the mapping again before activating the relay. Existing
+mappings on other ports are preserved.
+
+An ordinary control upgrade detects an enabled relay, stops its old socket and
+proxy, and replaces the target with the same MagicDNS hostname on port `18442`.
+The worker still uses its existing HTTPS origin and bridge port `8443`. On
+activation the proxy waits for the exact worker readiness response before
+forwarding. If the matching application image is installed later, a waiting
+activation resumes when the worker listener becomes ready. Loss of the firewall
+or bridge stops both units and closes existing connections.
+
+Reconcile the reviewed control, then deploy the matching image with its new
+Compose loopback port. An image upgrade alone does not update the installed
+relay. Complete the [worker checks](network-exposure.md#reach-private-tailscale-serve-from-code-workers)
+before resuming workers.
 
 ## Roll back to control without the worker relay
 
 Pause use of the relay in the worker runtime before removing it. When the
-earlier control release predates these units, stop both units and disable
+earlier control release predates the scoped listener (including releases with an operator-forwarding relay), stop both units and disable
 socket activation before running its installer:
 
 ```bash
 sudo systemctl stop sentrybox-worker-relay.socket sentrybox-worker-relay.service
 sudo systemctl disable sentrybox-worker-relay.socket
+# After verifying that 18442 is the SentryBox worker mapping:
+sudo tailscale serve --yes --https=18442 off
 sudo rm -f /etc/systemd/system/sentrybox-worker-relay.socket \
   /etc/systemd/system/sentrybox-worker-relay.service /etc/sentrybox/worker-relay.env
 sudo systemctl daemon-reload

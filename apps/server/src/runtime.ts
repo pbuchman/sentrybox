@@ -48,6 +48,10 @@ export interface StartRuntimeOptions {
   readonly staticRoot: string;
   readonly publicListener?: ListenerOptions;
   readonly privateListener?: ListenerOptions;
+  readonly worker?: {
+    readonly listener: ListenerOptions;
+    readonly projectSlug: string | null;
+  };
   readonly privateOrigin: URL;
   readonly organizationSlug: string;
   readonly allowedHosts: readonly string[];
@@ -69,6 +73,7 @@ export interface StartRuntimeOptions {
 export interface ErrorHubRuntime {
   readonly publicUrl: URL;
   readonly privateUrl: URL;
+  readonly workerUrl: URL | null;
   close(): Promise<void>;
 }
 
@@ -92,6 +97,14 @@ export async function startRuntime(
   const publicListener = normalizedListener(options.publicListener, 8_140);
   const privateListener = normalizedListener(options.privateListener, 8_141);
   await assertDistinctListeners(publicListener, privateListener);
+  const workerListener =
+    options.worker === undefined
+      ? null
+      : normalizedListener(options.worker.listener, 8_142);
+  if (workerListener !== null) {
+    await assertDistinctListeners(privateListener, workerListener);
+    await assertDistinctListeners(publicListener, workerListener);
+  }
   const cadence = validatedCadence(options.cadence);
   const shadow = validatedPositiveOptions(DEFAULT_SHADOW, options.shadow);
   const shutdownTimeoutMs = positiveSafeInteger(
@@ -101,6 +114,7 @@ export async function startRuntime(
   const database = openDatabase(options.databasePath);
   let publicApp: FastifyInstance | null = null;
   let privateApp: FastifyInstance | null = null;
+  let workerApp: FastifyInstance | null = null;
   const abortController = new AbortController();
   const loops: RuntimeLoop[] = [];
   try {
@@ -160,7 +174,7 @@ export async function startRuntime(
         ? {}
         : { limits: options.publicLimits }),
     });
-    privateApp = createPrivateApp({
+    const privateOptions = {
       database,
       operations,
       privateOrigin: options.privateOrigin,
@@ -170,7 +184,15 @@ export async function startRuntime(
       publicIngestHosts: options.publicIngestHosts,
       grafanaExploreUrl: options.grafanaExploreUrl ?? null,
       secrets: options.secrets,
-    });
+    };
+    privateApp = createPrivateApp(privateOptions);
+    if (workerListener !== null && options.worker !== undefined) {
+      workerApp = createPrivateApp({
+        ...privateOptions,
+        workerScope: { projectSlug: options.worker.projectSlug },
+      });
+      await workerApp.listen(workerListener);
+    }
     registerStaticUi(privateApp, {
       root: options.staticRoot,
       organizationSlug: options.organizationSlug,
@@ -205,6 +227,7 @@ export async function startRuntime(
         {
           publicApp: requireApp(publicApp),
           privateApp: requireApp(privateApp),
+          workerApp,
           database,
           dispatcher,
           shadowForwarder,
@@ -217,6 +240,10 @@ export async function startRuntime(
     return {
       publicUrl,
       privateUrl,
+      workerUrl:
+        workerApp && workerListener
+          ? listenerUrl(workerApp, workerListener.host)
+          : null,
       close,
     };
   } catch (error) {
@@ -224,6 +251,7 @@ export async function startRuntime(
     await Promise.allSettled(loops.map(async (loop) => loop.close()));
     await closeApp(publicApp);
     await closeApp(privateApp);
+    await closeApp(workerApp);
     closeDatabase(database);
     throw error;
   }
@@ -232,6 +260,7 @@ export async function startRuntime(
 interface CloseRuntimeOptions {
   readonly publicApp: FastifyInstance;
   readonly privateApp: FastifyInstance;
+  readonly workerApp: FastifyInstance | null;
   readonly database: ErrorHubDatabase;
   readonly dispatcher: WebhookDispatcher;
   readonly shadowForwarder: ReturnType<typeof createShadowForwarder>;
@@ -256,9 +285,16 @@ async function closeRuntime(
           () => undefined,
         ),
       checkpointWal: () => options.database.pragma("wal_checkpoint(PASSIVE)"),
-      closePrivateListener: async () => options.privateApp.close(),
-      forceStopPrivateListener: () =>
-        options.privateApp.server.closeAllConnections(),
+      closePrivateListener: async () => {
+        await Promise.all([
+          options.privateApp.close(),
+          options.workerApp?.close(),
+        ]);
+      },
+      forceStopPrivateListener: () => {
+        options.privateApp.server.closeAllConnections();
+        options.workerApp?.server.closeAllConnections();
+      },
       closeDatabase: () => closeDatabase(options.database),
     },
     timeoutMs,
@@ -467,7 +503,7 @@ async function assertDistinctListeners(
     resolvedAddresses(privateListener.host),
   ]);
   if ([...publicAddresses].some((address) => privateAddresses.has(address))) {
-    throw new TypeError("public and private listeners must be independent");
+    throw new TypeError("listeners must be independent");
   }
 }
 

@@ -60,9 +60,12 @@ metrics, detailed readiness, webhook administration, or compatibility reads.
 
 The private listener owns the operator UI, native API, downloads, system status,
 metrics, readiness, and the narrow Sentry-shaped read facade. Network policy is
-expected to expose it only to trusted operators and consumers. Private
-destructive requests additionally require an allowed host/origin and JSON
-content type where applicable.
+expected to expose it only to trusted operators. Private destructive requests
+additionally require an allowed host/origin and JSON content type where applicable.
+
+An optional worker listener serves the five compatibility GET routes and a
+minimal readiness probe. It checks the configured project slug against the
+stored project for every read. An unassigned worker can read no projects.
 
 SQLite is the transactional boundary for event persistence, issue state,
 retained aggregates, and webhook outbox creation. One application writer avoids

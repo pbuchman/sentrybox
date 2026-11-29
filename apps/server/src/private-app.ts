@@ -12,7 +12,10 @@ import { registerSystemRoutes } from "./api/system.js";
 import { registerSentryEventRoutes } from "./sentry-api/events.js";
 import { registerSentryIssueRoutes } from "./sentry-api/issues.js";
 import { registerSentryProjectRoutes } from "./sentry-api/projects.js";
-import { sentryNotFound } from "./sentry-api/model.js";
+import {
+  sentryNotFound,
+  type SentryFacadeOptions,
+} from "./sentry-api/model.js";
 import { HealthStatusService } from "./health/status.js";
 import type { OperationsContext } from "./operations.js";
 
@@ -28,6 +31,7 @@ export interface PrivateAppOptions {
   readonly secrets?: Pick<SecretStore, "references" | "resolve">;
   readonly now?: () => Date;
   readonly createDeliveryId?: () => string;
+  readonly workerScope?: NonNullable<SentryFacadeOptions["workerScope"]>;
   readonly exportBatchSize?: number;
   readonly onExportBatch?: (size: number) => void;
 }
@@ -66,6 +70,27 @@ export function createPrivateApp(options: PrivateAppOptions): FastifyInstance {
     });
   });
   const now = options.now ?? (() => new Date());
+  const sentryOptions = {
+    database: options.database,
+    privateOrigin: new URL(options.privateOrigin.origin),
+    organizationSlug: options.organizationSlug,
+    now,
+    ...(options.workerScope === undefined
+      ? {}
+      : { workerScope: options.workerScope }),
+  };
+  registerSentryIssueRoutes(app, sentryOptions);
+  registerSentryEventRoutes(app, sentryOptions);
+  registerSentryProjectRoutes(app, sentryOptions);
+  app.all("/api/0", async (_request, reply) => sentryNotFound(reply));
+  app.all("/api/0/*", async (_request, reply) => sentryNotFound(reply));
+  if (options.workerScope !== undefined) {
+    app.get("/health/ready", async () => {
+      options.database.prepare("SELECT 1").get();
+      return { role: "worker", status: "ready" };
+    });
+    return app;
+  }
   const health = new HealthStatusService({
     database: options.database,
     operations: options.operations,
@@ -92,17 +117,6 @@ export function createPrivateApp(options: PrivateAppOptions): FastifyInstance {
     metrics: options.operations.metrics,
     storageSafety: options.operations.storageSafety,
   });
-  const sentryOptions = {
-    database: options.database,
-    privateOrigin: new URL(options.privateOrigin.origin),
-    organizationSlug: options.organizationSlug,
-    now,
-  };
-  registerSentryIssueRoutes(app, sentryOptions);
-  registerSentryEventRoutes(app, sentryOptions);
-  registerSentryProjectRoutes(app, sentryOptions);
-  app.all("/api/0", async (_request, reply) => sentryNotFound(reply));
-  app.all("/api/0/*", async (_request, reply) => sentryNotFound(reply));
   return app;
 }
 
