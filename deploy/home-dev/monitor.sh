@@ -19,6 +19,14 @@ readonly restore_test_max_age_seconds=$((35 * 24 * 60 * 60))
 readonly restore_test_future_skew_seconds=$((5 * 60))
 readonly metrics_max_bytes=$((256 * 1024))
 
+snapshot_data_age=unknown
+snapshot_identity=unknown
+restore_attempt_status=unknown
+restore_attempt_epoch=unknown
+restore_attempt_id=unknown
+restore_success_epoch=unknown
+restore_success_id=unknown
+
 emit_monitor_result() {
   local priority="$1"
   local message="$2"
@@ -28,6 +36,14 @@ emit_monitor_result() {
     "PRIORITY=${priority}" \
     'SENTRYBOX_COMPONENT=operations' \
     'SENTRYBOX_CHECK=home_dev' \
+    "SENTRYBOX_SNAPSHOT_ID=${snapshot_identity}" \
+    "SENTRYBOX_SNAPSHOT_DATA_AGE_SECONDS=${snapshot_data_age}" \
+    "SENTRYBOX_SCRUB_EPOCH=${BACKUP_CHECKED_AT_EPOCH:-unknown}" \
+    "SENTRYBOX_RESTORE_ATTEMPT_RESULT=${restore_attempt_status}" \
+    "SENTRYBOX_RESTORE_ATTEMPT_SNAPSHOT_ID=${restore_attempt_id}" \
+    "SENTRYBOX_LAST_SUCCESS_SNAPSHOT_ID=${restore_success_id}" \
+    "SENTRYBOX_RESTORE_ATTEMPT_EPOCH=${restore_attempt_epoch}" \
+    "SENTRYBOX_LAST_RESTORE_SUCCESS_EPOCH=${restore_success_epoch}" \
     "SENTRYBOX_ALERTS=${alert_list}" | logger --journald
 }
 
@@ -60,24 +76,14 @@ bounded_metric_integer() {
   [[ "${value}" =~ ^(0|[1-9][0-9]{0,15})$ ]]
 }
 
-file_age_exceeds() {
-  local file="$1"
-  local limit_seconds="$2"
-  local now modified
-  now="$(date +%s)"
-  modified="$(stat -c '%Y' "${file}")"
-  [[ "${now}" =~ ^[0-9]+$ && "${modified}" =~ ^[0-9]+$ ]] || return 0
-  (( now - modified > limit_seconds ))
-}
-
-file_is_beyond_future_skew() {
-  local file="$1"
-  local skew_seconds="$2"
-  local now modified
-  now="$(date +%s)"
-  modified="$(stat -c '%Y' "${file}")"
-  [[ "${now}" =~ ^[0-9]+$ && "${modified}" =~ ^[0-9]+$ ]] || return 0
-  (( modified - now > skew_seconds ))
+read_restore_record() {
+  local path="$1" line
+  error_hub_require_root_private_file "${path}" "Restore evidence" || return 1
+  line="$(<"${path}")"
+  [[ "${line}" =~ ^(failure|running|success)\ (0|[1-9][0-9]{0,15})\ (unknown|[0-9]+\.[0-9]+\.[0-9]+)$ ]] || return 1
+  RESTORE_STATUS="${BASH_REMATCH[1]}"
+  RESTORE_EPOCH="${BASH_REMATCH[2]}"
+  RESTORE_ID="${BASH_REMATCH[3]}"
 }
 
 read_monitor_baseline() {
@@ -140,7 +146,7 @@ write_monitor_baseline() {
 read_backup_state() {
   local line key value
   local version="" checked_at="" external_status="" external_reason=""
-  local local_scrub_status="" local_scrub_reason=""
+  local local_scrub_status="" local_scrub_reason="" snapshot_id=""
   while IFS= read -r line || [[ -n "${line}" ]]; do
     [[ "${line}" == *=* ]] || return 1
     key="${line%%=*}"
@@ -149,6 +155,10 @@ read_backup_state() {
       VERSION)
         [[ -z "${version}" ]] || return 1
         version="${value}"
+        ;;
+      SNAPSHOT_ID)
+        [[ -z "${snapshot_id}" && "${value}" =~ ^(unknown|[0-9]+\.[0-9]+\.[0-9]+)$ ]] || return 1
+        snapshot_id="${value}"
         ;;
       CHECKED_AT_EPOCH)
         [[ -z "${checked_at}" ]] || return 1
@@ -173,7 +183,7 @@ read_backup_state() {
       *) return 1 ;;
     esac
   done <"${error_hub_backup_state_file}"
-  [[ "${version}" == "1" \
+  [[ ( "${version}" == "1" || ( "${version}" == "2" && -n "${snapshot_id}" ) ) \
     && "${external_status}" == "disabled_degraded" \
     && "${external_reason}" == "no_external_target" ]] \
     || return 1
@@ -187,6 +197,7 @@ read_backup_state() {
       failure:scrub_incomplete) ;;
     *) return 1 ;;
   esac
+  BACKUP_SNAPSHOT_ID="${snapshot_id:-unknown}"
   BACKUP_CHECKED_AT_EPOCH="${checked_at}"
   BACKUP_LOCAL_SCRUB_STATUS="${local_scrub_status}"
 }
@@ -309,6 +320,19 @@ elif (( metrics_available == 1 )); then
   alerts+=(ingest_response_metrics_unavailable)
 fi
 
+now="$(date +%s)"
+if error_hub_select_generation "${ERROR_HUB_STATE_GENERATION}" \
+  && id_value="$(error_hub_checkpoint_identity "${ERROR_HUB_CHECKPOINT_FILE}" 2>/dev/null)"; then
+  snapshot_identity="${id_value}"
+  capture_file="${ERROR_HUB_CHECKPOINT_DIRECTORY}/captured-at"
+  if [[ -n "${ERROR_HUB_STATE_GENERATION}" ]] && error_hub_require_root_private_file "${capture_file}" "Checkpoint data time"; then
+    captured="$(<"${capture_file}")"
+    if bounded_metric_integer "${captured}" && (( captured <= now )); then
+      snapshot_data_age="$((now - captured))"
+    fi
+  fi
+fi
+
 if [[ -e "${error_hub_backup_state_file}" \
   || -L "${error_hub_backup_state_file}" ]]; then
   if ! error_hub_require_root_private_file \
@@ -317,6 +341,8 @@ if [[ -e "${error_hub_backup_state_file}" \
     alerts+=(backup_state_invalid)
   elif [[ "${BACKUP_LOCAL_SCRUB_STATUS}" == "failure" ]]; then
     alerts+=(backup_scrub_failed)
+  elif [[ "${snapshot_identity}" == unknown || "${BACKUP_SNAPSHOT_ID}" != "${snapshot_identity}" ]]; then
+    alerts+=(backup_scrub_unverified)
   fi
   if bounded_metric_integer "${BACKUP_CHECKED_AT_EPOCH:-}"; then
     backup_observed_at="$(date +%s)"
@@ -332,19 +358,36 @@ else
   alerts+=(backup_scrub_unavailable)
 fi
 
-if [[ -e "${error_hub_restore_success_file}" \
-  || -L "${error_hub_restore_success_file}" ]]; then
-  if ! error_hub_require_root_private_file \
-    "${error_hub_restore_success_file}" \
-    "SentryBox restore-test success marker"; then
+if [[ -e "${error_hub_restore_attempt_file}" || -L "${error_hub_restore_attempt_file}" ]]; then
+  if read_restore_record "${error_hub_restore_attempt_file}"; then
+    restore_attempt_status="${RESTORE_STATUS}"
+    restore_attempt_epoch="${RESTORE_EPOCH}"
+    restore_attempt_id="${RESTORE_ID}"
+    if [[ "${RESTORE_STATUS}" == failure ]]; then
+      alerts+=(restore_test_failed)
+    elif [[ "${RESTORE_STATUS}" == running ]] && (( now - RESTORE_EPOCH > 45 * 60 )); then
+      alerts+=(restore_test_incomplete)
+    fi
+  else
+    alerts+=(restore_attempt_invalid)
+  fi
+fi
+
+if [[ -e "${error_hub_restore_success_file}" || -L "${error_hub_restore_success_file}" ]]; then
+  if ! read_restore_record "${error_hub_restore_success_file}" || [[ "${RESTORE_STATUS}" != success ]]; then
     alerts+=(restore_test_state_invalid)
-  elif file_is_beyond_future_skew \
-    "${error_hub_restore_success_file}" \
-    "${restore_test_future_skew_seconds}"; then
-    alerts+=(restore_test_future)
-  elif file_age_exceeds \
-    "${error_hub_restore_success_file}" "${restore_test_max_age_seconds}"; then
-    alerts+=(restore_test_stale)
+  else
+    restore_success_epoch="${RESTORE_EPOCH}"
+    restore_success_id="${RESTORE_ID}"
+    if [[ ! -e "${error_hub_restore_attempt_file}" ]]; then alerts+=(restore_attempt_missing); fi
+    if [[ "${snapshot_identity}" == unknown || "${RESTORE_ID}" != "${snapshot_identity}" ]]; then
+      alerts+=(restore_test_unverified)
+    fi
+    if (( RESTORE_EPOCH - now > restore_test_future_skew_seconds )); then
+      alerts+=(restore_test_future)
+    elif (( now - RESTORE_EPOCH > restore_test_max_age_seconds )); then
+      alerts+=(restore_test_stale)
+    fi
   fi
 else
   alerts+=(restore_test_stale)

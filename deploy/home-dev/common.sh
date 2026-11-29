@@ -35,8 +35,10 @@ readonly error_hub_lock_file="${error_hub_state_directory}/deployment.lock"
 readonly error_hub_request_file="${error_hub_state_directory}/deploy-request.json"
 readonly error_hub_current_state="${error_hub_state_directory}/current.env"
 readonly error_hub_previous_state="${error_hub_state_directory}/previous.env"
+readonly error_hub_routing_pending="${error_hub_state_directory}/deploy-routing.pending"
 readonly error_hub_backup_state_file="${error_hub_state_directory}/backup.state"
 readonly error_hub_backup_success_file="${error_hub_state_directory}/backup.success"
+readonly error_hub_restore_attempt_file="${error_hub_state_directory}/restore-test.attempt"
 readonly error_hub_restore_success_file="${error_hub_state_directory}/restore-test.success"
 readonly error_hub_monitor_baseline_file="${error_hub_state_directory}/monitor-baseline"
 readonly error_hub_compose_file="${error_hub_control_assets}/compose.yaml"
@@ -328,10 +330,60 @@ error_hub_require_system_node() {
   fi
 }
 
+# The optional generation in current.env commits the runtime, rollback release
+# and its SQLite checkpoint with one atomic pointer replacement. Older control
+# releases used two fixed files.
+error_hub_select_generation() {
+  local generation="$1"
+  if [[ -z "${generation}" ]]; then
+    ERROR_HUB_CHECKPOINT_DIRECTORY="${error_hub_backup_directory}"
+    ERROR_HUB_CHECKPOINT_PREVIOUS="${error_hub_previous_state}"
+  elif [[ "${generation}" =~ ^release\.[A-Za-z0-9]{12}$ ]]; then
+    ERROR_HUB_CHECKPOINT_DIRECTORY="${error_hub_backup_directory}/${generation}"
+    error_hub_require_root_private_directory \
+      "${ERROR_HUB_CHECKPOINT_DIRECTORY}" "Release checkpoint directory" || return 1
+    ERROR_HUB_CHECKPOINT_PREVIOUS="${ERROR_HUB_CHECKPOINT_DIRECTORY}/previous.env"
+  else
+    printf 'Invalid deployment checkpoint generation.\n' >&2
+    return 1
+  fi
+  ERROR_HUB_CHECKPOINT_FILE="${ERROR_HUB_CHECKPOINT_DIRECTORY}/predeploy.sqlite"
+}
+
+# Select the digest that created the checkpoint for scheduled scrubs and tests.
+error_hub_active_checkpoint() {
+  error_hub_read_state "${error_hub_current_state}" || return 1
+  error_hub_select_generation "${ERROR_HUB_STATE_GENERATION}" || return 1
+  if [[ -e "${ERROR_HUB_CHECKPOINT_PREVIOUS}" || -L "${ERROR_HUB_CHECKPOINT_PREVIOUS}" ]]; then
+    error_hub_read_state "${ERROR_HUB_CHECKPOINT_PREVIOUS}" || return 1
+  elif [[ -n "${ERROR_HUB_STATE_GENERATION}" ]]; then
+    error_hub_require_root_private_file "${ERROR_HUB_CHECKPOINT_DIRECTORY}/initial-release" \
+      "Initial release marker" || return 1
+  fi
+}
+
+# Identifies this sealed inode, including in-place changes or inode reuse. A
+# scrub publishes a fresh inode. Checking metadata costs the monitor no DB I/O.
+error_hub_checkpoint_identity() {
+  error_hub_require_root_private_file "$1" "SentryBox checkpoint" || return 1
+  /usr/bin/python3 -I -c '
+import os, sys
+s = os.stat(sys.argv[1], follow_symlinks=False)
+print(f"{s.st_dev}.{s.st_ino}.{s.st_ctime_ns}")
+' "$1"
+}
+
+error_hub_write_restore_record() {
+  local destination="$1" status="$2" identity="$3" temporary
+  temporary="$(mktemp "${destination}.tmp.XXXXXX")" || return 1
+  printf '%s %s %s\n' "${status}" "$(date +%s)" "${identity}" >"${temporary}" || return 1
+  error_hub_publish_root_private_file "${temporary}" "${destination}" "Restore test record"
+}
+
 error_hub_read_state() {
   local eh_requested_state_file="$1"
   local eh_state_line eh_state_key eh_state_value
-  local eh_state_image="" eh_state_origin="" eh_state_sha=""
+  local eh_state_image="" eh_state_origin="" eh_state_sha="" eh_generation=""
   error_hub_require_root_private_directory \
     "${error_hub_state_directory}" "SentryBox deployment state directory" || return $?
   error_hub_require_root_private_file \
@@ -352,6 +404,10 @@ error_hub_read_state() {
         [[ -z "${eh_state_origin}" ]] || return 1
         eh_state_origin="${eh_state_value}"
         ;;
+      ERROR_HUB_ROLLBACK_GENERATION)
+        [[ -z "${eh_generation}" && "${eh_state_value}" =~ ^release\.[A-Za-z0-9]{12}$ ]] || return 1
+        eh_generation="${eh_state_value}"
+        ;;
       ERROR_HUB_DEPLOYED_SHA)
         [[ -z "${eh_state_sha}" ]] || return 1
         eh_state_sha="${eh_state_value}"
@@ -362,9 +418,10 @@ error_hub_read_state() {
         ;;
     esac
   done <"${eh_requested_state_file}"
-  error_hub_require_immutable_image "${eh_state_image}"
-  error_hub_require_private_origin "${eh_state_origin}"
-  error_hub_require_sha "${eh_state_sha}"
+  error_hub_require_immutable_image "${eh_state_image}" || return 1
+  error_hub_require_private_origin "${eh_state_origin}" || return 1
+  error_hub_require_sha "${eh_state_sha}" || return 1
+  ERROR_HUB_STATE_GENERATION="${eh_generation}"
   ERROR_HUB_STATE_IMAGE="${eh_state_image}"
   ERROR_HUB_STATE_PRIVATE_ORIGIN="${eh_state_origin}"
   ERROR_HUB_STATE_SHA="${eh_state_sha}"
@@ -375,6 +432,8 @@ error_hub_write_state() {
   local eh_requested_image="$2"
   local eh_requested_origin="$3"
   local eh_requested_sha="$4"
+  local eh_generation="${5:-}"
+  [[ -z "${eh_generation}" || "${eh_generation}" =~ ^release\.[A-Za-z0-9]{12}$ ]] || return 1
   local eh_state_temporary
   error_hub_require_immutable_image "${eh_requested_image}"
   error_hub_require_private_origin "${eh_requested_origin}"
@@ -387,6 +446,9 @@ error_hub_write_state() {
     printf 'ERROR_HUB_IMAGE=%s\n' "${eh_requested_image}"
     printf 'ERROR_HUB_PRIVATE_ORIGIN=%s\n' "${eh_requested_origin}"
     printf 'ERROR_HUB_DEPLOYED_SHA=%s\n' "${eh_requested_sha}"
+    if [[ -n "${eh_generation}" ]]; then
+      printf 'ERROR_HUB_ROLLBACK_GENERATION=%s\n' "${eh_generation}"
+    fi
   } >"${eh_state_temporary}"; then
     rm -f "${eh_state_temporary}"
     return 1

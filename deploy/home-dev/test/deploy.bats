@@ -137,7 +137,7 @@ if [ "$1" = pull ]; then
   exit 0
 fi
 if [ "$1" = image ] && [ "$2" = inspect ]; then
-  printf '%s\n' 'ghcr.io/pbuchman/sentrybox@sha256:bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb'
+  printf '%s\n' "${ERROR_HUB_FAKE_RESOLVED_IMAGE:-ghcr.io/pbuchman/sentrybox@sha256:bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb}"
   exit 0
 fi
 if [ "$1" = rm ] && [ "${ERROR_HUB_FAKE_RESTORE_CLEANUP_FAIL:-0}" = 1 ]; then
@@ -151,6 +151,7 @@ if [ "$1" = compose ]; then
   printf 'docker RUNTIME_REFS=%s %s\n' "${runtime_refs}" "$*" >>"${ERROR_HUB_COMMAND_LOG}"
 fi
 if [ "$1" = run ]; then
+  if [ "${ERROR_HUB_FAKE_PREFLIGHT_FAIL:-0}" = 1 ] && printf '%s' "$*" | grep -q 'runtime-write'; then exit 1; fi
   if printf '%s' "$*" | grep -q ' retained-finalize'; then
     retained_root="$(printf '%s\n' "$*" | sed -n 's/.*src=\([^,]*\),dst=\/retained.*/\1/p')"
     retained_name="$(printf '%s\n' "$*" | sed -n 's#.* retained-finalize /retained/\([^ ]*\)$#\1#p')"
@@ -227,8 +228,16 @@ if [ "$1" = run ]; then
     cp "${snapshot_root}/snapshot.sqlite" "${data_root}/error-hub.sqlite"
     chown 1000:1000 "${data_root}/error-hub.sqlite"
   fi
-  if [ "${ERROR_HUB_FAKE_INTEGRITY_FAIL:-0}" = 1 ] && printf '%s' "$*" | grep -q 'rollback-integrity'; then
-    exit 1
+  if printf '%s' "$*" | grep -q 'rollback-integrity'; then
+    [ "${ERROR_HUB_FAKE_PROBE_FAIL:-0}" = 1 ] && exit 125
+    if [ "${ERROR_HUB_FAKE_INTEGRITY_FAIL:-0}" = 1 ]; then
+      printf 'recovery-required'
+    else
+      printf 'valid'
+    fi
+  fi
+  if printf '%s' "$*" | grep -q 'validate-checkpoint'; then
+    [ "${ERROR_HUB_FAKE_CHECKPOINT_FAIL:-0}" = 1 ] && exit 1
   fi
   exit 0
 fi
@@ -1286,7 +1295,7 @@ EOF
   [ -z "${output}" ]
 }
 
-@test "failed readiness automatically restores the previous digest before checking the database" {
+@test "failed readiness checks the live database before restarting the previous digest" {
   write_runtime_state
   printf 'live-database\n' \
     >"${fixture_root}/var/lib/sentrybox/data/error-hub.sqlite"
@@ -1296,11 +1305,11 @@ EOF
 
   [ "${status}" -ne 0 ]
   [ "$(cat "${fixture_root}/fake-state/compose-up-count")" -eq 2 ]
-  first_previous="$(grep -n 'ERROR_HUB_IMAGE=ghcr.io/pbuchman/sentrybox@sha256:aaaaaaaa' "${ERROR_HUB_COMMAND_LOG}" | head -1 | cut -d: -f1)"
+  first_previous="$(grep -n 'ERROR_HUB_IMAGE=ghcr.io/pbuchman/sentrybox@sha256:aaaaaaaa.* compose .* up -d' "${ERROR_HUB_COMMAND_LOG}" | head -1 | cut -d: -f1)"
   first_integrity="$(grep -n 'rollback-integrity' "${ERROR_HUB_COMMAND_LOG}" | head -1 | cut -d: -f1)"
   [ -n "${first_previous}" ]
   [ -n "${first_integrity}" ]
-  [ "${first_previous}" -lt "${first_integrity}" ]
+  [ "${first_integrity}" -lt "${first_previous}" ]
   [ ! -e "${fixture_root}/var/lib/sentrybox-deploy/deploy-request.json" ]
   grep -Fx 'ERROR_HUB_DEPLOYED_SHA=aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa' \
     "${fixture_root}/var/lib/sentrybox-deploy/current.env"
@@ -1356,6 +1365,11 @@ EOF
   run grep -F 'respond "temporarily unavailable" 503' \
     "${fixture_root}/etc/caddy/Caddyfile.d/sentrybox.caddy"
   [ "${status}" -eq 0 ]
+  run "${repository_root}/deploy/home-dev/deploy.sh" --reconcile-route
+  [ "${status}" -eq 0 ]
+  last_reload="$(cat "${fixture_root}/fake-state/caddy-reload-count")"
+  grep -F 'header Retry-After "120"' "${fixture_root}/fake-state/caddy-reload-${last_reload}.caddy"
+  grep -F 'respond "temporarily unavailable" 503' "${fixture_root}/fake-state/caddy-reload-${last_reload}.caddy"
 }
 
 @test "deploy rollback and direct rollback retain live secret references outside image state" {
@@ -1364,6 +1378,7 @@ EOF
     >"${fixture_root}/var/lib/sentrybox-deploy/runtime.env"
   chmod 0600 "${fixture_root}/var/lib/sentrybox-deploy/runtime.env"
   write_runtime_state
+  cp "${fixture_root}/var/lib/sentrybox-deploy/current.env" "${fixture_root}/var/lib/sentrybox-deploy/previous.env"
   printf 'live-database\n' \
     >"${fixture_root}/var/lib/sentrybox/data/error-hub.sqlite"
   export ERROR_HUB_FAKE_READINESS_FAIL=1
@@ -1389,19 +1404,38 @@ EOF
   write_runtime_state
   cp "${fixture_root}/var/lib/sentrybox-deploy/current.env" \
     "${fixture_root}/var/lib/sentrybox-deploy/previous.env"
-  printf 'live-database\n' \
-    >"${fixture_root}/var/lib/sentrybox/data/error-hub.sqlite"
-  printf 'consistent-backup\n' \
-    >"${fixture_root}/var/lib/sentrybox/backups/predeploy.sqlite"
-
+  live="${fixture_root}/var/lib/sentrybox/data/error-hub.sqlite"
+  backup="${fixture_root}/var/lib/sentrybox/backups/predeploy.sqlite"
+  /usr/bin/python3 - "${live}" "${backup}" <<'PYTHON'
+import sqlite3, sys
+with sqlite3.connect(sys.argv[1]) as db:
+    db.execute("create table events(id text primary key)")
+    db.execute("insert into events values ('original')")
+    db.commit()
+    with sqlite3.connect(sys.argv[2]) as snapshot:
+        db.backup(snapshot)
+    db.execute("insert into events values ('post-snapshot-event')")
+PYTHON
+  read_events() {
+    /usr/bin/python3 -c 'import sqlite3,sys; print(",".join(r[0] for r in sqlite3.connect(sys.argv[1]).execute("select id from events order by id")))' "${live}"
+  }
   run "${repository_root}/deploy/home-dev/rollback.sh"
   [ "${status}" -eq 0 ]
-  [ "$(cat "${fixture_root}/var/lib/sentrybox/data/error-hub.sqlite")" = 'live-database' ]
-
-  export ERROR_HUB_FAKE_INTEGRITY_FAIL=1
+  [ "$(read_events)" = 'original,post-snapshot-event' ]
+  export ERROR_HUB_FAKE_PROBE_FAIL=1
+  run "${repository_root}/deploy/home-dev/rollback.sh"
+  [ "${status}" -ne 0 ]
+  [ "$(read_events)" = 'original,post-snapshot-event' ]
+  unset ERROR_HUB_FAKE_PROBE_FAIL
+  export ERROR_HUB_FAKE_INTEGRITY_FAIL=1 ERROR_HUB_FAKE_CHECKPOINT_FAIL=1
+  run "${repository_root}/deploy/home-dev/rollback.sh"
+  [ "${status}" -ne 0 ]
+  [ "$(read_events)" = 'original,post-snapshot-event' ]
+  ! grep -q ' stop --timeout 30 sentrybox' "${ERROR_HUB_COMMAND_LOG}"
+  unset ERROR_HUB_FAKE_CHECKPOINT_FAIL
   run "${repository_root}/deploy/home-dev/rollback.sh"
   [ "${status}" -eq 0 ]
-  [ "$(cat "${fixture_root}/var/lib/sentrybox/data/error-hub.sqlite")" = 'consistent-backup' ]
+  [ "$(read_events)" = original ]
   [ "$(stat -c '%u:%g' "${fixture_root}/var/lib/sentrybox/data/error-hub.sqlite")" = '1000:1000' ]
 }
 
@@ -1868,7 +1902,7 @@ EOF
   run "${repository_root}/deploy/home-dev/deploy.sh"
 
   [ "${status}" -ne 0 ]
-  [ "$(cat "${fixture_root}/var/lib/sentrybox/backups/predeploy.sqlite")" = 'consistent-backup' ]
+  [ "$(cat "${fixture_root}/var/lib/sentrybox/backups/failed-release/predeploy.sqlite")" = 'consistent-backup' ]
   run grep -F 'retained-finalize' "${ERROR_HUB_COMMAND_LOG}"
   [ "${status}" -eq 0 ]
   [ "$(cat "${fixture_root}/fake-state/compose-up-count")" -eq 2 ]
@@ -1886,7 +1920,7 @@ EOF
 
   [ "${status}" -ne 0 ]
   [ ! -e "${fixture_root}/var/lib/sentrybox-deploy/current.env" ]
-  [ "$(cat "${fixture_root}/var/lib/sentrybox/backups/predeploy.sqlite")" = 'consistent-backup' ]
+  [ "$(cat "${fixture_root}/var/lib/sentrybox/backups/failed-release/predeploy.sqlite")" = 'consistent-backup' ]
 }
 
 @test "oversized backup is rejected without replacing the last known-good snapshot" {
@@ -1923,7 +1957,7 @@ EOF
   [ "${status}" -eq 0 ]
 }
 
-@test "migration probe requires the immediately previous runtime to read the upgraded copy" {
+@test "migration probe validates the migrated candidate and the previous runtime checkpoint" {
   write_runtime_state
   printf 'live-database\n' \
     >"${fixture_root}/var/lib/sentrybox/data/error-hub.sqlite"
@@ -2049,7 +2083,7 @@ EOF
     "${fixture_root}/var/lib/sentrybox-deploy/current.env"
   run find "${fixture_root}/var/lib/sentrybox-deploy" -name 'current.env.tmp.*' -print
   [ -z "${output}" ]
-  [ "$(cat "${fixture_root}/var/lib/sentrybox/backups/predeploy.sqlite")" = 'consistent-backup' ]
+  [ "$(cat "${fixture_root}/var/lib/sentrybox/backups/failed-release/predeploy.sqlite")" = 'consistent-backup' ]
   run grep -F 'retained-finalize' "${ERROR_HUB_COMMAND_LOG}"
   [ "${status}" -eq 0 ]
 }
@@ -2094,10 +2128,9 @@ EOF
   [ "${status}" -eq 0 ]
   run grep -F 'ExecStart=/opt/sentrybox-control/current/deploy/home-dev/deploy.sh' "${deploy_unit}"
   [ "${status}" -eq 0 ]
-  run grep -F 'ExecStopPost=/usr/bin/install -m 0644 /opt/sentrybox-control/current/deploy/home-dev/caddy-sentrybox.caddy /etc/caddy/Caddyfile.d/sentrybox.caddy' "${deploy_unit}"
+  run grep -Fx 'ExecStopPost=/opt/sentrybox-control/current/deploy/home-dev/deploy.sh --reconcile-route' "${deploy_unit}"
   [ "${status}" -eq 0 ]
-  run grep -F 'ExecStopPost=/usr/bin/caddy validate --config /etc/caddy/Caddyfile' "${deploy_unit}"
-  [ "${status}" -eq 0 ]
+  [ "$(grep -c '^ExecStopPost=' "${deploy_unit}")" -eq 1 ]
   run grep -Fx 'Environment=XDG_CONFIG_HOME=/var/lib/sentrybox-deploy/caddy-validation/config' \
     "${deploy_unit}"
   [ "${status}" -eq 0 ]
@@ -2105,8 +2138,6 @@ EOF
     "${deploy_unit}"
   [ "${status}" -eq 0 ]
   grep -Fx 'TemporaryFileSystem=/var/log/caddy:rw,nosuid,nodev,noexec,mode=0700,size=1M' "${deploy_unit}"
-  run grep -F 'ExecStopPost=/usr/bin/systemctl reload caddy' "${deploy_unit}"
-  [ "${status}" -eq 0 ]
   run grep -F 'WorkingDirectory=/opt/sentrybox-control/current/deploy/home-dev' "${runtime_unit}"
   [ "${status}" -eq 0 ]
   run grep -Fx 'ExecStop=/opt/sentrybox-control/current/deploy/home-dev/runtime.sh stop' \
@@ -2495,4 +2526,44 @@ EOF
   [ ! -e "${legacy}/env" ]
   [ ! -e "${legacy}/deploy/cloudflare-tunnel-token" ]
   [ ! -e "${legacy}/backups" ]
+}
+
+
+@test "failed C preflight preserves A as B's manual rollback target and checkpoint" {
+  write_runtime_state
+  printf 'live-database\n' >"${fixture_root}/var/lib/sentrybox/data/error-hub.sqlite"
+  run "${repository_root}/deploy/home-dev/deploy.sh"
+  [ "${status}" -eq 0 ]
+  state="${fixture_root}/var/lib/sentrybox-deploy/current.env"
+  generation="$(sed -n 's/^ERROR_HUB_ROLLBACK_GENERATION=//p' "${state}")"
+  checkpoint="${fixture_root}/var/lib/sentrybox/backups/${generation}"
+  grep -Fx "ERROR_HUB_DEPLOYED_SHA=${ERROR_HUB_FAKE_HEAD_SHA}" "${checkpoint}/previous.env"
+  sha256sum "${state}" "${checkpoint}/predeploy.sqlite" >"${fixture_root}/before"
+  export ERROR_HUB_EXPECTED_SHA=cccccccccccccccccccccccccccccccccccccccc
+  write_valid_request
+  export ERROR_HUB_FAKE_RESOLVED_IMAGE=ghcr.io/pbuchman/sentrybox@sha256:cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc
+  export ERROR_HUB_FAKE_PREFLIGHT_FAIL=1
+  run "${repository_root}/deploy/home-dev/deploy.sh"
+  [ "${status}" -ne 0 ]
+  sha256sum -c "${fixture_root}/before"
+  grep -F "${ERROR_HUB_FAKE_RESOLVED_IMAGE} --input-type=module - runtime-write" "${ERROR_HUB_COMMAND_LOG}"
+  unset ERROR_HUB_FAKE_PREFLIGHT_FAIL
+  run "${repository_root}/deploy/home-dev/rollback.sh"
+  [ "${status}" -eq 0 ]
+  grep -Fx "ERROR_HUB_DEPLOYED_SHA=${ERROR_HUB_FAKE_HEAD_SHA}" "${state}"
+}
+
+
+@test "a failed restore test records its attempt and preserves the prior successful checkpoint evidence" {
+  write_runtime_state
+  printf 'synthetic-checkpoint\n' >"${fixture_root}/var/lib/sentrybox/backups/predeploy.sqlite"
+  run "${repository_root}/deploy/home-dev/restore-test.sh"
+  [ "${status}" -eq 0 ]
+  state="${fixture_root}/var/lib/sentrybox-deploy"
+  previous="$(cat "${state}/restore-test.success")"
+  export ERROR_HUB_FAKE_RESTORE_FAIL=1
+  run "${repository_root}/deploy/home-dev/restore-test.sh"
+  [ "${status}" -ne 0 ]
+  [ "$(cat "${state}/restore-test.success")" = "${previous}" ]
+  grep -E "^failure [0-9]+ ${previous##* }$" "${state}/restore-test.attempt"
 }

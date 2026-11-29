@@ -2,6 +2,7 @@
 Description=Create the scheduled SentryBox backup
 Requires=docker.service
 After=docker.service sentrybox.service
+OnSuccess=sentrybox-restore-test.service
 
 [Service]
 Type=oneshot

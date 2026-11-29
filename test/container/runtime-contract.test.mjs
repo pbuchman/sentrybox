@@ -221,7 +221,7 @@ test("disabled scheduled backup and restore checks are explicit and isolated fro
   assert.match(backup, /flock -n 9/u);
   assert.match(
     backup,
-    /temporary_directory="\$\{error_hub_backup_directory\}\/\.retained-finalize"/u,
+    /temporary_directory="\$\{final_backup%\/\*\}\/\.retained-finalize"/u,
   );
   assert.doesNotMatch(backup, /\.retained-finalize\.XXXXXX/u);
   assert.match(backup, /require_safe_stale_staging/u);
@@ -232,15 +232,12 @@ test("disabled scheduled backup and restore checks are explicit and isolated fro
     /src=\$\{error_hub_backup_directory\},dst=\/retained/u,
   );
 
-  assert.match(
-    restore,
-    /error_hub_read_state "\$\{error_hub_current_state\}"/u,
-  );
+  assert.match(restore, /error_hub_active_checkpoint/u);
   assert.match(
     restore,
     /mktemp -d "\$\{error_hub_state_directory\}\/restore-test\.XXXXXX"/u,
   );
-  assert.match(restore, /predeploy\.sqlite/u);
+  assert.match(restore, /backup_file="\$\{ERROR_HUB_CHECKPOINT_FILE\}"/u);
   assert.match(restore, /dst=\/restore/u);
   assert.match(restore, /--network none/u);
   assert.match(restore, /restore-test/u);
@@ -262,7 +259,7 @@ test("disabled scheduled backup and restore checks are explicit and isolated fro
 
   const retainedFinalize = deploy.indexOf('backup.sh" retained-finalize');
   const publicCheck = deploy.indexOf("error_hub_run_synthetic_public_check");
-  const committed = deploy.indexOf("deployment_committed=1");
+  const committed = deploy.lastIndexOf("deployment_committed=1");
   assert.ok(publicCheck >= 0 && retainedFinalize > publicCheck);
   assert.ok(committed > retainedFinalize);
   assert.match(deploy, /migration-probe\.XXXXXX/u);
@@ -297,6 +294,7 @@ test("disabled scheduled backup and restore checks are explicit and isolated fro
   assert.doesNotMatch(rollbackIntegrity, /dst=\/data,readonly/u);
 
   assert.match(backupUnit, /^ExecStart=.*\/backup\.sh scheduled$/mu);
+  assert.match(backupUnit, /^OnSuccess=sentrybox-restore-test\.service$/mu);
   assert.match(backupUnit, /^ReadWritePaths=\/var\/lib\/sentrybox-deploy$/mu);
   assert.match(restoreUnit, /^Requires=docker\.service$/mu);
   assert.match(restoreUnit, /^ReadWritePaths=\/var\/lib\/sentrybox-deploy$/mu);
@@ -313,8 +311,8 @@ test("disabled scheduled backup and restore checks are explicit and isolated fro
     installer.indexOf("systemd-analyze verify") <
       installer.indexOf('"${error_hub_caddy_fragment}"'),
   );
-  assert.match(deploy, /state_write_started=1/u);
-  assert.match(deploy, /Deployment state restoration failed during rollback/u);
+  assert.match(deploy, /rollback\.sh" --automatic "\$\{generation\}"/u);
+  assert.match(deploy, /generation_directory=.*mktemp -d/u);
 });
 
 test("active runtime artifacts do not expose the retired product name", async () => {

@@ -85,18 +85,28 @@ write_metrics() {
     >"${ERROR_HUB_FAKE_METRICS}"
 }
 
+fixture_checkpoint_identity() {
+  local file="${fixture_root}/var/lib/sentrybox/backups/predeploy.sqlite"
+  if [[ ! -e "${file}" ]]; then
+    printf 'fixture data\n' >"${file}"
+    chmod 0600 "${file}"
+  fi
+  /usr/bin/python3 -I -c 'import os, sys; s=os.stat(sys.argv[1]); print(f"{s.st_dev}.{s.st_ino}.{s.st_ctime_ns}")' "${file}"
+}
+
 write_restore_success() {
   local marker="${fixture_root}/var/lib/sentrybox-deploy/restore-test.success"
-  printf 'validated\n' >"${marker}"
-  chown 0:0 "${marker}"
+  printf 'success %s %s\n' "${1:-$(date +%s)}" "$(fixture_checkpoint_identity)" >"${marker}"
   chmod 0600 "${marker}"
+  cp -p "${marker}" "${fixture_root}/var/lib/sentrybox-deploy/restore-test.attempt"
 }
 
 write_backup_degraded_state() {
   local checked_at="${1:-$(date +%s)}"
   local state="${fixture_root}/var/lib/sentrybox-deploy/backup.state"
   printf '%s\n' \
-    'VERSION=1' \
+    'VERSION=2' \
+    "SNAPSHOT_ID=$(fixture_checkpoint_identity)" \
     "CHECKED_AT_EPOCH=${checked_at}" \
     'EXTERNAL_STATUS=disabled_degraded' \
     'EXTERNAL_REASON=no_external_target' \
@@ -110,7 +120,8 @@ write_backup_failed_state() {
   local reason="$1"
   local state="${fixture_root}/var/lib/sentrybox-deploy/backup.state"
   printf '%s\n' \
-    'VERSION=1' \
+    'VERSION=2' \
+    "SNAPSHOT_ID=$(fixture_checkpoint_identity)" \
     "CHECKED_AT_EPOCH=$(date +%s)" \
     'EXTERNAL_STATUS=disabled_degraded' \
     'EXTERNAL_REASON=no_external_target' \
@@ -138,10 +149,8 @@ write_monitor_baseline() {
   write_metrics 5100273664 7 0 1 1 2 2
   write_backup_degraded_state
   write_monitor_baseline 0 0
-  write_restore_success
+  write_restore_success 1704067200
   export ERROR_HUB_FAKE_READY_STATUS=503
-  touch -t 202401010000 \
-    "${fixture_root}/var/lib/sentrybox-deploy/restore-test.success"
 
   run "${repository_root}/deploy/home-dev/monitor.sh"
 
@@ -235,7 +244,7 @@ write_monitor_baseline() {
   run "${repository_root}/deploy/home-dev/monitor.sh"
 
   [ "${status}" -ne 0 ]
-  grep -Fx 'SENTRYBOX_ALERTS=backup_scrub_unavailable' \
+  grep -Fx 'SENTRYBOX_ALERTS=backup_scrub_unavailable,restore_test_unverified' \
     "${ERROR_HUB_MONITOR_LOG}"
   [ ! -e "${fixture_root}/var/lib/sentrybox-deploy/backup.success" ]
 }
@@ -292,10 +301,7 @@ write_monitor_baseline() {
 @test "monitor alerts when the restore marker is beyond bounded future clock skew" {
   write_metrics 4831838208 0 1 0 0 0 0
   write_backup_degraded_state
-  write_restore_success
-  future_epoch="$(( $(date +%s) + 10 * 60 ))"
-  touch -d "@${future_epoch}" \
-    "${fixture_root}/var/lib/sentrybox-deploy/restore-test.success"
+  write_restore_success "$(( $(date +%s) + 10 * 60 ))"
 
   run "${repository_root}/deploy/home-dev/monitor.sh"
 
@@ -398,4 +404,38 @@ write_monitor_baseline() {
   grep -Fx 'SENTRYBOX_ALERTS=state_directory_invalid' \
     "${ERROR_HUB_MONITOR_LOG}"
   [ ! -e "${fixture_root}/var/lib/sentrybox-deploy/monitor-baseline" ]
+}
+
+
+@test "monitor associates scrub and restore evidence with the sealed checkpoint and reports data age separately" {
+  local state="${fixture_root}/var/lib/sentrybox-deploy"
+  local backup="${fixture_root}/var/lib/sentrybox/backups"
+  local generation=release.aaaaaaaaaaaa
+  write_metrics 0 0 1 0 0 0 0
+  mkdir -m 0700 "${backup}/${generation}"
+  printf 'ERROR_HUB_ROLLBACK_GENERATION=%s\n' "${generation}" >>"${state}/current.env"
+  printf '%s\n' "$(( $(date +%s) - 864000 ))" >"${backup}/${generation}/captured-at"
+  chmod 0600 "${backup}/${generation}/captured-at"
+  write_restore_success
+  write_backup_degraded_state
+  mv "${backup}/predeploy.sqlite" "${backup}/${generation}/predeploy.sqlite"
+  # The move changes ctime. Record the successful validation of the published inode.
+  local identity
+  identity="$(/usr/bin/python3 -I -c 'import os,sys; s=os.stat(sys.argv[1]); print(f"{s.st_dev}.{s.st_ino}.{s.st_ctime_ns}")' "${backup}/${generation}/predeploy.sqlite")"
+  sed -i "s/^SNAPSHOT_ID=.*/SNAPSHOT_ID=${identity}/" "${state}/backup.state"
+  printf 'success %s %s\n' "$(date +%s)" "${identity}" >"${state}/restore-test.success"
+  cp -p "${state}/restore-test.success" "${state}/restore-test.attempt"
+  run "${repository_root}/deploy/home-dev/monitor.sh"
+  [ "${status}" -eq 0 ]
+  grep -E '^SENTRYBOX_SNAPSHOT_DATA_AGE_SECONDS=8640[0-9][0-9]$' "${ERROR_HUB_MONITOR_LOG}"
+  printf 'failure %s %s\n' "$(date +%s)" "${identity}" >"${state}/restore-test.attempt"
+  run "${repository_root}/deploy/home-dev/monitor.sh"
+  [ "${status}" -ne 0 ]
+  grep -Fx 'SENTRYBOX_ALERTS=restore_test_failed' "${ERROR_HUB_MONITOR_LOG}"
+  cp -p "${state}/restore-test.success" "${state}/restore-test.attempt"
+  cp -p "${backup}/${generation}/predeploy.sqlite" "${backup}/${generation}/replacement"
+  mv "${backup}/${generation}/replacement" "${backup}/${generation}/predeploy.sqlite"
+  run "${repository_root}/deploy/home-dev/monitor.sh"
+  [ "${status}" -ne 0 ]
+  grep -Fx 'SENTRYBOX_ALERTS=backup_scrub_unverified,restore_test_unverified' "${ERROR_HUB_MONITOR_LOG}"
 }

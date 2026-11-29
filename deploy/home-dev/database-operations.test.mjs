@@ -1,7 +1,13 @@
 import assert from "node:assert/strict";
 import { createHash } from "node:crypto";
 import { createRequire } from "node:module";
-import { existsSync, mkdtempSync, rmSync, statSync } from "node:fs";
+import {
+  existsSync,
+  mkdtempSync,
+  rmSync,
+  statSync,
+  writeFileSync,
+} from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import test from "node:test";
@@ -10,6 +16,7 @@ import {
   cleanupSyntheticPublicCheck,
   createOnlineBackup,
   prepareSyntheticPublicCheck,
+  rollbackVerdict,
   validatePreflightDatabase,
   validateRestoredDatabase,
   validateRollbackDatabase,
@@ -180,6 +187,20 @@ test("rollback validation rejects a migration newer than the previous runtime", 
     );
   } finally {
     if (current.database.open) current.database.close();
+    rmSync(current.directory, { recursive: true, force: true });
+  }
+});
+
+test("live verdict distinguishes an unreadable path from confirmed corruption and a newer schema", () => {
+  const current = fixture();
+  try {
+    current.database.close();
+    assert.equal(rollbackVerdict(current.databasePath, 3), "valid");
+    assert.equal(rollbackVerdict(current.databasePath, 2), "recovery-required");
+    assert.throws(() => rollbackVerdict(join(current.directory, "missing"), 3));
+    writeFileSync(current.databasePath, "not a SQLite database");
+    assert.equal(rollbackVerdict(current.databasePath, 3), "recovery-required");
+  } finally {
     rmSync(current.directory, { recursive: true, force: true });
   }
 });

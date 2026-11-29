@@ -60,6 +60,8 @@ export async function createOnlineBackup(source, destination) {
   }
 }
 
+class InvalidRollbackDatabase extends Error {}
+
 export function validateRollbackDatabase(filename, currentMigrationVersion) {
   if (
     !Number.isSafeInteger(currentMigrationVersion) ||
@@ -76,11 +78,51 @@ export function validateRollbackDatabase(filename, currentMigrationVersion) {
       )
       .get();
     if (migration.version > currentMigrationVersion) {
-      throw new Error("database migration is newer than the rollback runtime");
+      throw new InvalidRollbackDatabase(
+        "database migration is newer than the rollback runtime",
+      );
     }
   } finally {
     database.close();
   }
+}
+
+// Only a completed SQLite verdict permits discarding newer writes. Startup,
+// permission, lock and I/O errors propagate to the caller as probe failures.
+export function rollbackVerdict(filename, version) {
+  try {
+    validateRollbackDatabase(filename, version);
+    return "valid";
+  } catch (error) {
+    if (
+      error instanceof InvalidRollbackDatabase ||
+      error.code === "SQLITE_NOTADB" ||
+      /^SQLITE_CORRUPT(?:_|$)/u.test(error.code ?? "")
+    )
+      return "recovery-required";
+    throw error;
+  }
+}
+
+async function migrateAndValidate(filename) {
+  const { openDatabase } = await import(
+    pathToFileURL(join(process.cwd(), "dist/src/storage/database.js")).href
+  );
+  const { CURRENT_MIGRATION_VERSION, migrateDatabase } = await import(
+    pathToFileURL(join(process.cwd(), "dist/src/storage/migrate.js")).href
+  );
+  validateRollbackDatabase(filename, CURRENT_MIGRATION_VERSION);
+  const database = openDatabase(filename);
+  try {
+    migrateDatabase(database);
+    const checkpoint = database.pragma("wal_checkpoint(TRUNCATE)");
+    if (checkpoint.length !== 1 || checkpoint[0].busy !== 0) {
+      throw new Error("database WAL could not be checkpointed");
+    }
+  } finally {
+    database.close();
+  }
+  validateRestoredDatabase(filename, CURRENT_MIGRATION_VERSION);
 }
 
 export function validateRestoredDatabase(filename, currentMigrationVersion) {
@@ -103,7 +145,13 @@ export function validateRestoredDatabase(filename, currentMigrationVersion) {
         "restored database migration does not match the current runtime",
       );
     }
-    for (const table of ["projects", "issues", "events", "webhook_outbox"]) {
+    for (const table of [
+      "projects",
+      "project_ingest_keys",
+      "issues",
+      "events",
+      "webhook_outbox",
+    ]) {
       try {
         database.prepare(`SELECT 1 FROM ${table} LIMIT 1`).get();
       } catch {
@@ -300,7 +348,7 @@ function openReadonly(filename) {
 function assertIntegrity(database) {
   const result = database.pragma("integrity_check");
   if (result.length !== 1 || result[0].integrity_check !== "ok") {
-    throw new Error("SQLite integrity check failed");
+    throw new InvalidRollbackDatabase("SQLite integrity check failed");
   }
 }
 
@@ -392,30 +440,21 @@ async function runCli() {
     );
     return;
   }
-  if (command === "open-runtime" || command === "compatibility-read") {
-    const { openDatabase } = await import(
-      pathToFileURL(join(process.cwd(), "dist/src/storage/database.js")).href
-    );
-    const database = openDatabase("/probe/migration-probe.sqlite");
-    try {
-      if (command === "compatibility-read") {
-        database.prepare("SELECT 1 FROM projects LIMIT 1").get();
-        database.prepare("SELECT 1 FROM issues LIMIT 1").get();
-        database.prepare("SELECT 1 FROM events LIMIT 1").get();
-      }
-    } finally {
-      database.close();
-    }
+  if (command === "migrate-probe") {
+    await migrateAndValidate("/probe/migration-probe.sqlite");
     return;
   }
   if (command === "rollback-integrity") {
     const { CURRENT_MIGRATION_VERSION } = await import(
       pathToFileURL(join(process.cwd(), "dist/src/storage/migrate.js")).href
     );
-    validateRollbackDatabase(
-      "/data/error-hub.sqlite",
-      CURRENT_MIGRATION_VERSION,
+    process.stdout.write(
+      rollbackVerdict("/data/error-hub.sqlite", CURRENT_MIGRATION_VERSION),
     );
+    return;
+  }
+  if (command === "validate-checkpoint") {
+    await migrateAndValidate("/snapshot/snapshot.sqlite");
     return;
   }
   if (command === "rollback-restore") {

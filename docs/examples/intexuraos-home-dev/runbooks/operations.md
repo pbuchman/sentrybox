@@ -27,8 +27,8 @@ sudo journalctl --output=json --since '26 hours ago' \
 ```
 
 The monitor reads only the private Tailscale `/health/ready` and `/metrics`
-endpoints plus root-private operational state under
-`/var/lib/sentrybox-deploy`. It alerts for:
+endpoints, root-private operational state under `/var/lib/sentrybox-deploy`,
+and checkpoint file metadata under `/var/lib/sentrybox/backups`. It alerts for:
 
 - failed readiness;
 - physical data above `4.5 GiB` (`4,831,838,208` bytes);
@@ -40,8 +40,9 @@ endpoints plus root-private operational state under
   responses since the previous five-minute observation; and
 - a failed or unavailable local retained-snapshot scrub, a scrub result older than 26
   hours, or a result future-dated by more than five minutes; and
-- a successful restore test older than 35 days or future-dated by more than
-  five minutes.
+- failed restore attempts or a restore still marked running after 45 minutes, missing or mismatched checkpoint
+  validation, or a successful restore test older than 35 days or future-dated
+  by more than five minutes.
 
 The application counters do not include `429` or `503` responses generated at
 the Caddy or another proxy edge. The monitor stores the prior application
@@ -52,13 +53,14 @@ re-establish the baseline rather than accumulating an unbounded total.
 The latest-retention gauge likewise prevents an old failure from keeping the
 check failed after a later retention run succeeds.
 
-Home Dev keeps one local rollback snapshot and has no external backup target.
-The daily job records the external posture in root-private `backup.state`
-and returns success after a successful local scrub. The monitor checks the
-latest scrub outcome and the age and validity of the last successful restore
-test. A failed restore test returns an error from its own unit and preserves
-the previous success marker. The daily job does not publish an external
-`backup.success` marker.
+The committed local rollback checkpoint has no external backup target.
+The daily scrub publishes `backup.state` with its result, timestamp and sealed
+file identity. Its systemd success hook triggers an isolated restore test of
+the replacement. The monitor reports the checkpoint's data age separately
+from the last scrub, the latest restore attempt and the last successful
+restore. A later failure raises `restore_test_failed`. A replacement raises
+`restore_test_unverified` until its own restore test succeeds.
+The journal reports an unknown data age for legacy checkpoints.
 
 ## Response sequence
 

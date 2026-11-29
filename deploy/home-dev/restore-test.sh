@@ -6,20 +6,32 @@ readonly script_directory
 # shellcheck source=deploy/home-dev/common.sh
 source "${script_directory}/common.sh"
 readonly database_operations="${script_directory}/database-operations.mjs"
-readonly backup_file="${error_hub_backup_directory}/predeploy.sqlite"
 
 for executable in chown df docker flock install mktemp stat; do
   error_hub_require_command "${executable}"
 done
 
 mkdir -p "$(dirname "${error_hub_lock_file}")"
+umask 077
+# Serialize restore attempts, including the part after releasing deployment.lock.
+exec 8>"${error_hub_state_directory}/restore-test.lock"
+flock -n 8 || { printf 'A restore test is already running.\n' >&2; exit 1; }
+identity=unknown
+record_failure() {
+  error_hub_write_restore_record "${error_hub_restore_attempt_file}" failure "${identity}"
+}
+trap 'record_failure' EXIT
+trap 'exit 130' INT
+trap 'exit 143' TERM
+error_hub_write_restore_record "${error_hub_restore_attempt_file}" running "${identity}"
 exec 9>"${error_hub_lock_file}"
 if ! flock -n 9; then
   printf 'Restore validation cannot capture a snapshot while deployment or backup is active.\n' >&2
   exit 1
 fi
 
-error_hub_read_state "${error_hub_current_state}"
+error_hub_active_checkpoint
+readonly backup_file="${ERROR_HUB_CHECKPOINT_FILE}"
 readonly image="${ERROR_HUB_STATE_IMAGE}"
 error_hub_require_root_private_file "${backup_file}" "Pre-deployment backup"
 
@@ -28,6 +40,8 @@ if [[ ! -f "${backup_file}" || -L "${backup_file}" \
   printf 'A non-empty regular pre-deployment backup is required for restore validation.\n' >&2
   exit 1
 fi
+identity="$(error_hub_checkpoint_identity "${backup_file}")"
+error_hub_write_restore_record "${error_hub_restore_attempt_file}" running "${identity}"
 backup_bytes="$(stat -c '%s' "${backup_file}")"
 backup_links="$(stat -c '%h' "${backup_file}")"
 readonly backup_bytes backup_links
@@ -73,7 +87,6 @@ readonly restore_copy="${temporary_directory}/restore.sqlite"
 readonly restore_container="sentrybox-restore-test-$$"
 container_attempted=0
 temporary_tree_present=1
-restore_success_temporary=""
 
 cleanup_resources() {
   local cleanup_status=0
@@ -103,16 +116,10 @@ cleanup_resources() {
 cleanup() {
   local exit_status=$?
   trap - EXIT INT TERM
-  if [[ -n "${restore_success_temporary}" ]] \
-    && ! rm -f -- "${restore_success_temporary}"; then
-    printf 'Restore-test success-record cleanup failed.\n' >&2
-    if (( exit_status == 0 )); then
-      exit_status=1
-    fi
-  fi
   if ! cleanup_resources && (( exit_status == 0 )); then
     exit_status=1
   fi
+  if (( exit_status != 0 )); then record_failure || exit_status=1; fi
   exit "${exit_status}"
 }
 trap cleanup EXIT
@@ -147,13 +154,7 @@ if ! cleanup_resources; then
   exit 1
 fi
 
-restore_success_temporary="$(
-  mktemp "${error_hub_state_directory}/.restore-test-success.XXXXXX"
-)"
-printf 'validated\n' >"${restore_success_temporary}"
-error_hub_publish_root_private_file \
-  "${restore_success_temporary}" "${error_hub_restore_success_file}" \
-  "SentryBox restore-test success marker"
-restore_success_temporary=""
+error_hub_write_restore_record "${error_hub_restore_success_file}" success "${identity}"
+error_hub_write_restore_record "${error_hub_restore_attempt_file}" success "${identity}"
 
 printf 'Pre-deployment SentryBox backup passed restore validation.\n'
