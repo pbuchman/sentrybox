@@ -255,3 +255,19 @@ resolves to `/var/lib/sentrybox/data`, and private readiness and public ingest
 respond as expected. For an installed cloudflared service, the installer
 publishes its protected credential path for the next start. Verify the
 existing shared tunnel and restart it only within the agreed service window.
+
+## Trace the deployed image to its scan
+
+For an automated deployment the host queries the public GitHub Actions API for
+the successful push of the requested commit to `pbuchman/sentrybox` on `main`.
+The release workflow's successful `Approved release sha256:…` job records the
+published OCI index. The deployment journal records the attempt URL and digest.
+The deployer compares that digest to the index returned by the commit-tag pull
+before running preflight or changing routing. The runtime then uses the exact
+`ghcr.io/pbuchman/sentrybox@sha256:…` reference.
+
+An unavailable API, ambiguous or absent approval, or a tag mismatch fails the
+request before maintenance. Check the release attempt and journal before
+retrying. Install this protected control revision after the first image release
+that produces the approval job. Local manual rollback uses the already
+committed image and checkpoint.

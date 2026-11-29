@@ -184,10 +184,17 @@ if [[ "${remote_main}" != "${request_sha}"$'\trefs/heads/main' ]]; then
 fi
 
 readonly release_tag="${error_hub_image_repository}:sha-${request_sha}"
-docker pull "${release_tag}" >/dev/null
-resolved_image="$(
-  docker image inspect --format '{{index .RepoDigests 0}}' "${release_tag}"
-)"
+approved_digest="$("${script_directory}/approved-release.sh" "${request_sha}")"
+readonly approved_digest
+# The pull response identifies the exact registry manifest selected by the tag.
+# An image may have other RepoDigests from older tags with the same config.
+pull_result="$(docker pull "${release_tag}")"
+tag_digest="$(sed -n 's/^Digest: //p' <<< "${pull_result}")"
+if [[ "${tag_digest}" != "${approved_digest}" ]]; then
+  printf 'Commit tag differs from the approved release digest.\n' >&2
+  exit 1
+fi
+resolved_image="${error_hub_image_repository}@${approved_digest}"
 readonly resolved_image
 error_hub_require_immutable_image "${resolved_image}"
 

@@ -134,6 +134,7 @@ if [ "$1" = inspect ]; then
 fi
 if [ "$1" = pull ]; then
   [ "${ERROR_HUB_FAKE_PULL_FAIL:-0}" = 1 ] && exit 1
+  printf 'Digest: %s\n' "${ERROR_HUB_FAKE_TAG_DIGEST:-sha256:bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb}"
   exit 0
 fi
 if [ "$1" = image ] && [ "$2" = inspect ]; then
@@ -259,6 +260,19 @@ EOF
   cat >"${fixture_root}/fake-bin/curl" <<'EOF'
 #!/bin/sh
 printf 'curl %s\n' "$*" >>"${ERROR_HUB_COMMAND_LOG}"
+case "$*" in
+  *api.github.com/repos/pbuchman/sentrybox/actions/workflows/*)
+    jq -n --arg sha "${ERROR_HUB_EXPECTED_SHA}" --arg branch "${ERROR_HUB_FAKE_APPROVED_BRANCH:-main}" '{
+      total_count:1,workflow_runs:[{repository:{full_name:"pbuchman/sentrybox"},
+      head_repository:{full_name:"pbuchman/sentrybox"},head_sha:$sha,head_branch:$branch,
+      event:"push",path:".github/workflows/release-image.yml",status:"completed",conclusion:"success",id:42,run_attempt:2}]}'
+    exit 0 ;;
+  *api.github.com/repos/pbuchman/sentrybox/actions/runs/42/attempts/2/jobs*)
+    jq -n --arg sha "${ERROR_HUB_EXPECTED_SHA}" --arg conclusion "${ERROR_HUB_FAKE_APPROVAL_CONCLUSION:-success}" --arg digest "${ERROR_HUB_FAKE_APPROVED_DIGEST:-sha256:bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb}" '{
+      total_count:1,jobs:[{run_id:42,run_attempt:2,head_sha:$sha,status:"completed",conclusion:$conclusion,
+      name:("Approved release "+$digest)}]}'
+    exit 0 ;;
+esac
 if [ "${ERROR_HUB_FAKE_READINESS_BLOCK:-0}" = 1 ]; then
   count=0
   [ -f "${ERROR_HUB_FAKE_STATE}/compose-up-count" ] && count="$(cat "${ERROR_HUB_FAKE_STATE}/compose-up-count")"
@@ -2541,7 +2555,9 @@ EOF
   sha256sum "${state}" "${checkpoint}/predeploy.sqlite" >"${fixture_root}/before"
   export ERROR_HUB_EXPECTED_SHA=cccccccccccccccccccccccccccccccccccccccc
   write_valid_request
-  export ERROR_HUB_FAKE_RESOLVED_IMAGE=ghcr.io/pbuchman/sentrybox@sha256:cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc
+  export ERROR_HUB_FAKE_TAG_DIGEST=sha256:cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc
+  export ERROR_HUB_FAKE_APPROVED_DIGEST="${ERROR_HUB_FAKE_TAG_DIGEST}"
+  export ERROR_HUB_FAKE_RESOLVED_IMAGE="ghcr.io/pbuchman/sentrybox@${ERROR_HUB_FAKE_TAG_DIGEST}"
   export ERROR_HUB_FAKE_PREFLIGHT_FAIL=1
   run "${repository_root}/deploy/home-dev/deploy.sh"
   [ "${status}" -ne 0 ]
@@ -2566,4 +2582,26 @@ EOF
   [ "${status}" -ne 0 ]
   [ "$(cat "${state}/restore-test.success")" = "${previous}" ]
   grep -E "^failure [0-9]+ ${previous##* }$" "${state}/restore-test.attempt"
+}
+
+@test "release digest mismatch preserves service state before entering maintenance" {
+  write_runtime_state
+  export ERROR_HUB_FAKE_TAG_DIGEST='sha256:cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc'
+  run "${repository_root}/deploy/home-dev/deploy.sh"
+  [ "${status}" -ne 0 ]
+  [[ "${output}" == *"differs from the approved release digest"* ]]
+  grep -q '^ERROR_HUB_DEPLOYED_SHA=aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa$' "${fixture_root}/var/lib/sentrybox-deploy/current.env"
+  ! grep -E 'systemctl reload caddy| compose ' "${ERROR_HUB_COMMAND_LOG}"
+}
+
+@test "untrusted branch or failed release approval cannot trigger a pull" {
+  export ERROR_HUB_FAKE_APPROVED_BRANCH='unrelated'
+  run "${repository_root}/deploy/home-dev/deploy.sh"
+  [ "${status}" -ne 0 ]
+  write_valid_request
+  unset ERROR_HUB_FAKE_APPROVED_BRANCH
+  export ERROR_HUB_FAKE_APPROVAL_CONCLUSION=failure
+  run "${repository_root}/deploy/home-dev/deploy.sh"
+  [ "${status}" -ne 0 ]
+  ! grep -F ' pull ' "${ERROR_HUB_COMMAND_LOG}"
 }
