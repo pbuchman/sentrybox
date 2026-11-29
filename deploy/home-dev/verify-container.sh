@@ -167,6 +167,22 @@ if [[ "${SENTRYBOX_BROWSER_SMOKE:-0}" == "1" ]]; then
   node "${verify_root}/apps/web/e2e/packaged-smoke.mjs" "${verify_private_host}" "${private_port}" "${verify_temp}"
 fi
 
+# Seed the disposable database after Chromium has checked the empty operator UI.
+# Discard the fixture's generated ingestion keys.
+docker exec "${verify_container}" node scripts/admin/generate-project-config.mjs \
+  --database /data/error-hub.sqlite --config /run/config/sentrybox-projects.json >/dev/null
+readonly project_path=/api/0/projects/intexuraos
+curl --fail --silent --show-error --connect-timeout 2 --max-time 5 \
+  --header "Host: ${verify_private_host}" "http://127.0.0.1:${worker_port}${project_path}/intexuraos-backend/" \
+  | jq -e '.id == "1" and .slug == "intexuraos-backend"' >/dev/null
+curl --fail --silent --show-error --connect-timeout 2 --max-time 5 \
+  --header "Host: ${verify_private_host}" "http://127.0.0.1:${private_port}${project_path}/intexuraos-web/" \
+  | jq -e '.id == "2" and .slug == "intexuraos-web"' >/dev/null
+worker_web_status="$(curl --silent --show-error --connect-timeout 2 --max-time 5 \
+  --header "Host: ${verify_private_host}" --output /dev/null --write-out '%{http_code}' \
+  "http://127.0.0.1:${worker_port}${project_path}/intexuraos-web/")"
+[[ "${worker_web_status}" == 404 ]]
+
 docker stop --time 20 "${verify_container}" >/dev/null
 exit_code="$(docker inspect --format '{{.State.ExitCode}}' "${verify_container}")"
 readonly exit_code
