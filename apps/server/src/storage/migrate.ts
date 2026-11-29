@@ -8,7 +8,7 @@ interface Migration {
   readonly url: URL;
 }
 
-export const CURRENT_MIGRATION_VERSION = 6;
+export const CURRENT_MIGRATION_VERSION = 7;
 
 const MIGRATIONS: readonly Migration[] = [
   {
@@ -37,9 +37,17 @@ const MIGRATIONS: readonly Migration[] = [
     url: new URL("./migrations/005_retention_indexes.sql", import.meta.url),
   },
   {
-    version: CURRENT_MIGRATION_VERSION,
+    version: 6,
     name: "006_retention_accounting",
     url: new URL("./migrations/006_retention_accounting.sql", import.meta.url),
+  },
+  {
+    version: CURRENT_MIGRATION_VERSION,
+    name: "007_reconciliation_appends",
+    url: new URL(
+      "./migrations/007_reconciliation_appends.sql",
+      import.meta.url,
+    ),
   },
 ];
 

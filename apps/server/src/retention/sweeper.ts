@@ -133,9 +133,10 @@ export class RetentionSweeper {
       );
     };
     try {
-      this.#operations.storageSafety.beginVerification();
+      const warm = this.#operations.storageSafety.snapshot().acceptingIngest;
+      if (!warm) this.#operations.storageSafety.beginVerification();
       let verificationSample = this.requireFreshPhysicalSample(
-        await this.samplePhysicalForReconciliation(),
+        await this.samplePhysicalForReconciliation(warm),
       );
       physical = verificationSample.physical;
       if (this.isPhysicalCritical(physical)) {
@@ -147,15 +148,16 @@ export class RetentionSweeper {
           this.#config.batchSize,
         );
         verificationSample = this.requireFreshPhysicalSample(
-          await this.samplePhysicalForReconciliation(),
+          await this.samplePhysicalForReconciliation(warm),
         );
         physical = verificationSample.physical;
         if (this.isPhysicalCritical(physical)) {
           return physicalFailure();
         }
         if (
+          !warm &&
           verificationSample.mutationRevision !==
-          reconciliation.mutationRevision
+            reconciliation.mutationRevision
         ) {
           throw new Error(
             "retention accounting changed after reconciliation step",
@@ -164,7 +166,7 @@ export class RetentionSweeper {
         if (reconciliation.complete) break;
         await this.#yieldControl();
         verificationSample = this.requireFreshPhysicalSample(
-          await this.samplePhysicalForReconciliation(),
+          await this.samplePhysicalForReconciliation(warm),
         );
         physical = verificationSample.physical;
         if (this.isPhysicalCritical(physical)) {
@@ -362,6 +364,7 @@ export class RetentionSweeper {
     candidates: readonly EventCandidate[],
     reason: RetentionRemovalReason,
   ): void {
+    this.#operations.storageSafety.beginVerification();
     const eventIds = candidates.map((candidate) => candidate.id);
     const issueIds = [
       ...new Set(candidates.map((candidate) => candidate.issue_id)),
@@ -496,6 +499,7 @@ export class RetentionSweeper {
       if (ids.length === 0) {
         return { removed, batches, sample, stoppedAtHardLimit: false };
       }
+      this.#operations.storageSafety.beginVerification();
       this.#database
         .transaction(() => {
           const deleted = this.#database
@@ -533,23 +537,38 @@ export class RetentionSweeper {
     return this.publishFreshAccounting(physical);
   }
 
-  private async samplePhysicalForReconciliation(): Promise<PhysicalOnlyStorageSample> {
+  private async samplePhysicalForReconciliation(
+    warm: boolean,
+  ): Promise<PhysicalOnlyStorageSample> {
     let sample = this.requireFreshPhysicalSample(
-      await this.samplePhysicalOnly(),
+      await this.samplePhysicalOnly(warm),
     );
     if (this.isPhysicalCritical(sample.physical)) {
       validateCheckpoint(this.#emergencyCheckpoint());
       this.#incrementalVacuum(this.#config.incrementalVacuumPages);
-      sample = this.requireFreshPhysicalSample(await this.samplePhysicalOnly());
+      sample = this.requireFreshPhysicalSample(
+        await this.samplePhysicalOnly(warm),
+      );
     }
     return sample;
   }
 
-  private async samplePhysicalOnly(): Promise<PhysicalOnlyStorageSample> {
-    const physical = await this.#readPhysicalUsage();
-    const mutationRevision = readRetentionMutationRevision(this.#database);
-    this.#operations.storageSafety.observePhysicalUsage(physical);
-    return { physical, mutationRevision };
+  private async samplePhysicalOnly(
+    warm: boolean,
+  ): Promise<PhysicalOnlyStorageSample> {
+    for (let attempt = 0; attempt < 2; attempt++) {
+      const before = readRetentionMutationRevision(this.#database);
+      const physical = await this.#readPhysicalUsage();
+      const mutationRevision = readRetentionMutationRevision(this.#database);
+      this.#operations.storageSafety.observePhysicalUsage(physical, warm);
+      if (
+        !warm ||
+        before === mutationRevision ||
+        this.isPhysicalCritical(physical)
+      )
+        return { physical, mutationRevision };
+    }
+    throw new Error("physical usage remained unstable after resampling");
   }
 
   private publishFreshAccounting(

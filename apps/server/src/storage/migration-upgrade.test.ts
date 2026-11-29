@@ -6,7 +6,7 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import { listIssues } from "../api/read-model.js";
 import { parseFilters } from "../api/query.js";
 import { openDatabase, type ErrorHubDatabase } from "./database.js";
-import { migrateDatabase } from "./migrate.js";
+import { CURRENT_MIGRATION_VERSION, migrateDatabase } from "./migrate.js";
 import { OutboxRepository } from "./outbox-repository.js";
 import { WebhookDispatcher } from "../webhooks/dispatcher.js";
 import { createOperationsContext } from "../operations.js";
@@ -77,7 +77,9 @@ describe("ordered database migration upgrade", () => {
 
     migrateDatabase(database, "2026-07-28T10:04:00.000Z");
 
-    expect(database.pragma("user_version", { simple: true })).toBe(6);
+    expect(database.pragma("user_version", { simple: true })).toBe(
+      CURRENT_MIGRATION_VERSION,
+    );
     expect(
       database
         .prepare(
@@ -94,7 +96,7 @@ describe("ordered database migration upgrade", () => {
     });
   });
 
-  it("upgrades a populated v1 database through v6 without changing historical rows", async () => {
+  it("upgrades a populated v1 database through current schema without changing historical rows", async () => {
     const directory = mkdtempSync(join(tmpdir(), "error-hub-v1-upgrade-"));
     directories.push(directory);
     const database = openDatabase(join(directory, "error-hub.sqlite"));
@@ -116,7 +118,9 @@ describe("ordered database migration upgrade", () => {
 
     migrateDatabase(database, "2026-07-28T10:05:00.000Z");
 
-    expect(database.pragma("user_version", { simple: true })).toBe(6);
+    expect(database.pragma("user_version", { simple: true })).toBe(
+      CURRENT_MIGRATION_VERSION,
+    );
     expect(
       database
         .prepare("SELECT version, name FROM schema_migrations ORDER BY version")
@@ -128,6 +132,7 @@ describe("ordered database migration upgrade", () => {
       { version: 4, name: "004_private_api_order" },
       { version: 5, name: "005_retention_indexes" },
       { version: 6, name: "006_retention_accounting" },
+      { version: 7, name: "007_reconciliation_appends" },
     ]);
     expect(historicalRows(database)).toEqual(before);
     const outbox = new OutboxRepository(database);
@@ -189,10 +194,12 @@ describe("ordered database migration upgrade", () => {
     expect(() => migrateDatabase(database, "2026-07-28T10:06:00.000Z")).toThrow(
       /002_webhook_delivery checksum/u,
     );
-    expect(database.pragma("user_version", { simple: true })).toBe(6);
+    expect(database.pragma("user_version", { simple: true })).toBe(
+      CURRENT_MIGRATION_VERSION,
+    );
   });
 
-  it("upgrades populated v2 to v6 with indexed bounded dispatcher, private API, and retention frontiers", () => {
+  it("upgrades populated v2 to current schema with indexed bounded dispatcher, private API, and retention frontiers", () => {
     const directory = mkdtempSync(join(tmpdir(), "error-hub-v2-upgrade-"));
     directories.push(directory);
     const database = openDatabase(join(directory, "error-hub.sqlite"));
@@ -222,7 +229,9 @@ describe("ordered database migration upgrade", () => {
 
     migrateDatabase(database, "2026-07-28T10:07:00.000Z");
 
-    expect(database.pragma("user_version", { simple: true })).toBe(6);
+    expect(database.pragma("user_version", { simple: true })).toBe(
+      CURRENT_MIGRATION_VERSION,
+    );
     expect(
       database
         .prepare("SELECT version, name FROM schema_migrations ORDER BY version")
@@ -234,6 +243,7 @@ describe("ordered database migration upgrade", () => {
       { version: 4, name: "004_private_api_order" },
       { version: 5, name: "005_retention_indexes" },
       { version: 6, name: "006_retention_accounting" },
+      { version: 7, name: "007_reconciliation_appends" },
     ]);
     expect(
       database.prepare("SELECT * FROM webhook_outbox ORDER BY id").all(),
@@ -256,7 +266,7 @@ describe("ordered database migration upgrade", () => {
     expectRetentionPlans(database);
   });
 
-  it("upgrades populated v3 to v6 without changing rows and adds operation indexes", () => {
+  it("upgrades populated v3 to current schema without changing rows and adds operation indexes", () => {
     const directory = mkdtempSync(join(tmpdir(), "error-hub-v3-upgrade-"));
     directories.push(directory);
     const database = openDatabase(join(directory, "error-hub.sqlite"));
@@ -285,7 +295,9 @@ describe("ordered database migration upgrade", () => {
 
     migrateDatabase(database, "2026-07-28T10:08:00.000Z");
 
-    expect(database.pragma("user_version", { simple: true })).toBe(6);
+    expect(database.pragma("user_version", { simple: true })).toBe(
+      CURRENT_MIGRATION_VERSION,
+    );
     expect(historicalRows(database)).toEqual(before);
     expect(
       database
@@ -298,12 +310,13 @@ describe("ordered database migration upgrade", () => {
       { version: 4, name: "004_private_api_order" },
       { version: 5, name: "005_retention_indexes" },
       { version: 6, name: "006_retention_accounting" },
+      { version: 7, name: "007_reconciliation_appends" },
     ]);
     expectPrivateApiPlans(database);
     expectRetentionPlans(database);
   });
 
-  it("upgrades populated v4 to v6 without changing rows and adds retention operations", () => {
+  it("upgrades populated v4 to current schema without changing rows and adds retention operations", () => {
     const directory = mkdtempSync(join(tmpdir(), "error-hub-v4-upgrade-"));
     directories.push(directory);
     const database = openDatabase(join(directory, "error-hub.sqlite"));
@@ -340,12 +353,14 @@ describe("ordered database migration upgrade", () => {
 
     migrateDatabase(database, "2026-07-28T10:09:00.000Z");
 
-    expect(database.pragma("user_version", { simple: true })).toBe(6);
+    expect(database.pragma("user_version", { simple: true })).toBe(
+      CURRENT_MIGRATION_VERSION,
+    );
     expect(historicalRows(database)).toEqual(before);
     expectRetentionPlans(database);
   });
 
-  it("upgrades populated v5 directly to v6 with accounting backfill and live triggers", () => {
+  it("upgrades populated v5 directly to current schema with accounting backfill and live triggers", () => {
     const database = openDatabase(":memory:");
     databases.push(database);
     database.exec(migrationSql("001_initial.sql"));
@@ -385,7 +400,9 @@ describe("ordered database migration upgrade", () => {
 
     migrateDatabase(database, "2026-07-28T10:10:00.000Z");
 
-    expect(database.pragma("user_version", { simple: true })).toBe(6);
+    expect(database.pragma("user_version", { simple: true })).toBe(
+      CURRENT_MIGRATION_VERSION,
+    );
     expect(database.prepare("SELECT * FROM events ORDER BY id").all()).toEqual(
       before,
     );

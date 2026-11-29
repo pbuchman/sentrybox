@@ -105,6 +105,39 @@ describe("physical safety monitor and unmeasured ingest headroom", () => {
     });
   });
 
+  it("re-samples once after an overlapping write and keeps proven headroom available", async () => {
+    const db = openDatabase(":memory:");
+    databases.push(db);
+    migrateDatabase(db);
+    const operations = createOperationsContext(DEFAULT_RETENTION_CONFIG);
+    operations.storageSafety.observeUsage(usage(0), 0, null);
+    operations.storageSafety.markSuccess(new Date(0), { age: 0, budget: 0 });
+    let calls = 0;
+    const monitor = new PhysicalSafetyMonitor({
+      database: db,
+      operations,
+      readPhysicalUsage() {
+        if (++calls === 1) {
+          expect(operations.storageSafety.reserveIngest()).not.toBeNull();
+          db.exec(
+            "UPDATE retention_accounting SET mutation_revision = mutation_revision + 1",
+          );
+        } else {
+          expect(operations.storageSafety.snapshot().acceptingIngest).toBe(
+            true,
+          );
+          expect(
+            operations.storageSafety.snapshot().unmeasuredIngestBytes,
+          ).toBe(MAX_UNMEASURED_EVENT_PHYSICAL_BYTES);
+        }
+        return usage(100);
+      },
+    });
+    expect(await monitor.sample()).toBe(true);
+    expect(calls).toBe(2);
+    expect(operations.storageSafety.snapshot().unmeasuredIngestBytes).toBe(0);
+  });
+
   it("clears reservations only after a revision-stable lightweight physical sample", async () => {
     const database = openDatabase(":memory:");
     databases.push(database);
@@ -120,7 +153,12 @@ describe("physical safety monitor and unmeasured ingest headroom", () => {
     const monitor = new PhysicalSafetyMonitor({
       database,
       operations,
-      readPhysicalUsage: () => physical,
+      readPhysicalUsage: () => {
+        database.exec(
+          "UPDATE retention_accounting SET mutation_revision = mutation_revision + 1",
+        );
+        return physical;
+      },
     });
 
     const pending = monitor.sample();
