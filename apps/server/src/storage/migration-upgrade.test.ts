@@ -47,6 +47,31 @@ describe("ordered database migration upgrade", () => {
     );
   });
 
+  it("adds the search projection without visiting previously stored events", () => {
+    const database = openDatabase(":memory:");
+    databases.push(database);
+    const checkRow = vi.fn(() => 1);
+    database.function("check_row", { deterministic: true }, checkRow);
+    database.exec(`
+      CREATE TABLE events(id INTEGER PRIMARY KEY CHECK (check_row()));
+      INSERT INTO events VALUES (1), (2);
+    `);
+    checkRow.mockClear();
+    database.exec(migrationSql("008_event_search_projection.sql"));
+    expect(checkRow).not.toHaveBeenCalled();
+    expect(
+      database.prepare("SELECT search_summary_json FROM events").pluck().all(),
+    ).toEqual([null, null]);
+
+    for (const sql of [
+      "INSERT INTO events(search_summary_json) VALUES ('invalid')",
+      "UPDATE events SET search_summary_json = 'invalid' WHERE id = 1",
+    ]) {
+      expect(() => database.exec(sql)).toThrow();
+    }
+    database.exec("UPDATE events SET search_summary_json = '{}' WHERE id = 1");
+  });
+
   it("initializes trusted retention accounting from populated historical events", () => {
     const database = openDatabase(":memory:");
     databases.push(database);
