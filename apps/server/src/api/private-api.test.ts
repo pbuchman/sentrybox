@@ -1,3 +1,8 @@
+import { mkdtempSync, rmSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import Fastify from "fastify";
+import { registerExportRoutes } from "./exports.js";
 import { gunzipSync } from "node:zlib";
 import type { NormalizedEvent } from "@sentrybox/protocol";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
@@ -1051,6 +1056,73 @@ describe("private operator API", () => {
     });
   }
 });
+
+it.each(["issue", "filtered"])(
+  "streams %s one row at a time with a fixed insertion watermark and live membership",
+  async (kind) => {
+    const directory = mkdtempSync(join(tmpdir(), "sentrybox-export-"));
+    const path = join(directory, "export.sqlite");
+    const db = openDatabase(path);
+    const writer = openDatabase(path);
+    const server = Fastify();
+    try {
+      migrateDatabase(db);
+      const { firstIssueId } = seedDatabase(db);
+      const pendingIssue = new IssueRepository(db).recordOccurrence({
+        ...occurrenceInput(
+          normalizedEvent(6, "2026-07-28T10:30:00.000Z", null, "prod"),
+          "c",
+        ),
+        buildOutbox: disabledOutbox("33333333-3333-4333-8333-333333333333"),
+      });
+      let batches = 0;
+      registerExportRoutes(server, {
+        database: db,
+        batchSize: 1,
+        onBatch(size) {
+          if (size === 0 || ++batches !== 1) return;
+          const issues = new IssueRepository(writer);
+          issues.recordOccurrence(
+            occurrenceInput(
+              normalizedEvent(5, "2026-07-28T09:30:00.000Z", null, "prod"),
+              "a",
+            ),
+          );
+          if (kind === "filtered") {
+            issues.resolve(pendingIssue.issueId, NOW);
+            writer
+              .prepare("DELETE FROM events WHERE event_id = ?")
+              .run(eventId(2));
+          } else {
+            issues.resolve(firstIssueId, NOW);
+            writer
+              .prepare("DELETE FROM events WHERE event_id = ?")
+              .run(eventId(3));
+          }
+          expect(writer.pragma("wal_checkpoint(TRUNCATE)")).toEqual([
+            { busy: 0, log: 0, checkpointed: 0 },
+          ]);
+        },
+      });
+      const url =
+        kind === "issue"
+          ? `/api/issues/${String(firstIssueId)}/download`
+          : "/api/export?status=unresolved";
+      const response = await server.inject({ method: "GET", url });
+      expect(response.statusCode).toBe(200);
+      expect(
+        parseNdjson(response.rawPayload).map(
+          (row) => (row as { id: string }).id,
+        ),
+      ).toEqual((kind === "issue" ? [1, 2] : [4, 1, 3]).map(eventId));
+    } finally {
+      await server.close();
+      writer.close();
+      db.close();
+      rmSync(directory, { recursive: true, force: true });
+    }
+  },
+);
 
 function seedDatabase(database: ErrorHubDatabase): {
   firstIssueId: number;
