@@ -3,6 +3,7 @@ import { randomUUID } from "node:crypto";
 import { spawnSync } from "node:child_process";
 import { once } from "node:events";
 import {
+  chmod,
   copyFile,
   mkdir,
   mkdtemp,
@@ -147,7 +148,8 @@ test(
       await readFile(join(starter, "projects.json"), "utf8"),
     );
     config.publicBaseUrl = pub;
-    await writeFile(configFile, JSON.stringify(config), { mode: 0o644 });
+    await writeFile(configFile, JSON.stringify(config));
+    await chmod(configFile, 0o644);
     const project = `trial-${randomUUID()}`;
     const env = {
       ...process.env,
@@ -315,10 +317,11 @@ test(
       await page.getByRole("button", { name: "Throw exception" }).click();
       await attempted;
       await page.waitForFunction(() => Boolean(globalThis.capturedId));
-      const captured = await page.evaluate(async () => {
-        await globalThis.finishCapture();
-        return globalThis.capturedId;
-      });
+      const { captured, flushed } = await page.evaluate(async () => ({
+        flushed: await globalThis.finishCapture(),
+        captured: globalThis.capturedId,
+      }));
+      assert.equal(flushed, true);
       assert.match(captured, /^[a-f0-9]{32}$/u);
       const row = (await events()).find(({ id }) => id === captured);
       assert.equal(Boolean(row), allowed);
