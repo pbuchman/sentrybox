@@ -125,7 +125,14 @@ case "$1 $2 $3" in
   "info  "|"compose version ") exit 0 ;;
 esac
 if printf ' %s ' "$*" | grep -q ' compose .* ps -q sentrybox '; then
-  [ "${ERROR_HUB_FAKE_PORTS_BUSY:-0}" = 1 ] && printf 'existing-container\n'
+  if [ -f "${ERROR_HUB_FAKE_STATE}/running-image" ] || [ "${ERROR_HUB_FAKE_PORTS_BUSY:-0}" = 1 ]; then
+    printf 'existing-container\n'
+  fi
+  exit 0
+fi
+if [ "$1 $2 $3" = 'inspect --type container' ]; then
+  [ -f "${ERROR_HUB_FAKE_STATE}/running-image" ] || exit 1
+  printf '%s %s\n' "$(cat "${ERROR_HUB_FAKE_STATE}/running-image")" "${ERROR_HUB_FAKE_CONTAINER_STATE:-running healthy}"
   exit 0
 fi
 if [ "$1" = inspect ]; then
@@ -134,6 +141,7 @@ if [ "$1" = inspect ]; then
 fi
 if [ "$1" = pull ]; then
   [ "${ERROR_HUB_FAKE_PULL_FAIL:-0}" = 1 ] && exit 1
+  printf 'Digest: %s\n' "${ERROR_HUB_FAKE_TAG_DIGEST:-sha256:bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb}"
   exit 0
 fi
 if [ "$1" = image ] && [ "$2" = inspect ]; then
@@ -251,6 +259,7 @@ if printf ' %s ' "$*" | grep -q ' compose .* up -d --wait --remove-orphans '; th
     exit 1
   fi
   [ "${ERROR_HUB_FAKE_UP_FAIL:-0}" = 1 ] && [ "${count}" -eq 1 ] && exit 1
+  printf '%s\n' "${ERROR_HUB_IMAGE}" >"${ERROR_HUB_FAKE_STATE}/running-image"
   exit 0
 fi
 exit 0
@@ -259,6 +268,19 @@ EOF
   cat >"${fixture_root}/fake-bin/curl" <<'EOF'
 #!/bin/sh
 printf 'curl %s\n' "$*" >>"${ERROR_HUB_COMMAND_LOG}"
+case "$*" in
+  *api.github.com/repos/pbuchman/sentrybox/actions/workflows/*)
+    jq -n --arg sha "${ERROR_HUB_EXPECTED_SHA}" --arg branch "${ERROR_HUB_FAKE_APPROVED_BRANCH:-main}" '{
+      total_count:1,workflow_runs:[{repository:{full_name:"pbuchman/sentrybox"},
+      head_repository:{full_name:"pbuchman/sentrybox"},head_sha:$sha,head_branch:$branch,
+      event:"push",path:".github/workflows/release-image.yml",status:"completed",conclusion:"success",id:42,run_attempt:2}]}'
+    exit 0 ;;
+  *api.github.com/repos/pbuchman/sentrybox/actions/runs/42/attempts/2/jobs*)
+    jq -n --arg sha "${ERROR_HUB_EXPECTED_SHA}" --arg conclusion "${ERROR_HUB_FAKE_APPROVAL_CONCLUSION:-success}" --arg digest "${ERROR_HUB_FAKE_APPROVED_DIGEST:-sha256:bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb}" '{
+      total_count:1,jobs:[{run_id:42,run_attempt:2,head_sha:$sha,status:"completed",conclusion:$conclusion,
+      name:("Approved release "+$digest)}]}'
+    exit 0 ;;
+esac
 if [ "${ERROR_HUB_FAKE_READINESS_BLOCK:-0}" = 1 ]; then
   count=0
   [ -f "${ERROR_HUB_FAKE_STATE}/compose-up-count" ] && count="$(cat "${ERROR_HUB_FAKE_STATE}/compose-up-count")"
@@ -530,6 +552,39 @@ EOF
   [ ! -e "${fixture_root}/etc/sentrybox/worker-relay.env" ]
   [ ! -e "${fixture_root}/etc/systemd/system/sentrybox-worker-relay.socket" ]
   ! grep -Fq 'tailscale status' "${ERROR_HUB_COMMAND_LOG}"
+}
+
+@test "control installation preserves the selected release and maintenance route when recovery is pending under the deployment lock" {
+  control="${fixture_root}/opt/sentrybox-control"
+  selected="releases/${ERROR_HUB_FAKE_HEAD_SHA}"
+  mkdir -p "${control}/releases"
+  mv "${control}/current" "${control}/${selected}"
+  ln -s "${selected}" "${control}/current"
+  route="${fixture_root}/etc/caddy/Caddyfile.d/sentrybox.caddy"
+  maintenance="${control}/current/deploy/home-dev/caddy-sentrybox-maintenance.caddy"
+  cp "${maintenance}" "${route}"
+
+  # Model the previous lock holder leaving maintenance pending just as this
+  # installer acquires the lock. Checking before flock would miss the decision.
+  export TEST_REAL_FLOCK
+  TEST_REAL_FLOCK="$(command -v flock)"
+  cat >"${fixture_root}/fake-bin/flock" <<'EOF'
+#!/bin/sh
+"${TEST_REAL_FLOCK}" "$@" || exit $?
+if [ "$*" = '-n 9' ]; then
+  : >"${ERROR_HUB_TEST_ROOT}/var/lib/sentrybox-deploy/deploy-routing.pending"
+fi
+EOF
+  chmod +x "${fixture_root}/fake-bin/flock"
+  run "${repository_root}/deploy/home-dev/install.sh" --private-origin "${ERROR_HUB_PRIVATE_ORIGIN}"
+
+  [ "${status}" -ne 0 ]
+  [[ "${output}" == *'routing recovery is pending'* ]]
+  [ -f "${fixture_root}/var/lib/sentrybox-deploy/deploy-routing.pending" ]
+  [ "$(readlink "${control}/current")" = "${selected}" ]
+  cmp "${maintenance}" "${route}"
+  [ ! -e "${fixture_root}/etc/systemd/system/sentrybox.service" ]
+  ! grep -E 'systemd-analyze verify|systemctl reload caddy|systemctl daemon-reload' "${ERROR_HUB_COMMAND_LOG}"
 }
 
 @test "opt-in publishes the matching MagicDNS target privately and enables only the relay socket" {
@@ -2541,7 +2596,9 @@ EOF
   sha256sum "${state}" "${checkpoint}/predeploy.sqlite" >"${fixture_root}/before"
   export ERROR_HUB_EXPECTED_SHA=cccccccccccccccccccccccccccccccccccccccc
   write_valid_request
-  export ERROR_HUB_FAKE_RESOLVED_IMAGE=ghcr.io/pbuchman/sentrybox@sha256:cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc
+  export ERROR_HUB_FAKE_TAG_DIGEST=sha256:cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc
+  export ERROR_HUB_FAKE_APPROVED_DIGEST="${ERROR_HUB_FAKE_TAG_DIGEST}"
+  export ERROR_HUB_FAKE_RESOLVED_IMAGE="ghcr.io/pbuchman/sentrybox@${ERROR_HUB_FAKE_TAG_DIGEST}"
   export ERROR_HUB_FAKE_PREFLIGHT_FAIL=1
   run "${repository_root}/deploy/home-dev/deploy.sh"
   [ "${status}" -ne 0 ]
@@ -2566,4 +2623,92 @@ EOF
   [ "${status}" -ne 0 ]
   [ "$(cat "${state}/restore-test.success")" = "${previous}" ]
   grep -E "^failure [0-9]+ ${previous##* }$" "${state}/restore-test.attempt"
+}
+
+@test "release digest mismatch preserves service state before entering maintenance" {
+  write_runtime_state
+  export ERROR_HUB_FAKE_TAG_DIGEST='sha256:cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc'
+  run "${repository_root}/deploy/home-dev/deploy.sh"
+  [ "${status}" -ne 0 ]
+  [[ "${output}" == *"differs from the approved release digest"* ]]
+  grep -q '^ERROR_HUB_DEPLOYED_SHA=aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa$' "${fixture_root}/var/lib/sentrybox-deploy/current.env"
+  ! grep -E 'systemctl reload caddy| compose ' "${ERROR_HUB_COMMAND_LOG}"
+}
+
+@test "untrusted branch or failed release approval cannot trigger a pull" {
+  export ERROR_HUB_FAKE_APPROVED_BRANCH='unrelated'
+  run "${repository_root}/deploy/home-dev/deploy.sh"
+  [ "${status}" -ne 0 ]
+  write_valid_request
+  unset ERROR_HUB_FAKE_APPROVED_BRANCH
+  export ERROR_HUB_FAKE_APPROVAL_CONCLUSION=failure
+  run "${repository_root}/deploy/home-dev/deploy.sh"
+  [ "${status}" -ne 0 ]
+  ! grep -F ' pull ' "${ERROR_HUB_COMMAND_LOG}"
+}
+
+commit_candidate_and_repeat_request() {
+  write_runtime_state
+  printf 'initial database\n' >"${fixture_root}/var/lib/sentrybox/data/error-hub.sqlite"
+  "${repository_root}/deploy/home-dev/deploy.sh"
+  state="${fixture_root}/var/lib/sentrybox-deploy/current.env"
+  checkpoint="${fixture_root}/var/lib/sentrybox/backups/$(sed -n 's/^ERROR_HUB_ROLLBACK_GENERATION=//p' "${state}")"
+  grep -Fx "ERROR_HUB_DEPLOYED_SHA=${ERROR_HUB_FAKE_HEAD_SHA}" "${checkpoint}/previous.env"
+  sha256sum "${state}" "${checkpoint}/previous.env" "${checkpoint}/predeploy.sqlite" >"${fixture_root}/before-repeat"
+  : >"${ERROR_HUB_COMMAND_LOG}"
+  write_valid_request
+}
+
+@test "a second valid request for the running release preserves its original rollback checkpoint" {
+  commit_candidate_and_repeat_request
+  run "${repository_root}/deploy/home-dev/deploy.sh"
+  [ "${status}" -eq 0 ]
+  sha256sum -c "${fixture_root}/before-repeat"
+  grep -F 'api.github.com/repos/pbuchman/sentrybox/actions/runs/' "${ERROR_HUB_COMMAND_LOG}"
+  grep -F ' pull ' "${ERROR_HUB_COMMAND_LOG}"
+  ! grep -E 'systemctl reload caddy| up -d |sentrybox-check=backup' "${ERROR_HUB_COMMAND_LOG}"
+  [ ! -e "${fixture_root}/var/lib/sentrybox-deploy/deploy-request.json" ]
+  run "${repository_root}/deploy/home-dev/rollback.sh"
+  [ "${status}" -eq 0 ]
+  grep -Fx "ERROR_HUB_DEPLOYED_SHA=${ERROR_HUB_FAKE_HEAD_SHA}" "${state}"
+}
+
+@test "a repeated release fails with its checkpoint intact on runtime or routing drift" {
+  commit_candidate_and_repeat_request
+  running_image="${ERROR_HUB_FAKE_STATE}/running-image"
+  approved_image="$(cat "${running_image}")"
+  pending="${fixture_root}/var/lib/sentrybox-deploy/deploy-routing.pending"
+  for problem in wrong-image unhealthy missing pending-route; do
+    printf '%s\n' "${approved_image}" >"${running_image}"
+    case "${problem}" in
+      wrong-image) printf 'unrelated-image\n' >"${running_image}" ;;
+      unhealthy) export ERROR_HUB_FAKE_CONTAINER_STATE='running unhealthy' ;;
+      missing) rm "${running_image}" ;;
+      pending-route) : >"${pending}" ;;
+    esac
+    write_valid_request
+    run "${repository_root}/deploy/home-dev/deploy.sh"
+    [ "${status}" -ne 0 ]
+    sha256sum -c "${fixture_root}/before-repeat"
+    unset ERROR_HUB_FAKE_CONTAINER_STATE
+  done
+  [ -f "${pending}" ]
+  ! grep -E 'systemctl reload caddy| up -d ' "${ERROR_HUB_COMMAND_LOG}"
+}
+
+@test "a repeated release checks registry approval and the committed identity before accepting the runtime" {
+  commit_candidate_and_repeat_request
+  export ERROR_HUB_FAKE_TAG_DIGEST='sha256:cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc'
+  run "${repository_root}/deploy/home-dev/deploy.sh"
+  [ "${status}" -ne 0 ]
+  [[ "${output}" == *'differs from the approved release digest'* ]]
+  sha256sum -c "${fixture_root}/before-repeat"
+  ! grep -E ' compose | inspect ' "${ERROR_HUB_COMMAND_LOG}"
+  write_valid_request
+  export ERROR_HUB_FAKE_APPROVED_DIGEST="${ERROR_HUB_FAKE_TAG_DIGEST}"
+  run "${repository_root}/deploy/home-dev/deploy.sh"
+  [ "${status}" -ne 0 ]
+  [[ "${output}" == *'committed image for this SHA differs'* ]]
+  sha256sum -c "${fixture_root}/before-repeat"
+  ! grep -E ' compose | inspect ' "${ERROR_HUB_COMMAND_LOG}"
 }

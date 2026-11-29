@@ -184,10 +184,17 @@ if [[ "${remote_main}" != "${request_sha}"$'\trefs/heads/main' ]]; then
 fi
 
 readonly release_tag="${error_hub_image_repository}:sha-${request_sha}"
-docker pull "${release_tag}" >/dev/null
-resolved_image="$(
-  docker image inspect --format '{{index .RepoDigests 0}}' "${release_tag}"
-)"
+approved_digest="$("${script_directory}/approved-release.sh" "${request_sha}")"
+readonly approved_digest
+# The pull response identifies the exact registry manifest selected by the tag.
+# An image may have other RepoDigests from older tags with the same config.
+pull_result="$(docker pull "${release_tag}")"
+tag_digest="$(sed -n 's/^Digest: //p' <<< "${pull_result}")"
+if [[ "${tag_digest}" != "${approved_digest}" ]]; then
+  printf 'Commit tag differs from the approved release digest.\n' >&2
+  exit 1
+fi
+resolved_image="${error_hub_image_repository}@${approved_digest}"
 readonly resolved_image
 error_hub_require_immutable_image "${resolved_image}"
 
@@ -196,6 +203,28 @@ if [[ -e "${error_hub_current_state}" || -L "${error_hub_current_state}" ]]; the
   had_previous=1
   previous_image="${ERROR_HUB_STATE_IMAGE}"
   private_origin="${ERROR_HUB_STATE_PRIVATE_ORIGIN}"
+  if [[ "${ERROR_HUB_STATE_SHA}" == "${request_sha}" ]]; then
+    if [[ "${previous_image}" != "${resolved_image}" ]]; then
+      printf 'The committed image for this SHA differs from the approved release.\n' >&2
+      exit 1
+    fi
+    if [[ -e "${error_hub_routing_pending}" ]]; then
+      printf 'Routing recovery is pending for the committed release.\n' >&2
+      exit 1
+    fi
+    # A second valid delivery must not make the running release its own
+    # rollback target. Check the actual Compose container before acknowledging it.
+    container_id="$(ERROR_HUB_IMAGE="${resolved_image}" ERROR_HUB_PRIVATE_ORIGIN="${private_origin}" \
+      error_hub_docker_compose ps -q sentrybox)"
+    if [[ -z "${container_id}" ]] || [[ "$(docker inspect --type container \
+      --format '{{.Config.Image}} {{.State.Status}} {{if .State.Health}}{{.State.Health.Status}}{{end}}' \
+      "${container_id}")" != "${resolved_image} running healthy" ]]; then
+      printf 'The running Compose service does not match the healthy committed release.\n' >&2
+      exit 1
+    fi
+    printf 'SentryBox is already running the approved release %s.\n' "${request_sha}"
+    exit 0
+  fi
 else
   readonly private_origin_file="${error_hub_state_directory}/private-origin"
   if ! error_hub_require_root_private_file \

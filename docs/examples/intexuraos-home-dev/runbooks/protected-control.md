@@ -123,6 +123,9 @@ The selector must read `releases/<reviewed-commit>`. Verify the systemd stop
 command uses `/opt/sentrybox-control/current/deploy/home-dev/runtime.sh`.
 For a control upgrade on a running host, reconcile the container with the new
 protected Compose project by running `sudo systemctl reload sentrybox.service`.
+If the installer reports pending routing recovery, resolve the failed
+deployment before retrying the control upgrade. The installer checks this
+under the deployment lock and preserves the active maintenance route.
 The installer restarts the webhook if it was active. Pass `--start-webhook`
 to enable a configured webhook when it was previously stopped.
 
@@ -255,3 +258,25 @@ resolves to `/var/lib/sentrybox/data`, and private readiness and public ingest
 respond as expected. For an installed cloudflared service, the installer
 publishes its protected credential path for the next start. Verify the
 existing shared tunnel and restart it only within the agreed service window.
+
+## Trace the deployed image to its scan
+
+For an automated deployment the host queries the public GitHub Actions API for
+the successful push of the requested commit to `pbuchman/sentrybox` on `main`.
+The release workflow's successful `Approved release sha256:…` job records the
+published OCI index. The deployment journal records the attempt URL and digest.
+The deployer compares that digest to the index returned by the commit-tag pull
+before running preflight or changing routing. The runtime then uses the exact
+`ghcr.io/pbuchman/sentrybox@sha256:…` reference.
+
+An unavailable API, ambiguous or absent approval, or a tag mismatch fails the
+request before maintenance. Check the release attempt and journal before
+retrying. Install this protected control revision after the first image release
+that produces the approval job. Local manual rollback uses the already
+committed image and checkpoint.
+
+A second valid request for the committed SHA verifies the approval and tag
+again. It preserves the existing rollback checkpoint and succeeds only when
+the committed digest matches the running, healthy Compose container and no
+routing recovery is pending. On a mismatch, inspect the running service and
+the deployment journal before reconciling the runtime.

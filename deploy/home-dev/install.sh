@@ -213,6 +213,10 @@ exec 8>"${error_hub_state_directory}/install.lock"
 flock -n 8
 exec 9>"${error_hub_lock_file}"
 flock -n 9
+if [[ -e "${error_hub_routing_pending}" || -L "${error_hub_routing_pending}" ]]; then
+  printf 'SentryBox routing recovery is pending. Complete recovery before installing protected control.\n' >&2
+  exit 1
+fi
 
 readonly worker_relay_socket=sentrybox-worker-relay.socket
 readonly worker_relay_environment="${error_hub_deploy_credentials_directory}/worker-relay.env"
