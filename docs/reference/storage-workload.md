@@ -16,8 +16,8 @@ it, and run without `--check` to print its results.
   out and logical storage is below its cleanup threshold.
 - Interleave one additional public write with the physical monitor's first
   disk reading, then write immediately after the monitor returns.
-- Read 75 consecutive pages of 100 events, submitting one public write with
-  each page. Measure process CPU across reads and writes, elapsed time and
+- Request the same issue's latest 100 events 75 times, submitting one public
+  write with each request. Measure process CPU across reads and writes, elapsed time and
   event-loop p99 at 1 ms sampling resolution.
 - The availability target for this profile is a successful sweep and HTTP 200
   for every offered write, including the first write after the monitor overlap.
@@ -70,3 +70,16 @@ needed by the compatibility list. Historical events retain their original
 payload. A page containing older events decodes only the historical rows
 returned by that page, in the same bounded SQL request. A migration of an
 existing database does not decompress every stored event at startup.
+
+
+## Schema 6 upgrade and rollback rehearsal
+
+On 2026-11-29, the published schema-6 image at
+`ghcr.io/pbuchman/sentrybox@sha256:dd4145dc329a02a2b9add9f5f558d0b3ac88e36ae7c00d015a6acb55fb5718ec`
+and a local Linux/amd64 build of the schema-8 runtime passed the
+[two-image rollback rehearsal](../examples/intexuraos-home-dev/runbooks/backup-and-recovery.md#rehearse-two-schema-versions).
+The fixture contained one configured ingest key and two normalized gzip events
+in one issue. Schema 8 retained the partially completed reconciliation, accepted
+a third event and reconciled the compressed bytes. The schema-6 image detected
+the incompatible live database, restored its validated checkpoint and reopened
+both original events. The event accepted after checkpoint capture was lost.

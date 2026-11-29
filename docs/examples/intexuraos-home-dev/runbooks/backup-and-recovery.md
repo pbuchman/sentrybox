@@ -110,10 +110,21 @@ began. A scrub does not advance that capture time. Legacy checkpoints report
 With two local runtime images containing adjacent migrations, run the following
 from the repository root. The rehearsal creates temporary SQLite data, runs
 both runtimes without network access and checks issue, event and key rows
-through upgrade and rollback.
+through upgrade and rollback. For schema 6 and later it also resumes a partial
+retention reconciliation and verifies the compressed byte count.
 
 ```bash
 deploy/home-dev/test/verify-schema-rollback.sh "$PREVIOUS_IMAGE" "$CANDIDATE_IMAGE"
+```
+
+For a release containing several migrations, specify the expected schema versions.
+Use the installed deployment scripts from #55 or later for this transition. Earlier
+scripts only opened the candidate database during preflight and selected a shared
+backup file during rollback. The checkpoint belongs to the previous image. A
+rollback to that checkpoint discards writes accepted after the capture.
+
+```bash
+deploy/home-dev/test/verify-schema-rollback.sh "$PREVIOUS_IMAGE" "$CANDIDATE_IMAGE" --expect-versions 6 8
 ```
 
 For a rehearsal against a release without an available successor, build the
