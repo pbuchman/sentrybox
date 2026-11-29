@@ -11,9 +11,7 @@ WorkingDirectory=/opt/sentrybox-control/current/deploy/home-dev
 Environment=XDG_CONFIG_HOME=/var/lib/sentrybox-deploy/caddy-validation/config
 Environment=XDG_DATA_HOME=/var/lib/sentrybox-deploy/caddy-validation/data
 ExecStart=/opt/sentrybox-control/current/deploy/home-dev/deploy.sh
-ExecStopPost=/usr/bin/install -m 0644 /opt/sentrybox-control/current/deploy/home-dev/caddy-sentrybox.caddy /etc/caddy/Caddyfile.d/sentrybox.caddy
-ExecStopPost=/usr/bin/caddy validate --config /etc/caddy/Caddyfile
-ExecStopPost=/usr/bin/systemctl reload caddy
+ExecStopPost=/opt/sentrybox-control/current/deploy/home-dev/deploy.sh --reconcile-route
 TimeoutStartSec=20min
 UMask=0077
 StateDirectory=sentrybox-deploy

@@ -7,11 +7,19 @@ readonly script_directory
 source "${script_directory}/common.sh"
 readonly database_operations="${script_directory}/database-operations.mjs"
 
+umask 077
 readonly mode="${1:-}"
+scrub_identity=unknown
 error_hub_require_command docker
 error_hub_require_command mktemp
 readonly protected_files="${script_directory}/protected-files.py"
-readonly final_backup="${error_hub_backup_directory}/predeploy.sqlite"
+if [[ "${mode}" == scheduled ]]; then
+  # The active generation is selected under the deployment lock below.
+  final_backup=""
+else
+  error_hub_select_generation "${3:-}"
+  final_backup="${ERROR_HUB_CHECKPOINT_FILE}"
+fi
 
 record_backup_state() {
   local local_status="$1"
@@ -34,8 +42,9 @@ record_backup_state() {
   umask 077
   state_temporary="$(mktemp "${error_hub_backup_state_file}.tmp.XXXXXX")"
   if ! printf '%s\n' \
-    'VERSION=1' \
+    'VERSION=2' \
     "CHECKED_AT_EPOCH=$(date +%s)" \
+    "SNAPSHOT_ID=${scrub_identity}" \
     'EXTERNAL_STATUS=disabled_degraded' \
     'EXTERNAL_REASON=no_external_target' \
     "LOCAL_SCRUB_STATUS=${local_status}" \
@@ -94,7 +103,7 @@ finalize_retained_snapshot() (
   fi
   error_hub_require_root_private_file "${final_backup}" "Pre-deployment backup"
   require_safe_snapshot "${final_backup}" "Pre-deployment backup"
-  temporary_directory="${error_hub_backup_directory}/.retained-finalize"
+  temporary_directory="${final_backup%/*}/.retained-finalize"
   temporary_retained="${temporary_directory}/.retained.sqlite.COPY000"
 
   require_safe_stale_staging() {
@@ -211,15 +220,17 @@ if [[ "${mode}" == "scheduled" ]]; then
     printf 'Scheduled backup cannot publish its local scrub state.\n' >&2
     exit 1
   fi
-  if ! error_hub_read_state "${error_hub_current_state}"; then
+  if ! error_hub_active_checkpoint; then
     record_scheduled_failure deployment_state_invalid \
       'Scheduled external backup is disabled/degraded, and deployment state is invalid.'
   fi
+  final_backup="${ERROR_HUB_CHECKPOINT_FILE}"
   if ! error_hub_require_root_private_file "${final_backup}" "Retained backup" \
     || ! require_safe_snapshot "${final_backup}" "Retained backup"; then
     record_scheduled_failure retained_snapshot_invalid \
       'Scheduled external backup is disabled/degraded, and no retained snapshot is available.'
   fi
+  scrub_identity="$(error_hub_checkpoint_identity "${final_backup}")"
   set +e
   finalize_retained_snapshot "${ERROR_HUB_STATE_IMAGE}"
   finalize_status=$?
@@ -228,6 +239,7 @@ if [[ "${mode}" == "scheduled" ]]; then
     record_scheduled_failure retained_scrub_failed \
       'Scheduled external backup is disabled/degraded, and the retained snapshot scrub failed.'
   fi
+  scrub_identity="$(error_hub_checkpoint_identity "${final_backup}")"
   if ! record_backup_state success none; then
     printf 'Scheduled backup passed its scrub but could not publish the result.\n' >&2
     exit 1
@@ -274,6 +286,7 @@ readonly temporary_backup="${temporary_directory}/.predeploy.sqlite.tmp"
 trap 'rm -rf -- "${temporary_directory}"' EXIT
 chown "${runtime_uid}:${runtime_gid}" "${temporary_directory}"
 
+captured_at="$(date +%s)"
 docker run --rm --interactive \
   --user "${runtime_uid}:${runtime_gid}" \
   --network none \
@@ -292,7 +305,10 @@ docker run --rm --interactive \
 require_safe_snapshot "${temporary_backup}" "SQLite online backup"
 /usr/bin/python3 -I "${protected_files}" seal-backup \
   "${temporary_backup}" "${final_backup}" "${runtime_uid}" "${runtime_gid}"
-find "${error_hub_backup_directory}" -maxdepth 1 -type f \
+if [[ -n "${3:-}" ]]; then
+  printf '%s\n' "${captured_at}" >"${final_backup%/*}/captured-at"
+fi
+find "${final_backup%/*}" -maxdepth 1 -type f \
   -name '*.sqlite' ! -name 'predeploy.sqlite' -delete
 
 printf '%s\n' "${final_backup}"

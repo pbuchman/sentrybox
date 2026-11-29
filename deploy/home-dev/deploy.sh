@@ -21,13 +21,22 @@ if ! flock -n 9; then
   exit 1
 fi
 
+# systemd runs this after every exit, including forced termination. The marker
+# survives a killed deploy and also guards the temporary public health check.
+if [[ "${1:-}" == --reconcile-route ]]; then
+  if [[ -e "${error_hub_routing_pending}" ]]; then
+    error_hub_apply_caddy_fragment "${error_hub_caddy_maintenance_source}"
+  fi
+  exit 0
+fi
+
 claimed_request="${error_hub_state_directory}/deploy-request.processing.$$"
 maintenance_active=0
 migration_probe_directory=""
 migration_probe=""
 migration_probe_cleanup_armed=0
 deployment_committed=0
-state_write_started=0
+generation_directory=""
 runtime_changed=0
 had_previous=0
 previous_image=""
@@ -42,7 +51,7 @@ cleanup() {
   local exit_status=$?
   local candidate_stop_status=0
   local runtime_restore_status=0
-  local state_restore_status=0
+  local route_status=0
   trap - EXIT INT TERM
   set +e
   rm -f "${claimed_request}"
@@ -57,10 +66,18 @@ cleanup() {
       fi
     fi
   fi
+  if [[ -n "${generation_directory}" ]] && error_hub_read_state "${error_hub_current_state}" 2>/dev/null \
+    && [[ "${ERROR_HUB_STATE_GENERATION}" == "${generation_directory##*/}" ]]; then
+    # current.env may already have been renamed when a signal arrived.
+    deployment_committed=1
+    maintenance_active=0
+    rm -f -- "${error_hub_routing_pending}"
+  fi
   if (( runtime_changed == 1 && deployment_committed == 0 )); then
+    error_hub_apply_caddy_fragment "${error_hub_caddy_maintenance_source}" || route_status=$?
     if (( had_previous == 1 )); then
       for _ in 1 2; do
-        if "${script_directory}/rollback.sh" --automatic; then
+        if "${script_directory}/rollback.sh" --automatic "${generation}"; then
           rollback_reconciled=1
           runtime_restore_status=0
           break
@@ -87,6 +104,7 @@ cleanup() {
         fi
       fi
     else
+      maintenance_active=0
       ERROR_HUB_IMAGE="${resolved_image:-}" \
         ERROR_HUB_PRIVATE_ORIGIN="${private_origin:-}" \
         error_hub_docker_compose \
@@ -96,31 +114,24 @@ cleanup() {
       exit_status="${runtime_restore_status}"
     fi
   fi
-  if (( state_write_started == 1 && deployment_committed == 0 \
-    && runtime_changed == 0 )); then
-    if (( had_previous == 1 )); then
-      install -m 0600 "${error_hub_previous_state}" \
-        "${error_hub_current_state}.restore.$$" || state_restore_status=$?
-      if (( state_restore_status == 0 )); then
-        mv -f "${error_hub_current_state}.restore.$$" \
-          "${error_hub_current_state}" || state_restore_status=$?
-      fi
-      rm -f "${error_hub_current_state}.restore.$$"
-    else
-      rm -f "${error_hub_current_state}" || state_restore_status=$?
-    fi
-    if (( state_restore_status != 0 )); then
-      printf 'Deployment state restoration failed during rollback.\n' >&2
-      if (( exit_status == 0 )); then
-        exit_status="${state_restore_status}"
+  if (( maintenance_active == 1 )); then
+    if (( rollback_reconciled == 1 )) || [[ ! -e "${error_hub_routing_pending}" ]]; then
+      if restore_normal_caddy; then
+        rm -f -- "${error_hub_routing_pending}"
+      else
+        route_status=$?
       fi
     fi
   fi
-  if (( maintenance_active == 1 )); then
-    restore_status=0
-    restore_normal_caddy || restore_status=$?
-    if (( exit_status == 0 && restore_status != 0 )); then
-      exit_status="${restore_status}"
+  if (( route_status != 0 && exit_status == 0 )); then exit_status="${route_status}"; fi
+  if [[ -n "${generation_directory}" ]] && (( deployment_committed == 0 )); then
+    if (( runtime_changed == 1 )) && [[ -f "${generation_directory}/predeploy.sqlite" ]]; then
+      # Retain the latest attempted checkpoint for operator recovery without
+      # replacing the committed rollback target.
+      rm -rf -- "${error_hub_backup_directory}/failed-release"
+      mv -- "${generation_directory}" "${error_hub_backup_directory}/failed-release"
+    else
+      rm -rf -- "${generation_directory}"
     fi
   fi
   exit "${exit_status}"
@@ -185,8 +196,6 @@ if [[ -e "${error_hub_current_state}" || -L "${error_hub_current_state}" ]]; the
   had_previous=1
   previous_image="${ERROR_HUB_STATE_IMAGE}"
   private_origin="${ERROR_HUB_STATE_PRIVATE_ORIGIN}"
-  install -m 0600 "${error_hub_current_state}" "${error_hub_previous_state}.tmp.$$"
-  mv -f "${error_hub_previous_state}.tmp.$$" "${error_hub_previous_state}"
 else
   readonly private_origin_file="${error_hub_state_directory}/private-origin"
   if ! error_hub_require_root_private_file \
@@ -196,7 +205,6 @@ else
   fi
   IFS= read -r private_origin <"${private_origin_file}"
   error_hub_require_private_origin "${private_origin}"
-  rm -f "${error_hub_previous_state}"
 fi
 readonly had_previous previous_image private_origin
 
@@ -211,9 +219,16 @@ if (( had_previous == 1 )); then
   backup_image="${previous_image}"
 fi
 readonly backup_image
-"${script_directory}/backup.sh" predeploy "${backup_image}" >/dev/null
+generation_directory="$(mktemp -d "${error_hub_backup_directory}/release.XXXXXXXXXXXX")"
+readonly generation="${generation_directory##*/}"
+if (( had_previous == 1 )); then
+  install -m 0600 "${error_hub_current_state}" "${generation_directory}/previous.env"
+else
+  : >"${generation_directory}/initial-release"
+fi
+"${script_directory}/backup.sh" predeploy "${backup_image}" "${generation}" >/dev/null
 
-readonly predeploy_backup="${error_hub_backup_directory}/predeploy.sqlite"
+readonly predeploy_backup="${generation_directory}/predeploy.sqlite"
 if (( had_previous == 1 )) && [[ -f "${error_hub_database}" ]]; then
   if [[ ! -s "${predeploy_backup}" || -L "${predeploy_backup}" ]]; then
     printf 'Migration compatibility probe requires a safe pre-deployment backup.\n' >&2
@@ -243,8 +258,11 @@ if (( had_previous == 1 )) && [[ -f "${error_hub_database}" ]]; then
     --mount "type=bind,src=${migration_probe_directory},dst=/probe" \
     --entrypoint node \
     "${resolved_image}" \
-    --input-type=module - open-runtime \
+    --input-type=module - migrate-probe \
     <"${database_operations}" >/dev/null
+  # The previous image must be able to recover its own checkpoint even when
+  # the candidate's migrated schema is intentionally forward-only.
+  install -m 0600 "${predeploy_backup}" "${migration_probe}"
   docker run --rm --interactive \
     --user 0:0 \
     --network none \
@@ -256,7 +274,7 @@ if (( had_previous == 1 )) && [[ -f "${error_hub_database}" ]]; then
     --mount "type=bind,src=${migration_probe_directory},dst=/probe" \
     --entrypoint node \
     "${previous_image}" \
-    --input-type=module - compatibility-read \
+    --input-type=module - migrate-probe \
     <"${database_operations}" >/dev/null
   rm -rf -- "${migration_probe_directory}"
   migration_probe_cleanup_armed=0
@@ -265,6 +283,7 @@ if (( had_previous == 1 )) && [[ -f "${error_hub_database}" ]]; then
 fi
 
 deployment_status=0
+: >"${error_hub_routing_pending}"
 runtime_changed=1
 error_hub_compose_up "${resolved_image}" "${private_origin}" || deployment_status=$?
 if (( deployment_status == 0 )); then
@@ -289,15 +308,25 @@ if (( public_route_status != 0 )); then
   exit "${public_route_status}"
 fi
 if [[ -f "${predeploy_backup}" ]]; then
-  "${script_directory}/backup.sh" retained-finalize "${resolved_image}" >/dev/null
+  "${script_directory}/backup.sh" retained-finalize "${backup_image}" "${generation}" >/dev/null
 fi
-state_write_started=1
 error_hub_write_state \
   "${error_hub_current_state}" \
   "${resolved_image}" \
   "${private_origin}" \
-  "${request_sha}"
-maintenance_active=0
+  "${request_sha}" \
+  "${generation}"
 deployment_committed=1
+maintenance_active=0
+rm -f -- "${error_hub_routing_pending}"
+rm -rf -- "${error_hub_backup_directory}/failed-release"
+# A forced kill can leave an uncommitted generation behind. Once this
+# release is committed, reclaim obsolete checkpoints under the same lock.
+for directory in "${error_hub_backup_directory}"/release.*; do
+  if [[ "${directory##*/}" =~ ^release\.[A-Za-z0-9]{12}$ && "${directory}" != "${generation_directory}" ]]; then
+    rm -rf -- "${directory}"
+  fi
+done
+rm -f -- "${error_hub_previous_state}" "${error_hub_backup_directory}/predeploy.sqlite"
 
 printf 'SentryBox deployed at %s using %s.\n' "${request_sha}" "${resolved_image}"
