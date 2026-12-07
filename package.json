@@ -29,7 +29,7 @@
     "@sentry/node": "10.69.0",
     "eslint": "9.39.1",
     "node-gyp": "13.0.1",
-    "prettier": "3.9.6",
+    "prettier": "3.10.2",
     "typescript": "5.9.3",
     "typescript-eslint": "8.65.0",
     "vitest": "4.1.10",
