@@ -679,3 +679,85 @@ for (const width of [1440, 390]) {
     });
   }
 }
+
+test("reports only acknowledged deletes when one issue is missing and a response is lost", async ({
+  page,
+}) => {
+  const issues = [41, 42, 43, 44].map((id) => ({
+    ...listIssue,
+    id,
+    title: `Synthetic batch issue ${String(id)}`,
+  }));
+  const committed = new Set<number>();
+  const writes: number[] = [];
+  let readCount = 0;
+  let refreshUnavailable = true;
+  await installPrivateApi(page, async (route, url) => {
+    if (route.request().method() === "DELETE") {
+      const match = /^\/api\/issues\/(\d+)$/.exec(url.pathname);
+      if (match === null) return false;
+      const id = Number(match[1]);
+      writes.push(id);
+      await expectJsonMutation(route.request());
+      committed.add(id);
+      if (id === 41) await route.fulfill({ status: 204 });
+      else if (id === 42)
+        await json(
+          route,
+          { error: { code: "not_found", message: "Issue not found" } },
+          404,
+        );
+      else await route.abort("connectionreset");
+      return true;
+    }
+    if (url.pathname !== "/api/issues") return false;
+    readCount += 1;
+    if (committed.size > 0 && refreshUnavailable) {
+      await json(route, { error: { code: "temporarily_unavailable" } }, 503);
+    } else {
+      await json(route, {
+        items: issues.filter(({ id }) => !committed.has(id)),
+        nextCursor: null,
+        facets,
+      });
+    }
+    return true;
+  });
+
+  await page.goto("/?project=intexuraos-backend&status=all");
+  for (const id of [41, 42, 43])
+    await page
+      .getByRole("checkbox", {
+        name: new RegExp(`^Select issue ${String(id)}:`),
+      })
+      .check();
+  await page.getByRole("button", { name: "Delete 3 issues" }).click();
+  await page
+    .getByRole("button", { name: "Delete 3 issues permanently" })
+    .click();
+  await expect(
+    page
+      .getByRole("status")
+      .filter({ hasText: "Delete: 1 confirmed, 1 not found, 1 unconfirmed." }),
+  ).toBeFocused();
+  await page.getByText("Issues needing attention (2)").click();
+  await expect(
+    page.getByText(/Synthetic batch issue 42 #42: Issue no longer available/),
+  ).toBeVisible();
+  await expect(
+    page.getByText(/Synthetic batch issue 43 #43: Outcome not confirmed/),
+  ).toBeVisible();
+  await expect(
+    page.getByRole("checkbox", { name: /^Select issue 43:/ }),
+  ).toBeDisabled();
+  refreshUnavailable = false;
+  await page.getByRole("button", { name: "Retry refresh" }).click();
+  await expect(
+    page.getByRole("link", { name: "Synthetic batch issue 43" }),
+  ).toHaveCount(0);
+  await expect(
+    page.getByRole("link", { name: "Synthetic batch issue 44" }),
+  ).toBeVisible();
+  expect(writes.toSorted()).toEqual([41, 42, 43]);
+  expect(readCount).toBe(3);
+});

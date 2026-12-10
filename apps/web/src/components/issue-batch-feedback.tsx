@@ -1,0 +1,100 @@
+import type { Ref } from "react";
+import type { IssueMutation } from "../api/client.js";
+import type { BatchOutcome } from "../batch-issues.js";
+
+export interface IssueBatchFeedbackState {
+  readonly action: IssueMutation;
+  readonly outcomes: readonly BatchOutcome[];
+}
+
+const DETAILS = {
+  missing: "Issue no longer available",
+  rejected: "Action rejected",
+  unknown: "Outcome not confirmed",
+  "not-submitted": "Not submitted",
+} as const;
+
+export function IssueBatchFeedback({
+  feedback,
+  progress,
+  refreshFailed,
+  onRefresh,
+  summaryRef,
+}: {
+  readonly feedback: IssueBatchFeedbackState | null;
+  readonly progress: string | null;
+  readonly refreshFailed: boolean;
+  readonly onRefresh: () => void;
+  readonly summaryRef: Ref<HTMLDivElement>;
+}) {
+  const attention =
+    feedback?.outcomes.filter((outcome) => outcome.result in DETAILS) ?? [];
+  const count = (result: BatchOutcome["result"]) =>
+    feedback?.outcomes.filter((outcome) => outcome.result === result).length ??
+    0;
+  const summary =
+    feedback === null
+      ? ""
+      : [
+          `${String(count("confirmed"))} confirmed`,
+          ...(count("skipped") > 0
+            ? [`${String(count("skipped"))} already resolved`]
+            : []),
+          ...(count("missing") > 0
+            ? [`${String(count("missing"))} not found`]
+            : []),
+          ...(count("rejected") > 0
+            ? [`${String(count("rejected"))} rejected`]
+            : []),
+          ...(count("unknown") > 0
+            ? [`${String(count("unknown"))} unconfirmed`]
+            : []),
+          ...(count("not-submitted") > 0
+            ? [`${String(count("not-submitted"))} not submitted`]
+            : []),
+        ].join(", ");
+  return (
+    <div
+      className={
+        progress === null && feedback === null ? undefined : "batch-feedback"
+      }
+    >
+      <div role="status" tabIndex={-1} ref={summaryRef}>
+        {progress ??
+          (feedback === null
+            ? ""
+            : `${feedback.action === "resolve" ? "Resolve" : "Delete"}: ${summary}.`)}
+      </div>
+      {attention.length === 0 ? null : (
+        <details>
+          <summary>Issues needing attention ({attention.length})</summary>
+          <ul>
+            {attention.map(({ target, result }) => (
+              <li key={target.id}>
+                {target.title} #{target.id}:{" "}
+                {DETAILS[result as keyof typeof DETAILS]}
+              </li>
+            ))}
+          </ul>
+        </details>
+      )}
+      {count("unknown") > 0 ? (
+        <p>
+          Unconfirmed changes might already have been applied. Check the
+          refreshed issues before selecting them again.
+        </p>
+      ) : null}
+      {!refreshFailed ? null : (
+        <div role="alert">
+          <p>
+            Current issues could not be refreshed. The reported write outcomes
+            have not changed.
+          </p>
+          <button type="button" className="button" onClick={onRefresh}>
+            Retry refresh
+          </button>
+        </div>
+      )}
+    </div>
+  );
+}
