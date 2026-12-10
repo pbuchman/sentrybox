@@ -21,10 +21,12 @@ const SYNTHETIC_ORIGIN = "https://deployment-health.invalid";
 const SYNTHETIC_RELEASE = "sentrybox-deployment-health";
 const SYNTHETIC_TITLE = "SentryBox deployment health check";
 
-export function validatePreflightDatabase(filename) {
+export function validatePreflightDatabase(filename, profile = "home-dev") {
   const database = openReadonly(filename);
   try {
     assertIntegrity(database);
+    if (profile !== "home-dev" && profile !== "home-dev-mixed")
+      throw new Error("invalid database profile");
     const projects = database
       .prepare("SELECT COUNT(*) AS total FROM projects")
       .get();
@@ -36,11 +38,24 @@ export function validatePreflightDatabase(filename) {
          FROM project_ingest_keys`,
       )
       .get();
+    const mixed = profile === "home-dev-mixed";
+    const referenceKeys = mixed
+      ? database
+          .prepare(
+            `SELECT COUNT(DISTINCT p.slug || ':' || k.environment) AS total
+           FROM project_ingest_keys k JOIN projects p ON p.id = k.project_id
+           WHERE p.slug IN ('intexuraos-backend', 'intexuraos-web')
+             AND p.enabled = 1 AND k.environment IN ('dev', 'prod')`,
+          )
+          .get().total
+      : 4;
     if (
-      projects.total !== 2 ||
-      keys.total !== 4 ||
-      keys.pairs !== 4 ||
-      keys.hashes !== 4
+      (mixed
+        ? projects.total < 2 || keys.total < 4
+        : projects.total !== 2 || keys.total !== 4) ||
+      referenceKeys !== 4 ||
+      keys.pairs !== keys.total ||
+      keys.hashes !== keys.total
     ) {
       throw new Error(
         "project/environment credentials are not the required unique matrix",
@@ -430,7 +445,7 @@ async function runCli() {
     return;
   }
   if (command === "preflight") {
-    validatePreflightDatabase("/data/error-hub.sqlite");
+    validatePreflightDatabase("/data/error-hub.sqlite", process.argv[3]);
     return;
   }
   if (command === "online-backup") {

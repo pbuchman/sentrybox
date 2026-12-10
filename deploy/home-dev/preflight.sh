@@ -23,6 +23,8 @@ if [[ ! "${runtime_uid}" =~ ^[1-9][0-9]*$ \
   exit 1
 fi
 
+error_hub_select_project_config
+
 for required_path in \
   "${error_hub_control_assets}" \
   "${error_hub_service_root}" \
@@ -80,31 +82,11 @@ docker run --rm --interactive \
   --input-type=module - runtime-write \
   <"${database_operations}" >/dev/null
 
-docker run --rm \
-  --read-only \
-  --tmpfs /tmp:size=16m,mode=1777 \
-  --env "SENTRYBOX_PROJECT_PROFILE=${error_hub_project_profile}" \
-  --mount "type=bind,src=${error_hub_project_config},dst=/run/config/projects.json,readonly" \
-  --entrypoint node \
-  "${candidate_image}" \
-  scripts/admin/validate-project-config.mjs \
-  --config /run/config/projects.json >/dev/null
+error_hub_validate_project_config "${candidate_image}"
 
 error_hub_recover_synthetic_public_check "${candidate_image}"
 if [[ -f "${error_hub_database}" ]]; then
-  docker run --rm --interactive \
-    --label sentrybox-check=preflight-integrity \
-    --user "${runtime_uid}:${runtime_gid}" \
-    --network none \
-    --read-only \
-    --cap-drop ALL \
-    --security-opt no-new-privileges:true \
-    --tmpfs /tmp:size=16m,mode=1777 \
-    --mount "type=bind,src=${error_hub_data_directory},dst=/data" \
-    --entrypoint node \
-    "${candidate_image}" \
-    --input-type=module - preflight \
-    <"${database_operations}" >/dev/null
+  error_hub_validate_database_profile "${candidate_image}" "${error_hub_project_profile}" preflight-integrity
 fi
 
 printf 'SentryBox preflight passed.\n'

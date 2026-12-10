@@ -42,32 +42,66 @@ readonly error_hub_restore_attempt_file="${error_hub_state_directory}/restore-te
 readonly error_hub_restore_success_file="${error_hub_state_directory}/restore-test.success"
 readonly error_hub_monitor_baseline_file="${error_hub_state_directory}/monitor-baseline"
 readonly error_hub_compose_file="${error_hub_control_assets}/compose.yaml"
-# No caller-controlled path. Absence selects the unchanged legacy contract.
+# Non-start operations interpolate the bundled path without inspecting host metadata.
+# Compose stop addresses the existing service and does not change its mounts.
 readonly error_hub_mixed_project_config="${error_hub_deploy_credentials_directory}/mixed-projects.json"
-if [[ -e "${error_hub_mixed_project_config}" || -L "${error_hub_mixed_project_config}" ]]; then
-  if [[ ! -f "${error_hub_mixed_project_config}" || -L "${error_hub_mixed_project_config}" \
-    || -L "${error_hub_deploy_credentials_directory}" || -L "${error_hub_prefix}/etc" ]]; then
-    printf 'Mixed project manifest and parent directories must not be symlinks.\n' >&2
-    exit 1
-  fi
-  if [[ "$(stat -c '%a:%u:%g:%h' "${error_hub_mixed_project_config}")" != "644:0:0:1" ]]; then
-    printf 'Mixed project manifest must be root-owned, mode 0644 and singly linked.\n' >&2
-    exit 1
-  fi
-  for eh_project_parent in "${error_hub_deploy_credentials_directory}" "${error_hub_prefix}/etc"; do
-    eh_project_parent_attributes="$(stat -c '%a:%u:%g' "${eh_project_parent}")"
-    if [[ ! "${eh_project_parent_attributes}" =~ ^[0-7][0145][0145]:0:0$ ]]; then
-      printf 'Mixed project manifest parents must be root-owned and not group/world writable.\n' >&2
-      exit 1
+readonly error_hub_legacy_project_config="${error_hub_control_assets}/config.example.json"
+export ERROR_HUB_PROJECT_CONFIG_FILE="${error_hub_legacy_project_config}"
+
+error_hub_select_project_config() {
+  local eh_project_parent eh_project_parent_attributes
+  if [[ -e "${error_hub_mixed_project_config}" || -L "${error_hub_mixed_project_config}" ]]; then
+    if [[ ! -f "${error_hub_mixed_project_config}" || -L "${error_hub_mixed_project_config}" \
+      || -L "${error_hub_deploy_credentials_directory}" || -L "${error_hub_prefix}/etc" ]]; then
+      printf 'Mixed project manifest and parent directories must not be symlinks.\n' >&2
+      return 1
     fi
-  done
-  readonly error_hub_project_config="${error_hub_mixed_project_config}"
-  readonly error_hub_project_profile="home-dev-mixed"
-else
-  readonly error_hub_project_config="${error_hub_control_assets}/config.example.json"
-  readonly error_hub_project_profile="home-dev"
-fi
-export ERROR_HUB_PROJECT_CONFIG_FILE="${error_hub_project_config}"
+    if [[ "$(stat -c '%a:%u:%g:%h' "${error_hub_mixed_project_config}")" != "644:0:0:1" ]]; then
+      printf 'Mixed project manifest must be root-owned, mode 0644 and singly linked.\n' >&2
+      return 1
+    fi
+    for eh_project_parent in "${error_hub_deploy_credentials_directory}" "${error_hub_prefix}/etc"; do
+      eh_project_parent_attributes="$(stat -c '%a:%u:%g' "${eh_project_parent}")"
+      if [[ ! "${eh_project_parent_attributes}" =~ ^[0-7][0145][0145]:0:0$ ]]; then
+        printf 'Mixed project manifest parents must be root-owned and not group/world writable.\n' >&2
+        return 1
+      fi
+    done
+    error_hub_project_config="${error_hub_mixed_project_config}"
+    error_hub_project_profile="home-dev-mixed"
+  else
+    error_hub_project_config="${error_hub_control_assets}/config.example.json"
+    error_hub_project_profile="home-dev"
+  fi
+}
+
+error_hub_validate_project_config() {
+  local eh_profile_image="$1"
+  error_hub_require_immutable_image "${eh_profile_image}" || return $?
+  error_hub_select_project_config || return $?
+  docker run --rm --network none --read-only --cap-drop ALL \
+    --security-opt no-new-privileges:true --tmpfs /tmp:size=16m,mode=1777 \
+    --env "SENTRYBOX_PROJECT_PROFILE=${error_hub_project_profile}" \
+    --mount "type=bind,src=${error_hub_project_config},dst=/run/config/projects.json,readonly" \
+    --entrypoint node "${eh_profile_image}" \
+    scripts/admin/validate-project-config.mjs --config /run/config/projects.json >/dev/null
+}
+error_hub_validate_database_profile() {
+  local eh_check_image="$1" eh_check_profile="$2" eh_check_label="$3"
+  local eh_check_uid="${ERROR_HUB_RUNTIME_UID:-1000}" eh_check_gid="${ERROR_HUB_RUNTIME_GID:-1000}"
+  if [[ ! "${eh_check_uid}" =~ ^[1-9][0-9]*$ || ! "${eh_check_gid}" =~ ^[1-9][0-9]*$ ]]; then
+    printf 'Database profile checks require a numeric non-root runtime UID and GID.\n' >&2
+    return 1
+  fi
+  docker run --rm --interactive --label "sentrybox-check=${eh_check_label}" \
+    --user "${eh_check_uid}:${eh_check_gid}" --network none --read-only \
+    --cap-drop ALL --security-opt no-new-privileges:true --tmpfs /tmp:size=16m,mode=1777 \
+    --mount "type=bind,src=${error_hub_data_directory},dst=/data" \
+    --entrypoint node "${eh_check_image}" \
+    --input-type=module - preflight "${eh_check_profile}" \
+    <"${error_hub_database_operations}" >/dev/null
+}
+
 readonly error_hub_database_operations="${error_hub_control_assets}/database-operations.mjs"
 readonly error_hub_caddy_directory="${error_hub_prefix}/etc/caddy/Caddyfile.d"
 readonly error_hub_caddy_fragment="${error_hub_caddy_directory}/sentrybox.caddy"
@@ -488,10 +522,19 @@ error_hub_compose_up() {
   error_hub_require_immutable_image "${eh_compose_image}" || return $?
   error_hub_require_private_origin "${eh_compose_origin}" || return $?
   error_hub_require_runtime_environment || return $?
+  error_hub_validate_project_config "${eh_compose_image}" || return $?
+  local -a eh_remount=()
+  if [[ "${3:-}" == "remount" ]]; then
+    if [[ -e "${error_hub_database}" || -L "${error_hub_database}" ]]; then
+      error_hub_validate_database_profile "${eh_compose_image}" "${error_hub_project_profile}" reload-integrity || return $?
+    fi
+    eh_remount=(--force-recreate sentrybox)
+  fi
   ERROR_HUB_IMAGE="${eh_compose_image}" \
     ERROR_HUB_PRIVATE_ORIGIN="${eh_compose_origin}" \
+    ERROR_HUB_PROJECT_CONFIG_FILE="${error_hub_project_config}" \
     error_hub_docker_compose \
-      up -d --wait --remove-orphans
+      up -d --wait --remove-orphans "${eh_remount[@]}"
 }
 
 error_hub_synthetic_database_operation() {

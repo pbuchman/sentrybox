@@ -14,8 +14,15 @@ case "${1:-}" in
     error_hub_compose_up "${ERROR_HUB_STATE_IMAGE}" "${ERROR_HUB_STATE_PRIVATE_ORIGIN}"
     ;;
   reload)
-    error_hub_require_runtime_environment
-    error_hub_compose_up "${ERROR_HUB_STATE_IMAGE}" "${ERROR_HUB_STATE_PRIVATE_ORIGIN}"
+    error_hub_require_root_private_file "${error_hub_lock_file}" "SentryBox deployment lock"
+    exec 9<"${error_hub_lock_file}"
+    if ! flock -n 9; then
+      printf 'SentryBox deployment or maintenance owns the runtime lock.\n' >&2
+      exit 1
+    fi
+    # Rollback or deploy may have completed just before we acquired the lock.
+    error_hub_read_state "${error_hub_current_state}"
+    error_hub_compose_up "${ERROR_HUB_STATE_IMAGE}" "${ERROR_HUB_STATE_PRIVATE_ORIGIN}" remount
     ;;
   stop)
     ERROR_HUB_IMAGE="${ERROR_HUB_STATE_IMAGE}" \

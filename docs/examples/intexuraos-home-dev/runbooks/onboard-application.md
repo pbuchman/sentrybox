@@ -76,8 +76,14 @@ See the [normative compatibility matrix](../../../reference/sentry-compatibility
    root-owned, non-group/world-writable directories. The manifest contains
    no DSN or credential. Do not use shell environment to select an alternate
    production mount path or edit Compose. An atomic replacement changes the
-   inode; the controlled Compose recreation must pick up the replacement.
-   Plan that maintenance with the application owner and verify mounted profile.
+   inode. During the approved maintenance window, `sudo systemctl reload sentrybox.service`
+   acquires the deployment lock and validates the current image's selected
+   profile before recreating only the SentryBox service. Run it outside the
+   protected maintenance helper, which owns the same lock. Invalid metadata or syntax blocks reload before recreation.
+   Compare the SHA-256 of the mounted manifest in the running container with the
+   approved host file; do not print the contents. If validation or verification
+   fails, stop the cutover. A bounded stop and separate backup or monitoring
+   do not depend on the manifest selector.
 4. The SQLite mutation must use the mixed manifest and the validated management
    CLI, under the same change window. Use a protected owner-only temporary
    directory for receipts and local audit output, shell tracing off, and the
@@ -165,3 +171,9 @@ sender is disabled. Returning to the older v1 validator with extra project
 rows is not a supported rollback. Never rewind live SQLite merely to remove
 an integration, since that can discard unrelated events. A binary or profile
 downgrade needs separately validated, lossless migration and explicit approval.
+Keep the fixed mixed manifest in place throughout recovery. The protected
+controller rejects a previous image that cannot validate it; after automatic
+reconciliation fails it retains maintenance routing, preserves deployment state
+and attempts to stop the failed candidate. Mixed-profile integrity failure
+requires operator recovery; the rollback controller does not replace live SQLite
+with a checkpoint. Do not select older protected control to bypass these guards.

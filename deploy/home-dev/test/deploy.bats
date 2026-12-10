@@ -159,6 +159,12 @@ if [ "$1" = compose ]; then
   printf 'docker RUNTIME_REFS=%s %s\n' "${runtime_refs}" "$*" >>"${ERROR_HUB_COMMAND_LOG}"
 fi
 if [ "$1" = run ]; then
+  if printf "%s" "$*" | grep -q "SENTRYBOX_PROJECT_PROFILE=home-dev-mixed"; then
+    [ "${ERROR_HUB_FAKE_PROFILE_FAIL:-0}" = 1 ] && exit 1
+    case "$*" in
+      *" ${ERROR_HUB_FAKE_INCOMPATIBLE_IMAGE:-no-incompatible-image} "*) exit 1 ;;
+    esac
+  fi
   if [ "${ERROR_HUB_FAKE_PREFLIGHT_FAIL:-0}" = 1 ] && printf '%s' "$*" | grep -q 'runtime-write'; then exit 1; fi
   if printf '%s' "$*" | grep -q ' retained-finalize'; then
     retained_root="$(printf '%s\n' "$*" | sed -n 's/.*src=\([^,]*\),dst=\/retained.*/\1/p')"
@@ -2809,4 +2815,87 @@ commit_candidate_and_repeat_request() {
   [[ "${output}" == *'committed image for this SHA differs'* ]]
   sha256sum -c "${fixture_root}/before-repeat"
   ! grep -E ' compose | inspect ' "${ERROR_HUB_COMMAND_LOG}"
+}
+
+@test "mixed runtime reload validates the exact image before forcibly remounting the manifest" {
+  write_runtime_state
+  touch "${fixture_root}/var/lib/sentrybox-deploy/deployment.lock"
+  mkdir -m 0755 "${fixture_root}/etc/sentrybox"
+  chmod 0755 "${fixture_root}/etc"
+  mixed="${fixture_root}/etc/sentrybox/mixed-projects.json"
+  printf '{"version":3}\n' >"${mixed}"
+  chmod 0644 "${mixed}"
+  export ERROR_HUB_FAKE_PROFILE_FAIL=1
+  run "${repository_root}/deploy/home-dev/runtime.sh" reload
+  [ "${status}" -ne 0 ]
+  ! grep -q ' up -d ' "${ERROR_HUB_COMMAND_LOG}"
+  export ERROR_HUB_FAKE_PROFILE_FAIL=0
+  run "${repository_root}/deploy/home-dev/runtime.sh" reload
+  [ "${status}" -eq 0 ]
+  grep -F 'SENTRYBOX_PROJECT_PROFILE=home-dev-mixed' "${ERROR_HUB_COMMAND_LOG}"
+  grep -F ' up -d --wait --remove-orphans --force-recreate sentrybox' "${ERROR_HUB_COMMAND_LOG}"
+}
+
+@test "bad mixed manifest ownership blocks startup but cannot prevent bounded stop" {
+  write_runtime_state
+  touch "${fixture_root}/var/lib/sentrybox-deploy/deployment.lock"
+  mkdir -m 0755 "${fixture_root}/etc/sentrybox"
+  mixed="${fixture_root}/etc/sentrybox/mixed-projects.json"
+  touch "${mixed}"
+  chmod 0666 "${mixed}"
+  run "${repository_root}/deploy/home-dev/runtime.sh" reload
+  [ "${status}" -ne 0 ]
+  run "${repository_root}/deploy/home-dev/runtime.sh" stop
+  [ "${status}" -eq 0 ]
+  grep -F ' stop --timeout 30 sentrybox' "${ERROR_HUB_COMMAND_LOG}"
+}
+
+@test "manual mixed rollback refuses an incompatible previous image before any runtime or database change" {
+  write_runtime_state
+  cp -p "${fixture_root}/var/lib/sentrybox-deploy/current.env" "${fixture_root}/var/lib/sentrybox-deploy/previous.env"
+  mkdir -m 0755 "${fixture_root}/etc/sentrybox"
+  chmod 0755 "${fixture_root}/etc"
+  mixed="${fixture_root}/etc/sentrybox/mixed-projects.json"
+  printf '{"version":3}\n' >"${mixed}"
+  chmod 0644 "${mixed}"
+  export ERROR_HUB_FAKE_PROFILE_FAIL=1
+  run "${repository_root}/deploy/home-dev/rollback.sh"
+  [ "${status}" -ne 0 ]
+  grep -F 'SENTRYBOX_PROJECT_PROFILE=home-dev-mixed' "${ERROR_HUB_COMMAND_LOG}"
+  ! grep -E 'rollback-integrity|rollback-restore| up -d | stop --timeout' "${ERROR_HUB_COMMAND_LOG}"
+}
+
+
+@test "automatic mixed rollback keeps maintenance and stops candidate without starting incompatible previous image" {
+  write_runtime_state
+  previous_image="${image}"
+  sha_before="$(sha256sum "${fixture_root}/var/lib/sentrybox-deploy/current.env")"
+  printf 'live-database\n' >"${fixture_root}/var/lib/sentrybox/data/error-hub.sqlite"
+  mkdir -m 0755 "${fixture_root}/etc/sentrybox"
+  chmod 0755 "${fixture_root}/etc"
+  mixed="${fixture_root}/etc/sentrybox/mixed-projects.json"
+  printf '{"version":3}\n' >"${mixed}"
+  chmod 0644 "${mixed}"
+  export ERROR_HUB_FAKE_INCOMPATIBLE_IMAGE="${previous_image}"
+  export ERROR_HUB_FAKE_READINESS_FAIL=1
+  run "${repository_root}/deploy/home-dev/deploy.sh"
+  [ "${status}" -ne 0 ]
+  [[ "${output}" == *'Previous image cannot validate the selected project profile'* ]]
+  [[ "${output}" == *'the failed candidate was stopped'* ]]
+  grep -F 'respond "temporarily unavailable" 503' "${fixture_root}/etc/caddy/Caddyfile.d/sentrybox.caddy"
+  [ "$(sha256sum "${fixture_root}/var/lib/sentrybox-deploy/current.env")" = "${sha_before}" ]
+  ! grep -E 'rollback-integrity|rollback-restore' "${ERROR_HUB_COMMAND_LOG}"
+  ! grep -F "ERROR_HUB_IMAGE=${previous_image} compose" "${ERROR_HUB_COMMAND_LOG}" | grep -q ' up -d '
+}
+
+@test "runtime reload refuses concurrent deployment without a Compose operation" {
+  write_runtime_state
+  lock="${fixture_root}/var/lib/sentrybox-deploy/deployment.lock"
+  touch "${lock}"
+  exec 8<"${lock}"
+  flock -n 8
+  run "${repository_root}/deploy/home-dev/runtime.sh" reload
+  [ "${status}" -ne 0 ]
+  [[ "${output}" == *'owns the runtime lock'* ]]
+  ! grep -E ' compose |validate-project-config' "${ERROR_HUB_COMMAND_LOG}"
 }

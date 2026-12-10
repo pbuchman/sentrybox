@@ -37,7 +37,7 @@ esac
       "bash",
       [
         "-c",
-        'source "$1"; printf "%s\\n%s\\n" "$error_hub_project_profile" "$ERROR_HUB_PROJECT_CONFIG_FILE"',
+        'source "$1"; error_hub_select_project_config && printf "%s\\n%s\\n" "$error_hub_project_profile" "$error_hub_project_config"',
         "profile",
         common,
       ],

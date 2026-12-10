@@ -269,13 +269,18 @@ test("disabled scheduled backup and restore checks are explicit and isolated fro
     /src=\$\{error_hub_state_directory\},dst=\/probe/u,
   );
 
-  const preflightIntegrity = preflight.split(
-    "--label sentrybox-check=preflight-integrity",
-  )[1];
+  assert.match(
+    preflight,
+    /error_hub_validate_database_profile.*preflight-integrity/u,
+  );
+  const common = await source("deploy/home-dev/common.sh");
+  const preflightIntegrity = common
+    .split("error_hub_validate_database_profile() {")[1]
+    ?.split("\n}")[0];
   assert.ok(preflightIntegrity !== undefined);
   assert.match(
     preflightIntegrity,
-    /--user "\$\{runtime_uid\}:\$\{runtime_gid\}"/u,
+    /--user "\$\{eh_check_uid\}:\$\{eh_check_gid\}"/u,
   );
   assert.match(preflightIntegrity, /--network none/u);
   assert.match(preflightIntegrity, /--cap-drop ALL/u);
