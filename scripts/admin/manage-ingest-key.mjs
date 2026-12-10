@@ -1,3 +1,4 @@
+import { Buffer } from "node:buffer";
 import { randomBytes } from "node:crypto";
 import { readFileSync, writeFileSync } from "node:fs";
 import { parseArgs } from "node:util";
@@ -8,6 +9,7 @@ import {
   buildDsn,
   hashPublicKey,
   openAdminDatabase,
+  validateStoredProjectConfiguration,
 } from "./generate-project-config.mjs";
 import { validateProjectConfiguration } from "./validate-project-config.mjs";
 
@@ -16,7 +18,12 @@ function target(configuration, keyId) {
   const key = config.ingestKeys.find(({ id }) => id === keyId);
   if (key === undefined) throw new Error("unknown ingest key id");
   const project = config.projects.find(({ id }) => id === key.projectId);
-  return { project, key, publicBaseUrl: config.publicBaseUrl };
+  return {
+    project,
+    key,
+    publicBaseUrl: config.publicBaseUrl,
+    version: config.version,
+  };
 }
 
 function storedKey(database, projectId, environment) {
@@ -28,10 +35,23 @@ function storedKey(database, projectId, environment) {
 }
 
 export function prepareKeyChange(database, configuration, keyId, action) {
-  const { project, key, publicBaseUrl } = target(configuration, keyId);
+  const { project, key, publicBaseUrl, version } = target(configuration, keyId);
   const current = storedKey(database, project.id, key.environment);
+  if (action === "revoke") {
+    if (version !== 3 || key.codeAgent !== null)
+      throw new Error("revocation requires a mixed-profile custom key");
+    if (current === undefined) throw new Error("ingest key does not exist");
+    return {
+      keyId,
+      projectId: project.id,
+      environment: key.environment,
+      previousHash: current.public_key_hash.toString("hex"),
+      // Store opaque random hash bytes, not a hash of any issued credential.
+      revokedHash: randomBytes(32).toString("hex"),
+    };
+  }
   if (action !== "add" && action !== "rotate")
-    throw new Error("expected add or rotate");
+    throw new Error("expected add, rotate or revoke");
   if (action === "add" && current !== undefined)
     throw new Error("ingest key already exists");
   if (action === "rotate" && current === undefined)
@@ -48,26 +68,56 @@ export function prepareKeyChange(database, configuration, keyId, action) {
 }
 
 export function applyKeyChange(database, configuration, receipt) {
-  const { project, key, publicBaseUrl } = target(configuration, receipt.keyId);
-  let dsn;
-  try {
-    dsn = new URL(receipt.dsn);
-  } catch {
-    throw new Error("invalid prepared DSN");
+  const { project, key, publicBaseUrl, version } = target(
+    configuration,
+    receipt.keyId,
+  );
+  const revoking = receipt.revokedHash !== undefined;
+  let nextHash;
+  if (revoking) {
+    if (
+      version !== 3 ||
+      key.codeAgent !== null ||
+      receipt.dsn !== undefined ||
+      !/^[a-f0-9]{64}$/u.test(receipt.revokedHash) ||
+      receipt.previousHash === null
+    ) {
+      throw new Error("invalid mixed-profile custom key revocation");
+    }
+    nextHash = Buffer.from(receipt.revokedHash, "hex");
+  } else {
+    let dsn;
+    try {
+      dsn = new URL(receipt.dsn);
+    } catch {
+      throw new Error("invalid prepared DSN");
+    }
+    if (
+      !/^[a-f0-9]{32}$/u.test(dsn.username) ||
+      dsn.href !== buildDsn(publicBaseUrl, project.id, dsn.username)
+    ) {
+      throw new Error("prepared key does not match the configured target");
+    }
+    nextHash = hashPublicKey(dsn.username);
   }
   if (
     project.id !== receipt.projectId ||
     key.environment !== receipt.environment ||
-    !/^[a-f0-9]{32}$/u.test(dsn.username) ||
-    dsn.href !== buildDsn(publicBaseUrl, project.id, dsn.username) ||
     (receipt.previousHash !== null &&
       !/^[a-f0-9]{64}$/u.test(receipt.previousHash))
   ) {
     throw new Error("prepared key does not match the configured target");
   }
-  const nextHash = hashPublicKey(dsn.username);
   database
     .transaction(() => {
+      if (version === 3) {
+        validateStoredProjectConfiguration({
+          database,
+          configuration,
+          expectedWebhookMode: "disabled",
+          incrementalMixed: true,
+        });
+      }
       const now = new Date().toISOString();
       const existingProject = database
         .prepare("SELECT slug, name, enabled FROM projects WHERE id = ?")
@@ -139,11 +189,11 @@ if (
       positionals.length !== 1 ||
       !values.database ||
       !values.config ||
-      !["add", "rotate", "apply"].includes(command) ||
+      !["add", "rotate", "revoke", "apply"].includes(command) ||
       (command === "apply" ? values.key !== undefined : !values.key)
     ) {
       throw new Error(
-        "expected add|rotate --key ID, or apply, with --database and --config",
+        "expected add|rotate|revoke --key ID, or apply, with --database and --config",
       );
     }
     const config = JSON.parse(readFileSync(values.config, "utf8"));
@@ -157,7 +207,11 @@ if (
           throw new Error("invalid prepared key file");
         }
         applyKeyChange(database, config, receipt);
-        process.stdout.write("Prepared ingest key is active.\n");
+        process.stdout.write(
+          receipt.revokedHash === undefined
+            ? "Prepared ingest key is active.\n"
+            : "Ingest key revoked.\n",
+        );
       } else {
         const receipt = prepareKeyChange(database, config, values.key, command);
         writeFileSync(process.stdout.fd, JSON.stringify(receipt) + "\n");

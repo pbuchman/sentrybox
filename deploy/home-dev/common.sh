@@ -42,7 +42,32 @@ readonly error_hub_restore_attempt_file="${error_hub_state_directory}/restore-te
 readonly error_hub_restore_success_file="${error_hub_state_directory}/restore-test.success"
 readonly error_hub_monitor_baseline_file="${error_hub_state_directory}/monitor-baseline"
 readonly error_hub_compose_file="${error_hub_control_assets}/compose.yaml"
-readonly error_hub_project_config="${error_hub_control_assets}/config.example.json"
+# No caller-controlled path. Absence selects the unchanged legacy contract.
+readonly error_hub_mixed_project_config="${error_hub_deploy_credentials_directory}/mixed-projects.json"
+if [[ -e "${error_hub_mixed_project_config}" || -L "${error_hub_mixed_project_config}" ]]; then
+  if [[ ! -f "${error_hub_mixed_project_config}" || -L "${error_hub_mixed_project_config}" \
+    || -L "${error_hub_deploy_credentials_directory}" || -L "${error_hub_prefix}/etc" ]]; then
+    printf 'Mixed project manifest and parent directories must not be symlinks.\n' >&2
+    exit 1
+  fi
+  if [[ "$(stat -c '%a:%u:%g:%h' "${error_hub_mixed_project_config}")" != "644:0:0:1" ]]; then
+    printf 'Mixed project manifest must be root-owned, mode 0644 and singly linked.\n' >&2
+    exit 1
+  fi
+  for eh_project_parent in "${error_hub_deploy_credentials_directory}" "${error_hub_prefix}/etc"; do
+    eh_project_parent_attributes="$(stat -c '%a:%u:%g' "${eh_project_parent}")"
+    if [[ ! "${eh_project_parent_attributes}" =~ ^[0-7][0145][0145]:0:0$ ]]; then
+      printf 'Mixed project manifest parents must be root-owned and not group/world writable.\n' >&2
+      exit 1
+    fi
+  done
+  readonly error_hub_project_config="${error_hub_mixed_project_config}"
+  readonly error_hub_project_profile="home-dev-mixed"
+else
+  readonly error_hub_project_config="${error_hub_control_assets}/config.example.json"
+  readonly error_hub_project_profile="home-dev"
+fi
+export ERROR_HUB_PROJECT_CONFIG_FILE="${error_hub_project_config}"
 readonly error_hub_database_operations="${error_hub_control_assets}/database-operations.mjs"
 readonly error_hub_caddy_directory="${error_hub_prefix}/etc/caddy/Caddyfile.d"
 readonly error_hub_caddy_fragment="${error_hub_caddy_directory}/sentrybox.caddy"

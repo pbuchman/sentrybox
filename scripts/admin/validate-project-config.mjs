@@ -19,11 +19,128 @@ export function validateHomeDevConfiguration(value) {
   return validateProjectConfiguration(value);
 }
 
+export function validateHomeDevProfile(value) {
+  return value?.version === 3
+    ? validateMixedHomeDevConfiguration(value)
+    : validateHomeDevConfiguration(value);
+}
+
+export function selectProjectValidator(profile) {
+  switch (profile) {
+    case undefined:
+    case "":
+      return validateProjectConfiguration;
+    case "home-dev":
+      return validateHomeDevConfiguration;
+    case "home-dev-mixed":
+      return validateMixedHomeDevConfiguration;
+    default:
+      throw new TypeError("unknown project configuration profile");
+  }
+}
+
+function validateMixedHomeDevConfiguration(value) {
+  const input = record(value, "mixed project configuration");
+  if (input.version !== 3 || input.profile !== "home-dev-mixed") {
+    throw new TypeError(
+      "mixed Home Dev configuration requires version 3 and profile home-dev-mixed",
+    );
+  }
+  const projects = array(input.projects, "projects");
+  const ingestKeys = array(input.ingestKeys, "ingestKeys");
+  rejectUnexpectedFields(input, [
+    "version",
+    "profile",
+    "publicBaseUrl",
+    "projects",
+    "ingestKeys",
+  ]);
+  for (const project of projects)
+    rejectUnexpectedFields(record(project, "project"), [
+      "id",
+      "slug",
+      "name",
+      "enabled",
+    ]);
+  for (const key of ingestKeys) {
+    rejectUnexpectedFields(record(key, "ingest key"), [
+      "id",
+      "projectId",
+      "environment",
+      "allowedOrigins",
+      "forwarding",
+      "codeAgent",
+    ]);
+    if (key.forwarding != null)
+      rejectUnexpectedFields(record(key.forwarding, "forwarding"), [
+        "mode",
+        "environment",
+        "secretRef",
+      ]);
+    if (key.codeAgent != null)
+      rejectUnexpectedFields(record(key.codeAgent, "Code Agent"), [
+        "mode",
+        "environment",
+        "targetUrl",
+        "secretRef",
+        "enabledAt",
+      ]);
+  }
+  const reference = projects.filter((project) =>
+    PROJECT_SLUGS.includes(project?.slug),
+  );
+  const custom = projects.filter(
+    (project) => !PROJECT_SLUGS.includes(project?.slug),
+  );
+  const ids = new Set();
+  for (const project of projects)
+    addUnique(
+      ids,
+      positiveInteger(project?.id, "project id"),
+      "duplicate project id",
+    );
+  const referenceIds = new Set(reference.map(({ id }) => id));
+  const legacy = validateHomeDevConfiguration({
+    version: 1,
+    publicBaseUrl: input.publicBaseUrl,
+    projects: reference,
+    ingestKeys: ingestKeys.filter((key) => referenceIds.has(key?.projectId)),
+  });
+  const extra = validateProjectConfiguration({
+    version: 2,
+    publicBaseUrl: input.publicBaseUrl,
+    projects: custom,
+    ingestKeys: ingestKeys.filter((key) => !referenceIds.has(key?.projectId)),
+  });
+  if (
+    extra.projects.some(
+      ({ id }) => !extra.ingestKeys.some(({ projectId }) => projectId === id),
+    )
+  ) {
+    throw new TypeError(
+      "every custom project requires a configured ingest key",
+    );
+  }
+  const keyIds = new Set();
+  for (const key of [...legacy.ingestKeys, ...extra.ingestKeys])
+    addUnique(keyIds, key.id, "duplicate ingest key id");
+  return {
+    version: 3,
+    profile: "home-dev-mixed",
+    publicBaseUrl: legacy.publicBaseUrl,
+    projects: [...legacy.projects, ...extra.projects],
+    ingestKeys: [...legacy.ingestKeys, ...extra.ingestKeys],
+  };
+}
+
 export function validateProjectConfiguration(value) {
   const input = record(value, "project configuration");
+  if (input.version === 3) return validateMixedHomeDevConfiguration(input);
+  if (input.profile !== undefined)
+    throw new TypeError("profile is valid only for mixed version 3");
   const homeDev = input.version === 1;
   if (!homeDev && input.version !== 2) {
-    throw new TypeError("project configuration version must be 1 or 2");
+    throw new TypeError("project configuration version must be 1, 2 or 3");
   }
   const publicBaseUrl = canonicalHttpsOrigin(
     input.publicBaseUrl,
@@ -366,6 +483,13 @@ function nullableTimestamp(value, field) {
   return new Date(timestamp).toISOString();
 }
 
+function rejectUnexpectedFields(input, allowed) {
+  if (Object.keys(input).some((key) => !allowed.includes(key)))
+    throw new TypeError(
+      "mixed project configuration contains an unexpected field",
+    );
+}
+
 function record(value, field) {
   if (value === null || typeof value !== "object" || Array.isArray(value)) {
     throw new TypeError(`${field} must be an object`);
@@ -421,10 +545,9 @@ function compareCodePoints(left, right) {
 
 async function runCli() {
   const args = parseArguments(process.argv.slice(2));
-  const validate =
-    process.env.SENTRYBOX_PROJECT_PROFILE === "home-dev"
-      ? validateHomeDevConfiguration
-      : validateProjectConfiguration;
+  const validate = selectProjectValidator(
+    process.env.SENTRYBOX_PROJECT_PROFILE,
+  );
   const configuration = validate(JSON.parse(readFileSync(args.config, "utf8")));
   if (args.database !== null) {
     const { openAdminDatabase, validateStoredProjectConfiguration } =

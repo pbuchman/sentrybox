@@ -8,7 +8,7 @@ import { fileURLToPath, pathToFileURL, URL } from "node:url";
 
 import {
   validateDeliveryTransition,
-  validateHomeDevConfiguration,
+  validateHomeDevProfile,
   validateProjectConfiguration,
 } from "./validate-project-config.mjs";
 
@@ -119,10 +119,10 @@ export function applyAndWriteProjectConfiguration(options) {
 }
 
 export function enableCodeAgentDestinations(options) {
-  const configuration = validateHomeDevConfiguration(options.configuration);
+  const configuration = validateHomeDevProfile(options.configuration);
   const environment = codeAgentEnvironment(options.environment);
   const ingestKeys = configuration.ingestKeys.filter(
-    (key) => key.environment === environment,
+    (key) => key.environment === environment && key.codeAgent !== null,
   );
   const enabledAt = timestamp(
     options.enabledAt,
@@ -176,10 +176,10 @@ export function enableCodeAgentDestinations(options) {
 }
 
 export function disableCodeAgentDestinations(options) {
-  const configuration = validateHomeDevConfiguration(options.configuration);
+  const configuration = validateHomeDevProfile(options.configuration);
   const environment = codeAgentEnvironment(options.environment);
   const ingestKeys = configuration.ingestKeys.filter(
-    (key) => key.environment === environment,
+    (key) => key.environment === environment && key.codeAgent !== null,
   );
   const disabledAt = timestamp(
     options.disabledAt,
@@ -236,14 +236,14 @@ export function disableCodeAgentDestinations(options) {
 }
 
 export function disableLegacyForwarding(options) {
-  const configuration = validateHomeDevConfiguration(options.configuration);
+  const configuration = validateHomeDevProfile(options.configuration);
   const environment = codeAgentEnvironment(options.environment);
   const disabledAt = timestamp(
     options.disabledAt,
     "legacy forwarding disable timestamp",
   );
   const ingestKeys = configuration.ingestKeys.filter(
-    (key) => key.environment === environment,
+    (key) => key.environment === environment && key.codeAgent !== null,
   );
   const transaction = options.database.transaction(() => {
     assertConfigurationSchema(options.database);
@@ -289,15 +289,21 @@ export function validateStoredProjectConfiguration(options) {
       : configuration.version === 1
         ? codeAgentEnvironment(options.environment)
         : options.environment;
+  const mixed = configuration.version === 3;
+  const incrementalMixed = options.incrementalMixed === true;
+  if (incrementalMixed && (!mixed || environment !== null))
+    throw new TypeError(
+      "incremental validation requires an unfiltered mixed profile",
+    );
   const expectedIngestKeys = configuration.ingestKeys.filter(
-    (key) => environment === null || key.environment === environment,
+    (key) => mixed || environment === null || key.environment === environment,
   );
   const expectedMode = enumValue(
     options.expectedWebhookMode,
     ["disabled", "live"],
     "expected webhook mode",
   );
-  if (expectedMode === "live" && configuration.version !== 1)
+  if (expectedMode === "live" && configuration.version === 2)
     throw new TypeError("live validation requires a Home Dev configuration");
   const expectedEnabledAt =
     options.enabledAt === undefined
@@ -325,12 +331,21 @@ export function validateStoredProjectConfiguration(options) {
        ORDER BY id`,
     )
     .all();
-  if (projects.length !== configuration.projects.length) {
+  if (!incrementalMixed && projects.length !== configuration.projects.length) {
     throw new Error("stored project count does not match configuration");
   }
   const expectedProjects = new Map(
     configuration.projects.map((project) => [project.id, project]),
   );
+  if (incrementalMixed) {
+    const storedProjects = new Set(projects.map(({ id }) => id));
+    if (
+      expectedIngestKeys.some(
+        (key) => key.codeAgent !== null && !storedProjects.has(key.projectId),
+      )
+    )
+      throw new Error("stored reference project is missing");
+  }
   for (const row of projects) {
     const expected = expectedProjects.get(row.id);
     if (
@@ -348,14 +363,27 @@ export function validateStoredProjectConfiguration(options) {
                              forwarding_secret_ref, webhook_mode,
                              webhook_target_url, webhook_secret_ref, enabled_at
                       FROM project_ingest_keys
-                      ${environment === null ? "" : "WHERE environment = ?"}
+                      ${mixed || environment === null ? "" : "WHERE environment = ?"}
                       ORDER BY project_id, environment`;
   const rows =
-    environment === null
+    mixed || environment === null
       ? options.database.prepare(selectRows).all()
       : options.database.prepare(selectRows).all(environment);
-  if (rows.length !== expectedIngestKeys.length) {
+  if (!incrementalMixed && rows.length !== expectedIngestKeys.length) {
     throw new Error("stored ingest key count does not match configuration");
+  }
+  if (incrementalMixed) {
+    const storedKeys = new Set(
+      rows.map((row) => `${String(row.project_id)}\0${row.environment}`),
+    );
+    if (
+      expectedIngestKeys.some(
+        (key) =>
+          key.codeAgent !== null &&
+          !storedKeys.has(`${String(key.projectId)}\0${key.environment}`),
+      )
+    )
+      throw new Error("stored reference ingest key is missing");
   }
   const hashes = new Set();
   const expectedKeys = new Map(
@@ -364,6 +392,7 @@ export function validateStoredProjectConfiguration(options) {
       key,
     ]),
   );
+  const otherModes = new Map();
   for (const row of rows) {
     const key = expectedKeys.get(
       `${String(row.project_id)}\0${row.environment}`,
@@ -382,18 +411,46 @@ export function validateStoredProjectConfiguration(options) {
       throw new Error("stored ingest key hashes are not unique");
     }
     hashes.add(hash);
+    const outOfScope =
+      mixed &&
+      (incrementalMixed ||
+        (environment !== null && key.environment !== environment));
+    const custom = mixed && key.codeAgent === null;
+    const rowExpectedMode = custom
+      ? "disabled"
+      : outOfScope
+        ? row.webhook_mode
+        : expectedMode;
+    const rowExpectedBaseline = outOfScope ? row.enabled_at : expectedEnabledAt;
+    const rowExpectedForwarding =
+      custom || outOfScope
+        ? key.forwarding.mode
+        : (expectedForwardingMode ?? key.forwarding.mode);
+    if (outOfScope && !custom) {
+      const current = [row.webhook_mode, row.enabled_at];
+      if (
+        otherModes.has(key.environment) &&
+        JSON.stringify(otherModes.get(key.environment)) !==
+          JSON.stringify(current)
+      ) {
+        throw new Error(
+          "reference environment has inconsistent delivery state",
+        );
+      }
+      otherModes.set(key.environment, current);
+    }
     if (
       row.cors_origins_json !== JSON.stringify(key.allowedOrigins) ||
-      row.forwarding_mode !== (expectedForwardingMode ?? key.forwarding.mode) ||
+      row.forwarding_mode !== rowExpectedForwarding ||
       row.forwarding_secret_ref !==
-        ((expectedForwardingMode ?? key.forwarding.mode) === "shadow"
+        (rowExpectedForwarding === "shadow"
           ? key.forwarding.secretRef
           : null) ||
-      row.webhook_mode !== expectedMode
+      row.webhook_mode !== rowExpectedMode
     ) {
       throw new Error("stored ingest key does not match configuration");
     }
-    if (expectedMode === "disabled") {
+    if (rowExpectedMode === "disabled") {
       if (
         row.webhook_target_url !== null ||
         row.webhook_secret_ref !== null ||
@@ -404,7 +461,9 @@ export function validateStoredProjectConfiguration(options) {
     } else if (
       row.webhook_target_url !== key.codeAgent.targetUrl ||
       row.webhook_secret_ref !== key.codeAgent.secretRef ||
-      row.enabled_at !== expectedEnabledAt
+      row.enabled_at !== rowExpectedBaseline ||
+      rowExpectedBaseline === null ||
+      !Number.isFinite(Date.parse(rowExpectedBaseline))
     ) {
       throw new Error(
         "live Code Agent destination does not match configuration",

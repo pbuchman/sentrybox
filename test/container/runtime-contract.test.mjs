@@ -96,7 +96,7 @@ test("compose keeps both listeners on host loopback and hardens the container", 
   );
   assert.match(
     compose,
-    /source: \.\/config\.example\.json\s+target: \/run\/config\/sentrybox-projects\.json\s+read_only: true/u,
+    /source: \$\{ERROR_HUB_PROJECT_CONFIG_FILE:-\.\/config\.example\.json\}\s+target: \/run\/config\/sentrybox-projects\.json\s+read_only: true/u,
   );
   assert.doesNotMatch(compose, /^volumes:\s*$/mu);
   assert.doesNotMatch(compose, /\bdown\s+-v\b/u);

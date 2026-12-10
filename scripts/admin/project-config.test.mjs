@@ -747,3 +747,250 @@ test("add and rotate retry against their prepared predecessor and preserve unrel
     database.close();
   }
 });
+
+function mixedManifest() {
+  const config = clone(CONFIG);
+  config.version = 3;
+  config.profile = "home-dev-mixed";
+  config.projects.push({
+    id: 73,
+    slug: "mdc-api",
+    name: "Synthetic MDC",
+    enabled: true,
+  });
+  for (const environment of ["dev", "prod", "staging"]) {
+    config.ingestKeys.push({
+      id: `mdc-api-${environment}`,
+      projectId: 73,
+      environment,
+      allowedOrigins: [],
+    });
+  }
+  return config;
+}
+
+test("mixed profile is explicit and preserves strict reference matrix", () => {
+  const mixed = mixedManifest();
+  assert.throws(() => validateHomeDevConfiguration(mixed), /version 1/u);
+  assert.throws(
+    () => validateProjectConfiguration({ ...mixed, profile: undefined }),
+    /profile/u,
+  );
+  assert.throws(
+    () =>
+      validateProjectConfiguration({ ...CONFIG, profile: "home-dev-mixed" }),
+    /profile/u,
+  );
+  const unauthorizedFields = mixedManifest();
+  unauthorizedFields.ingestKeys.at(-1).unknown = "synthetic forbidden field";
+  assert.throws(
+    () => validateProjectConfiguration(unauthorizedFields),
+    /unexpected field/u,
+  );
+  const normalized = validateProjectConfiguration(mixed);
+  assert.equal(normalized.profile, "home-dev-mixed");
+  assert.deepEqual(
+    normalized.ingestKeys.slice(0, 4),
+    validateHomeDevConfiguration(CONFIG).ingestKeys,
+  );
+  assert.ok(
+    normalized.ingestKeys.slice(4).every((key) => key.codeAgent === null),
+  );
+  for (const edited of [
+    (candidate) => {
+      candidate.ingestKeys.shift();
+    },
+    (candidate) => {
+      candidate.ingestKeys.at(-1).codeAgent = candidate.ingestKeys[0].codeAgent;
+    },
+    (candidate) => {
+      candidate.projects.at(-1).id = 1;
+    },
+    (candidate) => {
+      candidate.projects.at(-1).slug = "intexuraos-web";
+    },
+    (candidate) => {
+      candidate.ingestKeys.at(-1).projectId = 999;
+    },
+  ]) {
+    const invalid = mixedManifest();
+    edited(invalid);
+    assert.throws(() => validateProjectConfiguration(invalid));
+  }
+});
+
+test("mixed transitions validate all rows and only change reference keys, even for shared labels", async () => {
+  const { applyKeyChange, prepareKeyChange } =
+    await import("./manage-ingest-key.mjs");
+  const database = fixtureDatabase();
+  try {
+    const mixed = mixedManifest();
+    applyProjectConfiguration({
+      database,
+      configuration: CONFIG,
+      createdAt: CREATED_AT,
+    });
+    const transition = (configuration, environment, operation, instant) =>
+      operation({
+        database,
+        configuration,
+        environment,
+        enabledAt: instant,
+        disabledAt: instant,
+      });
+    transition(CONFIG, "dev", enableCodeAgentDestinations, ENABLED_AT);
+    for (const environment of ["dev", "prod", "staging"]) {
+      const prepared = prepareKeyChange(
+        database,
+        mixed,
+        `mdc-api-${environment}`,
+        "add",
+      );
+      applyKeyChange(database, mixed, prepared);
+      applyKeyChange(database, mixed, prepared);
+    }
+    const rows = () =>
+      database.prepare("SELECT * FROM project_ingest_keys ORDER BY id").all();
+    const mdc = rows().filter((row) => row.project_id === 73);
+    const later = "2026-07-28T14:00:00.000Z";
+    transition(mixed, "dev", disableCodeAgentDestinations, later);
+    transition(mixed, "dev", enableCodeAgentDestinations, later);
+    transition(mixed, "prod", enableCodeAgentDestinations, later);
+    transition(mixed, "prod", disableCodeAgentDestinations, later);
+    transition(mixed, "prod", enableCodeAgentDestinations, later);
+    assert.deepEqual(
+      rows().filter((row) => row.project_id === 73),
+      mdc,
+    );
+    assert.ok(
+      mdc.every(
+        (row) =>
+          row.webhook_mode === "disabled" &&
+          row.webhook_target_url === null &&
+          row.webhook_secret_ref === null &&
+          row.enabled_at === null &&
+          row.forwarding_mode === "disabled",
+      ),
+    );
+    assert.throws(
+      () =>
+        validateStoredProjectConfiguration({
+          database,
+          configuration: CONFIG,
+          environment: "prod",
+          expectedWebhookMode: "live",
+          enabledAt: later,
+        }),
+      /project count/u,
+    );
+    database
+      .prepare(
+        "UPDATE project_ingest_keys SET cors_origins_json='[\"https://unknown.example\"]' WHERE project_id=73 AND environment='staging'",
+      )
+      .run();
+    const invalid = rows();
+    assert.throws(
+      () => transition(mixed, "prod", disableCodeAgentDestinations, later),
+      /does not match/u,
+    );
+    assert.deepEqual(rows(), invalid);
+  } finally {
+    database.close();
+  }
+});
+
+test("mixed custom key revocation is scoped, retry-safe, and preserves rows", async () => {
+  const { applyKeyChange, prepareKeyChange } =
+    await import("./manage-ingest-key.mjs");
+  const database = fixtureDatabase();
+  try {
+    const mixed = mixedManifest();
+    applyProjectConfiguration({
+      database,
+      configuration: CONFIG,
+      createdAt: CREATED_AT,
+    });
+    const rows = () =>
+      database.prepare("SELECT * FROM project_ingest_keys ORDER BY id").all();
+    for (const environment of ["dev", "prod", "staging"])
+      applyKeyChange(
+        database,
+        mixed,
+        prepareKeyChange(database, mixed, `mdc-api-${environment}`, "add"),
+      );
+    const before = rows();
+    const keyId = "mdc-api-staging";
+    const stale = prepareKeyChange(database, mixed, keyId, "rotate");
+    const revoked = prepareKeyChange(database, mixed, keyId, "revoke");
+    assert.equal(revoked.dsn, undefined);
+    applyKeyChange(database, mixed, revoked);
+    const after = rows();
+    assert.equal(after.length, before.length);
+    assert.deepEqual(after.slice(0, -1), before.slice(0, -1));
+    assert.notDeepEqual(
+      after.at(-1).public_key_hash,
+      before.at(-1).public_key_hash,
+    );
+    applyKeyChange(database, mixed, revoked);
+    assert.deepEqual(rows(), after);
+    assert.throws(
+      () => applyKeyChange(database, mixed, stale),
+      /changed after preparation/u,
+    );
+    assert.throws(
+      () =>
+        prepareKeyChange(database, mixed, "intexuraos-backend-dev", "revoke"),
+      /custom/u,
+    );
+    validateStoredProjectConfiguration({
+      database,
+      configuration: mixed,
+      expectedWebhookMode: "disabled",
+    });
+    applyKeyChange(
+      database,
+      mixed,
+      prepareKeyChange(database, mixed, keyId, "rotate"),
+    );
+    assert.notDeepEqual(
+      rows().at(-1).public_key_hash,
+      after.at(-1).public_key_hash,
+    );
+  } finally {
+    database.close();
+  }
+});
+
+test("mixed add refuses unexpected rows and drift without changing database", async () => {
+  const { applyKeyChange, prepareKeyChange } =
+    await import("./manage-ingest-key.mjs");
+  const database = fixtureDatabase();
+  try {
+    const mixed = mixedManifest();
+    applyProjectConfiguration({
+      database,
+      configuration: CONFIG,
+      createdAt: CREATED_AT,
+    });
+    const receipt = prepareKeyChange(database, mixed, "mdc-api-staging", "add");
+    database
+      .prepare(
+        "UPDATE project_ingest_keys SET cors_origins_json='[]' WHERE project_id=1 AND environment='dev'",
+      )
+      .run();
+    const rows = () =>
+      database.prepare("SELECT * FROM project_ingest_keys ORDER BY id").all();
+    const before = rows();
+    assert.throws(
+      () => applyKeyChange(database, mixed, receipt),
+      /does not match/u,
+    );
+    assert.deepEqual(rows(), before);
+    assert.equal(
+      database.prepare("SELECT 1 FROM projects WHERE id=73").get(),
+      undefined,
+    );
+  } finally {
+    database.close();
+  }
+});

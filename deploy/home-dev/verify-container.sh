@@ -31,6 +31,12 @@ if [[ "${verify_image}" == "latest" || "${verify_image}" == *:latest ]]; then
 fi
 
 mkdir -p "${verify_temp}/data"
+# Materialize a fictional manifest from the exact bundled reference settings.
+jq '.version = 3 | .profile = "home-dev-mixed"
+  | .projects += [{"id":73,"slug":"verify-extra","name":"Synthetic verification","enabled":true}]
+  | .ingestKeys += [{"id":"verify-extra-dev","projectId":73,"environment":"dev","allowedOrigins":[]}]' \
+  "${verify_root}/deploy/home-dev/config.example.json" >"${verify_temp}/mixed-projects.json"
+
 : >"${verify_temp}/env"
 chmod 0600 "${verify_temp}/env"
 readonly verify_runtime_references="CODE_AGENT_HMAC_DEV,CODE_AGENT_HMAC_PROD"
@@ -66,6 +72,7 @@ docker run --detach \
   --mount "type=bind,src=${verify_temp}/data,dst=/data" \
   --mount "type=bind,src=${verify_temp}/env,dst=/run/secrets/sentrybox-env,readonly" \
   --mount "type=bind,src=${verify_root}/deploy/home-dev/config.example.json,dst=/run/config/sentrybox-projects.json,readonly" \
+  --mount "type=bind,src=${verify_temp}/mixed-projects.json,dst=/run/config/mixed-projects.json,readonly" \
   --env ERROR_HUB_DATABASE_PATH=/data/error-hub.sqlite \
   --env ERROR_HUB_ENV_FILE=/run/secrets/sentrybox-env \
   --env ERROR_HUB_PRIVATE_ORIGIN="https://${verify_private_host}" \
@@ -182,6 +189,30 @@ worker_web_status="$(curl --silent --show-error --connect-timeout 2 --max-time 5
   --header "Host: ${verify_private_host}" --output /dev/null --write-out '%{http_code}' \
   "http://127.0.0.1:${worker_port}${project_path}/intexuraos-web/")"
 [[ "${worker_web_status}" == 404 ]]
+
+# Verify that both explicit profiles reject the wrong manifest, and that the
+# mixed operator flow joins, validates and revokes a key on a populated DB.
+project_check() {
+  local profile="$1" config="$2"
+  shift 2
+  docker exec --env "SENTRYBOX_PROJECT_PROFILE=${profile}" "${verify_container}" node \
+    scripts/admin/validate-project-config.mjs --config "${config}" "$@" >/dev/null
+}
+if project_check home-dev /run/config/mixed-projects.json 2>/dev/null \
+  || project_check home-dev-mixed /run/config/sentrybox-projects.json 2>/dev/null; then
+  printf 'Runtime project configuration accepted the wrong profile.\n' >&2
+  exit 1
+fi
+project_check home-dev-mixed /run/config/mixed-projects.json
+for mutation in add revoke; do
+  docker exec "${verify_container}" node scripts/admin/manage-ingest-key.mjs \
+    "${mutation}" --key verify-extra-dev --database /data/error-hub.sqlite \
+    --config /run/config/mixed-projects.json \
+    | docker exec --interactive "${verify_container}" node scripts/admin/manage-ingest-key.mjs \
+      apply --database /data/error-hub.sqlite --config /run/config/mixed-projects.json >/dev/null
+done
+project_check home-dev-mixed /run/config/mixed-projects.json --database /data/error-hub.sqlite
+
 
 docker stop --time 20 "${verify_container}" >/dev/null
 exit_code="$(docker inspect --format '{{.State.ExitCode}}' "${verify_container}")"
