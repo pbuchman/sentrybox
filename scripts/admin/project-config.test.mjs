@@ -994,3 +994,24 @@ test("mixed add refuses unexpected rows and drift without changing database", as
     database.close();
   }
 });
+
+test("key receipt reader accepts streaming stdin and rejects oversized input", async () => {
+  const { Readable } = await import("node:stream");
+  const { readPreparedReceipt } = await import("./manage-ingest-key.mjs");
+  const delayed = Readable.from(
+    (async function* () {
+      yield Buffer.from('{"key');
+      await new Promise((resolve) => setTimeout(resolve, 10));
+      yield Buffer.from('Id":"synthetic"}');
+    })(),
+  );
+  assert.deepEqual(await readPreparedReceipt(delayed), { keyId: "synthetic" });
+  await assert.rejects(
+    () => readPreparedReceipt(Readable.from([Buffer.alloc(64_000)])),
+    /invalid prepared key file/u,
+  );
+  await assert.rejects(
+    () => readPreparedReceipt(Readable.from([Buffer.from("null")])),
+    /invalid prepared key file/u,
+  );
+});

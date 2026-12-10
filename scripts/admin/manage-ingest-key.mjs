@@ -171,6 +171,31 @@ export function applyKeyChange(database, configuration, receipt) {
     .immediate();
 }
 
+// docker exec connects stdin asynchronously. A synchronous read on fd 0 may
+// see EAGAIN before the preparation process (or protected file) has arrived.
+export async function readPreparedReceipt(input) {
+  try {
+    let count = 0;
+    const chunks = [];
+    for await (const chunk of input) {
+      const bytes = Buffer.from(chunk);
+      count += bytes.length;
+      if (count > 16_384) throw new Error();
+      chunks.push(bytes);
+    }
+    const receipt = JSON.parse(Buffer.concat(chunks).toString("utf8"));
+    if (
+      receipt === null ||
+      typeof receipt !== "object" ||
+      Array.isArray(receipt)
+    )
+      throw new Error();
+    return receipt;
+  } catch {
+    throw new Error("invalid prepared key file");
+  }
+}
+
 if (
   process.argv[1] &&
   pathToFileURL(resolve(process.argv[1])).href === import.meta.url
@@ -200,12 +225,7 @@ if (
     const database = openAdminDatabase(values.database);
     try {
       if (command === "apply") {
-        let receipt;
-        try {
-          receipt = JSON.parse(readFileSync(0, "utf8"));
-        } catch {
-          throw new Error("invalid prepared key file");
-        }
+        const receipt = await readPreparedReceipt(process.stdin);
         applyKeyChange(database, config, receipt);
         process.stdout.write(
           receipt.revokedHash === undefined
