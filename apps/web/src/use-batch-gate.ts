@@ -7,6 +7,7 @@ interface BatchLease {
 
 export interface BatchGate {
   readonly busy: boolean;
+  readonly abandonedDrains: number;
   readonly acquire: () => BatchLease | null;
   readonly invalidate: () => void;
 }
@@ -15,12 +16,14 @@ export interface BatchGate {
 export function useBatchGate(): BatchGate {
   const active = useRef<{ valid: boolean } | null>(null);
   const [busy, setBusy] = useState(false);
+  const [abandonedDrains, setAbandonedDrains] = useState(0);
   const invalidate = useCallback(() => {
     if (active.current !== null) active.current.valid = false;
   }, []);
   return useMemo(
     () => ({
       busy,
+      abandonedDrains,
       acquire() {
         if (active.current !== null) return null;
         const lease = { valid: true };
@@ -32,11 +35,12 @@ export function useBatchGate(): BatchGate {
             if (active.current !== lease) return;
             active.current = null;
             setBusy(false);
+            if (!lease.valid) setAbandonedDrains((revision) => revision + 1);
           },
         };
       },
       invalidate,
     }),
-    [busy, invalidate],
+    [abandonedDrains, busy, invalidate],
   );
 }

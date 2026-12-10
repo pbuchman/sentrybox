@@ -1862,6 +1862,20 @@ h3 {
 }
 
 @media (max-width: 760px) {
+  .issue-selection-toolbar-active {
+    position: sticky;
+    z-index: 8;
+    top: 3.8rem; /* Immediately below the sticky mobile app header. */
+    border-bottom: 1px solid var(--border);
+    background: var(--surface);
+    box-shadow: var(--shadow-small);
+    padding-block: 0.2rem 0.55rem;
+  }
+
+  html:has(.issue-selection-toolbar-active) {
+    scroll-padding-block-start: 13rem;
+  }
+
   .issue-card-selectable {
     display: grid;
     grid-template-columns: 44px minmax(0, 1fr);

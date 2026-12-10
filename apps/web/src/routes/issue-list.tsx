@@ -87,6 +87,8 @@ export function IssueList({
   );
   const [refreshing, setRefreshing] = useState(false);
   const [refreshFailed, setRefreshFailed] = useState(false);
+  const [scopeNeedsRefresh, setScopeNeedsRefresh] = useState(false);
+  const seenAbandonedDrains = useRef(batchGate.abandonedDrains);
   const summaryRef = useRef<HTMLDivElement>(null);
   const mainRef = useRef<HTMLElement>(null);
   const focusRequest = useRef<"delete" | "feedback" | number | null>(null);
@@ -160,6 +162,7 @@ export function IssueList({
       setFeedback(null);
       setRefreshing(false);
       setRefreshFailed(false);
+      setScopeNeedsRefresh(false);
       canonicalizeProject(next);
       updateQuery(next);
       setState(null);
@@ -273,13 +276,16 @@ export function IssueList({
   const resolvable = targets.filter(
     (item) => item.status === "unresolved",
   ).length;
-  const interactionDisabled = batchGate.busy || refreshing;
+  const abandonedDrain =
+    seenAbandonedDrains.current !== batchGate.abandonedDrains;
+  const interactionDisabled =
+    batchGate.busy || refreshing || scopeNeedsRefresh || abandonedDrain;
   const cancelConfirmation = useCallback(() => {
     focusRequest.current = "delete";
     setConfirmIds(null);
   }, []);
 
-  const refreshResults = async (): Promise<void> => {
+  const refreshResults = useCallback(async (): Promise<void> => {
     const generation = Symbol();
     requestScope.current = generation;
     setLoadingMore(false);
@@ -309,13 +315,33 @@ export function IssueList({
         (current) => new Set([...current].filter((id) => currentIds.has(id))),
       );
       setUnknown(new Set());
+      setScopeNeedsRefresh(false);
+      setError(false);
       setState({ items, facets, nextCursor: page.nextCursor });
     } catch {
       if (isCurrent()) setRefreshFailed(true);
     } finally {
       if (isCurrent()) setRefreshing(false);
     }
-  };
+  }, [activeProjectSlug, api, filters]);
+
+  useLayoutEffect(() => {
+    if (!abandonedDrain) return;
+    seenAbandonedDrains.current = batchGate.abandonedDrains;
+    // The read for this page may have preceded writes from a previous scope.
+    // Revalidate after those requests settle; do not copy any of their outcomes.
+    if (activeProjectSlug === null || catalog === null) return;
+    setScopeNeedsRefresh(true);
+    previousExtent.current = visible.length;
+    void refreshResults();
+  }, [
+    abandonedDrain,
+    activeProjectSlug,
+    batchGate.abandonedDrains,
+    catalog,
+    refreshResults,
+    visible.length,
+  ]);
 
   const startBatch = async (action: IssueMutation): Promise<void> => {
     if (readOnly || interactionDisabled || targets.length === 0) return;
@@ -753,9 +779,17 @@ async function listForSort(
   previousExtent = 0,
 ) {
   const first = await api.listIssues(filters);
+  const project = filters.get("project");
+  const countable = new Set<number>();
+  const tally = (items: readonly IssueListItem[]) => {
+    for (const item of items) {
+      if (item.project.slug === project) countable.add(item.id);
+    }
+  };
+  tally(first.items);
   if (
     first.nextCursor === null ||
-    (sort === "last-desc" && first.items.length >= previousExtent)
+    (sort === "last-desc" && countable.size >= previousExtent)
   )
     return first;
   const items = [...first.items];
@@ -767,8 +801,9 @@ async function listForSort(
     next.set("cursor", cursor);
     const page = await api.listIssues(next);
     items.push(...page.items);
+    tally(page.items);
     cursor = page.nextCursor;
-    if (sort === "last-desc" && items.length >= previousExtent) break;
+    if (sort === "last-desc" && countable.size >= previousExtent) break;
   }
   return {
     ...first,

@@ -26,13 +26,22 @@ export function IssueSelectionToolbar({
   onDelete,
 }: IssueSelectionToolbarProps) {
   const masterRef = useRef<HTMLInputElement>(null);
+  const returnToMaster = useRef(false);
   useLayoutEffect(() => {
     if (masterRef.current !== null)
       masterRef.current.indeterminate = selected > 0 && selected < displayed;
+    if (returnToMaster.current && selected === 0) {
+      returnToMaster.current = false;
+      masterRef.current?.focus();
+    }
   }, [displayed, selected]);
 
   return (
-    <div className="issue-selection-toolbar" aria-label="Issue selection">
+    <div
+      className={`issue-selection-toolbar${selected > 0 ? " issue-selection-toolbar-active" : ""}`}
+      role="group"
+      aria-label="Issue selection"
+    >
       <label className="issue-select-displayed">
         <input
           ref={masterRef}
@@ -50,7 +59,10 @@ export function IssueSelectionToolbar({
             type="button"
             className="button issue-clear-selection"
             disabled={disabled}
-            onClick={onClear}
+            onClick={() => {
+              returnToMaster.current = true;
+              onClear();
+            }}
           >
             Clear selection
           </button>

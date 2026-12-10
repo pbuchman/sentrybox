@@ -761,3 +761,44 @@ test("reports only acknowledged deletes when one issue is missing and a response
   expect(writes.toSorted()).toEqual([41, 42, 43]);
   expect(readCount).toBe(3);
 });
+
+test("keeps batch controls reachable when selecting a distant mobile row and returns keyboard focus on Clear", async ({
+  page,
+}) => {
+  await page.setViewportSize({ width: 390, height: 844 });
+  const issues = Array.from({ length: 30 }, (_, index) => {
+    const id = index + 100;
+    return { ...listIssue, id, title: `Synthetic mobile issue ${String(id)}` };
+  });
+  await installPrivateApi(page, async (route, url) => {
+    if (url.pathname !== "/api/issues") return false;
+    const secondPage = url.searchParams.has("cursor");
+    await json(route, {
+      items: secondPage ? issues.slice(25) : issues.slice(0, 25),
+      nextCursor: secondPage ? null : "synthetic-next",
+      facets,
+    });
+    return true;
+  });
+  await page.goto("/?project=intexuraos-backend&status=all");
+  await page.getByRole("button", { name: "Load more" }).click();
+  const last = page.getByRole("checkbox", { name: /^Select issue 129:/ });
+  await last.check();
+  await expect(page.getByText("1 issue selected")).toBeInViewport();
+  await expect(
+    page.getByRole("button", { name: "Resolve 1 issue" }),
+  ).toBeInViewport();
+  await expect(
+    page.getByRole("button", { name: "Delete 1 issue" }),
+  ).toBeInViewport();
+  const clear = page.getByRole("button", { name: "Clear selection" });
+  await clear.focus();
+  await page.keyboard.press("Enter");
+  const master = page.getByRole("checkbox", {
+    name: "Select displayed issues (30)",
+  });
+  await expect(master).toBeFocused();
+  await expect(master).not.toBeChecked();
+  await expect(last).not.toBeChecked();
+  await expectNoDocumentOverflow(page);
+});

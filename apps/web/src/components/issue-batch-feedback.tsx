@@ -56,7 +56,9 @@ export function IssueBatchFeedback({
   return (
     <div
       className={
-        progress === null && feedback === null ? undefined : "batch-feedback"
+        progress === null && feedback === null && !refreshFailed
+          ? undefined
+          : "batch-feedback"
       }
     >
       <div role="status" tabIndex={-1} ref={summaryRef}>
@@ -87,8 +89,10 @@ export function IssueBatchFeedback({
       {!refreshFailed ? null : (
         <div role="alert">
           <p>
-            Current issues could not be refreshed. The reported write outcomes
-            have not changed.
+            Current issues could not be refreshed.{" "}
+            {feedback === null
+              ? "Batch actions remain disabled until you refresh."
+              : "The reported write outcomes have not changed."}
           </p>
           <button type="button" className="button" onClick={onRefresh}>
             Retry refresh
