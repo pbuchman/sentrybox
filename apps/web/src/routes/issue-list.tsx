@@ -93,6 +93,7 @@ export function IssueList({
   const mainRef = useRef<HTMLElement>(null);
   const focusRequest = useRef<"delete" | "feedback" | number | null>(null);
   const previousExtent = useRef(0);
+  const visibleExtent = useRef(0);
   const { invalidate: cancelBatch } = batchGate;
   const requestScope = useRef<symbol | null>(null);
   const activeProjectSlug = filters.get("project");
@@ -194,39 +195,6 @@ export function IssueList({
     }
   }, [activeProjectSlug, catalog, selectProject]);
 
-  useEffect(() => {
-    if (activeProjectSlug === null || catalog === null) {
-      setState(null);
-      return;
-    }
-    const scope = Symbol();
-    requestScope.current = scope;
-    const isCurrent = () => requestScope.current === scope;
-    setError(false);
-    setState(null);
-    const sort = issueSort(filters.get("sort"));
-    const apiFilters = apiFiltersFor(filters);
-    const facetsRequest = api.getFacets(facetCatalogScope(filters));
-    void Promise.all([
-      listForSort(api, apiFilters, sort, isCurrent),
-      facetsRequest,
-    ])
-      .then(([page, facets]) => {
-        if (!isCurrent()) return;
-        setState({
-          items: sortIssues(page.items, sort),
-          facets,
-          nextCursor: page.nextCursor,
-        });
-      })
-      .catch(() => {
-        if (isCurrent()) setError(true);
-      });
-    return () => {
-      if (isCurrent()) requestScope.current = null;
-    };
-  }, [activeProjectSlug, api, catalog, filters, retry]);
-
   const clearFilters = useCallback((): void => {
     if (activeProjectSlug === null) return;
     const next = new URLSearchParams([
@@ -271,6 +239,9 @@ export function IssueList({
   };
 
   const visible = uniqueProjectRows(state?.items ?? [], activeProjectSlug);
+  useLayoutEffect(() => {
+    visibleExtent.current = visible.length;
+  }, [visible.length]);
   const eligible = visible.filter((item) => !unknown.has(item.id));
   const targets = eligible.filter((item) => selected.has(item.id));
   const resolvable = targets.filter(
@@ -292,6 +263,7 @@ export function IssueList({
     setLoadMoreError(false);
     setRefreshing(true);
     setRefreshFailed(false);
+    setError(false);
     const isCurrent = () => requestScope.current === generation;
     try {
       const sort = issueSort(filters.get("sort"));
@@ -325,22 +297,63 @@ export function IssueList({
     }
   }, [activeProjectSlug, api, filters]);
 
-  useLayoutEffect(() => {
-    if (!abandonedDrain) return;
+  useEffect(() => {
+    const mustRevalidate =
+      seenAbandonedDrains.current !== batchGate.abandonedDrains;
     seenAbandonedDrains.current = batchGate.abandonedDrains;
-    // The read for this page may have preceded writes from a previous scope.
-    // Revalidate after those requests settle; do not copy any of their outcomes.
-    if (activeProjectSlug === null || catalog === null) return;
-    setScopeNeedsRefresh(true);
-    previousExtent.current = visible.length;
-    void refreshResults();
+    if (activeProjectSlug === null || catalog === null) {
+      setState(null);
+      return;
+    }
+    if (mustRevalidate) {
+      // The new route may have read before the previous route's writes settled.
+      // Let this effect own the new generation, including when its catalog
+      // becomes available in the very same commit as the abandoned drain.
+      setScopeNeedsRefresh(true);
+      previousExtent.current = visibleExtent.current;
+      void refreshResults();
+      const scope = requestScope.current;
+      return () => {
+        if (requestScope.current === scope) requestScope.current = null;
+      };
+    }
+    const scope = Symbol();
+    requestScope.current = scope;
+    const isCurrent = () => requestScope.current === scope;
+    setError(false);
+    setRefreshing(false);
+    setRefreshFailed(false);
+    setState(null);
+    const sort = issueSort(filters.get("sort"));
+    const apiFilters = apiFiltersFor(filters);
+    const facetsRequest = api.getFacets(facetCatalogScope(filters));
+    void Promise.all([
+      listForSort(api, apiFilters, sort, isCurrent),
+      facetsRequest,
+    ])
+      .then(([page, facets]) => {
+        if (!isCurrent()) return;
+        setScopeNeedsRefresh(false);
+        setState({
+          items: sortIssues(page.items, sort),
+          facets,
+          nextCursor: page.nextCursor,
+        });
+      })
+      .catch(() => {
+        if (isCurrent()) setError(true);
+      });
+    return () => {
+      if (isCurrent()) requestScope.current = null;
+    };
   }, [
-    abandonedDrain,
     activeProjectSlug,
+    api,
     batchGate.abandonedDrains,
     catalog,
+    filters,
     refreshResults,
-    visible.length,
+    retry,
   ]);
 
   const startBatch = async (action: IssueMutation): Promise<void> => {
@@ -521,7 +534,7 @@ export function IssueList({
                 onConfirm={() => void startBatch("delete")}
               />
             ) : null}
-            {state === null && !error ? (
+            {state === null && !error && !refreshFailed ? (
               <IssueSkeleton
                 label={
                   filters.has("sort")
