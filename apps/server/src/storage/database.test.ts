@@ -80,6 +80,8 @@ describe("SQLite database and migrations", () => {
       "project_ingest_keys",
       "projects",
       "retention_accounting",
+      "runtime_project_provision_control",
+      "runtime_project_provisions",
       "schema_migrations",
       "webhook_outbox",
       "webhook_redrives",

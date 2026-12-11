@@ -1,4 +1,20 @@
-import { readFileSync, statSync } from "node:fs";
+import { createHash, timingSafeEqual } from "node:crypto";
+import {
+  closeSync,
+  constants,
+  fstatSync,
+  openSync,
+  readFileSync,
+  readSync,
+  statSync,
+} from "node:fs";
+import { isAbsolute } from "node:path";
+import { TextDecoder } from "node:util";
+import type { ProjectProvisionAuthority } from "./api/projects.js";
+import {
+  makeReceiptDeriver,
+  type ProjectProvisionConfiguration,
+} from "./storage/project-provisioning.js";
 
 export interface SecretStore {
   resolve(reference: string): string;
@@ -118,4 +134,165 @@ function validatedReferences(references: readonly string[]): Set<string> {
 
 function compareCodePoints(left: string, right: string): number {
   return left < right ? -1 : left > right ? 1 : 0;
+}
+
+const PROVISION_TOKEN = "SENTRYBOX_PROJECT_PROVISION_TOKEN";
+const RECEIPT_SEED = "SENTRYBOX_PROJECT_RECEIPT_SEED_V1";
+const secretPattern = /^[0-9a-f]{64}$/u;
+
+export function loadProjectProvisionAuthority(
+  environment: Readonly<Record<string, string | undefined>>,
+  publicIngestHosts: readonly string[],
+): ProjectProvisionAuthority | undefined {
+  const secretPath = environment.ERROR_HUB_PROJECT_PROVISION_SECRETS_FILE;
+  if (secretPath === undefined) return undefined;
+  let tokenDigest: Buffer;
+  let derive: ProjectProvisionAuthority["derive"];
+  try {
+    const values = parseCredentialFile(
+      decodeUtf8(readBoundFile(secretPath, 4096, true)),
+    );
+    const token = values.get(PROVISION_TOKEN);
+    const seed = values.get(RECEIPT_SEED);
+    if (
+      values.size !== 2 ||
+      token === undefined ||
+      seed === undefined ||
+      token === seed ||
+      !secretPattern.test(token) ||
+      !secretPattern.test(seed)
+    )
+      throw new Error();
+    tokenDigest = createHash("sha256").update(token, "utf8").digest();
+    derive = makeReceiptDeriver(Buffer.from(seed, "hex"));
+  } catch {
+    throw new Error("Invalid project provision credentials");
+  }
+
+  let configuration: ProjectProvisionConfiguration;
+  try {
+    configuration = readMountedProjectProjection(
+      environment.ERROR_HUB_PROJECT_CONFIG_FILE,
+      publicIngestHosts,
+    );
+  } catch {
+    throw new Error("Invalid admitted project configuration");
+  }
+  return {
+    configuration,
+    authorize: (token) =>
+      secretPattern.test(token) &&
+      timingSafeEqual(
+        createHash("sha256").update(token, "utf8").digest(),
+        tokenDigest,
+      ),
+    derive,
+  };
+}
+
+// The protected tools validate the complete profile and admit this exact digest.
+// The server needs only the validated receiver and every project reservation.
+function readMountedProjectProjection(
+  path: string | undefined,
+  publicIngestHosts: readonly string[],
+): ProjectProvisionConfiguration {
+  if (path === undefined) throw new Error();
+  const raw = readBoundFile(path, 1024 * 1024, false);
+  const input = JSON.parse(decodeUtf8(raw)) as unknown;
+  if (
+    !isRecord(input) ||
+    ![1, 2, 3].includes(input.version as number) ||
+    !Array.isArray(input.projects) ||
+    input.projects.length === 0 ||
+    typeof input.publicBaseUrl !== "string"
+  )
+    throw new Error();
+  const url = new URL(input.publicBaseUrl);
+  if (
+    url.protocol !== "https:" ||
+    input.publicBaseUrl !== url.origin ||
+    !publicIngestHosts.includes(url.host)
+  )
+    throw new Error();
+  const ids = new Set<number>();
+  const slugs = new Set<string>();
+  const reservations = input.projects.map((project: unknown) => {
+    if (
+      !isRecord(project) ||
+      typeof project.id !== "number" ||
+      !Number.isSafeInteger(project.id) ||
+      project.id <= 0 ||
+      typeof project.slug !== "string" ||
+      project.slug.trim() !== project.slug ||
+      project.slug.length === 0 ||
+      ids.has(project.id) ||
+      slugs.has(project.slug)
+    )
+      throw new Error();
+    ids.add(project.id);
+    slugs.add(project.slug);
+    return Object.freeze({ id: project.id, slug: project.slug });
+  });
+  return Object.freeze({
+    manifestSha256: createHash("sha256").update(raw).digest("hex"),
+    publicOrigin: url.origin,
+    reservations: Object.freeze(reservations),
+  });
+}
+
+function isRecord(value: unknown): value is Record<string, unknown> {
+  return typeof value === "object" && value !== null && !Array.isArray(value);
+}
+
+function decodeUtf8(bytes: Buffer): string {
+  return new TextDecoder("utf-8", { fatal: true, ignoreBOM: true }).decode(
+    bytes,
+  );
+}
+
+function readBoundFile(
+  path: string,
+  maximumBytes: number,
+  protectedSecret: boolean,
+): Buffer {
+  if (!isAbsolute(path)) throw new Error();
+  const descriptor = openSync(
+    path,
+    constants.O_RDONLY | constants.O_NOFOLLOW | constants.O_NONBLOCK,
+  );
+  try {
+    const status = fstatSync(descriptor);
+    if (
+      !status.isFile() ||
+      status.size < 1 ||
+      status.size > maximumBytes ||
+      (protectedSecret &&
+        (status.uid !== process.getuid?.() || (status.mode & 0o7777) !== 0o600))
+    )
+      throw new Error();
+    const buffer = Buffer.alloc(status.size + 1);
+    let read = 0;
+    while (read < buffer.length) {
+      const current = readSync(
+        descriptor,
+        buffer,
+        read,
+        buffer.length - read,
+        null,
+      );
+      if (current === 0) break;
+      read += current;
+    }
+    const last = fstatSync(descriptor);
+    if (
+      read !== status.size ||
+      last.size !== status.size ||
+      last.mtimeMs !== status.mtimeMs ||
+      last.ctimeMs !== status.ctimeMs
+    )
+      throw new Error();
+    return buffer.subarray(0, read);
+  } finally {
+    closeSync(descriptor);
+  }
 }
