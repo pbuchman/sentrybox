@@ -65,6 +65,13 @@ export function initializeProvisionControl(
   durableWrite(database)
     .transaction(() => {
       if (getProvisionControl(database) !== null) throw rejected();
+      // Init is first activation, not recovery of a missing control row.
+      if (
+        database
+          .prepare("SELECT 1 FROM runtime_project_provisions LIMIT 1")
+          .get()
+      )
+        throw rejected();
       verify();
       if (
         database

@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import { readFileSync, mkdtempSync, rmSync } from "node:fs";
+import { readFileSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { tmpdir } from "node:os";
 import { test } from "node:test";
@@ -18,7 +18,8 @@ const wrong = "00000000-0000-4000-8000-000000000002";
 const setup = (t) => {
   const box = mkdtempSync(join(tmpdir(), "sentrybox-fence-")),
     dbPath = join(box, "fixture.sqlite");
-  const a = new (openAdminDatabase(":memory:").constructor)(dbPath);
+  writeFileSync(dbPath, "", { flag: "wx", mode: 0o600 });
+  const a = openAdminDatabase(dbPath);
   a.exec(
     readFileSync(
       new URL(
@@ -77,4 +78,26 @@ test("shared SQLite writer lock and exact mounted digest + nonce govern reopenin
     transition_id: null,
   });
   assert.throws(() => pauseProvisionControl(b, old, transition));
+});
+
+test("first admission rejects missing control with historical receipts and preserves ingest", (t) => {
+  const { a, b } = setup(t);
+  a.exec(`
+    INSERT INTO projects(id,slug,name,created_at,updated_at)
+      VALUES(9,'historical','Historical','2026-12-11T00:00:00.000Z','2026-12-11T00:00:00.000Z');
+    INSERT INTO project_ingest_keys(id,project_id,environment,public_key_hash,cors_origins_json,forwarding_mode,webhook_mode,created_at,updated_at)
+      VALUES(3,9,'staging',zeroblob(32),'[]','disabled','disabled','2026-12-11T00:00:00.000Z','2026-12-11T00:00:00.000Z');
+    INSERT INTO runtime_project_provisions(operation_id,project_id,key_id,request_fingerprint,derivation_version,issued_key_hash,receiver_origin_hash,created_at,current_key_hash)
+      VALUES('00000000-0000-4000-8000-000000000003',9,3,'${old}',1,zeroblob(32),'${old}','2026-12-11T00:00:00.000Z',zeroblob(32));
+  `);
+  assert.equal(getProvisionControl(a), null);
+  const receipts = b.prepare("SELECT * FROM runtime_project_provisions").all();
+  const keys = b.prepare("SELECT * FROM project_ingest_keys").all();
+  assert.throws(() => initializeProvisionControl(a, old, old, () => {}));
+  assert.equal(getProvisionControl(b), null);
+  assert.deepEqual(
+    b.prepare("SELECT * FROM runtime_project_provisions").all(),
+    receipts,
+  );
+  assert.deepEqual(b.prepare("SELECT * FROM project_ingest_keys").all(), keys);
 });
