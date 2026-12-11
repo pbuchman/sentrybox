@@ -180,10 +180,16 @@ successful main-branch release can enqueue Home Dev deployment automatically.
 Before merging the first release that can migrate live SQLite to schema 9,
 the owner must confirm a reviewed persistent hold on both
 `sentrybox-deploy-webhook.service` and `sentrybox-deploy-request.socket`. A
-stopped webhook by itself is not enough. Confirm the deployment lock and the
-absence of in-flight/queued requests and pending routing changes. Keep ingest,
-operator reads, worker access and the existing deployment intact during the hold.
-Do not start any underlying units just to clear a preflight failure.
+stopped webhook by itself is not enough. With the request socket and
+deployment lock still available, stop the old webhook and require its graceful
+exit so it can finish handling any accepted delivery. Then take the deployment
+lock, recheck the original running image and absence of in-flight or queued
+requests and pending routing changes, apply the persistent hold, and stop the
+request socket. Holding the deployment lock while the old webhook drains can
+consume a signed delivery without running its deployment. Keep ingest, operator
+reads, worker access and the existing deployment intact throughout. If any
+check fails, leave main unmerged. Do not start units to clear a preflight
+failure.
 
 After merge, stage the exact reviewed reachable canonical control release
 through the protected archive process above. Do not use the ordinary installer
@@ -219,13 +225,16 @@ its nonblocking lock. Only the exact pinned release may then run. Preserve
 the existing signed workflow and freshness checks. In particular, delivery
 redelivery does not update the original workflow timestamp; if the host's
 freshness window or owner permission cannot be proved, do not open intake for
-that attempt. A full authorized rerun of the same original canonical push run
-can produce a fresh signed completion, but its latest attempt and approved
-index must be verified before an exact pin. Do not forge a webhook, handwrite a
-deployment request, use the first-install bootstrap or bypass the approval
-check. After the exact image is proven healthy on the existing SQLite volume,
-raise no other deployment change with that pin; retire only that reviewed pin
-under the deployment lock.
+that attempt. Stage the reviewed control while the original release workflow
+runs so there is time to verify the exact successful workflow attempt, approved
+index and original signed delivery. A rerun after publication cannot refresh
+the original delivery: the release workflow refuses to overwrite an existing
+commit tag. If the original completion is no longer fresh or its delivery
+cannot be identified and redelivered in time, keep the rollout held and use a
+separately reviewed recovery. Do not forge a webhook, handwrite a deployment
+request, use the first-install bootstrap or bypass the approval check. After
+the exact image is proven healthy on the existing SQLite volume, retire only
+that reviewed pin under the deployment lock. Do not use it for another release.
 
 Leave project creation disabled until protected provision credentials and
 admission have been separately set up and verified. Use compatible forward
