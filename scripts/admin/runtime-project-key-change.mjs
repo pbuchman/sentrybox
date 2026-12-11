@@ -57,16 +57,17 @@ export function prepareRuntimeKeyChange(
             randomBytes(16).toString("hex"),
           ),
         }
-      : { revokedHash: randomBytes(32).toString("hex") }),
+      : {}),
   };
 }
 export function applyRuntimeKeyChange(database, configuration, receipt) {
+  database.pragma("synchronous = FULL");
   database
     .transaction(() => {
       if (
         receipt?.authority !== AUTHORITY ||
         !["rotate", "revoke"].includes(receipt.action) ||
-        Object.keys(receipt).length !== 7 ||
+        Object.keys(receipt).length !== (receipt.action === "revoke" ? 6 : 7) ||
         !hex.test(receipt.priorHash ?? "")
       )
         throw conflict();
@@ -87,11 +88,12 @@ export function applyRuntimeKeyChange(database, configuration, receipt) {
       if (revoking) {
         if (
           row.key_state !== "active" ||
-          !hex.test(receipt.revokedHash ?? "") ||
+          "revokedHash" in receipt ||
           "dsn" in receipt
         )
           throw conflict();
-        next = Buffer.from(receipt.revokedHash, "hex");
+        // The ingress verifier only knows this digest. Never accept it from a receipt.
+        next = randomBytes(32);
       } else {
         if (typeof receipt.dsn !== "string" || "revokedHash" in receipt)
           throw conflict();

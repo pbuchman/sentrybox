@@ -83,6 +83,8 @@ export function verifyRuntimeProjectPartition(database, configuration) {
       (row.key_revision === 0 &&
         (!row.issued_key_hash.equals(row.current_key_hash) ||
           row.key_state !== "active")) ||
+      (row.key_revision > 0 &&
+        row.issued_key_hash.equals(row.current_key_hash)) ||
       manifestIds.has(row.project_id) ||
       manifestSlugs.has(row.slug) ||
       manifestSlugs.has(String(row.project_id)) ||

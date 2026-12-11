@@ -155,6 +155,13 @@ if printf ' %s ' "$*" | grep -q ' exec -T sentrybox sha256sum '; then
   sha256sum -- "${ERROR_HUB_PROJECT_CONFIG_FILE}"
   exit 0
 fi
+if printf ' %s ' "$*" | grep -q ' exec -T sentrybox node scripts/admin/project-provision-control.mjs reopen '; then
+  digest="$(printf '%s' "$*" | sed -n 's/.*--previous-sha256 \([^ ]*\).*/\1/p')"
+  nonce="$(printf '%s' "$*" | sed -n 's/.*--transition-id \([^ ]*\).*/\1/p')"
+  [ "$(cat "${ERROR_HUB_FAKE_STATE}/provision")" = "paused ${digest} ${nonce}" ] || exit 1
+  printf 'ready %s' "${digest}" >"${ERROR_HUB_FAKE_STATE}/provision"
+  exit 0
+fi
 if [ "$1" = compose ]; then
   runtime_env="${ERROR_HUB_RUNTIME_ENV_FILE:-}"
   [ -n "${runtime_env}" ] && [ -f "${runtime_env}" ] || exit 1
@@ -252,7 +259,17 @@ if [ "$1" = run ]; then
     chown 1000:1000 "${data_root}/error-hub.sqlite"
   fi
   if printf '%s' "$*" | grep -q 'provision-inspect'; then
-    printf '%s' "${ERROR_HUB_FAKE_PROVISION_STATE:-absent}"
+    if [ -f "${ERROR_HUB_FAKE_STATE}/provision" ]; then
+      cat "${ERROR_HUB_FAKE_STATE}/provision"
+    else
+      printf '%s' "${ERROR_HUB_FAKE_PROVISION_STATE:-absent}"
+    fi
+  fi
+  if printf '%s' "$*" | grep -q 'sentrybox-check=provision-pause'; then
+    digest="$(printf '%s' "$*" | sed -n 's/.*--previous-sha256 \([^ ]*\).*/\1/p')"
+    nonce="$(printf '%s' "$*" | sed -n 's/.*--transition-id \([^ ]*\).*/\1/p')"
+    [ "$(cat "${ERROR_HUB_FAKE_STATE}/provision")" = "ready ${digest}" ] || exit 1
+    printf 'paused %s %s' "${digest}" "${nonce}" >"${ERROR_HUB_FAKE_STATE}/provision"
   fi
   if printf '%s' "$*" | grep -q 'rollback-integrity'; then
     [ "${ERROR_HUB_FAKE_PROBE_FAIL:-0}" = 1 ] && exit 125
@@ -1487,6 +1504,45 @@ EOF
   run grep -F 'respond "temporarily unavailable" 503' \
     "${fixture_root}/etc/caddy/Caddyfile.d/sentrybox.caddy"
   [ "${status}" -ne 0 ]
+}
+
+setup_fenced_previous() {
+  write_runtime_state
+  printf 'live-with-newer-event\n' >"${fixture_root}/var/lib/sentrybox/data/error-hub.sqlite"
+  digest="$(sha256sum "${fixture_root}/opt/sentrybox-control/current/deploy/home-dev/config.example.json")"
+  printf 'ready %s' "${digest%% *}" >"${ERROR_HUB_FAKE_STATE}/provision"
+  export ERROR_HUB_FAKE_READINESS_FAIL=1
+}
+
+@test "automatic rollback reuses the parent pause for the compatible old image without rewinding" {
+  setup_fenced_previous
+  run "${repository_root}/deploy/home-dev/deploy.sh"
+  [ "${status}" -ne 0 ]
+  [ "$(cat "${ERROR_HUB_FAKE_STATE}/provision")" = "ready ${digest%% *}" ]
+  [ "$(grep -c 'sentrybox-check=provision-pause' "${ERROR_HUB_COMMAND_LOG}")" -eq 1 ]
+  grep -F 'project-provision-control.mjs reopen' "${ERROR_HUB_COMMAND_LOG}"
+  ! grep -F 'rollback-restore' "${ERROR_HUB_COMMAND_LOG}"
+  grep -Fx 'live-with-newer-event' "${fixture_root}/var/lib/sentrybox/data/error-hub.sqlite"
+}
+
+@test "automatic rollback rejects incompatible schema after pause and does not rewind or reopen" {
+  setup_fenced_previous
+  export ERROR_HUB_FAKE_INTEGRITY_FAIL=1
+  run "${repository_root}/deploy/home-dev/deploy.sh"
+  [ "${status}" -ne 0 ]
+  grep -E '^paused [0-9a-f]{64} [0-9a-f-]{36}$' "${ERROR_HUB_FAKE_STATE}/provision"
+  ! grep -E 'rollback-restore|project-provision-control.mjs reopen' "${ERROR_HUB_COMMAND_LOG}"
+  grep -Fx 'live-with-newer-event' "${fixture_root}/var/lib/sentrybox/data/error-hub.sqlite"
+  grep -F 'respond "temporarily unavailable" 503' "${fixture_root}/etc/caddy/Caddyfile.d/sentrybox.caddy"
+}
+
+@test "automatic rollback refuses a supplied pause without its inherited deploy lock" {
+  setup_fenced_previous
+  printf 'paused %s %s' "${digest%% *}" "11000000-0000-4000-8000-000000000001" >"${ERROR_HUB_FAKE_STATE}/provision"
+  run "${repository_root}/deploy/home-dev/rollback.sh" --automatic bogus     'ghcr.io/pbuchman/sentrybox@sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa'     "${ERROR_HUB_PRIVATE_ORIGIN}" "${digest%% *}" "11000000-0000-4000-8000-000000000001"
+  [ "${status}" -ne 0 ]
+  [[ "${output}" == *'requires the active deploy lock'* ]]
+  ! grep -E 'rollback-restore|project-provision-control.mjs reopen' "${ERROR_HUB_COMMAND_LOG}"
 }
 
 @test "automatic rollback retries the complete reconciliation after a transient previous-image start failure" {

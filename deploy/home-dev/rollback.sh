@@ -12,23 +12,26 @@ for executable in chmod curl docker find flock jq stat; do
 done
 
 automatic_rollback=0
-if (( $# == 2 )) && [[ "$1" == "--automatic" ]]; then
+if (( $# == 6 )) && [[ "$1" == "--automatic" ]]; then
   automatic_rollback=1
 elif (( $# != 0 )); then
-  printf 'Usage: rollback.sh [--automatic STAGED_GENERATION].\n' >&2
+  printf 'Usage: rollback.sh [--automatic STAGED_GENERATION IMAGE ORIGIN PAUSED_DIGEST TRANSITION].\n' >&2
   exit 2
 fi
 readonly automatic_rollback
 
+error_hub_require_root_private_directory \
+  "${error_hub_state_directory}" "SentryBox deployment state directory"
 if (( automatic_rollback == 0 )); then
-  error_hub_require_root_private_directory \
-    "${error_hub_state_directory}" "SentryBox deployment state directory"
   umask 077
   exec 9>"${error_hub_lock_file}"
   if ! flock -n 9; then
     printf 'SentryBox deployment or maintenance owns the runtime lock.\n' >&2
     exit 1
   fi
+elif ! error_hub_require_inherited_deploy_lock; then
+  printf 'Automatic rollback requires the active deploy lock.\n' >&2
+  exit 1
 fi
 
 error_hub_read_state "${error_hub_current_state}"
@@ -42,6 +45,12 @@ error_hub_read_state "${ERROR_HUB_CHECKPOINT_PREVIOUS}"
 readonly previous_image="${ERROR_HUB_STATE_IMAGE}"
 readonly previous_origin="${ERROR_HUB_STATE_PRIVATE_ORIGIN}"
 readonly previous_sha="${ERROR_HUB_STATE_SHA}"
+if (( automatic_rollback == 1 )) && [[ "$3" != "${previous_image}" || "$4" != "${previous_origin}" ||
+    "${previous_image}" != "${current_image}" || "${previous_origin}" != "${current_origin}" ||
+    "${previous_sha}" != "${current_sha}" ]]; then
+  printf 'Automatic rollback target does not match the previously committed payload.\n' >&2
+  exit 1
+fi
 
 if ! error_hub_validate_project_config "${previous_image}"; then
   printf 'Previous image cannot validate the selected project profile. Live data was preserved.\n' >&2
@@ -147,8 +156,20 @@ case "${verdict}" in
     ;;
 esac
 
-error_hub_pause_project_provision "${current_image}"
+if (( automatic_rollback == 1 )); then
+  if ! error_hub_adopt_project_provision_pause "${current_image}" "$5" "$6"; then
+    printf 'Automatic rollback cannot use an unrelated or unverified deployment pause.\n' >&2
+    exit 1
+  fi
+else
+  error_hub_pause_project_provision "${current_image}"
+fi
 provision_manifest="$(sha256sum -- "${error_hub_project_config}")"
+if (( automatic_rollback == 1 )) && [[ -n "${error_hub_provision_transition}" &&
+    "${provision_manifest%% *}" != "${error_hub_provision_previous}" ]]; then
+  printf 'Automatic rollback project manifest does not match the previous deployment.\n' >&2
+  exit 1
+fi
 runtime_changed=1
 error_hub_compose_up "${previous_image}" "${previous_origin}"
 error_hub_health_checks "${previous_origin}" "${previous_image}"

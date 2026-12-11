@@ -497,7 +497,11 @@ async function runCli() {
         );
         const row = getProvisionControl(database);
         process.stdout.write(
-          row ? [row.state, row.manifest_sha256].join(" ") : "absent",
+          row
+            ? [row.state, row.manifest_sha256, row.transition_id]
+                .filter(Boolean)
+                .join(" ")
+            : "absent",
         );
       }
     } finally {

@@ -112,6 +112,34 @@ error_hub_pause_project_provision() {
     --previous-sha256 "${error_hub_provision_previous}" --transition-id "${error_hub_provision_transition}" >/dev/null
 }
 
+# Automatic recovery must inherit the same exclusive open description from
+# the still-running deploy parent, not acquire a new lock or trust ambient state.
+error_hub_require_inherited_deploy_lock() {
+  local eh_fd="/proc/$$/fd/9" eh_parent_fd="/proc/${PPID}/fd/9"
+  local eh_info="/proc/$$/fdinfo/9" eh_parent_info="/proc/${PPID}/fdinfo/9"
+  [[ -f "${error_hub_lock_file}" && ! -L "${error_hub_lock_file}" &&
+     "${eh_fd}" -ef "${error_hub_lock_file}" &&
+     "${eh_parent_fd}" -ef "${error_hub_lock_file}" ]] || return 1
+  grep -Eq '^lock:.*FLOCK[[:space:]]+ADVISORY[[:space:]]+WRITE[[:space:]]' "${eh_info}" &&
+    cmp -s "${eh_info}" "${eh_parent_info}"
+}
+
+error_hub_adopt_project_provision_pause() {
+  local eh_image="$1" eh_digest="$2" eh_nonce="$3" eh_state
+  eh_state="$(error_hub_provision_state "${eh_image}")" || return 1
+  error_hub_provision_previous=""
+  error_hub_provision_transition=""
+  if [[ -z "${eh_digest}" && -z "${eh_nonce}" ]]; then
+    [[ "${eh_state}" == absent ]]
+    return
+  fi
+  [[ "${eh_digest}" =~ ^[a-f0-9]{64}$ &&
+     "${eh_nonce}" =~ ^[a-f0-9]{8}-[a-f0-9]{4}-4[a-f0-9]{3}-[89ab][a-f0-9]{3}-[a-f0-9]{12}$ &&
+     "${eh_state}" == "paused ${eh_digest} ${eh_nonce}" ]] || return 1
+  error_hub_provision_previous="${eh_digest}"
+  error_hub_provision_transition="${eh_nonce}"
+}
+
 error_hub_verify_and_reopen_project_provision() {
   local eh_image="$1" eh_origin="$2" eh_expected="$3" eh_mounted
   [[ -n "${error_hub_provision_transition:-}" ]] || return 0

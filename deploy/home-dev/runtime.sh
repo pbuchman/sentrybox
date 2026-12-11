@@ -23,7 +23,11 @@ fail_protected_remount() {
   if ! stop_current_runtime; then
     printf 'Candidate shutdown was not verified; operator intervention required.\n' >&2
   else
-    printf 'Candidate stopped. Correct the manifest and retry the protected command.\n' >&2
+    if [[ -n "${error_hub_provision_transition:-}" ]]; then
+      printf 'Candidate stopped. Creation remains paused; use verified operator recovery, not an ordinary retry.\n' >&2
+    else
+      printf 'Candidate stopped. Correct the manifest and retry the protected command.\n' >&2
+    fi
   fi
   exit "${status}"
 }

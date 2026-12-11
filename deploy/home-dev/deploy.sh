@@ -77,7 +77,9 @@ cleanup() {
     error_hub_apply_caddy_fragment "${error_hub_caddy_maintenance_source}" || route_status=$?
     if (( had_previous == 1 )); then
       for _ in 1 2; do
-        if "${script_directory}/rollback.sh" --automatic "${generation}"; then
+        if "${script_directory}/rollback.sh" --automatic "${generation}" \
+          "${previous_image}" "${private_origin}" \
+          "${error_hub_provision_previous:-}" "${error_hub_provision_transition:-}"; then
           rollback_reconciled=1
           runtime_restore_status=0
           break

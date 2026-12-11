@@ -1156,6 +1156,15 @@ test("protected configure partitions verified runtime bindings without adopting 
       String(id),
       "revoke",
     );
+    const forgedKey = "f".repeat(32);
+    const forgedHash = createHash("sha256").update(forgedKey).digest("hex");
+    assert.throws(() =>
+      applyRuntimeKeyChange(database, CONFIG, {
+        ...revoke,
+        revokedHash: forgedHash,
+      }),
+    );
+    assert.equal(revoke.revokedHash, undefined);
     applyRuntimeKeyChange(database, CONFIG, revoke);
     const lifecycle = database
       .prepare(
@@ -1167,7 +1176,32 @@ test("protected configure partitions verified runtime bindings without adopting 
       key_state: "revoked",
       issued_key_hash: hash,
     });
-    assert.doesNotThrow(check);
+    const digestMatchesIngress = (digest) =>
+      database
+        .prepare(
+          "SELECT 1 FROM project_ingest_keys WHERE project_id=? AND public_key_hash=?",
+        )
+        .get(id, digest);
+    assert.equal(
+      digestMatchesIngress(Buffer.from(forgedHash, "hex")),
+      undefined,
+    );
+    assert.equal(digestMatchesIngress(hash), undefined);
+    assert.equal(
+      digestMatchesIngress(
+        createHash("sha256").update(new URL(rotate.dsn).username).digest(),
+      ),
+      undefined,
+    );
+    database
+      .prepare("UPDATE project_ingest_keys SET public_key_hash=? WHERE id=?")
+      .run(hash, key);
+    database
+      .prepare(
+        "UPDATE runtime_project_provisions SET current_key_hash=? WHERE project_id=?",
+      )
+      .run(hash, id);
+    assert.throws(check);
   } finally {
     database.close();
   }
