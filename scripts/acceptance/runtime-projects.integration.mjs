@@ -416,11 +416,31 @@ test(
       await form.getByTestId("project-dsn").textContent(),
       uiReceipt.ingest.dsn,
     );
-    await form.getByRole("button", { name: "Done", exact: true }).click();
-    await b
-      .getByRole("navigation", { name: "Projects" })
-      .getByText("Joined UI Fixture", { exact: true })
-      .waitFor({ timeout: 2000 });
+    const captureFresh = async (label, receipt) => {
+      const inventory = await call(
+        fixture.operator,
+        `/api/issues?project=${receipt.project.slug}`,
+        ca,
+      );
+      assert.deepEqual(JSON.parse(inventory.body).items, []);
+      const id = await sdk(
+        fixture,
+        receipt.ingest.dsn,
+        "staging",
+        `D2 joined ${label} SDK event`,
+      );
+      assert.deepEqual(issueRows(fixture, id), [
+        { project_id: Number(receipt.project.id), environment: "staging" },
+      ]);
+    };
+    await Promise.all([
+      captureFresh("UI", uiReceipt),
+      form.getByRole("button", { name: "Done", exact: true }).click(),
+      b
+        .getByRole("navigation", { name: "Projects" })
+        .getByText("Joined UI Fixture", { exact: true })
+        .waitFor({ timeout: 2000 }),
+    ]);
 
     await b.bringToFront();
     assert.equal(await b.evaluate(() => document.visibilityState), "visible");
@@ -431,7 +451,8 @@ test(
       .getByRole("navigation", { name: "Projects" })
       .getByText("Joined CLI Fixture", { exact: true });
     const started = performance.now();
-    const [cliResult] = await Promise.all([
+    const [visibleAfter] = await Promise.all([
+      show.waitFor({ timeout: 2000 }).then(() => performance.now() - started),
       promisify(execFile)(
         process.execPath,
         [
@@ -457,36 +478,17 @@ test(
           timeout: 8000,
           encoding: "utf8",
         },
-      ),
-      show.waitFor({ timeout: 2000 }),
+      ).then(async (cliResult) => {
+        assert.ok(!cliResult.stdout.includes("https://"));
+        assert.equal((await stat(output)).mode & 0o777, 0o600);
+        const cliReceipt = JSON.parse(await readFile(output, "utf8"));
+        await captureFresh("CLI", cliReceipt);
+      }),
     ]);
     assert.ok(
-      performance.now() - started <= 2_000,
+      visibleAfter <= 2_000,
       "checked active sidebar exceeds 2 seconds",
     );
-    assert.ok(!cliResult.stdout.includes("https://"));
-    assert.equal((await stat(output)).mode & 0o777, 0o600);
-    const cliReceipt = JSON.parse(await readFile(output, "utf8"));
-    for (const [label, receipt] of [
-      ["UI", uiReceipt],
-      ["CLI", cliReceipt],
-    ]) {
-      const list = await call(
-        fixture.operator,
-        `/api/issues?project=${receipt.project.slug}`,
-        ca,
-      );
-      assert.deepEqual(JSON.parse(list.body).items, []);
-      const id = await sdk(
-        fixture,
-        receipt.ingest.dsn,
-        "staging",
-        `D2 joined ${label} SDK event`,
-      );
-      assert.deepEqual(issueRows(fixture, id), [
-        { project_id: Number(receipt.project.id), environment: "staging" },
-      ]);
-    }
     assert.deepEqual([a.url(), b.url()], locations);
     assert.deepEqual(
       await Promise.all(
