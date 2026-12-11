@@ -43,6 +43,12 @@ readonly previous_image="${ERROR_HUB_STATE_IMAGE}"
 readonly previous_origin="${ERROR_HUB_STATE_PRIVATE_ORIGIN}"
 readonly previous_sha="${ERROR_HUB_STATE_SHA}"
 
+if ! error_hub_validate_project_config "${previous_image}"; then
+  printf 'Previous image cannot validate the selected project profile. Live data was preserved.\n' >&2
+  exit 1
+fi
+readonly rollback_profile="${error_hub_project_profile}"
+
 runtime_changed=0
 rollback_committed=0
 restore_staging=""
@@ -128,8 +134,18 @@ elif [[ -e "${backup_file}" ]]; then
 fi
 
 case "${verdict}" in
-  valid) ;;
+  valid)
+    if [[ "${rollback_profile}" == "home-dev" && -f "${error_hub_database}" ]] &&
+      ! error_hub_validate_database_profile "${previous_image}" home-dev rollback-project-profile; then
+      printf 'Live project bindings are not compatible with the legacy profile. Live data was preserved.\n' >&2
+      exit 1
+    fi
+    ;;
   recovery-required)
+    if [[ "${rollback_profile}" == "home-dev-mixed" ]]; then
+      printf 'Mixed profile requires operator database recovery. Live data was preserved.\n' >&2
+      exit 1
+    fi
     error_hub_require_root_private_file "${backup_file}" "Pre-deployment backup"
     [[ -s "${backup_file}" ]]
     restore_staging="$(mktemp -d "${error_hub_state_directory}/rollback.XXXXXX")"

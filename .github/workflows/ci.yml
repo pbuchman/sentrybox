@@ -70,6 +70,8 @@ jobs:
         run: pnpm test
       - name: Run integration tests
         run: pnpm test:integration
+      - name: Rehearse adding an application to an existing installation
+        run: pnpm test:mixed-starter
       - name: Check production dependency licenses
         env:
           LICENSE_REPORT: ${{ runner.temp }}/licenses.json

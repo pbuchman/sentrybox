@@ -84,7 +84,8 @@ The Linux amd64 starter creates a backend project with one staging key, HTTPS
 ingest, a loopback operator console and a persistent SQLite volume. Send a real
 exception, open the returned event ID, download its redacted record and reopen
 it after a restart. You can choose your organization and add or rotate keys on
-an existing installation. [Standalone installation](docs/examples/standalone/README.md)
+an existing installation. [Start a new standalone installation](docs/examples/standalone/README.md)
+or [add an application to an existing Home Dev installation](docs/examples/intexuraos-home-dev/runbooks/onboard-application.md).
 
 The executable retains events for up to 30 days. Storage pressure can shorten
 that window and close admission. Retention thresholds are fixed in this release.
