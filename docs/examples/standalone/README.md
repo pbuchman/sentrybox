@@ -99,6 +99,57 @@ The separate manifest path below remains available for authorized changes such
 as adding a browser origin, and the starter never enables project creation
 implicitly.
 
+### One-time standalone opt-in
+
+Use a feature-capable image and its matching admin tools. An operator must
+complete and validate the original standalone seed first. Keep the existing
+SQLite volume. Plan one app recreate for this setup, not for individual
+projects. Do not copy a pre-upgrade backup over a database containing newer
+events or try to start an image that cannot read the current SQLite schema.
+
+Prepare one private credential file outside the repository in a protected
+directory. It must be a regular, non-symlink file owned by the container's
+runtime UID (1000 in the standard starter) with mode `0600`. It has exactly
+two entries: `SENTRYBOX_PROJECT_PROVISION_TOKEN` and
+`SENTRYBOX_PROJECT_RECEIPT_SEED_V1`. Independently generate each as 64 lowercase
+hexadecimal characters with a cryptographic random generator. Preserve the seed
+securely while issued receipts exist. Give the authorized operator only the
+token through a protected channel, never the seed. Do not put credentials in
+Compose environment values, terminal output, Git, or chat.
+
+Set `SENTRYBOX_PROJECT_PROVISION_FILE` to the approved absolute path of that
+file. Use the optional override and verify the actual immutable mounted
+manifest before initializing the admission row:
+
+```bash
+provision_box() {
+  docker compose -p sentrybox-starter -f deploy/standalone/compose.yaml \
+    -f deploy/standalone/project-provision.compose.yaml "$@"
+}
+(
+  set -euo pipefail
+  provision_box up -d --force-recreate app
+  private /health/ready | jq -e '.status == "ready"'
+  admin validate-project-config
+  expected_sha="$(sha256sum -- "$SENTRYBOX_PROJECT_CONFIG")"
+  mounted_sha="$(provision_box exec -T app node -e \
+    'process.stdout.write(require("node:crypto").createHash("sha256").update(require("node:fs").readFileSync("/run/config/projects.json")).digest("hex"))')"
+  test "$mounted_sha" = "${expected_sha%% *}"
+  provision_box exec -T app node scripts/admin/project-provision-control.mjs init \
+    --database /data/error-hub.sqlite --config /run/config/projects.json \
+    --mounted-sha256 "$mounted_sha"
+  private /api/projects | jq -e '.canCreate == true'
+)
+```
+
+If any check fails, stop and diagnose before running the next command. Use the
+same optional override for lifecycle commands while this configuration is
+enabled, not for ordinary project creation. Do not edit/remount a manifest
+while project creation can run on the old bindings. The manifest-managed
+procedure below assumes the runtime writer is disabled and quiesced. Replacing
+an admitted manifest requires a separately reviewed transition and final
+validation; never reset or create an admission row to bypass a pause.
+
 ### Manifest-managed projects
 
 Edit `$state/projects.json` to add the project and its ingest key. Choose an unused positive project ID and project slug, and name each key `<slug>-<environment>`. For another environment on an existing project, add just the key. A backend-only key uses `"allowedOrigins": []`. A browser key lists exact HTTPS origins (scheme, hostname, and port). Exact HTTP loopback origins are accepted for local development. The JSON contains project metadata and holds no DSN credentials. Some editors replace files on save, so recreate the application container to remount the edited file before using admin.

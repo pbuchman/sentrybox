@@ -173,6 +173,26 @@ Compose loopback port. An image upgrade alone does not update the installed
 relay. Complete the [worker checks](network-exposure.md#reach-private-tailscale-serve-from-code-workers)
 before resuming workers.
 
+## Install the project-provisioning guard before schema 9
+
+This is a one-time control change, not part of creating a project. A signed
+successful main-branch release can enqueue Home Dev deployment automatically.
+Before merging the first release that can migrate live SQLite to schema 9,
+coordinate a deliberate deployment hold with the owner. Confirm the deployment
+lock and any in-flight requests. Keep existing ingest, operator reads and the
+worker boundary unchanged during the hold. Do not rely on the current wrapper
+rejecting the later image or assume the release cannot reach the host.
+
+Install the exact reviewed control release through the existing protected
+installer before deploying the schema-9 image. Verify its no-rewind rollback
+guard and retain the current database, data path and manifest. Confirm that the
+matching image is in use, its migration is complete, the actual mounted
+manifest matches the candidate, and both private readiness and existing
+ingestion hold. Leave optional project creation off until the protected
+provision credential and admission row have been explicitly installed and
+verified. Do not restore an older control/image against schema 9 to recover
+project creation. Use a compatible forward fix with current SQLite.
+
 ## Roll back to control without the worker relay
 
 Pause use of the relay in the worker runtime before removing it. When the
