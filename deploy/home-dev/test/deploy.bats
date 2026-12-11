@@ -1506,7 +1506,18 @@ EOF
   [ "${status}" -ne 0 ]
 }
 
+enable_optional_provision_fixture() {
+  printf 'enabled\n' >"${fixture_root}/var/lib/sentrybox-deploy/runtime-project-provision-enabled"
+  chmod 0600 "${fixture_root}/var/lib/sentrybox-deploy/runtime-project-provision-enabled"
+  printf 'synthetic-only\n' >"${fixture_root}/var/lib/sentrybox/project-provision"
+  chown 1000:1000 "${fixture_root}/var/lib/sentrybox/project-provision"
+  chmod 0600 "${fixture_root}/var/lib/sentrybox/project-provision"
+  cp "${repository_root}/deploy/home-dev/compose.provision.yaml" \
+    "${fixture_root}/opt/sentrybox-control/current/deploy/home-dev/compose.provision.yaml"
+}
+
 setup_fenced_previous() {
+  enable_optional_provision_fixture
   write_runtime_state
   printf 'live-with-newer-event\n' >"${fixture_root}/var/lib/sentrybox/data/error-hub.sqlite"
   digest="$(sha256sum "${fixture_root}/opt/sentrybox-control/current/deploy/home-dev/config.example.json")"
@@ -3017,4 +3028,33 @@ commit_candidate_and_repeat_request() {
   [ "${status}" -ne 0 ]
   grep -F 'sentrybox-check=reload-integrity' "${ERROR_HUB_COMMAND_LOG}"
   ! grep -E ' up -d |systemctl reload caddy' "${ERROR_HUB_COMMAND_LOG}"
+}
+
+@test "invalid optional provision source does not prevent trusted base runtime startup" {
+  write_runtime_state
+  printf 'enabled\n' >"${fixture_root}/var/lib/sentrybox-deploy/runtime-project-provision-enabled"
+  chmod 0600 "${fixture_root}/var/lib/sentrybox-deploy/runtime-project-provision-enabled"
+  printf 'reference-and-runtime-events\n' >"${fixture_root}/var/lib/sentrybox/data/error-hub.sqlite"
+
+  run "${repository_root}/deploy/home-dev/runtime.sh" start
+
+  [ "${status}" -eq 0 ]
+  [[ "${output}" == *'Runtime project creation is disabled; the optional provisioning inputs are unavailable or invalid.'* ]]
+  grep -E 'compose .*compose.yaml up -d' "${ERROR_HUB_COMMAND_LOG}"
+  ! grep -F 'compose.provision.yaml' "${ERROR_HUB_COMMAND_LOG}"
+  grep -Fx 'reference-and-runtime-events' "${fixture_root}/var/lib/sentrybox/data/error-hub.sqlite"
+}
+
+@test "compatible base recovery does not report provisioning ready when optional source is missing" {
+  setup_fenced_previous
+  rm -- "${fixture_root}/var/lib/sentrybox/project-provision"
+  run "${repository_root}/deploy/home-dev/deploy.sh"
+
+  [ "${status}" -ne 0 ]
+  [[ "${output}" == *'Runtime project creation remains paused; optional provisioning was not restored.'* ]]
+  grep -E '^paused [0-9a-f]{64} [0-9a-f-]{36}$' "${ERROR_HUB_FAKE_STATE}/provision"
+  ! grep -E 'rollback-restore|project-provision-control.mjs reopen' "${ERROR_HUB_COMMAND_LOG}"
+  grep -Fx 'live-with-newer-event' "${fixture_root}/var/lib/sentrybox/data/error-hub.sqlite"
+  run grep -F 'respond "temporarily unavailable" 503' "${fixture_root}/etc/caddy/Caddyfile.d/sentrybox.caddy"
+  [ "${status}" -ne 0 ]
 }

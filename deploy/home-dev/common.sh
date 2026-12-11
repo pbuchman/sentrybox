@@ -143,6 +143,15 @@ error_hub_adopt_project_provision_pause() {
 error_hub_verify_and_reopen_project_provision() {
   local eh_image="$1" eh_origin="$2" eh_expected="$3" eh_mounted
   [[ -n "${error_hub_provision_transition:-}" ]] || return 0
+  if ! error_hub_provision_override; then
+    printf 'Runtime project creation remains paused; optional provisioning was not restored.\n' >&2
+    return 0
+  fi
+  # The actual running container must have the optional mount, not just good
+  # host metadata reappearing after a fallback start.
+  ERROR_HUB_IMAGE="${eh_image}" ERROR_HUB_PRIVATE_ORIGIN="${eh_origin}" \
+    ERROR_HUB_PROJECT_CONFIG_FILE="${error_hub_project_config}" \
+    error_hub_docker_compose exec -T sentrybox test -r /run/secrets/sentrybox-project-provision || return 1
   [[ "${eh_expected}" =~ ^[a-f0-9]{64}$ ]] || return 1
   eh_mounted="$(ERROR_HUB_IMAGE="${eh_image}" ERROR_HUB_PRIVATE_ORIGIN="${eh_origin}" \
     ERROR_HUB_PROJECT_CONFIG_FILE="${error_hub_project_config}" \
@@ -446,20 +455,34 @@ error_hub_canonical_main() (
   fi
 )
 
-error_hub_docker_compose() {
-  local -a eh_extra=()
-  # Default Compose is unchanged. The separate file and root-owned marker are
-  # reviewed once by the operator; no create request runs Compose or edits it.
+# 0 = usable opt-in, 1 = absent opt-in, 2 = invalid optional metadata.
+# No runtime secret contents are read by this host-side decision.
+error_hub_provision_override() {
   local eh_flag="${error_hub_state_directory}/runtime-project-provision-enabled"
   local eh_source="${error_hub_service_root}/project-provision"
-  if [[ "${1:-}" == "up" ]] && [[ -e "${eh_flag}" || -L "${eh_flag}" ]]; then
-    error_hub_require_root_private_file "${eh_flag}" "Runtime project provisioning flag" || return 1
-    [[ "$(cat -- "${eh_flag}")" == "enabled" ]] || return 1
-    local eh_uid="${ERROR_HUB_RUNTIME_UID:-1000}" eh_gid="${ERROR_HUB_RUNTIME_GID:-1000}"
-    [[ "${eh_uid}" =~ ^[1-9][0-9]*$ && "${eh_gid}" =~ ^[1-9][0-9]*$ ]] || return 1
-    [[ -f "${eh_source}" && ! -L "${eh_source}" && ! -L "${error_hub_service_root}" ]] || return 1
-    [[ "$(stat -c '%a:%u:%g:%h' "${eh_source}")" == "600:${eh_uid}:${eh_gid}:1" ]] || return 1
-    eh_extra=(--file "${error_hub_control_assets}/compose.provision.yaml")
+  local eh_uid="${ERROR_HUB_RUNTIME_UID:-1000}" eh_gid="${ERROR_HUB_RUNTIME_GID:-1000}"
+  [[ -e "${eh_flag}" || -L "${eh_flag}" ]] || return 1
+  error_hub_require_root_private_file "${eh_flag}" "Runtime project provisioning flag" 2>/dev/null || return 2
+  cmp -s -- "${eh_flag}" <(printf 'enabled\n') || return 2
+  [[ "${eh_uid}" =~ ^[1-9][0-9]*$ && "${eh_gid}" =~ ^[1-9][0-9]*$ ]] || return 2
+  [[ -f "${eh_source}" && ! -L "${eh_source}" && ! -L "${error_hub_service_root}" ]] || return 2
+  [[ "$(stat -c '%a:%u:%g:%h' "${eh_source}")" == "600:${eh_uid}:${eh_gid}:1" ]] || return 2
+  [[ -f "${error_hub_control_assets}/compose.provision.yaml" && ! -L "${error_hub_control_assets}/compose.provision.yaml" ]] || return 2
+}
+
+error_hub_docker_compose() {
+  local -a eh_extra=()
+  local eh_source="" eh_result
+  if [[ "${1:-}" == "up" ]]; then
+    if error_hub_provision_override; then
+      eh_source="${error_hub_service_root}/project-provision"
+      eh_extra=(--file "${error_hub_control_assets}/compose.provision.yaml")
+    else
+      eh_result=$?
+      if (( eh_result == 2 )); then
+        printf 'Runtime project creation is disabled; the optional provisioning inputs are unavailable or invalid.\n' >&2
+      fi
+    fi
   fi
   ERROR_HUB_PROJECT_PROVISION_SOURCE_FILE="${eh_source}" \
     docker compose --env-file /dev/null --project-directory "${error_hub_control_assets}" \
