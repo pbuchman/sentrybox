@@ -16,6 +16,7 @@ import {
   enableCodeAgentDestinations,
   openAdminDatabase,
   validateStoredProjectConfiguration,
+  verifyMixedRuntimeBindings,
 } from "./generate-project-config.mjs";
 import {
   validateDeliveryTransition,
@@ -1013,5 +1014,46 @@ test("key receipt reader accepts streaming stdin and rejects oversized input", a
   await assert.rejects(
     () => readPreparedReceipt(Readable.from([Buffer.from("null")])),
     /invalid prepared key file/u,
+  );
+});
+
+test("managed runtime verifies every stored mixed binding without provisioning configured new keys", async (t) => {
+  const { applyKeyChange, prepareKeyChange } =
+    await import("./manage-ingest-key.mjs");
+  const source = fixtureDatabase();
+  t.after(() => source.close());
+  const directory = mkdtempSync(join(tmpdir(), "sentrybox-bindings-"));
+  t.after(() => rmSync(directory, { recursive: true, force: true }));
+  const filename = join(directory, "fixture.sqlite");
+  const mixed = mixedManifest();
+  applyProjectConfiguration({
+    database: source,
+    configuration: CONFIG,
+    createdAt: CREATED_AT,
+  });
+  await source.backup(filename);
+  assert.doesNotThrow(() => verifyMixedRuntimeBindings(filename, mixed));
+  applyKeyChange(
+    source,
+    mixed,
+    prepareKeyChange(source, mixed, "mdc-api-staging", "add"),
+  );
+  await source.backup(filename);
+  assert.doesNotThrow(() => verifyMixedRuntimeBindings(filename, mixed));
+  const incompatible = structuredClone(mixed);
+  incompatible.projects.find(({ id }) => id === 73).name = "Drift";
+  assert.throws(
+    () => verifyMixedRuntimeBindings(filename, incompatible),
+    /stored project does not match/u,
+  );
+  source
+    .prepare(
+      "UPDATE project_ingest_keys SET cors_origins_json = '[\"https://other.invalid\"]' WHERE project_id = 73",
+    )
+    .run();
+  await source.backup(filename);
+  assert.throws(
+    () => verifyMixedRuntimeBindings(filename, mixed),
+    /stored ingest key does not match/u,
   );
 });

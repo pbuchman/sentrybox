@@ -79,12 +79,28 @@ error_hub_validate_project_config() {
   local eh_profile_image="$1"
   error_hub_require_immutable_image "${eh_profile_image}" || return $?
   error_hub_select_project_config || return $?
+  local -a eh_binding_mount=() eh_binding_argument=()
+  if [[ "${error_hub_project_profile}" == "home-dev-mixed" ]] &&
+    [[ -e "${error_hub_database}" || -L "${error_hub_database}" ]]; then
+    if [[ ! -f "${error_hub_database}" || -L "${error_hub_database}" ]]; then
+      printf 'Mixed project bindings require a regular database.\n' >&2
+      return 1
+    fi
+    local eh_uid="${ERROR_HUB_RUNTIME_UID:-1000}" eh_gid="${ERROR_HUB_RUNTIME_GID:-1000}"
+    if [[ ! "${eh_uid}" =~ ^[1-9][0-9]*$ || ! "${eh_gid}" =~ ^[1-9][0-9]*$ ]]; then
+      printf 'Mixed project bindings require a numeric non-root runtime UID and GID.\n' >&2
+      return 1
+    fi
+    # SQLite maintains WAL shared-memory bookkeeping even for SQL read-only connections.
+    eh_binding_mount=(--user "${eh_uid}:${eh_gid}" --mount "type=bind,src=${error_hub_data_directory},dst=/data")
+    eh_binding_argument=(--runtime-bindings /data/error-hub.sqlite)
+  fi
   docker run --rm --network none --read-only --cap-drop ALL \
     --security-opt no-new-privileges:true --tmpfs /tmp:size=16m,mode=1777 \
     --env "SENTRYBOX_PROJECT_PROFILE=${error_hub_project_profile}" \
     --mount "type=bind,src=${error_hub_project_config},dst=/run/config/projects.json,readonly" \
-    --entrypoint node "${eh_profile_image}" \
-    scripts/admin/validate-project-config.mjs --config /run/config/projects.json >/dev/null
+    "${eh_binding_mount[@]}" --entrypoint node "${eh_profile_image}" \
+    scripts/admin/validate-project-config.mjs --config /run/config/projects.json "${eh_binding_argument[@]}" >/dev/null
 }
 error_hub_validate_database_profile() {
   local eh_check_image="$1" eh_check_profile="$2" eh_check_label="$3"
@@ -516,18 +532,22 @@ error_hub_write_state() {
     "${eh_state_temporary}" "${eh_requested_state_file}" "Deployment state"
 }
 
-error_hub_compose_up() {
-  local eh_compose_image="$1"
-  local eh_compose_origin="$2"
+error_hub_prepare_compose_up() {
+  local eh_compose_image="$1" eh_compose_origin="$2"
   error_hub_require_immutable_image "${eh_compose_image}" || return $?
   error_hub_require_private_origin "${eh_compose_origin}" || return $?
   error_hub_require_runtime_environment || return $?
   error_hub_validate_project_config "${eh_compose_image}" || return $?
+  if [[ "${3:-}" == "remount" ]] &&
+    [[ -e "${error_hub_database}" || -L "${error_hub_database}" ]]; then
+    error_hub_validate_database_profile "${eh_compose_image}" "${error_hub_project_profile}" reload-integrity || return $?
+  fi
+}
+
+error_hub_compose_up_prepared() {
+  local eh_compose_image="$1" eh_compose_origin="$2"
   local -a eh_remount=()
   if [[ "${3:-}" == "remount" ]]; then
-    if [[ -e "${error_hub_database}" || -L "${error_hub_database}" ]]; then
-      error_hub_validate_database_profile "${eh_compose_image}" "${error_hub_project_profile}" reload-integrity || return $?
-    fi
     eh_remount=(--force-recreate sentrybox)
   fi
   ERROR_HUB_IMAGE="${eh_compose_image}" \
@@ -535,6 +555,11 @@ error_hub_compose_up() {
     ERROR_HUB_PROJECT_CONFIG_FILE="${error_hub_project_config}" \
     error_hub_docker_compose \
       up -d --wait --remove-orphans "${eh_remount[@]}"
+}
+
+error_hub_compose_up() {
+  error_hub_prepare_compose_up "$@" || return $?
+  error_hub_compose_up_prepared "$@"
 }
 
 error_hub_synthetic_database_operation() {

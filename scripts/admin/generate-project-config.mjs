@@ -15,6 +15,26 @@ import {
 const require = createRequire(moduleAnchor());
 const Database = require("better-sqlite3");
 
+export function verifyMixedRuntimeBindings(filename, configuration) {
+  const database = new Database(filename, {
+    readonly: true,
+    fileMustExist: true,
+  });
+  try {
+    database.pragma("busy_timeout = 5000");
+    database.transaction(() =>
+      validateStoredProjectConfiguration({
+        database,
+        configuration,
+        incrementalMixed: true,
+        expectedWebhookMode: "disabled",
+      }),
+    )();
+  } finally {
+    database.close();
+  }
+}
+
 export function openAdminDatabase(filename) {
   if (typeof filename !== "string" || filename.length === 0) {
     throw new TypeError("database filename must not be empty");

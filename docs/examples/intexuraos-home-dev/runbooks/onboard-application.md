@@ -76,14 +76,18 @@ See the [normative compatibility matrix](../../../reference/sentry-compatibility
    root-owned, non-group/world-writable directories. The manifest contains
    no DSN or credential. Do not use shell environment to select an alternate
    production mount path or edit Compose. An atomic replacement changes the
-   inode. During the approved maintenance window, `sudo systemctl reload sentrybox.service`
-   acquires the deployment lock and validates the current image's selected
-   profile before recreating only the SentryBox service. Run it outside the
-   protected maintenance helper, which owns the same lock. Invalid metadata or syntax blocks reload before recreation.
-   Compare the SHA-256 of the mounted manifest in the running container with the
-   approved host file; do not print the contents. If validation or verification
-   fails, stop the cutover. A bounded stop and separate backup or monitoring
-   do not depend on the manifest selector.
+   inode. During the approved change window, use the protected, root-only
+   operation `sudo /opt/sentrybox-control/current/deploy/home-dev/runtime.sh reload-project-config`.
+   Do not use ordinary systemd reload or nest this command inside the maintenance
+   helper. The operation holds the deployment lock, checks the exact stored
+   bindings without changing them, installs maintenance routing, recreates only
+   SentryBox and compares the SHA-256 of the mounted manifest without printing
+   its contents. It does not publish normal routing before private readiness.
+   A failed replacement leaves maintenance routing in place and the controller
+   attempts a bounded stop. Fix the manifest and retry this same command to
+   verify recovery. The committed release identity and SQLite are not restored
+   or replaced. Stop, backup and monitoring remain independent of profile
+   parsing.
 4. The SQLite mutation must use the mixed manifest and the validated management
    CLI, under the same change window. Use a protected owner-only temporary
    directory for receipts and local audit output, shell tracing off, and the

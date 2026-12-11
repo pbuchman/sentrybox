@@ -549,6 +549,17 @@ async function runCli() {
     process.env.SENTRYBOX_PROJECT_PROFILE,
   );
   const configuration = validate(JSON.parse(readFileSync(args.config, "utf8")));
+  if (args.runtimeBindings !== null) {
+    // Older images reject this explicit flag; it is also a capability gate.
+    if (
+      configuration.version !== 3 ||
+      process.env.SENTRYBOX_PROJECT_PROFILE !== "home-dev-mixed"
+    )
+      throw new Error("runtime bindings require the explicit mixed profile");
+    const { verifyMixedRuntimeBindings } =
+      await import("./generate-project-config.mjs");
+    verifyMixedRuntimeBindings(args.runtimeBindings, configuration);
+  }
   if (args.database !== null) {
     const { openAdminDatabase, validateStoredProjectConfiguration } =
       await import("./generate-project-config.mjs");
@@ -574,6 +585,7 @@ async function runCli() {
 function parseArguments(argv) {
   let config = null;
   let database = null;
+  let runtimeBindings = null;
   let webhookMode = "disabled";
   let enabledAt = null;
   let environment = null;
@@ -584,6 +596,7 @@ function parseArguments(argv) {
     if (value === undefined) throw new Error(`${flag} requires a value`);
     if (flag === "--config") config = value;
     else if (flag === "--database") database = value;
+    else if (flag === "--runtime-bindings") runtimeBindings = value;
     else if (flag === "--webhook-mode") {
       webhookMode = enumValue(value, ["disabled", "live"], "webhook mode");
     } else if (flag === "--enabled-at") enabledAt = value;
@@ -598,6 +611,10 @@ function parseArguments(argv) {
     } else throw new Error(`unknown argument: ${flag}`);
     index += 1;
   }
+  if (runtimeBindings !== null && argv.length !== 4)
+    throw new Error(
+      "runtime bindings accept only --config and --runtime-bindings",
+    );
   if (config === null) throw new Error("--config is required");
   if (webhookMode === "live" && enabledAt === null) {
     throw new Error("--enabled-at is required for live validation");
@@ -608,6 +625,7 @@ function parseArguments(argv) {
   return {
     config,
     database,
+    runtimeBindings,
     webhookMode,
     enabledAt,
     environment,

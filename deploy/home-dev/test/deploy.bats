@@ -151,6 +151,10 @@ fi
 if [ "$1" = rm ] && [ "${ERROR_HUB_FAKE_RESTORE_CLEANUP_FAIL:-0}" = 1 ]; then
   exit 1
 fi
+if printf ' %s ' "$*" | grep -q ' exec -T sentrybox sha256sum '; then
+  sha256sum -- "${ERROR_HUB_PROJECT_CONFIG_FILE}"
+  exit 0
+fi
 if [ "$1" = compose ]; then
   runtime_env="${ERROR_HUB_RUNTIME_ENV_FILE:-}"
   [ -n "${runtime_env}" ] && [ -f "${runtime_env}" ] || exit 1
@@ -159,6 +163,9 @@ if [ "$1" = compose ]; then
   printf 'docker RUNTIME_REFS=%s %s\n' "${runtime_refs}" "$*" >>"${ERROR_HUB_COMMAND_LOG}"
 fi
 if [ "$1" = run ]; then
+  case "$*" in
+    *" --runtime-bindings "*) [ "${ERROR_HUB_FAKE_STORED_BINDING_FAIL:-0}" = 1 ] && exit 1 ;;
+  esac
   if printf "%s" "$*" | grep -q "SENTRYBOX_PROJECT_PROFILE=home-dev-mixed"; then
     [ "${ERROR_HUB_FAKE_PROFILE_FAIL:-0}" = 1 ] && exit 1
     case "$*" in
@@ -2826,11 +2833,11 @@ commit_candidate_and_repeat_request() {
   printf '{"version":3}\n' >"${mixed}"
   chmod 0644 "${mixed}"
   export ERROR_HUB_FAKE_PROFILE_FAIL=1
-  run "${repository_root}/deploy/home-dev/runtime.sh" reload
+  run "${repository_root}/deploy/home-dev/runtime.sh" reload-project-config
   [ "${status}" -ne 0 ]
   ! grep -q ' up -d ' "${ERROR_HUB_COMMAND_LOG}"
   export ERROR_HUB_FAKE_PROFILE_FAIL=0
-  run "${repository_root}/deploy/home-dev/runtime.sh" reload
+  run "${repository_root}/deploy/home-dev/runtime.sh" reload-project-config
   [ "${status}" -eq 0 ]
   grep -F 'SENTRYBOX_PROJECT_PROFILE=home-dev-mixed' "${ERROR_HUB_COMMAND_LOG}"
   grep -F ' up -d --wait --remove-orphans --force-recreate sentrybox' "${ERROR_HUB_COMMAND_LOG}"
@@ -2898,4 +2905,43 @@ commit_candidate_and_repeat_request() {
   [ "${status}" -ne 0 ]
   [[ "${output}" == *'owns the runtime lock'* ]]
   ! grep -E ' compose |validate-project-config' "${ERROR_HUB_COMMAND_LOG}"
+}
+
+@test "failed protected mixed remount stops the unhealthy candidate and retains maintenance routing" {
+  write_runtime_state
+  touch "${fixture_root}/var/lib/sentrybox-deploy/deployment.lock"
+  mkdir -m 0755 "${fixture_root}/etc/sentrybox"
+  chmod 0755 "${fixture_root}/etc"
+  mixed="${fixture_root}/etc/sentrybox/mixed-projects.json"
+  printf '{"version":3}\n' >"${mixed}"
+  chmod 0644 "${mixed}"
+  sha_before="$(sha256sum "${fixture_root}/var/lib/sentrybox-deploy/current.env")"
+  export ERROR_HUB_FAKE_UP_FAIL=1
+  run "${repository_root}/deploy/home-dev/runtime.sh" reload-project-config
+  [ "${status}" -ne 0 ]
+  grep -F 'up -d --wait --remove-orphans --force-recreate sentrybox' "${ERROR_HUB_COMMAND_LOG}"
+  grep -F 'stop --timeout 30 sentrybox' "${ERROR_HUB_COMMAND_LOG}"
+  grep -F 'respond "temporarily unavailable" 503' "${fixture_root}/etc/caddy/Caddyfile.d/sentrybox.caddy"
+  [ "$(sha256sum "${fixture_root}/var/lib/sentrybox-deploy/current.env")" = "${sha_before}" ]
+  export ERROR_HUB_FAKE_UP_FAIL=0
+  run "${repository_root}/deploy/home-dev/runtime.sh" reload-project-config
+  [ "${status}" -eq 0 ]
+  ! grep -F 'respond "temporarily unavailable" 503' "${fixture_root}/etc/caddy/Caddyfile.d/sentrybox.caddy"
+  [ "$(sha256sum "${fixture_root}/var/lib/sentrybox-deploy/current.env")" = "${sha_before}" ]
+}
+
+@test "stored mixed binding drift blocks protected remount before Caddy and Compose mutation" {
+  write_runtime_state
+  touch "${fixture_root}/var/lib/sentrybox-deploy/deployment.lock"
+  mkdir -m 0755 "${fixture_root}/etc/sentrybox"
+  chmod 0755 "${fixture_root}/etc"
+  mixed="${fixture_root}/etc/sentrybox/mixed-projects.json"
+  printf '{"version":3}\n' >"${mixed}"
+  chmod 0644 "${mixed}"
+  printf 'fixture' >"${fixture_root}/var/lib/sentrybox/data/error-hub.sqlite"
+  export ERROR_HUB_FAKE_STORED_BINDING_FAIL=1
+  run "${repository_root}/deploy/home-dev/runtime.sh" reload-project-config
+  [ "${status}" -ne 0 ]
+  grep -F -- '--runtime-bindings' "${ERROR_HUB_COMMAND_LOG}"
+  ! grep -E ' up -d |systemctl reload caddy' "${ERROR_HUB_COMMAND_LOG}"
 }
