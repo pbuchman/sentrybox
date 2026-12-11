@@ -51,7 +51,14 @@ case "${1:-}" in
         printf 'Mixed profile reload requires the protected reload-project-config command.\n' >&2
         exit 1
       fi
-      error_hub_compose_up "${ERROR_HUB_STATE_IMAGE}" "${ERROR_HUB_STATE_PRIVATE_ORIGIN}"
+      # Refuse a legacy-looking reload if the fixed mixed manifest disappeared
+      # while the database still contains the mixed bindings.
+      error_hub_prepare_compose_up "${ERROR_HUB_STATE_IMAGE}" "${ERROR_HUB_STATE_PRIVATE_ORIGIN}" remount
+      if [[ "${error_hub_project_profile}" != "home-dev" ]]; then
+        printf 'Project profile changed during reload. Use the protected command.\n' >&2
+        exit 1
+      fi
+      error_hub_compose_up_prepared "${ERROR_HUB_STATE_IMAGE}" "${ERROR_HUB_STATE_PRIVATE_ORIGIN}"
     else
       if (( EUID != 0 )) || [[ "${error_hub_project_profile}" != "home-dev-mixed" ]]; then
         printf 'Protected project config reload requires root and the mixed profile.\n' >&2

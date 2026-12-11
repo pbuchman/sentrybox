@@ -165,6 +165,8 @@ fi
 if [ "$1" = run ]; then
   case "$*" in
     *" --runtime-bindings "*) [ "${ERROR_HUB_FAKE_STORED_BINDING_FAIL:-0}" = 1 ] && exit 1 ;;
+    *"sentrybox-check=reload-integrity "*' preflight home-dev')
+      [ "${ERROR_HUB_FAKE_LEGACY_BINDING_FAIL:-0}" = 1 ] && exit 1 ;;
   esac
   if printf "%s" "$*" | grep -q "SENTRYBOX_PROJECT_PROFILE=home-dev-mixed"; then
     [ "${ERROR_HUB_FAKE_PROFILE_FAIL:-0}" = 1 ] && exit 1
@@ -2943,5 +2945,16 @@ commit_candidate_and_repeat_request() {
   run "${repository_root}/deploy/home-dev/runtime.sh" reload-project-config
   [ "${status}" -ne 0 ]
   grep -F -- '--runtime-bindings' "${ERROR_HUB_COMMAND_LOG}"
+  ! grep -E ' up -d |systemctl reload caddy' "${ERROR_HUB_COMMAND_LOG}"
+}
+
+@test "ordinary reload refuses legacy runtime if mixed rows outlive the selected manifest" {
+  write_runtime_state
+  touch "${fixture_root}/var/lib/sentrybox-deploy/deployment.lock"
+  printf 'fixture' >"${fixture_root}/var/lib/sentrybox/data/error-hub.sqlite"
+  export ERROR_HUB_FAKE_LEGACY_BINDING_FAIL=1
+  run "${repository_root}/deploy/home-dev/runtime.sh" reload
+  [ "${status}" -ne 0 ]
+  grep -F 'sentrybox-check=reload-integrity' "${ERROR_HUB_COMMAND_LOG}"
   ! grep -E ' up -d |systemctl reload caddy' "${ERROR_HUB_COMMAND_LOG}"
 }
