@@ -145,3 +145,65 @@ test("ordinary issue links open newest evidence and deep links select a retained
   );
   await expect(page).toHaveURL(/event=fixture-41-0/);
 });
+
+test("keyboard and mobile batch actions stay on the fixture project", async ({
+  page,
+}) => {
+  const unexpectedApi: string[] = [];
+  page.on("request", (request) => {
+    if (new URL(request.url()).pathname.startsWith("/api/"))
+      unexpectedApi.push(request.url());
+  });
+  await page.goto("/?project=intexuraos&status=all");
+  const master = page.getByRole("checkbox", {
+    name: /^Select displayed issues/,
+  });
+  await master.focus();
+  await page.keyboard.press("Space");
+  await expect(page.getByText("1 issue already resolved")).toBeVisible();
+  const resolve = page.getByRole("button", { name: "Resolve 3 issues" });
+  await resolve.focus();
+  await page.keyboard.press("Enter");
+  await expect(
+    page
+      .getByRole("status")
+      .filter({ hasText: "Resolve: 3 confirmed, 1 already resolved." }),
+  ).toBeFocused();
+  await expect(
+    page.getByRole("button", { name: "Delete 4 issues" }),
+  ).toHaveCount(0);
+
+  await page.setViewportSize({ width: 390, height: 844 });
+  const first = page.getByRole("checkbox", { name: /^Select issue 41:/ });
+  const second = page.getByRole("checkbox", { name: /^Select issue 42:/ });
+  await expect(first).toBeVisible();
+  await first.check();
+  await second.check();
+  const deleteTwo = page.getByRole("button", { name: "Delete 2 issues" });
+  await deleteTwo.click();
+  const dialog = page.getByRole("dialog", {
+    name: "Delete 2 issues permanently?",
+  });
+  await expect(dialog.getByRole("button", { name: "Cancel" })).toBeFocused();
+  await expect(dialog).toContainText("all their events");
+  await page.keyboard.press("Shift+Tab");
+  await expect(
+    dialog.getByRole("button", { name: "Delete 2 issues permanently" }),
+  ).toBeFocused();
+  await page.keyboard.press("Escape");
+  await expect(deleteTwo).toBeFocused();
+  await expect(first).toBeChecked();
+  await deleteTwo.click();
+  await dialog
+    .getByRole("button", { name: "Delete 2 issues permanently" })
+    .click();
+  await expect(first).toHaveCount(0);
+  await expect(second).toHaveCount(0);
+  await expect(
+    page.getByRole("status").filter({ hasText: "Delete: 2 confirmed." }),
+  ).toBeFocused();
+  expect(
+    await page.evaluate(() => document.documentElement.scrollWidth),
+  ).toBeLessThanOrEqual(390);
+  expect(unexpectedApi).toEqual([]);
+});

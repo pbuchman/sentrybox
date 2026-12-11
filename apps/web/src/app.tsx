@@ -1,3 +1,4 @@
+import { useBatchGate } from "./use-batch-gate.js";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { createApiClient, type OperatorApi } from "./api/client.js";
 import { IssueDetail } from "./routes/issue-detail.js";
@@ -25,6 +26,8 @@ interface IssueRoute {
 }
 
 export function App({ api: suppliedApi, readOnly = false }: AppProps) {
+  const batchGate = useBatchGate();
+  const { invalidate } = batchGate;
   const api = useMemo(() => suppliedApi ?? createApiClient(), [suppliedApi]);
   const [location, setLocation] = useState(readLocation);
   const focusOnRoute = useRef(issueRoute(location) !== null);
@@ -36,14 +39,16 @@ export function App({ api: suppliedApi, readOnly = false }: AppProps) {
 
   useEffect(() => {
     const navigate = (): void => {
+      invalidate();
       focusOnRoute.current = true;
       setLocation(readLocation());
     };
     window.addEventListener("popstate", navigate);
     return () => window.removeEventListener("popstate", navigate);
-  }, []);
+  }, [invalidate]);
 
   const navigate = (next: string): void => {
+    invalidate();
     window.history.pushState({}, "", next);
     focusOnRoute.current = true;
     setLocation(readLocation());
@@ -62,6 +67,8 @@ export function App({ api: suppliedApi, readOnly = false }: AppProps) {
         <IssueList
           key={location.search}
           api={api}
+          batchGate={batchGate}
+          readOnly={readOnly}
           headingRef={headingRef}
           onNavigate={navigate}
         />

@@ -174,6 +174,14 @@ export function createFixtureApi(): OperatorApi {
       requiredIssue(issues, id);
       issues = issues.filter((issue) => issue.id !== id);
     },
+    async mutateIssue(action, id) {
+      if (!issues.some((issue) => issue.id === id)) return "missing";
+      issues =
+        action === "resolve"
+          ? updateStatus(issues, id, "resolved")
+          : issues.filter((issue) => issue.id !== id);
+      return "confirmed";
+    },
     async retryDelivery(id): Promise<WebhookRedrive> {
       return {
         id: id + 1,

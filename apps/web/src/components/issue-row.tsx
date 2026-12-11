@@ -6,6 +6,13 @@ import { TimeValue } from "./time-value.js";
 interface IssueRowProps {
   readonly issue: IssueListItem;
   readonly filters: URLSearchParams;
+  readonly selection:
+    | {
+        readonly checked: boolean;
+        readonly disabled: boolean;
+        readonly onToggle: () => void;
+      }
+    | undefined;
   readonly variant: "table" | "card";
   readonly onNavigate: (path: string) => void;
 }
@@ -25,6 +32,7 @@ export function IssueRow({
   filters,
   variant,
   onNavigate,
+  selection,
 }: IssueRowProps) {
   const next = new URLSearchParams(filters);
   next.set("issue", String(issue.id));
@@ -50,9 +58,27 @@ export function IssueRow({
   };
   const severity = severityLabel(issue.highestLevel);
 
+  const checkbox =
+    selection === undefined ? null : (
+      <label className="issue-checkbox">
+        <input
+          type="checkbox"
+          data-issue-checkbox={issue.id}
+          aria-label={`Select issue ${String(issue.id)}: ${issue.title}`}
+          checked={selection.checked}
+          disabled={selection.disabled}
+          onChange={selection.onToggle}
+        />
+      </label>
+    );
+
   if (variant === "card") {
     return (
-      <article className="issue-card" aria-label={issue.title}>
+      <article
+        className={`issue-card${checkbox === null ? "" : " issue-card-selectable"}`}
+        aria-label={issue.title}
+      >
+        {checkbox}
         <a href={path} aria-label={issue.title} onClick={navigate}>
           <span className="issue-card-main">
             <Severity issue={issue} label={severity} />
@@ -77,6 +103,9 @@ export function IssueRow({
 
   return (
     <tr>
+      {checkbox === null ? null : (
+        <td className="issue-selection-cell">{checkbox}</td>
+      )}
       <td className="severity-cell">
         <Severity issue={issue} label={severity} />
       </td>

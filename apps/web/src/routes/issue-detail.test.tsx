@@ -126,6 +126,7 @@ function makeApi(overrides: Partial<OperatorApi> = {}): OperatorApi {
       current = { ...current, status: "unresolved", resolvedAt: null };
       return current;
     }),
+    mutateIssue: vi.fn(),
     deleteIssue: vi.fn(async () => undefined),
     retryDelivery: vi.fn(async () => ({
       id: 88,
