@@ -49,6 +49,7 @@ COPY apps apps
 COPY packages packages
 COPY scripts/admin/generate-project-config.mjs scripts/admin/generate-project-config.mjs
 COPY scripts/admin/manage-ingest-key.mjs scripts/admin/manage-ingest-key.mjs
+COPY scripts/admin/create-runtime-project.mjs scripts/admin/create-runtime-project.mjs
 COPY scripts/admin/validate-project-config.mjs scripts/admin/validate-project-config.mjs
 COPY LICENSE LICENSE
 
@@ -83,6 +84,7 @@ RUN pnpm build \
   && install -m 0444 \
     /workspace/scripts/admin/generate-project-config.mjs \
     /workspace/scripts/admin/manage-ingest-key.mjs \
+    /workspace/scripts/admin/create-runtime-project.mjs \
     /workspace/scripts/admin/validate-project-config.mjs \
     /opt/sentrybox/scripts/admin/ \
   && cp /workspace/LICENSE /opt/sentrybox/LICENSE

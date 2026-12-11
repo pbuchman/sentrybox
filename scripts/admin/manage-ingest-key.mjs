@@ -11,6 +11,7 @@ import {
   openAdminDatabase,
   validateStoredProjectConfiguration,
 } from "./generate-project-config.mjs";
+import { runCreateRuntimeProject } from "./create-runtime-project.mjs";
 import { validateProjectConfiguration } from "./validate-project-config.mjs";
 
 function target(configuration, keyId) {
@@ -201,48 +202,54 @@ if (
   pathToFileURL(resolve(process.argv[1])).href === import.meta.url
 ) {
   try {
-    const { values, positionals } = parseArgs({
-      allowPositionals: true,
-      options: {
-        database: { type: "string" },
-        config: { type: "string" },
-        key: { type: "string" },
-      },
-    });
-    const [command] = positionals;
-    if (
-      positionals.length !== 1 ||
-      !values.database ||
-      !values.config ||
-      !["add", "rotate", "revoke", "apply"].includes(command) ||
-      (command === "apply" ? values.key !== undefined : !values.key)
-    ) {
-      throw new Error(
-        "expected add|rotate|revoke --key ID, or apply, with --database and --config",
-      );
-    }
-    const config = JSON.parse(readFileSync(values.config, "utf8"));
-    const database = openAdminDatabase(values.database);
-    try {
-      if (command === "apply") {
-        const receipt = await readPreparedReceipt(process.stdin);
-        applyKeyChange(database, config, receipt);
-        process.stdout.write(
-          receipt.revokedHash === undefined
-            ? "Prepared ingest key is active.\n"
-            : "Ingest key revoked.\n",
-        );
-      } else {
-        const receipt = prepareKeyChange(database, config, values.key, command);
-        writeFileSync(process.stdout.fd, JSON.stringify(receipt) + "\n");
-      }
-    } finally {
-      database.close();
-    }
+    if (process.argv[2] === "create-project") {
+      await runCreateRuntimeProject(process.argv.slice(3));
+    } else await runExistingCommand();
   } catch (error) {
     process.stderr.write(
       `${error instanceof Error ? error.message : "Key change failed"}\n`,
     );
     process.exitCode = 1;
+  }
+}
+
+async function runExistingCommand() {
+  const { values, positionals } = parseArgs({
+    allowPositionals: true,
+    options: {
+      database: { type: "string" },
+      config: { type: "string" },
+      key: { type: "string" },
+    },
+  });
+  const [command] = positionals;
+  if (
+    positionals.length !== 1 ||
+    !values.database ||
+    !values.config ||
+    !["add", "rotate", "revoke", "apply"].includes(command) ||
+    (command === "apply" ? values.key !== undefined : !values.key)
+  ) {
+    throw new Error(
+      "expected add|rotate|revoke --key ID, or apply, with --database and --config",
+    );
+  }
+  const config = JSON.parse(readFileSync(values.config, "utf8"));
+  const database = openAdminDatabase(values.database);
+  try {
+    if (command === "apply") {
+      const receipt = await readPreparedReceipt(process.stdin);
+      applyKeyChange(database, config, receipt);
+      process.stdout.write(
+        receipt.revokedHash === undefined
+          ? "Prepared ingest key is active.\n"
+          : "Ingest key revoked.\n",
+      );
+    } else {
+      const receipt = prepareKeyChange(database, config, values.key, command);
+      writeFileSync(process.stdout.fd, JSON.stringify(receipt) + "\n");
+    }
+  } finally {
+    database.close();
   }
 }
