@@ -1,8 +1,17 @@
 import assert from "node:assert/strict";
-import { spawn } from "node:child_process";
+import { execFile, spawn } from "node:child_process";
 import { randomBytes, randomUUID } from "node:crypto";
 import { once } from "node:events";
-import { readFile } from "node:fs/promises";
+import { readFile, stat, writeFile } from "node:fs/promises";
+import { createRequire } from "node:module";
+import { join } from "node:path";
+import { fileURLToPath } from "node:url";
+import { promisify } from "node:util";
+import { mkdtemp, rm } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { Worker } from "node:worker_threads";
+import { openDatabase } from "../../apps/server/dist/src/storage/database.js";
+import { migrateDatabase } from "../../apps/server/dist/src/storage/migrate.js";
 import { request } from "node:https";
 import process from "node:process";
 import test from "node:test";
@@ -304,6 +313,293 @@ for (const profile of ["standalone", "mixed"]) {
           [{ project_id: 1, environment: referenceEnvironment }],
         );
         assert.equal(fixture.generation().starts, original.starts + 1);
+      }
+    },
+  );
+}
+
+const webRequire = createRequire(
+  new URL("../../apps/web/package.json", import.meta.url),
+);
+
+test(
+  "two already open browsers see UI and CLI projects through one running HTTPS app",
+  { timeout: 45_000 },
+  async (t) => {
+    const { chromium } = webRequire("@playwright/test");
+    const token = randomBytes(32).toString("hex");
+    let reference;
+    const fixture = await startMixedFixture({
+      runtimeProjects: {
+        profile: "mixed",
+        token,
+        seed: randomBytes(32).toString("hex"),
+        onReference: (lines) => {
+          reference = lines
+            .split("\n")
+            .find((line) => line.startsWith("intexuraos-backend-dev="))
+            .split("=")[1];
+        },
+      },
+    });
+    let browser;
+    t.after(async () => {
+      await browser?.close();
+      await fixture.close();
+    });
+    const ca = await readFile(fixture.ca);
+    const oldEvent = await sdk(
+      fixture,
+      reference,
+      "dev",
+      "D2 existing dashboard reference",
+    );
+    assert.deepEqual(issueRows(fixture, oldEvent), [
+      { project_id: 1, environment: "dev" },
+    ]);
+    browser = await chromium.launch({ headless: true });
+    // Only for the disposable self-signed browser fixture. SDK and CLI require its exact CA.
+    const owner = await browser.newContext({
+      ignoreHTTPSErrors: true,
+      viewport: { width: 1366, height: 850 },
+    });
+    const observer = await browser.newContext({
+      ignoreHTTPSErrors: true,
+      viewport: { width: 1366, height: 850 },
+    });
+    const a = await owner.newPage();
+    const b = await observer.newPage();
+    const stablePath = "/?project=intexuraos-backend&status=all";
+    await Promise.all([
+      a.goto(new URL(stablePath, fixture.operator).href),
+      b.goto(new URL(stablePath, fixture.operator).href),
+    ]);
+    await Promise.all(
+      [a, b].map((page) =>
+        page
+          .getByRole("button", { name: "New project", exact: true })
+          .waitFor(),
+      ),
+    );
+    const original = fixture.generation();
+    const locations = [a.url(), b.url()];
+    const lifetimes = await Promise.all(
+      [a, b].map((page) => page.evaluate(() => performance.timeOrigin)),
+    );
+
+    await a.getByRole("button", { name: "New project", exact: true }).click();
+    const form = a.getByRole("dialog", { name: "New project" });
+    await form.getByLabel("Project name").fill("Joined UI Fixture");
+    await form.getByLabel("Project slug").fill("joined-ui-fixture");
+    await form.getByLabel("Provisioning token").fill(token);
+    const apiReply = a.waitForResponse(
+      (res) =>
+        new URL(res.url()).pathname === "/api/projects" &&
+        res.request().method() === "POST",
+    );
+    await form
+      .getByRole("button", { name: "Create project", exact: true })
+      .click();
+    const answer = await apiReply;
+    assert.equal(answer.status(), 201);
+    const uiReceipt = await answer.json();
+    await form
+      .getByRole("heading", { name: "Staging ingest is ready" })
+      .waitFor();
+    assert.ok(
+      await a
+        .locator(".project-navigation")
+        .getByText("Joined UI Fixture", { exact: true })
+        .count(),
+    );
+    assert.equal(
+      await form.getByTestId("project-dsn").textContent(),
+      uiReceipt.ingest.dsn,
+    );
+    await form.getByRole("button", { name: "Done", exact: true }).click();
+    await b
+      .getByRole("navigation", { name: "Projects" })
+      .getByText("Joined UI Fixture", { exact: true })
+      .waitFor({ timeout: 2000 });
+
+    await b.bringToFront();
+    assert.equal(await b.evaluate(() => document.visibilityState), "visible");
+    const tokenPath = join(fixture.directory, "operator-token");
+    const output = join(fixture.directory, "cli-receipt.json");
+    await writeFile(tokenPath, token + "\n", { mode: 0o600, flag: "wx" });
+    const show = b
+      .getByRole("navigation", { name: "Projects" })
+      .getByText("Joined CLI Fixture", { exact: true });
+    const started = performance.now();
+    const [cliResult] = await Promise.all([
+      promisify(execFile)(
+        process.execPath,
+        [
+          fileURLToPath(
+            new URL("../admin/manage-ingest-key.mjs", import.meta.url),
+          ),
+          "create-project",
+          "--origin",
+          fixture.operator.origin,
+          "--slug",
+          "joined-cli-fixture",
+          "--name",
+          "Joined CLI Fixture",
+          "--token-file",
+          tokenPath,
+          "--request-id",
+          randomUUID(),
+          "--out",
+          output,
+        ],
+        {
+          env: { HOME: fixture.directory, NODE_EXTRA_CA_CERTS: fixture.ca },
+          timeout: 8000,
+          encoding: "utf8",
+        },
+      ),
+      show.waitFor({ timeout: 2000 }),
+    ]);
+    assert.ok(
+      performance.now() - started <= 2_000,
+      "checked active sidebar exceeds 2 seconds",
+    );
+    assert.ok(!cliResult.stdout.includes("https://"));
+    assert.equal((await stat(output)).mode & 0o777, 0o600);
+    const cliReceipt = JSON.parse(await readFile(output, "utf8"));
+    for (const [label, receipt] of [
+      ["UI", uiReceipt],
+      ["CLI", cliReceipt],
+    ]) {
+      const list = await call(
+        fixture.operator,
+        `/api/issues?project=${receipt.project.slug}`,
+        ca,
+      );
+      assert.deepEqual(JSON.parse(list.body).items, []);
+      const id = await sdk(
+        fixture,
+        receipt.ingest.dsn,
+        "staging",
+        `D2 joined ${label} SDK event`,
+      );
+      assert.deepEqual(issueRows(fixture, id), [
+        { project_id: Number(receipt.project.id), environment: "staging" },
+      ]);
+    }
+    assert.deepEqual([a.url(), b.url()], locations);
+    assert.deepEqual(
+      await Promise.all(
+        [a, b].map((page) => page.evaluate(() => performance.timeOrigin)),
+      ),
+      lifetimes,
+    );
+    assert.deepEqual(fixture.generation(), original);
+    assert.deepEqual(fixture.webhookAttempts, []);
+  },
+);
+
+for (const mode of ["create", "pause"]) {
+  test(
+    `two independent SQLite workers serialize ${mode} against another create`,
+    { timeout: 20_000 },
+    async (t) => {
+      const directory = await mkdtemp(join(tmpdir(), "sentrybox-writer-race-"));
+      const databasePath = join(directory, "test.sqlite");
+      const database = openDatabase(databasePath);
+      const configuration = {
+        manifestSha256: "1".repeat(64),
+        publicOrigin: "https://receiver.example.test",
+        reservations: [{ id: 7, slug: "fixture-reservation" }],
+      };
+      migrateDatabase(database);
+      database
+        .prepare(
+          "INSERT INTO runtime_project_provision_control VALUES(1,'ready',?,NULL)",
+        )
+        .run(configuration.manifestSha256);
+      const request = {
+        operationId: randomUUID(),
+        slug: "racing-fixture",
+        name: "Racing Fixture",
+      };
+      const latch = new Int32Array(new SharedArrayBuffer(4));
+      const transitionId = randomUUID();
+      const workers = [0, 1].map(
+        () =>
+          new Worker(
+            new URL("./runtime-project-writer.fixture.mjs", import.meta.url),
+            {
+              workerData: {
+                databasePath,
+                request,
+                configuration,
+                latch,
+                transitionId,
+              },
+            },
+          ),
+      );
+      const [active, contender] = workers;
+      t.after(async () => {
+        Atomics.store(latch, 0, 1);
+        Atomics.notify(latch, 0);
+        await Promise.all(workers.map((worker) => worker.terminate()));
+        database.close();
+        await rm(directory, { force: true, recursive: true });
+      });
+      const message = (worker) =>
+        once(worker, "message").then(([value]) => value);
+      const send = (worker, command) => {
+        const result = message(worker);
+        worker.postMessage(command);
+        return result;
+      };
+      assert.deepEqual(await Promise.all(workers.map(message)), [
+        { kind: "ready" },
+        { kind: "ready" },
+      ]);
+      assert.deepEqual(await send(active, `${mode}-holding`), {
+        kind: "locked",
+      });
+      // The true competing SQLite write proves BUSY while the first is still holding
+      // BEGIN IMMEDIATE; there is no timed guess that two promises actually overlapped.
+      assert.deepEqual(await send(contender, "contend"), {
+        kind: "SQLITE_BUSY",
+      });
+      assert.equal(
+        database.prepare("SELECT count(*) FROM projects").pluck().get(),
+        0,
+      );
+      const committed = message(active);
+      Atomics.store(latch, 0, 1);
+      Atomics.notify(latch, 0);
+      const first = await committed;
+      const second = await send(contender, "retry-same");
+      if (mode === "pause") {
+        assert.deepEqual(first, { kind: "paused" });
+        assert.deepEqual(second, { kind: "unavailable" });
+        assert.equal(
+          database.prepare("SELECT count(*) FROM projects").pluck().get(),
+          0,
+        );
+      } else {
+        assert.equal(first.kind, "result");
+        assert.equal(first.result.created, true);
+        assert.deepEqual(second, {
+          kind: "result",
+          result: { ...first.result, created: false },
+        });
+        for (const table of [
+          "projects",
+          "project_ingest_keys",
+          "runtime_project_provisions",
+        ]) {
+          assert.equal(
+            database.prepare(`SELECT count(*) FROM ${table}`).pluck().get(),
+            1,
+          );
+        }
       }
     },
   );
