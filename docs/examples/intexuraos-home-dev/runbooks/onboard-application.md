@@ -1,11 +1,46 @@
 # Add an application to an existing SentryBox installation
 
+## Add a backend project without restarting
+
+When the operator has enabled project creation, choose **New project** in the
+private dashboard. Enter the display name and lowercase slug, then authorize
+with the separately granted project provision token. Copy the ingestion URL and
+DSN into the intended client’s protected configuration. The project is listed
+before its first event. Configure the client with the returned DSN and
+`environment: "staging"`. No restart, reload, manifest change, or dashboard
+refresh is needed for routine creation.
+
+The same operation is available to an approved CLI or API client:
+
+```bash
+node scripts/admin/manage-ingest-key.mjs create-project \
+  --origin "$private_origin" --slug example-backend --name "Example Backend" \
+  --token-file "$protected_token_file" --request-id "$saved_operation_id" \
+  --out "$new_protected_receipt_file"
+```
+
+Generate and save a lowercase UUIDv4 before dispatch. The CLI writes to a new,
+owner-only output file, not to the terminal. The token file holds only the token
+assigned to the operator, not the server's receipt derivation seed. Keep both
+the token and returned DSN out of Git, logs and chat. The
+[private API contract](../../../specification.md#runtime-project-creation)
+describes the same request and retry rules. If the reply is lost, retry the same
+slug and name with the original operation ID. If the original operation cannot
+be recovered, do not create a replacement project or overwrite the key. Use
+the separately authorized, project-scoped key recovery procedure.
+
 A fresh installation begins with the [standalone starter](../../standalone/README.md).
-On an already populated Home Dev installation, the bundled reference manifest
-is strict version 1. It cannot accept additional projects, and initial seeding
-refuses a populated database. Do not edit that bundled file, seed again, or
-apply a detached standalone manifest to the reference database. Both shortcuts
-break the reference configuration checks.
+If **New project** is absent, provisioning may be disabled or temporarily
+unavailable. The initial software and credential rollout is an operator task,
+not part of project creation. Do not bypass it by seeding a populated database.
+
+## Protected manifest-managed changes
+
+The remaining sections describe the separate, access-controlled manifest path
+for authorized changes that need manifest management. Do not edit the installed
+version 1 reference manifest, seed again, or apply a detached standalone
+manifest to the reference database. This path remains separate from routine
+runtime project creation.
 
 ## Rehearse on an isolated instance
 

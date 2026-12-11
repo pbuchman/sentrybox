@@ -92,6 +92,15 @@ Open the printed permalink in a browser that trusts the starter CA. The issue li
 
 ## Add a project or rotate an ingest key
 
+If the operator explicitly enabled runtime project creation on this installation,
+use **New project** or the [private API / CLI](../intexuraos-home-dev/runbooks/onboard-application.md#add-a-backend-project-without-restarting)
+for a backend project with one staging key. This does not restart the service.
+The separate manifest path below remains available for authorized changes such
+as adding a browser origin, and the starter never enables project creation
+implicitly.
+
+### Manifest-managed projects
+
 Edit `$state/projects.json` to add the project and its ingest key. Choose an unused positive project ID and project slug, and name each key `<slug>-<environment>`. For another environment on an existing project, add just the key. A backend-only key uses `"allowedOrigins": []`. A browser key lists exact HTTPS origins (scheme, hostname, and port). Exact HTTP loopback origins are accepted for local development. The JSON contains project metadata and holds no DSN credentials. Some editors replace files on save, so recreate the application container to remount the edited file before using admin.
 
 For example, add project `{"id":2,"slug":"storefront","name":"Storefront","enabled":true}` and key `{"id":"storefront-staging","projectId":2,"environment":"staging","allowedOrigins":["https://shop.example.org"]}`. Save them in the existing arrays and run the following commands.

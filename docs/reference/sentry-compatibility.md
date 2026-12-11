@@ -152,3 +152,9 @@ repeatable test.
 - [Sentry JavaScript SDK 8.55.0](https://github.com/getsentry/sentry-javascript/tree/8.55.0)
 - [Sentry JavaScript SDK 10.69.0](https://github.com/getsentry/sentry-javascript/tree/10.69.0)
 - [External Sentry MCP server](https://github.com/getsentry/sentry-mcp)
+
+
+The private SentryBox-native `/api/projects` catalogue and optional
+project creation endpoint are not Hosted Sentry project management APIs.
+A freshly provisioned backend DSN follows the same tested Envelope routing
+and explicit environment rules above; creation adds no new SDK surface.

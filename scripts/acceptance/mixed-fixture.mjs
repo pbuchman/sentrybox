@@ -6,6 +6,10 @@ import { createServer } from "node:https";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
+import { openDatabase } from "../../apps/server/dist/src/storage/database.js";
+import { migrateDatabase } from "../../apps/server/dist/src/storage/migrate.js";
+import { loadProjectProvisionAuthority } from "../../apps/server/dist/src/secrets.js";
+import { readOptionalProjectProvisionAuthority } from "../../apps/server/dist/src/main.js";
 import { startRuntime } from "../../apps/server/dist/src/runtime.js";
 
 const repository = fileURLToPath(new URL("../../", import.meta.url));
@@ -35,6 +39,7 @@ export function admin(fixture, name, config, args = [], input, profile) {
 
 export async function startMixedFixture({
   customEnvironments = ["staging"],
+  runtimeProjects = null,
 } = {}) {
   const webhookAttempts = [];
   const directory = await mkdtemp(join(tmpdir(), "sentrybox-mixed-"));
@@ -42,6 +47,7 @@ export async function startMixedFixture({
   const key = join(directory, "tls.key");
   const ca = join(directory, "tls.crt");
   let runtime;
+  let runtimeStarts = 0;
   const gateways = [];
   const close = async () => {
     await Promise.all(
@@ -86,7 +92,11 @@ export async function startMixedFixture({
           return;
         }
         const target =
-          surface === "public" ? runtime?.publicUrl : runtime?.privateUrl;
+          surface === "public"
+            ? runtime?.publicUrl
+            : surface === "worker"
+              ? runtime?.workerUrl
+              : runtime?.privateUrl;
         if (!target) {
           outgoing.writeHead(503).end();
           return;
@@ -96,7 +106,16 @@ export async function startMixedFixture({
           {
             path: incoming.url,
             method: incoming.method,
-            headers: incoming.headers,
+            headers:
+              surface === "worker"
+                ? {
+                    ...incoming.headers,
+                    host:
+                      runtimeProjects === null
+                        ? incoming.headers.host
+                        : operator.host,
+                  }
+                : incoming.headers,
           },
           (response) => {
             outgoing.writeHead(response.statusCode, response.headers);
@@ -113,8 +132,20 @@ export async function startMixedFixture({
     }
     const ingest = await gateway("public");
     const operator = await gateway("private");
-    const createRuntime = () =>
-      startRuntime({
+    const worker = runtimeProjects === null ? null : await gateway("worker");
+    let provision;
+    const createRuntime = () => {
+      runtimeStarts += 1;
+      return startRuntime({
+        ...(provision === undefined ? {} : { projectProvisioning: provision }),
+        ...(worker === null
+          ? {}
+          : {
+              worker: {
+                listener: { host: "127.0.0.1", port: 0 },
+                projectSlug: "intexuraos-backend",
+              },
+            }),
         databasePath: database,
         dataDirectory: directory,
         staticRoot: join(repository, "apps/server/dist/private-ui"),
@@ -145,7 +176,7 @@ export async function startMixedFixture({
           },
         },
       });
-    runtime = await createRuntime();
+    };
     const reference = JSON.parse(
       await readFile(
         join(repository, "deploy/home-dev/config.example.json"),
@@ -178,8 +209,62 @@ export async function startMixedFixture({
       }),
       { mode: 0o600 },
     );
+    let baseline;
+    if (runtimeProjects !== null) {
+      const conn = openDatabase(database);
+      try {
+        migrateDatabase(conn);
+        baseline =
+          runtimeProjects.profile === "standalone"
+            ? join(directory, "standalone.json")
+            : mixed;
+        if (runtimeProjects.profile === "standalone") {
+          const standalone = JSON.parse(
+            await readFile(
+              join(repository, "deploy/standalone/projects.json"),
+              "utf8",
+            ),
+          );
+          standalone.publicBaseUrl = ingest.origin;
+          await writeFile(baseline, JSON.stringify(standalone), {
+            mode: 0o600,
+          });
+        }
+        const seed = admin({ database }, "generate-project-config", baseline);
+        runtimeProjects.onReference(seed);
+        const provisionSecrets = join(directory, "project-provision.env");
+        await writeFile(
+          provisionSecrets,
+          `SENTRYBOX_PROJECT_PROVISION_TOKEN=${runtimeProjects.token}\nSENTRYBOX_PROJECT_RECEIPT_SEED_V1=${runtimeProjects.seed}\n`,
+          { mode: 0o600 },
+        );
+        provision = loadProjectProvisionAuthority(
+          {
+            ERROR_HUB_PROJECT_PROVISION_SECRETS_FILE: provisionSecrets,
+            ERROR_HUB_PROJECT_CONFIG_FILE: baseline,
+          },
+          [ingest.host],
+        );
+        conn
+          .prepare(
+            "INSERT INTO runtime_project_provision_control VALUES(1,'ready',?,NULL)",
+          )
+          .run(provision.configuration.manifestSha256);
+      } finally {
+        conn.close();
+      }
+    }
+    runtime = await createRuntime();
     return {
       directory,
+      baseline,
+      worker,
+      generation: () => ({
+        pid: process.pid,
+        starts: runtimeStarts,
+        public: runtime.publicUrl.href,
+        private: runtime.privateUrl.href,
+      }),
       database,
       ca,
       ingest,
@@ -191,6 +276,25 @@ export async function startMixedFixture({
       async recreate() {
         await runtime.close();
         runtime = await createRuntime();
+      },
+      async recreateWithInvalidProvisionCredentials() {
+        if (provision === undefined || baseline === undefined)
+          throw new Error("Missing fixture provision setup");
+        await runtime.close();
+        const warnings = [];
+        provision = readOptionalProjectProvisionAuthority(
+          {
+            ERROR_HUB_PROJECT_PROVISION_SECRETS_FILE: join(
+              directory,
+              "deliberately-missing.env",
+            ),
+            ERROR_HUB_PROJECT_CONFIG_FILE: baseline,
+          },
+          [ingest.host],
+          (warning) => warnings.push(warning),
+        );
+        runtime = await createRuntime();
+        return warnings;
       },
     };
   } catch (error) {

@@ -329,6 +329,33 @@ communicate severity without color alone, expose exact textual timestamps, and
 require labelled confirmation for permanent deletion. Mobile operation must not
 require horizontal page scrolling.
 
+### Runtime project creation
+
+The ordinary private operator listener exposes a read-only
+`GET /api/projects` catalogue. It lists projects even before their first
+event and includes a `canCreate` capability flag. It never contains DSNs,
+provision credentials, or issue facet counts. The public receiver and the
+scoped worker facade do not expose this endpoint.
+
+Where explicitly enabled, `POST /api/projects` accepts a JSON object with
+exactly `slug` and `name`, a single exact private `Origin` and `Host`, a
+separate `Authorization: Bearer …` provision grant, and a client-generated
+lowercase UUIDv4 `Idempotency-Key`. A successful response contains
+`{project:{id,slug,name,enabled},ingest:{environment,url,dsn}}`. The caller
+must protect the response; the endpoint does not cache it. The provision
+grant authorizes project creation, not ingestion or worker access. The DSN
+is scoped to the new project's staging environment, not operator authority.
+Runtime creation does not change delivery destinations, provide another
+environment or add browser origins.
+
+The database commits the new project, key and immutable creation receipt
+together. The existing public receiver uses that committed binding on its
+next request without reload. A same-request eligible retry may recover the
+original DSN. A conflicting slug, changed request or receiver, or a rotated
+or revoked key cannot yield another DSN via that request. An operator update
+to protected manifest settings can fence creation without fencing existing
+ingest. Disabling creation leaves existing project bindings intact.
+
 ## 10. Operations and reliability
 
 - `/health/live` reports process liveness only.

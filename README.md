@@ -83,8 +83,10 @@ also lists commit-addressed images.
 The Linux amd64 starter creates a backend project with one staging key, HTTPS
 ingest, a loopback operator console and a persistent SQLite volume. Send a real
 exception, open the returned event ID, download its redacted record and reopen
-it after a restart. You can choose your organization and add or rotate keys on
-an existing installation. [Start a new standalone installation](docs/examples/standalone/README.md)
+it after a restart. On an installation with project creation enabled, make a
+backend project from **New project**, the private API, or the admin CLI. The
+returned staging DSN works immediately without a restart, and the project
+appears in the catalogue before it has any events. [Start a new standalone installation](docs/examples/standalone/README.md)
 or [add an application to an existing Home Dev installation](docs/examples/intexuraos-home-dev/runbooks/onboard-application.md).
 
 The executable retains events for up to 30 days. Storage pressure can shorten
