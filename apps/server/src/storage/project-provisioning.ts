@@ -36,7 +36,7 @@ export interface ProjectProvisionConfiguration {
 
 export type ReceiptDeriver = (binding: string) => string;
 
-type ProvisionFailure = "invalid" | "conflict" | "unavailable";
+type ProvisionFailure = "invalid" | "denied" | "conflict" | "unavailable";
 export class ProjectProvisionError extends Error {
   public constructor(public readonly kind: ProvisionFailure) {
     super(`Project provisioning ${kind}`);
@@ -128,6 +128,7 @@ export function provisionProject(
   derive: ReceiptDeriver,
   now: () => Date,
   storageMayAccept: () => boolean = () => true,
+  grantMayAuthorize: () => boolean = () => true,
 ): ProvisionedProject {
   const { operationId, slug } = request;
   const name = request.name.trim().normalize("NFC");
@@ -147,6 +148,7 @@ export function provisionProject(
   const fingerprint = digest(JSON.stringify([slug, name])).toString("hex");
   const originHash = digest(configuration.publicOrigin).toString("hex");
   const transaction = database.transaction((): ProvisionedProject => {
+    if (!grantMayAuthorize()) throw new ProjectProvisionError("denied");
     if (
       !projectProvisionReady(database, configuration.manifestSha256) ||
       !storageMayAccept() ||

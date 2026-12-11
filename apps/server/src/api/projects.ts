@@ -120,7 +120,9 @@ export function registerProjectRoutes(
                 ? 409
                 : error.kind === "invalid"
                   ? 400
-                  : 503,
+                  : error.kind === "denied"
+                    ? 403
+                    : 503,
             );
           }
           const status = error.statusCode;
@@ -146,6 +148,10 @@ export function registerProjectRoutes(
           authority.derive,
           options.now,
           storageMayAccept,
+          () => {
+            const bearer = oneHeader(request, "authorization");
+            return bearer !== undefined && authority.authorize(bearer.slice(7));
+          },
         );
         return reply.code(created ? 201 : 200).send(response);
       },

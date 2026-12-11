@@ -33,7 +33,12 @@ afterEach(async () => {
   for (const db of databases.splice(0)) db.close();
 });
 
-function fixture(enabled = true, worker = false) {
+function fixture(
+  enabled = true,
+  worker = false,
+  authorize: (token: string, db: ErrorHubDatabase) => boolean = (token) =>
+    token === TOKEN,
+) {
   const database = openDatabase(":memory:");
   databases.push(database);
   migrateDatabase(database);
@@ -68,7 +73,7 @@ function fixture(enabled = true, worker = false) {
     ...(enabled
       ? {
           projectProvisioning: {
-            authorize: (token: string) => token === TOKEN,
+            authorize: (token: string) => authorize(token, database),
             derive: makeReceiptDeriver(Buffer.alloc(32, 2)),
             configuration: {
               manifestSha256: SHA,
@@ -317,4 +322,23 @@ it("only mounts POST on admitted private scope and rejects stale fence without c
       })
     ).json(),
   ).toEqual({ items: [], canCreate: false });
+});
+
+it("rechecks the exact decoded authority under the same immediate transaction", async () => {
+  const calls: boolean[] = [];
+  const { app, database } = fixture(true, false, (token, db) => {
+    calls.push(db.inTransaction);
+    return token === TOKEN && !db.inTransaction;
+  });
+  const reply = await app.inject({
+    method: "POST",
+    url: "/api/projects",
+    headers,
+    payload: PAYLOAD,
+  });
+  expect(reply.statusCode).toBe(403);
+  expect(calls).toEqual([false, true]);
+  expect(database.prepare("SELECT count(*) FROM projects").pluck().get()).toBe(
+    0,
+  );
 });
