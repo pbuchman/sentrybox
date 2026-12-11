@@ -1,6 +1,10 @@
 #!/usr/bin/env bash
 set -euo pipefail
 
+if [[ "${1:-}" == production-project ]]; then
+  export PATH=/usr/sbin:/usr/bin:/sbin:/bin
+fi
+
 script_directory="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd -P)"
 readonly script_directory
 # shellcheck source=deploy/home-dev/common.sh
@@ -31,6 +35,14 @@ fail_protected_remount() {
   fi
   exit "${status}"
 }
+
+if [[ "${1:-}" == production-project ]]; then
+  shift
+  # shellcheck source=deploy/home-dev/production-project.sh
+  source "${script_directory}/production-project.sh"
+  error_hub_production_project "$@"
+  exit $?
+fi
 
 (( $# == 1 )) || exit 2
 error_hub_read_state "${error_hub_current_state}"

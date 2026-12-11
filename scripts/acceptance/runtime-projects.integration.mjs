@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
-import { execFile, spawn } from "node:child_process";
-import { randomBytes, randomUUID } from "node:crypto";
+import { execFile, spawn, spawnSync } from "node:child_process";
+import { createHash, randomBytes, randomUUID } from "node:crypto";
 import { once } from "node:events";
 import { readFile, stat, writeFile } from "node:fs/promises";
 import { createRequire } from "node:module";
@@ -13,9 +13,11 @@ import { Worker } from "node:worker_threads";
 import { openDatabase } from "../../apps/server/dist/src/storage/database.js";
 import { migrateDatabase } from "../../apps/server/dist/src/storage/migrate.js";
 import { request } from "node:https";
+import { gunzipSync } from "node:zlib";
 import process from "node:process";
 import test from "node:test";
 import { openAdminDatabase } from "../admin/generate-project-config.mjs";
+import { productionProject } from "../admin/operator-production-project.mjs";
 import { startMixedFixture } from "./mixed-fixture.mjs";
 
 const sdkCapture = `
@@ -74,6 +76,7 @@ function call(origin, path, ca, { method = "GET", headers = {}, body } = {}) {
             status: res.statusCode,
             headers: res.headers,
             body: Buffer.concat(chunks).toString(),
+            rawBody: Buffer.concat(chunks),
           }),
         );
       },
@@ -606,3 +609,263 @@ for (const mode of ["create", "pause"]) {
     },
   );
 }
+
+test(
+  "protected production command does not restart receiver or change public staging authority",
+  { timeout: 45_000 },
+  async (t) => {
+    const token = randomBytes(32).toString("hex");
+    let reference;
+    const fixture = await startMixedFixture({
+      runtimeProjects: {
+        profile: "mixed",
+        token,
+        seed: randomBytes(32).toString("hex"),
+        onReference(lines) {
+          reference = lines
+            .split("\n")
+            .find((line) => line.startsWith("intexuraos-backend-dev="))
+            .split("=")[1];
+        },
+      },
+    });
+    t.after(() => fixture.close());
+    const before = fixture.generation();
+    const ca = await readFile(fixture.ca);
+    const bytes = await readFile(fixture.baseline);
+    const configuration = JSON.parse(bytes.toString("utf8"));
+    const sha = createHash("sha256").update(bytes).digest("hex");
+    const scope = {
+      id: 75,
+      slug: "example-local-prod",
+      name: "Synthetic Production",
+      publicOrigin: fixture.ingest.origin,
+      manifestSha256: sha,
+      seed: randomBytes(32).toString("hex"),
+    };
+    const op = randomUUID();
+    const database = openAdminDatabase(fixture.database);
+    t.after(() => database.close());
+    const stage = (slug, key) =>
+      call(fixture.operator, "/api/projects", ca, {
+        method: "POST",
+        headers: {
+          origin: fixture.operator.origin,
+          authorization: `Bearer ${token}`,
+          "content-type": "application/json",
+          "idempotency-key": key,
+        },
+        body: JSON.stringify({ slug, name: "Ordinary Staging" }),
+      });
+    const oldStageOp = randomUUID();
+    const oldStage = await stage("ordinary-run", oldStageOp);
+    assert.equal(oldStage.status, 201);
+    productionProject(database, configuration, sha, scope, "reserve");
+    assert.equal((await stage(scope.slug, randomUUID())).status, 409);
+    const newStage = await stage("second-staging", randomUUID());
+    assert.equal(newStage.status, 201);
+    assert.equal(JSON.parse(newStage.body).project.id, "76");
+    const receipt = productionProject(
+      database,
+      configuration,
+      sha,
+      scope,
+      "issue",
+      op,
+    );
+    assert.equal((await stage("ordinary-run", oldStageOp)).status, 200);
+    const denied = await sdk(fixture, receipt.dsn, "staging", "Wrong scope");
+    assert.deepEqual(issueRows(fixture, denied), []);
+    const id = await sdk(
+      fixture,
+      receipt.dsn,
+      "prod",
+      "Protected synthetic event",
+    );
+    assert.deepEqual(issueRows(fixture, id), [
+      { project_id: scope.id, environment: "prod" },
+    ]);
+    const issues = await call(
+      fixture.operator,
+      `/api/issues?project=${scope.slug}`,
+      ca,
+    );
+    assert.equal(issues.status, 200);
+    assert.equal(JSON.parse(issues.body).items.length, 1);
+    assert.ok(!issues.body.includes(new URL(receipt.dsn).username));
+    const exported = await call(
+      fixture.operator,
+      `/api/export?project=${scope.slug}&environment=prod`,
+      ca,
+    );
+    assert.equal(exported.status, 200);
+    const downloaded = gunzipSync(exported.rawBody).toString("utf8");
+    assert.deepEqual(
+      downloaded
+        .trim()
+        .split("\n")
+        .map((row) => JSON.parse(row).id),
+      [id],
+    );
+    assert.ok(!downloaded.includes(new URL(receipt.dsn).username));
+    const forbiddenWorker = await call(
+      fixture.worker,
+      `/api/0/projects/synthetic/${scope.slug}/`,
+      ca,
+    );
+    assert.equal(forbiddenWorker.status, 404);
+
+    const later = await sdk(
+      fixture,
+      reference,
+      "dev",
+      "Later unaffected synthetic event",
+    );
+    assert.ok(issueRows(fixture, later).length === 1);
+    const predecessor = process.env.SENTRYBOX_PROD_PREVIOUS_IMAGE_ID;
+    const compatible = process.env.SENTRYBOX_PROD_COMPATIBLE_IMAGE_ID;
+    if (compatible !== undefined) assert.notEqual(predecessor, undefined);
+    if (predecessor !== undefined) {
+      assert.match(predecessor, /^sha256:[a-f0-9]{64}$/u);
+      const oldRuntimeFixture = await mkdtemp(
+        join(tmpdir(), "sentrybox-prod-rollback-"),
+      );
+      t.after(() => rm(oldRuntimeFixture, { recursive: true, force: true }));
+      const oldFixtureDb = join(oldRuntimeFixture, "error-hub.sqlite");
+      await database.backup(oldFixtureDb);
+      const oldTry = await promisify(execFile)("docker", [
+        "run",
+        "--rm",
+        "--network",
+        "none",
+        "--read-only",
+        "--cap-drop",
+        "ALL",
+        "--security-opt",
+        "no-new-privileges:true",
+        "--user",
+        `${process.getuid()}:${process.getgid()}`,
+        "--mount",
+        `type=bind,src=${oldRuntimeFixture},dst=/data`,
+        "--entrypoint",
+        "node",
+        predecessor,
+        "--input-type=module",
+        "-e",
+        `
+          import {openDatabase} from "./dist/src/storage/database.js";
+          import {migrateDatabase} from "./dist/src/storage/migrate.js";
+          const db=openDatabase("/data/error-hub.sqlite");
+          try { migrateDatabase(db); } finally {db.close();}
+        `,
+      ]).then(
+        () => null,
+        (err) => err,
+      );
+      assert.match(
+        oldTry?.stderr ?? "",
+        /version 10 is newer than this runtime/u,
+      );
+      if (compatible !== undefined) {
+        assert.match(compatible, /^sha256:[a-f0-9]{64}$/u);
+        assert.notEqual(compatible, predecessor);
+        const recovery = spawnSync(
+          "docker",
+          [
+            "run",
+            "--rm",
+            "--interactive",
+            "--pull",
+            "never",
+            "--network",
+            "none",
+            "--read-only",
+            "--cap-drop",
+            "ALL",
+            "--security-opt",
+            "no-new-privileges:true",
+            "--user",
+            `${process.getuid()}:${process.getgid()}`,
+            "--mount",
+            `type=bind,src=${oldRuntimeFixture},dst=/data`,
+            "--entrypoint",
+            "node",
+            compatible,
+            "--input-type=module",
+            "-e",
+            `
+          import {openDatabase} from "./dist/src/storage/database.js";
+          import {migrateDatabase} from "./dist/src/storage/migrate.js";
+          import {productionProject} from "./scripts/admin/operator-production-project.mjs";
+          import {readFileSync} from "node:fs";
+          const {configuration,sha,scope,op}=JSON.parse(readFileSync(0,"utf8"));
+          const db=openDatabase("/data/error-hub.sqlite");
+          try {
+            migrateDatabase(db);
+            if(productionProject(db,configuration,sha,scope,"disable",op).state!=="disabled") process.exitCode=1;
+          } finally {db.close();}
+          `,
+          ],
+          {
+            input: JSON.stringify({ configuration, sha, scope, op }),
+            encoding: "utf8",
+          },
+        );
+        assert.equal(recovery.status, 0, recovery.stderr);
+      }
+      const recovered = openDatabase(oldFixtureDb);
+      try {
+        migrateDatabase(recovered);
+        const history = recovered
+          .prepare("SELECT count(*) FROM events WHERE event_id IN (?,?)")
+          .pluck()
+          .get(id, later);
+        assert.equal(history, 2);
+        if (compatible === undefined)
+          productionProject(
+            recovered,
+            configuration,
+            sha,
+            scope,
+            "disable",
+            op,
+          );
+        assert.equal(
+          recovered
+            .prepare(
+              "SELECT state FROM operator_production_projects WHERE project_id=?",
+            )
+            .pluck()
+            .get(scope.id),
+          "disabled",
+        );
+        assert.equal(
+          recovered
+            .prepare("SELECT count(*) FROM events WHERE event_id IN (?,?)")
+            .pluck()
+            .get(id, later),
+          2,
+        );
+      } finally {
+        recovered.close();
+      }
+    }
+
+    assert.deepEqual(
+      productionProject(database, configuration, sha, scope, "disable", op),
+      { state: "disabled" },
+    );
+    assert.deepEqual(
+      issueRows(
+        fixture,
+        await sdk(fixture, receipt.dsn, "prod", "Revoked scope"),
+      ),
+      [],
+    );
+    assert.deepEqual(issueRows(fixture, id), [
+      { project_id: scope.id, environment: "prod" },
+    ]);
+    assert.ok(issueRows(fixture, later).length === 1);
+    assert.deepEqual(fixture.generation(), before);
+  },
+);

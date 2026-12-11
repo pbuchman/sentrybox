@@ -77,6 +77,7 @@ describe("SQLite database and migrations", () => {
       "events",
       "issue_facets",
       "issues",
+      "operator_production_projects",
       "project_ingest_keys",
       "projects",
       "retention_accounting",

@@ -6,7 +6,10 @@ import { openDatabase, type ErrorHubDatabase } from "./database.js";
 import { migrateDatabase } from "./migrate.js";
 import { ProjectRepository } from "./project-repository.js";
 
-import { provisionProject } from "./project-provisioning.js";
+import {
+  makeReceiptDeriver,
+  provisionProject,
+} from "./project-provisioning.js";
 
 const A = "33333333-3333-4333-8333-333333333333";
 const B = "44444444-4444-4444-8444-444444444444";
@@ -55,11 +58,49 @@ it("adds empty provisioning state without auto-promotion", () => {
   const db = openDatabase(":memory:");
   databases.push(db);
   migrateDatabase(db);
-  expect(db.pragma("user_version", { simple: true })).toBe(9);
+  expect(db.pragma("user_version", { simple: true })).toBe(10);
   expect(counts(db)).toEqual([0, 0, 0]);
   expect(
     db.prepare("SELECT * FROM runtime_project_provision_control").all(),
   ).toEqual([]);
+});
+
+it("separates protected production reservation from its ordinary staging id and slug allocator", () => {
+  const [db] = recordPair();
+  const scopedDeriver = makeReceiptDeriver(Buffer.alloc(32, 1));
+  const staging = provisionProject(db, request, config, scopedDeriver, date);
+  const id = Number(staging.project.id) + 1;
+  db.prepare(
+    "INSERT INTO operator_production_projects (project_id,slug,name,scope_hash,state) VALUES (?, 'reserved-prod', 'Synthetic Production', ?, 'reserved')",
+  ).run(id, "a".repeat(64));
+  expect(() =>
+    provisionProject(
+      db,
+      {
+        ...request,
+        slug: "reserved-prod",
+        operationId: "00000000-0000-4000-8000-000000000081",
+      },
+      config,
+      scopedDeriver,
+      date,
+    ),
+  ).toThrow();
+  expect(
+    provisionProject(db, request, config, scopedDeriver, date).ingest,
+  ).toEqual(staging.ingest);
+  const next = provisionProject(
+    db,
+    {
+      ...request,
+      slug: "allowed-staging",
+      operationId: "00000000-0000-4000-8000-000000000082",
+    },
+    config,
+    scopedDeriver,
+    date,
+  );
+  expect(Number(next.project.id)).toBe(id + 1);
 });
 
 it("commits one project/key/receipt and immediately admits its DSN on the already-open reader", () => {
