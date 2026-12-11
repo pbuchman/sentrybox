@@ -11,7 +11,14 @@ import {
   openAdminDatabase,
   validateStoredProjectConfiguration,
 } from "./generate-project-config.mjs";
-import { runCreateRuntimeProject } from "./create-runtime-project.mjs";
+import {
+  runCreateRuntimeProject,
+  writeProtectedRuntimeReceipt,
+} from "./create-runtime-project.mjs";
+import {
+  applyRuntimeKeyChange,
+  prepareRuntimeKeyChange,
+} from "./runtime-project-key-change.mjs";
 import { validateProjectConfiguration } from "./validate-project-config.mjs";
 
 function target(configuration, keyId) {
@@ -204,6 +211,10 @@ if (
   try {
     if (process.argv[2] === "create-project") {
       await runCreateRuntimeProject(process.argv.slice(3));
+    } else if (
+      ["prepare-runtime-key", "apply-runtime-key"].includes(process.argv[2])
+    ) {
+      await runRuntimeKeyCommand(process.argv[2], process.argv.slice(3));
     } else await runExistingCommand();
   } catch (error) {
     process.stderr.write(
@@ -252,4 +263,48 @@ async function runExistingCommand() {
   } finally {
     database.close();
   }
+}
+
+async function runRuntimeKeyCommand(command, args) {
+  try {
+    const { values } = parseArgs({
+      args,
+      options: {
+        database: { type: "string" },
+        config: { type: "string" },
+        "project-id": { type: "string" },
+        action: { type: "string" },
+        out: { type: "string" },
+      },
+    });
+    if (!values.database || !values.config) throw new Error();
+    const configuration = JSON.parse(readFileSync(values.config, "utf8"));
+    const database = openAdminDatabase(values.database);
+    try {
+      if (command === "prepare-runtime-key") {
+        if (!values["project-id"] || !values.action || !values.out)
+          throw new Error();
+        const receipt = prepareRuntimeKeyChange(
+          database,
+          configuration,
+          values["project-id"],
+          values.action,
+        );
+        await writeProtectedRuntimeReceipt(values.out, receipt);
+      } else {
+        if (values["project-id"] || values.action || values.out)
+          throw new Error();
+        applyRuntimeKeyChange(
+          database,
+          configuration,
+          await readPreparedReceipt(process.stdin),
+        );
+      }
+    } finally {
+      database.close();
+    }
+  } catch {
+    throw new Error("Runtime staging key authority or receipt does not match.");
+  }
+  process.stdout.write("Protected runtime staging key operation completed.\n");
 }

@@ -1,14 +1,6 @@
 import { createHash, randomBytes } from "node:crypto";
 import { createRequire } from "node:module";
-import {
-  constants,
-  copyFileSync,
-  existsSync,
-  readFileSync,
-  renameSync,
-  rmSync,
-  writeFileSync,
-} from "node:fs";
+import { existsSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { join, resolve } from "node:path";
 import process from "node:process";
 import { fileURLToPath, pathToFileURL } from "node:url";
@@ -27,15 +19,36 @@ export function validatePreflightDatabase(filename, profile = "home-dev") {
     assertIntegrity(database);
     if (profile !== "home-dev" && profile !== "home-dev-mixed")
       throw new Error("invalid database profile");
+    let runtimeProjects = 0,
+      runtimeKeys = 0;
+    if (
+      database
+        .prepare(
+          "SELECT 1 FROM sqlite_schema WHERE type='table' AND name='runtime_project_provisions'",
+        )
+        .get()
+    ) {
+      const modulePath = new URL(
+        "../../scripts/admin/runtime-project-bindings.mjs",
+        import.meta.url,
+      );
+      const { verifyRuntimeProjectPartition } = require(
+        existsSync(fileURLToPath(modulePath))
+          ? fileURLToPath(modulePath)
+          : join(process.cwd(), "scripts/admin/runtime-project-bindings.mjs"),
+      );
+      const runtime = verifyRuntimeProjectPartition(database);
+      runtimeProjects = runtime.runtimeProjects.size;
+      runtimeKeys = runtime.runtimeKeys.size;
+    }
     const projects = database
       .prepare("SELECT COUNT(*) AS total FROM projects")
       .get();
     const keys = database
       .prepare(
         `SELECT COUNT(*) AS total,
-                COUNT(DISTINCT printf('%d:%s', project_id, environment)) AS pairs,
-                COUNT(DISTINCT hex(public_key_hash)) AS hashes
-         FROM project_ingest_keys`,
+              COUNT(DISTINCT printf('%d:%s', project_id, environment)) AS pairs,
+              COUNT(DISTINCT hex(public_key_hash)) AS hashes FROM project_ingest_keys`,
       )
       .get();
     const mixed = profile === "home-dev-mixed";
@@ -52,7 +65,8 @@ export function validatePreflightDatabase(filename, profile = "home-dev") {
     if (
       (mixed
         ? projects.total < 2 || keys.total < 4
-        : projects.total !== 2 || keys.total !== 4) ||
+        : projects.total - runtimeProjects !== 2 ||
+          keys.total - runtimeKeys !== 4) ||
       referenceKeys !== 4 ||
       keys.pairs !== keys.total ||
       keys.hashes !== keys.total
@@ -459,6 +473,38 @@ async function runCli() {
     await migrateAndValidate("/probe/migration-probe.sqlite");
     return;
   }
+  if (command === "provision-inspect") {
+    const database = openReadonly("/data/error-hub.sqlite");
+    try {
+      const schema = database
+        .prepare(
+          "SELECT 1 FROM sqlite_schema WHERE type='table' AND name='runtime_project_provision_control'",
+        )
+        .get();
+      if (!schema) {
+        if (
+          database
+            .prepare("SELECT 1 FROM schema_migrations WHERE version >=9")
+            .get()
+        )
+          throw new Error("runtime fence unavailable");
+        process.stdout.write("absent");
+      } else {
+        const { getProvisionControl } = await import(
+          pathToFileURL(
+            join(process.cwd(), "scripts/admin/project-provision-control.mjs"),
+          ).href
+        );
+        const row = getProvisionControl(database);
+        process.stdout.write(
+          row ? [row.state, row.manifest_sha256].join(" ") : "absent",
+        );
+      }
+    } finally {
+      database.close();
+    }
+    return;
+  }
   if (command === "rollback-integrity") {
     const { CURRENT_MIGRATION_VERSION } = await import(
       pathToFileURL(join(process.cwd(), "dist/src/storage/migrate.js")).href
@@ -473,21 +519,7 @@ async function runCli() {
     return;
   }
   if (command === "rollback-restore") {
-    const database = "/data/error-hub.sqlite";
-    const temporary = `/data/.rollback.${randomBytes(16).toString("hex")}`;
-    copyFileSync(
-      "/snapshot/snapshot.sqlite",
-      temporary,
-      constants.COPYFILE_EXCL,
-    );
-    try {
-      renameSync(temporary, database);
-      rmSync(`${database}-wal`, { force: true });
-      rmSync(`${database}-shm`, { force: true });
-    } finally {
-      rmSync(temporary, { force: true });
-    }
-    return;
+    throw new Error("automatic live database replacement is disabled");
   }
   if (command === "restore-test") {
     await runRetentionValidation(

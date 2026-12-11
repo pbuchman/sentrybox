@@ -237,6 +237,9 @@ else
 fi
 readonly had_previous previous_image private_origin
 
+error_hub_select_project_config
+if (( had_previous == 1 )); then error_hub_pause_project_provision "${previous_image}"; fi
+provision_manifest="$(sha256sum -- "${error_hub_project_config}")"
 ERROR_HUB_PRIVATE_ORIGIN="${private_origin}" \
   "${script_directory}/preflight.sh" "${resolved_image}"
 
@@ -347,6 +350,7 @@ error_hub_write_state \
   "${generation}"
 deployment_committed=1
 maintenance_active=0
+error_hub_verify_and_reopen_project_provision "${resolved_image}" "${private_origin}" "${provision_manifest%% *}"
 rm -f -- "${error_hub_routing_pending}"
 rm -rf -- "${error_hub_backup_directory}/failed-release"
 # A forced kill can leave an uncommitted generation behind. Once this

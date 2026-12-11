@@ -158,6 +158,19 @@ async function parseResponse(response, { slug, name }) {
   return value;
 }
 
+export async function writeProtectedRuntimeReceipt(out, result) {
+  const artifact = await reserveOutput(out);
+  try {
+    await artifact.descriptor.writeFile(JSON.stringify(result) + "\n");
+    await artifact.descriptor.sync();
+    await artifact.descriptor.close();
+    await link(artifact.staging, artifact.target);
+  } finally {
+    await artifact.descriptor.close().catch(() => undefined);
+    await unlink(artifact.staging).catch(() => undefined);
+  }
+}
+
 export async function createRuntimeProject(input, fetcher = globalThis.fetch) {
   let artifact;
   try {

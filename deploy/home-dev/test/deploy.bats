@@ -251,6 +251,9 @@ if [ "$1" = run ]; then
     cp "${snapshot_root}/snapshot.sqlite" "${data_root}/error-hub.sqlite"
     chown 1000:1000 "${data_root}/error-hub.sqlite"
   fi
+  if printf '%s' "$*" | grep -q 'provision-inspect'; then
+    printf '%s' "${ERROR_HUB_FAKE_PROVISION_STATE:-absent}"
+  fi
   if printf '%s' "$*" | grep -q 'rollback-integrity'; then
     [ "${ERROR_HUB_FAKE_PROBE_FAIL:-0}" = 1 ] && exit 125
     if [ "${ERROR_HUB_FAKE_INTEGRITY_FAIL:-0}" = 1 ]; then
@@ -1568,7 +1571,7 @@ EOF
   [ "$(wc -l <"${fixture_root}/var/lib/sentrybox-deploy/previous.env" | tr -d ' ')" -eq 3 ]
 }
 
-@test "rollback keeps a healthy database and restores a backup only after a failed integrity check" {
+@test "rollback keeps a healthy database and refuses automatic rewind on an incompatible verdict" {
   write_runtime_state
   cp "${fixture_root}/var/lib/sentrybox-deploy/current.env" \
     "${fixture_root}/var/lib/sentrybox-deploy/previous.env"
@@ -1602,9 +1605,10 @@ PYTHON
   ! grep -q ' stop --timeout 30 sentrybox' "${ERROR_HUB_COMMAND_LOG}"
   unset ERROR_HUB_FAKE_CHECKPOINT_FAIL
   run "${repository_root}/deploy/home-dev/rollback.sh"
-  [ "${status}" -eq 0 ]
-  [ "$(read_events)" = original ]
-  [ "$(stat -c '%u:%g' "${fixture_root}/var/lib/sentrybox/data/error-hub.sqlite")" = '1000:1000' ]
+  [ "${status}" -ne 0 ]
+  [[ "${output}" == *"Live data was preserved"* ]]
+  [ "$(read_events)" = 'original,post-snapshot-event' ]
+  ! grep -Eq 'rollback-restore|validate-checkpoint| stop --timeout 30 sentrybox' "${ERROR_HUB_COMMAND_LOG}"
 }
 
 @test "operator rollback uses the locally recorded previous release and the protected Compose" {

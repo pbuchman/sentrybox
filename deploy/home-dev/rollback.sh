@@ -51,7 +51,6 @@ readonly rollback_profile="${error_hub_project_profile}"
 
 runtime_changed=0
 rollback_committed=0
-restore_staging=""
 state_write_started=0
 
 cleanup() {
@@ -60,9 +59,6 @@ cleanup() {
   local state_restore_status=0
   trap - EXIT INT TERM
   set +e
-  if [[ -n "${restore_staging}" ]]; then
-    rm -rf -- "${restore_staging}" || exit_status=1
-  fi
   if (( runtime_changed == 1 && rollback_committed == 0 )); then
     error_hub_compose_up "${current_image}" "${current_origin}" \
       || runtime_restore_status=$?
@@ -142,33 +138,8 @@ case "${verdict}" in
     fi
     ;;
   recovery-required)
-    if [[ "${rollback_profile}" == "home-dev-mixed" ]]; then
-      printf 'Mixed profile requires operator database recovery. Live data was preserved.\n' >&2
-      exit 1
-    fi
-    error_hub_require_root_private_file "${backup_file}" "Pre-deployment backup"
-    [[ -s "${backup_file}" ]]
-    restore_staging="$(mktemp -d "${error_hub_state_directory}/rollback.XXXXXX")"
-    install -o "${runtime_uid}" -g "${runtime_gid}" -m 0600 \
-      "${backup_file}" "${restore_staging}/snapshot.sqlite"
-    chown "${runtime_uid}:${runtime_gid}" "${restore_staging}"
-    docker run --rm --interactive \
-      --label sentrybox-check=validate-checkpoint --user "${runtime_uid}:${runtime_gid}" \
-      --network none --read-only --cap-drop ALL --security-opt no-new-privileges:true \
-      --mount "type=bind,src=${restore_staging},dst=/snapshot" \
-      --entrypoint node "${previous_image}" \
-      --input-type=module - validate-checkpoint <"${database_operations}"
-
-    runtime_changed=1
-    ERROR_HUB_IMAGE="${previous_image}" ERROR_HUB_PRIVATE_ORIGIN="${previous_origin}" \
-      error_hub_docker_compose stop --timeout 30 sentrybox >/dev/null
-    docker run --rm --interactive \
-      --label sentrybox-check=rollback-restore --user "${runtime_uid}:${runtime_gid}" \
-      --network none --read-only --cap-drop ALL --security-opt no-new-privileges:true \
-      --mount "type=bind,src=${error_hub_data_directory},dst=/data" \
-      --mount "type=bind,src=${restore_staging},dst=/snapshot,readonly" \
-      --entrypoint node "${previous_image}" \
-      --input-type=module - rollback-restore <"${database_operations}"
+    printf 'Rollback requires a compatible runtime or reviewed forward recovery. Live data was preserved.\n' >&2
+    exit 1
     ;;
   *)
     printf 'Rollback database verdict was missing or invalid. Live data was preserved.\n' >&2
@@ -176,6 +147,8 @@ case "${verdict}" in
     ;;
 esac
 
+error_hub_pause_project_provision "${current_image}"
+provision_manifest="$(sha256sum -- "${error_hub_project_config}")"
 runtime_changed=1
 error_hub_compose_up "${previous_image}" "${previous_origin}"
 error_hub_health_checks "${previous_origin}" "${previous_image}"
@@ -190,5 +163,6 @@ if [[ "${previous_image}" != "${current_image}" \
     "${previous_sha}" "${current_generation}"
 fi
 rollback_committed=1
+error_hub_verify_and_reopen_project_provision "${previous_image}" "${previous_origin}" "${provision_manifest%% *}"
 
 printf 'SentryBox rolled back to %s.\n' "${previous_sha}"

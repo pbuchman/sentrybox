@@ -75,12 +75,69 @@ error_hub_select_project_config() {
   fi
 }
 
+# Run only under the caller's existing root deployment/maintenance lock.
+error_hub_provision_state() {
+  local eh_image="$1" eh_uid="${ERROR_HUB_RUNTIME_UID:-1000}" eh_gid="${ERROR_HUB_RUNTIME_GID:-1000}"
+  if [[ ! -e "${error_hub_database}" && ! -L "${error_hub_database}" ]]; then
+    printf 'absent'
+    return 0
+  fi
+  [[ -f "${error_hub_database}" && ! -L "${error_hub_database}" ]] || return 1
+  [[ "${eh_uid}" =~ ^[1-9][0-9]*$ && "${eh_gid}" =~ ^[1-9][0-9]*$ ]] || return 1
+  docker run --rm --interactive --label sentrybox-check=provision-inspect \
+    --user "${eh_uid}:${eh_gid}" --network none --read-only --cap-drop ALL \
+    --security-opt no-new-privileges:true \
+    --mount "type=bind,src=${error_hub_data_directory},dst=/data" --entrypoint node "${eh_image}" \
+    --input-type=module - provision-inspect <"${error_hub_database_operations}"
+}
+
+error_hub_pause_project_provision() {
+  local eh_image="$1" eh_state eh_uid="${ERROR_HUB_RUNTIME_UID:-1000}" eh_gid="${ERROR_HUB_RUNTIME_GID:-1000}"
+  error_hub_provision_previous=""
+  error_hub_provision_transition=""
+  eh_state="$(error_hub_provision_state "${eh_image}")" || return 1
+  [[ "${eh_state}" != "absent" ]] || return 0
+  if [[ ! "${eh_state}" =~ ^ready\ ([a-f0-9]{64})$ ]]; then
+    printf 'Runtime project creation is already fenced or unverified. Use explicit protected recovery.\n' >&2
+    return 1
+  fi
+  error_hub_provision_previous="${BASH_REMATCH[1]}"
+  IFS= read -r error_hub_provision_transition </proc/sys/kernel/random/uuid || return 1
+  [[ "${error_hub_provision_transition}" =~ ^[a-f0-9-]{36}$ ]] || return 1
+  docker run --rm --label sentrybox-check=provision-pause \
+    --user "${eh_uid}:${eh_gid}" --network none --read-only --cap-drop ALL \
+    --security-opt no-new-privileges:true \
+    --mount "type=bind,src=${error_hub_data_directory},dst=/data" --entrypoint node "${eh_image}" \
+    scripts/admin/project-provision-control.mjs pause --database /data/error-hub.sqlite \
+    --previous-sha256 "${error_hub_provision_previous}" --transition-id "${error_hub_provision_transition}" >/dev/null
+}
+
+error_hub_verify_and_reopen_project_provision() {
+  local eh_image="$1" eh_origin="$2" eh_expected="$3" eh_mounted
+  [[ -n "${error_hub_provision_transition:-}" ]] || return 0
+  [[ "${eh_expected}" =~ ^[a-f0-9]{64}$ ]] || return 1
+  eh_mounted="$(ERROR_HUB_IMAGE="${eh_image}" ERROR_HUB_PRIVATE_ORIGIN="${eh_origin}" \
+    ERROR_HUB_PROJECT_CONFIG_FILE="${error_hub_project_config}" \
+    error_hub_docker_compose exec -T sentrybox sha256sum -- /run/config/sentrybox-projects.json)" || return 1
+  [[ "${eh_mounted%% *}" == "${eh_expected}" ]] || return 1
+  curl --silent --show-error --fail --max-time 10 --header "Host: ${eh_origin#https://}" \
+    http://127.0.0.1:8141/health/ready >/dev/null || return 1
+  ERROR_HUB_IMAGE="${eh_image}" ERROR_HUB_PRIVATE_ORIGIN="${eh_origin}" \
+    ERROR_HUB_PROJECT_CONFIG_FILE="${error_hub_project_config}" \
+    error_hub_docker_compose exec -T sentrybox node scripts/admin/project-provision-control.mjs reopen \
+    --database /data/error-hub.sqlite --config /run/config/sentrybox-projects.json \
+    --previous-sha256 "${error_hub_provision_previous}" --transition-id "${error_hub_provision_transition}" \
+    --mounted-sha256 "${eh_expected}" >/dev/null
+}
+
 error_hub_validate_project_config() {
   local eh_profile_image="$1"
   error_hub_require_immutable_image "${eh_profile_image}" || return $?
   error_hub_select_project_config || return $?
   local -a eh_binding_mount=() eh_binding_argument=()
-  if [[ "${error_hub_project_profile}" == "home-dev-mixed" ]] &&
+  local eh_provision_state
+  eh_provision_state="$(error_hub_provision_state "${eh_profile_image}")" || return 1
+  if [[ "${error_hub_project_profile}" == "home-dev-mixed" || "${eh_provision_state}" != "absent" ]] &&
     [[ -e "${error_hub_database}" || -L "${error_hub_database}" ]]; then
     if [[ ! -f "${error_hub_database}" || -L "${error_hub_database}" ]]; then
       printf 'Mixed project bindings require a regular database.\n' >&2
@@ -362,7 +419,23 @@ error_hub_canonical_main() (
 )
 
 error_hub_docker_compose() {
-  docker compose --env-file /dev/null --project-directory "${error_hub_control_assets}"     --file "${error_hub_compose_file}" "$@"
+  local -a eh_extra=()
+  # Default Compose is unchanged. The separate file and root-owned marker are
+  # reviewed once by the operator; no create request runs Compose or edits it.
+  local eh_flag="${error_hub_state_directory}/runtime-project-provision-enabled"
+  local eh_source="${error_hub_service_root}/project-provision"
+  if [[ "${1:-}" == "up" ]] && [[ -e "${eh_flag}" || -L "${eh_flag}" ]]; then
+    error_hub_require_root_private_file "${eh_flag}" "Runtime project provisioning flag" || return 1
+    [[ "$(cat -- "${eh_flag}")" == "enabled" ]] || return 1
+    local eh_uid="${ERROR_HUB_RUNTIME_UID:-1000}" eh_gid="${ERROR_HUB_RUNTIME_GID:-1000}"
+    [[ "${eh_uid}" =~ ^[1-9][0-9]*$ && "${eh_gid}" =~ ^[1-9][0-9]*$ ]] || return 1
+    [[ -f "${eh_source}" && ! -L "${eh_source}" && ! -L "${error_hub_service_root}" ]] || return 1
+    [[ "$(stat -c '%a:%u:%g:%h' "${eh_source}")" == "600:${eh_uid}:${eh_gid}:1" ]] || return 1
+    eh_extra=(--file "${error_hub_control_assets}/compose.provision.yaml")
+  fi
+  ERROR_HUB_PROJECT_PROVISION_SOURCE_FILE="${eh_source}" \
+    docker compose --env-file /dev/null --project-directory "${error_hub_control_assets}" \
+    --file "${error_hub_compose_file}" "${eh_extra[@]}" "$@"
 }
 
 error_hub_require_system_node() {
