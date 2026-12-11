@@ -3,14 +3,31 @@ import { networkInterfaces } from "node:os";
 import { performance } from "node:perf_hooks";
 import { setTimeout } from "node:timers/promises";
 
-async function linuxTopology() {
-  const links = (await readFile("/proc/net/dev", "utf8"))
+export async function linuxTopology({
+  readLinks = () => readFile("/proc/net/dev", "utf8"),
+  interfaces = networkInterfaces,
+} = {}) {
+  const links = (await readLinks())
     .split("\n")
     .slice(2)
     .filter((line) => line.includes(":"))
     .map((line) => line.split(":", 1)[0].trim())
     .sort();
-  const addresses = Object.entries(networkInterfaces())
+  const current = interfaces();
+  const loopback = current?.lo;
+  // This fixture reaches the published ports via IPv4 loopback. Missing
+  // interface data cannot count as a stable network observation.
+  if (
+    !links.includes("lo") ||
+    !Array.isArray(loopback) ||
+    !loopback.some(
+      ({ family, address, internal }) =>
+        family === "IPv4" && address === "127.0.0.1" && internal === true,
+    )
+  ) {
+    return null;
+  }
+  const addresses = Object.entries(current)
     .map(([name, ips]) => [
       name,
       (ips ?? [])
@@ -30,14 +47,18 @@ export async function waitForNetworkQuiescence({
   // notifications for up to 2s and can abort a loopback response mid-body.
   // Wait before launching, never by retrying the navigation or assertions.
   const deadline = now() + 12000;
-  let previous = await snapshot();
+  const readSnapshot = async () => {
+    const value = await snapshot();
+    return typeof value === "string" && value.trim().length > 0 ? value : null;
+  };
+  let previous = await readSnapshot();
   let quietSince = now();
   while (now() < deadline) {
     await sleep(Math.min(100, deadline - now()));
-    const current = await snapshot();
+    const current = await readSnapshot();
     const observedAt = now();
     if (observedAt > deadline) break;
-    if (current !== previous) {
+    if (current === null || current !== previous) {
       previous = current;
       quietSince = observedAt;
     } else if (observedAt - quietSince >= 2300) {

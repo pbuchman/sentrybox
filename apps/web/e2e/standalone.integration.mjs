@@ -23,7 +23,10 @@ import { setTimeout } from "node:timers/promises";
 import test from "node:test";
 import { chromium } from "@playwright/test";
 import { build } from "vite";
-import { waitForNetworkQuiescence } from "./standalone-topology.mjs";
+import {
+  linuxTopology,
+  waitForNetworkQuiescence,
+} from "./standalone-topology.mjs";
 
 const root = resolve(import.meta.dirname, "../../..");
 const starter = join(root, "deploy/standalone");
@@ -153,6 +156,63 @@ test("persistent topology changes stop browser setup at its deadline", async () 
     /topology did not settle/u,
   );
   assert.equal(time, 12000);
+});
+
+test("unavailable topology observations never start Chromium", async () => {
+  for (const unavailable of [undefined, null, "", " "]) {
+    let time = 0;
+    await assert.rejects(
+      waitForNetworkQuiescence({
+        snapshot: () => unavailable,
+        now: () => time,
+        sleep: async (ms) => {
+          time += ms;
+        },
+      }),
+      /topology did not settle/u,
+    );
+    assert.equal(time, 12000);
+  }
+});
+
+test("an unavailable sample restarts the full quiet window", async () => {
+  let time = 0;
+  await waitForNetworkQuiescence({
+    snapshot: () => (time >= 1000 && time < 3500 ? null : "steady"),
+    now: () => time,
+    sleep: async (ms) => {
+      time += ms;
+    },
+  });
+  assert.equal(time, 5800);
+});
+
+test("Linux topology samples require a present IPv4 loopback link and address", async () => {
+  const headers = "Inter-| Receive\n face |bytes\n";
+  const loopback = {
+    lo: [{ family: "IPv4", address: "127.0.0.1", internal: true }],
+  };
+  assert.equal(
+    await linuxTopology({
+      readLinks: async () => headers,
+      interfaces: () => loopback,
+    }),
+    null,
+  );
+  assert.equal(
+    await linuxTopology({
+      readLinks: async () => headers + " lo: 0\n",
+      interfaces: () => ({}),
+    }),
+    null,
+  );
+  assert.equal(
+    await linuxTopology({
+      readLinks: async () => headers + " lo: 0\n",
+      interfaces: () => loopback,
+    }),
+    '[["lo"],[["lo",[["IPv4","127.0.0.1",null]]]]]',
+  );
 });
 
 test(
