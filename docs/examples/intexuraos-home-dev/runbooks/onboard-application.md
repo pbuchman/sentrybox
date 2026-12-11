@@ -244,3 +244,51 @@ reconciliation fails it retains maintenance routing, preserves deployment state
 and attempts to stop the failed candidate. Mixed-profile integrity failure
 requires operator recovery; the rollback controller does not replace live SQLite
 with a checkpoint. Do not select older protected control to bypass these guards.
+
+## Provision one explicitly approved production backend
+
+This is a privileged local operation, not a feature of the dashboard, public
+provision token, or worker API. Roll out the compatible image and schema via
+the normal deployment gate. Before the first migration, independently verify
+the previous immutable image refuses the updated synthetic database and the
+forward-compatible immutable image can disable only the target while preserving
+later events on the same clone. Do not start a migration unless both checks
+have passed; an older image cannot read the expanded schema. Never restore an
+older database over subsequently ingested live events.
+
+Place an explicitly reviewed, root-owned opt-in at
+`/etc/sentrybox/production-project-operator.json` (single-linked mode `0640`,
+dedicated runtime GID). The serving application and worker must never mount this
+file. Its JSON holds one approved project `id`, `slug`, `name`, `publicOrigin`,
+`manifestSha256`, and an independently generated 32-byte `seed` encoded as
+lowercase hex. Do not copy the staging seed. The isolated operator container uses
+fixed DB and manifest paths under the protected launcher. Root prepares a
+runtime-user-owned `0700` directory at
+`/var/lib/sentrybox-deploy/production-project-receipts` for issue receipts only.
+
+Use the reviewed protected launcher at
+`/opt/sentrybox-control/current/deploy/home-dev/runtime.sh production-project`
+with a clean environment under scoped operator authorization. Its exact commands are `reserve`,
+`issue <saved-id> <new-file>.json` and `disable <saved-id>`. It holds the canonical
+deployment lock, checks the admitted exact image, mixed configuration, actual
+serving mounts and mount digest, and calls the packaged non-root CLI with no
+network. Do not invoke raw Docker, authorize arbitrary mounts, or reuse other
+credentials to work around a refusal.
+
+Reserve before issuing. This excludes the exact ID and slug from ordinary
+staging allocation but adds no project and exposes no DSN. A prior catalogue or
+manifest collision fails safely. Persist a fresh lowercase UUIDv4 independently
+of credentials, then issue. A new complete mode-`0600` file is published without
+overwriting, stdout contains status only. After an uncertain attempt, keep the same
+operator scope, seed and operation ID and select a fresh filename. A different
+operation ID or disabled project cannot recover the old key. Release qualification
+must prove ordinary staging project create/retry still works alongside production.
+
+Install only the returned `prod` DSN in the exact backend's protected config.
+Verify it with a synthetic occurrence in the intended environment and unchanged
+SentryBox runtime identity, staging behavior and peer access. On rollback, restore
+the consumer's previous compatible configuration/image first; verify its health,
+then call `disable <saved-id>` through the same protected launcher.
+This invalidates only the new production receiver key and keeps the project,
+reservation and all history. Do not delete the rows, downgrade the database,
+reuse a staging key or restart SentryBox to apply a normal production project.

@@ -50,6 +50,7 @@ COPY packages packages
 COPY scripts/admin/generate-project-config.mjs scripts/admin/generate-project-config.mjs
 COPY scripts/admin/manage-ingest-key.mjs scripts/admin/manage-ingest-key.mjs
 COPY scripts/admin/create-runtime-project.mjs scripts/admin/create-runtime-project.mjs
+COPY scripts/admin/operator-production-project.mjs scripts/admin/operator-production-project.mjs
 COPY scripts/admin/project-provision-control.mjs scripts/admin/project-provision-control.mjs
 COPY scripts/admin/runtime-project-bindings.mjs scripts/admin/runtime-project-bindings.mjs
 COPY scripts/admin/runtime-project-key-change.mjs scripts/admin/runtime-project-key-change.mjs
@@ -88,6 +89,7 @@ RUN pnpm build \
     /workspace/scripts/admin/generate-project-config.mjs \
     /workspace/scripts/admin/manage-ingest-key.mjs \
     /workspace/scripts/admin/create-runtime-project.mjs \
+    /workspace/scripts/admin/operator-production-project.mjs \
     /workspace/scripts/admin/project-provision-control.mjs \
     /workspace/scripts/admin/runtime-project-bindings.mjs \
     /workspace/scripts/admin/runtime-project-key-change.mjs \

@@ -159,6 +159,14 @@ export function provisionProject(
     const reservedSlugs = new Set(
       configuration.reservations.map((p) => p.slug),
     );
+    const productionReservations = database
+      .prepare("SELECT project_id, slug FROM operator_production_projects")
+      .all() as { project_id: number; slug: string }[];
+    for (const reservation of productionReservations)
+      reservedSlugs.add(reservation.slug);
+    const productionIds = new Set(
+      productionReservations.map((reservation) => reservation.project_id),
+    );
     if (reservedSlugs.has(slug)) throw new ProjectProvisionError("conflict");
 
     const saved = existingBinding(database, operationId);
@@ -215,7 +223,8 @@ export function provisionProject(
     let next = highWater + 1n;
     while (
       next <= BigInt(Number.MAX_SAFE_INTEGER) &&
-      (reservedSlugs.has(next.toString()) ||
+      (productionIds.has(Number(next)) ||
+        reservedSlugs.has(next.toString()) ||
         slugExists.get(next.toString()) !== undefined)
     )
       next += 1n;
