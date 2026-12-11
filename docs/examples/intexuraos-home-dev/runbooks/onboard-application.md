@@ -34,6 +34,34 @@ If **New project** is absent, provisioning may be disabled or temporarily
 unavailable. The initial software and credential rollout is an operator task,
 not part of project creation. Do not bypass it by seeding a populated database.
 
+### Recover or revoke a runtime staging key
+
+If the original creation attempt cannot safely return its DSN, an approved
+operator can use the installed management CLI against the exact runtime
+project ID and admitted mounted manifest. The ordinary provision token and
+the browser do not authorize a key change. Never pick an ID by title or reuse
+a reference project's credential.
+
+From the protected operator context, run with the actual authorized database
+and its mounted manifest, and use a new file under an owner-only directory:
+
+```bash
+node scripts/admin/manage-ingest-key.mjs prepare-runtime-key \
+  --database "$database" --config "$mounted_manifest" \
+  --project-id "$exact_id" --action rotate --out "$new_protected_receipt"
+node scripts/admin/manage-ingest-key.mjs apply-runtime-key \
+  --database "$database" --config "$mounted_manifest" < "$new_protected_receipt"
+```
+
+Preparation does not write SQLite. For rotation, only read the replacement DSN
+inside the protected client-configuration mechanism and coordinate the client
+switch. For revocation, use `--action revoke` in preparation. Apply checks the
+current project, staging key, and key revision before changing anything.
+Existing history and the catalogue remain; the revoked or rotated key is no
+longer accepted and the original create receipt cannot resurrect it. No restart
+or manifest change is needed for either operation. The manifest-only key
+commands remain distinct.
+
 ## Protected manifest-managed changes
 
 The remaining sections describe the separate, access-controlled manifest path
