@@ -481,6 +481,10 @@ if [ "$1" = show ]; then
         printf '%s\n' inactive
       fi
       ;;
+    *--property=DropInPaths*)
+      path="${ERROR_HUB_TEST_ROOT}/etc/systemd/system/${unit}.d/90-provision-v9-rollout-hold.conf"
+      [ ! -f "${path}" ] || printf '%s\n' "${path}"
+      ;;
     *--property=SubState*)
       if [ -f "${ERROR_HUB_FAKE_STATE}/active-${unit}" ]; then
         printf '%s\n' running
@@ -3057,4 +3061,112 @@ commit_candidate_and_repeat_request() {
   grep -Fx 'live-with-newer-event' "${fixture_root}/var/lib/sentrybox/data/error-hub.sqlite"
   run grep -F 'respond "temporarily unavailable" 503' "${fixture_root}/etc/caddy/Caddyfile.d/sentrybox.caddy"
   [ "${status}" -ne 0 ]
+}
+
+write_v9_rollout_pin() {
+  printf 'v1 %s %s %s\n' "$1" "$2" '66666666-6666-4666-8666-666666666666' >"${fixture_root}/var/lib/sentrybox-deploy/provision-v9-rollout.pin"
+  chmod 0600 "${fixture_root}/var/lib/sentrybox-deploy/provision-v9-rollout.pin"
+}
+
+set_v9_held_fixture() {
+  previous_sha="${ERROR_HUB_FAKE_HEAD_SHA}"
+  target_sha="${ERROR_HUB_EXPECTED_SHA}"
+  target_digest='sha256:bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb'
+  hold_nonce='66666666-6666-4666-8666-666666666666'
+  state_path="${fixture_root}/var/lib/sentrybox-deploy"
+  control_path="${fixture_root}/opt/sentrybox-control"
+  target_install="${control_path}/releases/${target_sha}/deploy/home-dev/install.sh"
+  rm "${state_path}/deploy-request.json"
+  write_runtime_state
+  mkdir -p "${control_path}/releases/${previous_sha}/deploy" "${control_path}/releases/${target_sha}/deploy"
+  cp -R "${repository_root}/deploy/home-dev" "${control_path}/releases/${previous_sha}/deploy/"
+  cp -R "${repository_root}/deploy/home-dev" "${control_path}/releases/${target_sha}/deploy/"
+  rm -r "${control_path}/current"
+  ln -s "releases/${previous_sha}" "${control_path}/current"
+  : >"${ERROR_HUB_FAKE_STATE}/active-sentrybox.service"
+  : >"${ERROR_HUB_FAKE_STATE}/active-sentrybox-worker-relay.socket"
+  printf '%s\n' "${hold_nonce}" >"${state_path}/provision-v9-rollout.hold"
+  for unit in sentrybox-deploy-webhook.service sentrybox-deploy-request.socket; do
+    dropin="${fixture_root}/etc/systemd/system/${unit}.d"
+    mkdir -m0755 "$dropin"
+    printf '[Unit]\nConditionPathExists=!/var/lib/sentrybox-deploy/provision-v9-rollout.hold\n' >"${dropin}/90-provision-v9-rollout-hold.conf"
+    chmod 0644 "${dropin}/90-provision-v9-rollout-hold.conf"
+  done
+}
+
+@test "rollout pin rejects wrong request SHA or wrong approved index before any containers or routing" {
+  write_v9_rollout_pin "${ERROR_HUB_FAKE_HEAD_SHA}" "sha256:$(printf 'b%.0s' {1..64})"
+  run "${repository_root}/deploy/home-dev/deploy.sh"
+  [ "$status" -ne 0 ]
+  [[ "$output" == *"not the pinned canonical rollout"* ]]
+  ! grep -Eq '^docker |^caddy |^systemctl .* (start|stop|reload)' "${ERROR_HUB_COMMAND_LOG}"
+
+  write_valid_request
+  write_v9_rollout_pin "${ERROR_HUB_EXPECTED_SHA}" "sha256:$(printf 'a%.0s' {1..64})"
+  run "${repository_root}/deploy/home-dev/deploy.sh"
+  [ "$status" -ne 0 ]
+  [[ "$output" == *"not the pinned canonical rollout"* ]]
+  ! grep -Eq '^docker |^caddy |^systemctl .* (start|stop|reload)' "${ERROR_HUB_COMMAND_LOG}"
+}
+
+@test "control-only install holds pin through selector interruption and resumes only the exact target without service writes" {
+  set_v9_held_fixture
+  cat >"${fixture_root}/fake-bin/mv" <<'STUB'
+#!/bin/sh
+for last; do :; done
+if [ "$last" = "${ERROR_HUB_TEST_ROOT}/opt/sentrybox-control/current" ] && [ "${ERROR_HUB_FIXTURE_FAIL_SELECTOR:-0}" = 1 ]; then
+  [ -f "${ERROR_HUB_TEST_ROOT}/var/lib/sentrybox-deploy/provision-v9-rollout.pin" ] || exit 98
+  exit 73
+fi
+exec /bin/mv "$@"
+STUB
+  chmod +x "${fixture_root}/fake-bin/mv"
+  export ERROR_HUB_FIXTURE_FAIL_SELECTOR=1
+  run "$target_install" --control-only-v9 "$previous_sha" "$target_sha" "$target_digest" "$hold_nonce"
+  [ "$status" -ne 0 ]
+  [ "$(readlink "${control_path}/current")" = "releases/${previous_sha}" ]
+  grep -Fxq "v1 ${target_sha} ${target_digest} ${hold_nonce}" "${state_path}/provision-v9-rollout.pin"
+  unset ERROR_HUB_FIXTURE_FAIL_SELECTOR
+  run "$target_install" --control-only-v9 "$previous_sha" "$target_sha" "$target_digest" "$hold_nonce"
+  [ "$status" -eq 0 ]
+  [ "$(readlink "${control_path}/current")" = "releases/${target_sha}" ]
+  ! grep -Eq '^docker |^caddy |^tailscale |^systemctl (start|stop|reload|restart|enable|daemon-reload)' "${ERROR_HUB_COMMAND_LOG}"
+  [ -f "${ERROR_HUB_FAKE_STATE}/active-sentrybox-worker-relay.socket" ]
+}
+
+@test "control-only install rejects a missing hold, changed unit and existing in-flight deployment" {
+  set_v9_held_fixture
+  test_cmd=("$target_install" --control-only-v9 "$previous_sha" "$target_sha" "$target_digest" "$hold_nonce")
+  : >"${ERROR_HUB_FAKE_STATE}/active-sentrybox-deploy.service"
+  run "${test_cmd[@]}"
+  [ "$status" -ne 0 ]
+  rm "${ERROR_HUB_FAKE_STATE}/active-sentrybox-deploy.service"
+  target_unit="${target_install%/*}/sentrybox.service"
+  printf '# wrong change\n' >>"$target_unit"
+  run "${test_cmd[@]}"
+  [ "$status" -ne 0 ]
+  cp "${repository_root}/deploy/home-dev/sentrybox.service" "$target_unit"
+  rm "${state_path}/provision-v9-rollout.hold"
+  run "${test_cmd[@]}"
+  [ "$status" -ne 0 ]
+  [ ! -e "${state_path}/provision-v9-rollout.pin" ]
+  [ "$(readlink "${control_path}/current")" = "releases/${previous_sha}" ]
+}
+
+@test "rollout pin preserves the hold and normal exact release lifecycle without accepting a successor" {
+  digest="sha256:$(printf 'b%.0s' {1..64})"
+  write_v9_rollout_pin "${ERROR_HUB_EXPECTED_SHA}" "$digest"
+  hold="${fixture_root}/var/lib/sentrybox-deploy/provision-v9-rollout.hold"
+  printf '%s\n' '66666666-6666-4666-8666-666666666666' >"$hold"
+  run "${repository_root}/deploy/home-dev/deploy.sh"
+  [ "$status" -ne 0 ]
+  [[ "$output" == *"intake is held"* ]]
+  [ -f "${fixture_root}/var/lib/sentrybox-deploy/deploy-request.json" ]
+  ! grep -Eq '^docker |^caddy ' "${ERROR_HUB_COMMAND_LOG}"
+
+  rm "$hold"
+  run "${repository_root}/deploy/home-dev/deploy.sh"
+  [ "$status" -eq 0 ]
+  grep -Fq "ERROR_HUB_DEPLOYED_SHA=${ERROR_HUB_EXPECTED_SHA}" "${fixture_root}/var/lib/sentrybox-deploy/current.env"
+  [ -f "${fixture_root}/var/lib/sentrybox-deploy/provision-v9-rollout.pin" ]
 }
