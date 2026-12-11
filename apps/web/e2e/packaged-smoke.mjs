@@ -64,17 +64,18 @@ const browser = await chromium.launch({
 try {
   const page = await browser.newPage({ ignoreHTTPSErrors: true });
   const origin = `https://${privateHost}`;
-  const fetching = ["/api/facets", "/api/system/status"].map((path) =>
+  const fetching = ["/api/projects", "/api/system/status"].map((path) =>
     page.waitForResponse((r) => new URL(r.url()).pathname === path),
   );
-  const [facets, status, document] = await Promise.all([
+  const [projects, status, document] = await Promise.all([
     ...fetching,
     page.goto(origin),
   ]);
-  assert.ok(document.ok() && facets.ok() && status.ok());
-  await page
-    .getByRole("heading", { name: "No project activity yet" })
-    .waitFor();
+  assert.ok(document.ok() && projects.ok() && status.ok());
+  await page.getByRole("heading", { name: "Choose a project" }).waitFor();
+  const catalogue = await projects.json();
+  assert.equal(catalogue.canCreate, false);
+  assert.ok(Array.isArray(catalogue.items));
   assert.equal(await page.title(), "SentryBox");
 } finally {
   await browser.close();

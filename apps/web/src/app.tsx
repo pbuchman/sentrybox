@@ -1,6 +1,12 @@
+import { flushSync } from "react-dom";
 import { useBatchGate } from "./use-batch-gate.js";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { createApiClient, type OperatorApi } from "./api/client.js";
+import { CreateProjectDialog } from "./components/create-project-dialog.js";
+import {
+  useProjectCatalogue,
+  type ProjectNavigation,
+} from "./use-project-catalogue.js";
 import { IssueDetail } from "./routes/issue-detail.js";
 import { IssueList } from "./routes/issue-list.js";
 import "./styles/tokens.css";
@@ -30,6 +36,25 @@ export function App({ api: suppliedApi, readOnly = false }: AppProps) {
   const { invalidate } = batchGate;
   const api = useMemo(() => suppliedApi ?? createApiClient(), [suppliedApi]);
   const [location, setLocation] = useState(readLocation);
+  const [projectTrigger, setProjectTrigger] =
+    useState<HTMLButtonElement | null>(null);
+  const catalogue = useProjectCatalogue(api);
+  const canCreate = !readOnly && catalogue.enabled;
+  useEffect(() => {
+    if (!canCreate) setProjectTrigger(null);
+  }, [canCreate]);
+  const projectNavigation: ProjectNavigation = {
+    items: catalogue.items,
+    unavailable: catalogue.unavailable,
+    onCreate: canCreate ? setProjectTrigger : undefined,
+    onRetry: catalogue.retry,
+  };
+  const dismissCreate = (): void => {
+    setProjectTrigger(null);
+    requestAnimationFrame(() => {
+      if (projectTrigger?.isConnected) projectTrigger.focus();
+    });
+  };
   const focusOnRoute = useRef(issueRoute(location) !== null);
   const headingRef = useCallback((heading: HTMLHeadingElement | null): void => {
     if (heading === null || !focusOnRoute.current) return;
@@ -39,15 +64,25 @@ export function App({ api: suppliedApi, readOnly = false }: AppProps) {
 
   useEffect(() => {
     const navigate = (): void => {
+      setProjectTrigger(null);
       invalidate();
       focusOnRoute.current = true;
       setLocation(readLocation());
     };
+    const clearBeforePageCache = (): void => {
+      // A cached document can otherwise restore the still-mounted dialog.
+      flushSync(() => setProjectTrigger(null));
+    };
     window.addEventListener("popstate", navigate);
-    return () => window.removeEventListener("popstate", navigate);
+    window.addEventListener("pagehide", clearBeforePageCache);
+    return () => {
+      window.removeEventListener("popstate", navigate);
+      window.removeEventListener("pagehide", clearBeforePageCache);
+    };
   }, [invalidate]);
 
   const navigate = (next: string): void => {
+    setProjectTrigger(null);
     invalidate();
     window.history.pushState({}, "", next);
     focusOnRoute.current = true;
@@ -67,6 +102,7 @@ export function App({ api: suppliedApi, readOnly = false }: AppProps) {
         <IssueList
           key={location.search}
           api={api}
+          projectNavigation={projectNavigation}
           batchGate={batchGate}
           readOnly={readOnly}
           headingRef={headingRef}
@@ -76,6 +112,7 @@ export function App({ api: suppliedApi, readOnly = false }: AppProps) {
         <IssueDetail
           key={`${String(route.issueId)}:${route.eventId ?? ""}`}
           api={api}
+          projectNavigation={projectNavigation}
           issueId={route.issueId}
           requestedEventId={route.eventId}
           returnPath={route.returnPath}
@@ -84,6 +121,18 @@ export function App({ api: suppliedApi, readOnly = false }: AppProps) {
           onNavigate={navigate}
         />
       )}
+      {canCreate && projectTrigger !== null ? (
+        <CreateProjectDialog
+          api={api}
+          onCreated={catalogue.mergeCreated}
+          onDismiss={dismissCreate}
+          onOpenProject={(slug) =>
+            navigate(
+              `/?${new URLSearchParams({ project: slug, status: "unresolved" }).toString()}`,
+            )
+          }
+        />
+      ) : null}
     </>
   );
 }

@@ -221,3 +221,101 @@ describe("batch write acknowledgements", () => {
     expect(fetcher).not.toHaveBeenCalled();
   });
 });
+
+describe("project provisioning transport", () => {
+  const form = { slug: "fixture-project", name: "Fixture project" };
+  const project = { ...form, id: "2", enabled: true };
+  const token = "f".repeat(64);
+  const operation = "ebf7c878-ebac-4f3d-b8c1-3f21d0727233";
+  const receipt = {
+    project,
+    ingest: {
+      environment: "staging",
+      url: "https://ingest.example.test/api/2/envelope/",
+      dsn: `https://${"a".repeat(32)}@ingest.example.test/2`,
+    },
+  };
+  it("treats a readonly proxy as unable to create even with a capable backend", async () => {
+    const fetcher = vi.fn(async () =>
+      Response.json({ items: [project], canCreate: true }),
+    );
+    const api = createReadOnlyApi(createApiClient(fetcher));
+    const signal = new AbortController().signal;
+    await expect(api.listProjects(signal)).resolves.toEqual({
+      items: [project],
+      canCreate: false,
+    });
+    await expect(
+      api.createProject(form, token, operation, signal),
+    ).resolves.toEqual({ kind: "denied" });
+    expect(fetcher).toHaveBeenCalledOnce();
+    expect(fetcher).toHaveBeenCalledWith(
+      "/api/projects",
+      expect.objectContaining({
+        cache: "no-store",
+        redirect: "error",
+        signal,
+        headers: { Accept: "application/json" },
+      }),
+    );
+  });
+
+  it("accepts only matched staging receipts and never returns arbitrary error details", async () => {
+    const fetcher = vi
+      .fn()
+      .mockResolvedValueOnce(Response.json(receipt, { status: 201 }))
+      .mockResolvedValueOnce(
+        Response.json(
+          { ...receipt, ingest: { ...receipt.ingest, environment: "prod" } },
+          { status: 200 },
+        ),
+      )
+      .mockResolvedValueOnce(
+        Response.json(
+          {
+            ...receipt,
+            ingest: {
+              ...receipt.ingest,
+              url: "https://another.example.test/api/2/envelope/",
+            },
+          },
+          { status: 200 },
+        ),
+      )
+      .mockResolvedValueOnce(
+        Response.json({ ...receipt, authorization: token }, { status: 200 }),
+      )
+      .mockResolvedValueOnce(Response.json({ message: token }, { status: 409 }))
+      .mockRejectedValueOnce(new Error(token));
+    const api = createApiClient(fetcher);
+    const signal = new AbortController().signal;
+    await expect(
+      api.createProject(form, token, operation, signal),
+    ).resolves.toEqual({ kind: "created", receipt });
+    for (let attempt = 0; attempt < 3; attempt++) {
+      await expect(
+        api.createProject(form, token, operation, signal),
+      ).resolves.toEqual({ kind: "uncertain" });
+    }
+    await expect(
+      api.createProject(form, token, operation, signal),
+    ).resolves.toEqual({ kind: "conflict" });
+    await expect(
+      api.createProject(form, token, operation, signal),
+    ).resolves.toEqual({ kind: "uncertain" });
+    const [path, init] = fetcher.mock.calls[0] as [string, RequestInit];
+    expect(path).toBe("/api/projects");
+    expect(init).toMatchObject({
+      method: "POST",
+      cache: "no-store",
+      mode: "same-origin",
+      redirect: "error",
+      signal,
+      body: JSON.stringify(form),
+    });
+    expect(
+      new Headers(init.headers).get("Authorization") === `Bearer ${token}`,
+    ).toBe(true);
+    expect(new Headers(init.headers).get("Idempotency-Key")).toBe(operation);
+  });
+});

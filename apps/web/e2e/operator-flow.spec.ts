@@ -258,6 +258,12 @@ async function installPrivateApi(
           outbox: { deadLetter: 1 },
         });
       }
+      if (path === "/api/projects") {
+        return json(route, {
+          items: [{ ...listIssue.project, enabled: true }],
+          canCreate: false,
+        });
+      }
       if (path === "/api/facets") return json(route, facets);
       if (path === "/api/issues" && request.method() === "GET") {
         return json(route, {
@@ -380,7 +386,7 @@ test("desktop operator scopes by project, filters, sorts, and inspects evidence"
 }) => {
   await page.setViewportSize({ width: 1440, height: 1000 });
   await installPrivateApi(page);
-  await page.goto("/");
+  await page.goto("/?project=intexuraos-backend&status=unresolved");
 
   await expect(page.getByRole("table", { name: "Issues" })).toBeVisible();
   await expect(page.getByText("1 issue")).toBeVisible();
@@ -460,7 +466,7 @@ test("390px mobile uses an accessible filter sheet and article cards without pag
   await page.setViewportSize({ width: 390, height: 844 });
   await page.emulateMedia({ reducedMotion: "reduce" });
   await installPrivateApi(page);
-  await page.goto("/");
+  await page.goto("/?project=intexuraos-backend&status=unresolved");
 
   await expect(page.getByRole("table", { name: "Issues" })).toBeHidden();
   await expect(
@@ -520,6 +526,16 @@ for (const staleStatus of [200, 503]) {
     };
     const cursors: string[] = [];
     await installPrivateApi(page, async (route, url) => {
+      if (url.pathname === "/api/projects") {
+        await json(route, {
+          items: [
+            { ...listIssue.project, enabled: true },
+            { ...billing.project, enabled: true },
+          ],
+          canCreate: false,
+        });
+        return true;
+      }
       if (url.pathname === "/api/facets") {
         await json(route, catalog);
         return true;
@@ -623,7 +639,7 @@ for (const width of [1440, 390]) {
           await json(route, { error: { message: "Deletion failed" } }, status);
         return true;
       });
-      await page.goto("/");
+      await page.goto("/?project=intexuraos-backend&status=unresolved");
       const row = page.getByRole("link", { name: listIssue.title });
       await row.focus();
       await page.keyboard.press("Enter");

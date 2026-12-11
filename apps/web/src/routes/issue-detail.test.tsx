@@ -96,6 +96,11 @@ const facets: Facets = {
 function makeApi(overrides: Partial<OperatorApi> = {}): OperatorApi {
   let current = issue;
   return {
+    listProjects: async () => ({
+      items: [{ ...issue.project, enabled: true }],
+      canCreate: false,
+    }),
+    createProject: async () => ({ kind: "denied" }),
     listIssues: vi.fn(),
     getFacets: vi.fn(async () => facets),
     getSystemStatus: vi.fn(async () => ({
