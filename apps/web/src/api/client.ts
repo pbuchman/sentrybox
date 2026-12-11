@@ -236,10 +236,18 @@ export interface OperatorApi {
   listIssues(filters: URLSearchParams): Promise<IssueListResponse>;
   getFacets(filters: URLSearchParams): Promise<Facets>;
   getSystemStatus(): Promise<SystemStatus>;
-  getIssue(id: number): Promise<IssueDetail>;
-  listIssueEvents(id: number, cursor?: string): Promise<EventListResponse>;
-  getIssueEvent(id: number, eventId: string): Promise<EventDetail | null>;
-  getEvent(rowId: number): Promise<EventDetail>;
+  getIssue(id: number, signal?: AbortSignal): Promise<IssueDetail>;
+  listIssueEvents(
+    id: number,
+    cursor?: string,
+    signal?: AbortSignal,
+  ): Promise<EventListResponse>;
+  getIssueEvent(
+    id: number,
+    eventId: string,
+    signal?: AbortSignal,
+  ): Promise<EventDetail | null>;
+  getEvent(rowId: number, signal?: AbortSignal): Promise<EventDetail>;
   resolveIssue(id: number): Promise<IssueDetail>;
   reopenIssue(id: number): Promise<IssueDetail>;
   deleteIssue(id: number): Promise<void>;
@@ -362,36 +370,36 @@ export function createApiClient(
         READ_OPTIONS,
       );
     },
-    async getIssue(id) {
-      return requestJson<IssueDetail>(
+    async getIssue(id, signal) {
+      return readIssueEvidence<IssueDetail>(
         fetcher,
         `/api/issues/${String(id)}`,
-        READ_OPTIONS,
+        signal,
       );
     },
-    async listIssueEvents(id, cursor) {
+    async listIssueEvents(id, cursor, signal) {
       const query =
         cursor === undefined
           ? ""
           : `?${new URLSearchParams({ cursor }).toString()}`;
-      return requestJson<EventListResponse>(
+      return readIssueEvidence<EventListResponse>(
         fetcher,
         `/api/issues/${String(id)}/events${query}`,
-        READ_OPTIONS,
+        signal,
       );
     },
-    async getEvent(rowId) {
-      return requestJson<EventDetail>(
+    async getEvent(rowId, signal) {
+      return readIssueEvidence<EventDetail>(
         fetcher,
         `/api/events/${String(rowId)}`,
-        READ_OPTIONS,
+        signal,
       );
     },
-    async getIssueEvent(id, eventId) {
+    async getIssueEvent(id, eventId, signal) {
       const query = new URLSearchParams({ eventId });
       const path = `/api/issues/${String(id)}/events/by-id?${query.toString()}`;
       try {
-        return await requestJson<EventDetail>(fetcher, path, READ_OPTIONS);
+        return await readIssueEvidence<EventDetail>(fetcher, path, signal);
       } catch (error) {
         if (error instanceof ApiRequestError && error.status === 404)
           return null;
@@ -507,6 +515,33 @@ class ApiRequestError extends Error {
   ) {
     super(message);
   }
+}
+
+async function readIssueEvidence<Result>(
+  fetcher: Fetcher,
+  path: string,
+  signal: AbortSignal | undefined,
+): Promise<Result> {
+  const recoverNetworkRead: Fetcher = async (input, options) => {
+    signal?.throwIfAborted();
+    try {
+      return await fetcher(input, options);
+    } catch (error) {
+      signal?.throwIfAborted();
+      // Browser fetch rejects with TypeError when a connection changes. Retry
+      // this idempotent read once, before HTTP handling or body parsing.
+      if (!(error instanceof TypeError)) throw error;
+    }
+    await new Promise<void>((ready) => setTimeout(ready, 100));
+    signal?.throwIfAborted();
+    return fetcher(input, options);
+  };
+
+  return requestJson<Result>(recoverNetworkRead, path, {
+    ...READ_OPTIONS,
+    method: "GET",
+    signal: signal ?? null,
+  });
 }
 
 async function requestJson<Result>(
