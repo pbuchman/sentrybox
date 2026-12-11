@@ -178,20 +178,67 @@ before resuming workers.
 This is a one-time control change, not part of creating a project. A signed
 successful main-branch release can enqueue Home Dev deployment automatically.
 Before merging the first release that can migrate live SQLite to schema 9,
-coordinate a deliberate deployment hold with the owner. Confirm the deployment
-lock and any in-flight requests. Keep existing ingest, operator reads and the
-worker boundary unchanged during the hold. Do not rely on the current wrapper
-rejecting the later image or assume the release cannot reach the host.
+the owner must confirm a reviewed persistent hold on both
+`sentrybox-deploy-webhook.service` and `sentrybox-deploy-request.socket`. A
+stopped webhook by itself is not enough. Confirm the deployment lock and the
+absence of in-flight/queued requests and pending routing changes. Keep ingest,
+operator reads, worker access and the existing deployment intact during the hold.
+Do not start any underlying units just to clear a preflight failure.
 
-Install the exact reviewed control release through the existing protected
-installer before deploying the schema-9 image. Verify its no-rewind rollback
-guard and retain the current database, data path and manifest. Confirm that the
-matching image is in use, its migration is complete, the actual mounted
-manifest matches the candidate, and both private readiness and existing
-ingestion hold. Leave optional project creation off until the protected
-provision credential and admission row have been explicitly installed and
-verified. Do not restore an older control/image against schema 9 to recover
-project creation. Use a compatible forward fix with current SQLite.
+After merge, stage the exact reviewed reachable canonical control release
+through the protected archive process above. Do not use the ordinary installer
+for the isolated selector switch: it republishes unit and Caddy files and can
+start timers or reconfigure an enabled relay. While the verified active-state
+hold is still in place, use only its approved selector-only path:
+
+```bash
+sudo "/opt/sentrybox-control/releases/${target_sha}/deploy/home-dev/install.sh" \
+  --control-only-v9 "$original_sha" "$target_sha" "$approved_index" "$hold_nonce"
+```
+
+This checks the original committed release, exact new main/workflow-approved
+index, two hold drop-ins, local nonce and matching unit/Caddy source bytes. It
+writes a durable root-only release pin before moving the control selector. It
+leaves deployment intake held, does not alter Caddy or the relay, and does not
+open the live database. Reconcile a failed install using only the verified
+original hold/pin/selector; never overwrite a stale pin or redeploy with older
+controls to clear the error.
+
+Confirm the installed guard and matching pin before restoring the original
+intake service states. Only the exact pinned release may then run. Preserve
+the existing signed workflow and freshness checks. In particular, delivery
+redelivery does not update the original workflow timestamp; if the host's
+freshness window or owner permission cannot be proved, do not open intake for
+that attempt. A full authorized rerun of the same original canonical push run
+can produce a fresh signed completion, but its latest attempt and approved
+index must be verified before an exact pin. Do not forge a webhook, handwrite a
+deployment request, use the first-install bootstrap or bypass the approval
+check. After the exact image is proven healthy on the existing SQLite volume,
+raise no other deployment change with that pin; retire only that reviewed pin
+under the deployment lock.
+
+Leave project creation disabled until protected provision credentials and
+admission have been separately set up and verified. Use compatible forward
+repair when the previous image cannot open schema 9. Do not restore an older
+image, control or backup to make project creation available.
+
+### Recover a paused project-creation fence
+
+A failed transition can leave existing ingest available but creation paused.
+An ordinary restart, retry or reinstall is not authority to clear the pause.
+A root-authorized operator must hold the original protected deployment lock,
+prove the exact compatible committed image and operator origin, actual healthy
+container and SQLite schema, and confirm the digest and complete stored
+bindings of the reviewed mounted manifest. Obtain the paused prior digest and
+transition ownership through local protected inspection. Reopen using
+`project-provision-control.mjs reopen` **inside that exact live container**
+with its actual database and mounted manifest, exact previous digest,
+transition ID and mounted SHA-256. A missing optional grant should leave
+creation unavailable. Do not forward the transition ID through chat or logs,
+seed a missing row over existing history, reset the pause or restore SQLite.
+If proof is incomplete or a different transition is in progress, keep
+creation fenced while preserving ingest. Verify the catalogue's `canCreate`
+status after an authorized and successful reopen.
 
 ## Roll back to control without the worker relay
 
