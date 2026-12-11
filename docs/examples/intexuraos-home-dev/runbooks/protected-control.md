@@ -197,15 +197,19 @@ sudo "/opt/sentrybox-control/releases/${target_sha}/deploy/home-dev/install.sh" 
 ```
 
 This checks the original committed release, exact new main/workflow-approved
-index, two hold drop-ins, local nonce and matching unit/Caddy source bytes. It
-writes a durable root-only release pin before moving the control selector. It
-leaves deployment intake held, does not alter Caddy or the relay, and does not
-open the live database. Reconcile a failed install using only the verified
+index, two hold drop-ins, local nonce, installed unit and Caddy bytes, and the
+effective systemd execution paths. Those paths must still traverse the
+protected `current` selector. It also checks the exact old running container
+and private readiness through read-only calls. It writes a durable root-only
+release pin before moving the control selector, leaves deployment intake held,
+does not alter Caddy or the relay, and does not open the live database. Reconcile a failed install using only the verified
 original hold/pin/selector; never overwrite a stale pin or redeploy with older
 controls to clear the error.
 
-Confirm the installed guard and matching pin before restoring the original
-intake service states. Only the exact pinned release may then run. Preserve
+Repeat the exact selector-only verification immediately before restoring
+the original intake service states. It is idempotent while the same
+original image and hold/pin are still in place. Only the exact pinned
+release may then run. Preserve
 the existing signed workflow and freshness checks. In particular, delivery
 redelivery does not update the original workflow timestamp; if the host's
 freshness window or owner permission cannot be proved, do not open intake for

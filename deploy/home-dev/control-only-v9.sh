@@ -46,6 +46,81 @@ error_hub_require_v9_same_unit_and_edge_assets() {
   done
 }
 
+error_hub_require_v9_effective_cmd() {
+  local eh_unit="$1" eh_property="$2" eh_expected="$3" eh_live
+  eh_live="$(systemctl show "${eh_unit}" --property="${eh_property}" --value)"
+  if [[ -z "${eh_expected}" ]]; then
+    [[ -z "${eh_live}" ]]
+  else
+    [[ "${eh_live}" == "{ path=${eh_expected%% *} ; argv[]=${eh_expected} ; ignore_errors=no ; "* &&
+      "${eh_live}" != *$'\n'* && "${eh_live}" != *"} {"* ]]
+  fi
+}
+
+error_hub_require_v9_effective_assets() {
+  local eh_old="$1" eh_unit eh_name eh_installed eh_dropin eh_start eh_reload eh_stop eh_post
+  local eh_current='/opt/sentrybox-control/current/deploy/home-dev'
+  for eh_unit in sentrybox.service sentrybox-deploy.service sentrybox-deploy-webhook.service \
+    sentrybox-deploy-request@guard-inspect.service sentrybox-deploy-bootstrap.service sentrybox-deploy-request.socket; do
+    eh_name="${eh_unit}"
+    if [[ "${eh_unit}" == sentrybox-deploy-request@guard-inspect.service ]]; then eh_name=sentrybox-deploy-request@.service; fi
+    eh_installed="${error_hub_prefix}/etc/systemd/system/${eh_name}"
+    [[ -f "${eh_installed}" && ! -L "${eh_installed}" ]]
+    [[ "$(stat -c '%a:%u:%g:%h' "${eh_installed}")" == '644:0:0:1' ]]
+    cmp -s "${eh_installed}" "${eh_old}/${eh_name}"
+    [[ "$(systemctl show "${eh_unit}" --property=FragmentPath --value)" == "${eh_installed}" ]]
+    eh_dropin=""
+    case "${eh_unit}" in
+      sentrybox-deploy-webhook.service|sentrybox-deploy-request.socket)
+        eh_dropin="${eh_installed}.d/90-provision-v9-rollout-hold.conf" ;;
+    esac
+    [[ "$(systemctl show "${eh_unit}" --property=DropInPaths --value)" == "${eh_dropin}" ]]
+    [[ "${eh_unit}" != *.socket ]] || continue
+    [[ "$(systemctl show "${eh_unit}" --property=WorkingDirectory --value)" == "${eh_current}" ]]
+    eh_reload=""; eh_stop=""; eh_post=""
+    case "${eh_unit}" in
+      sentrybox.service)
+        eh_start="${eh_current}/runtime.sh start"
+        eh_reload="${eh_current}/runtime.sh reload"
+        eh_stop="${eh_current}/runtime.sh stop" ;;
+      sentrybox-deploy.service)
+        eh_start="${eh_current}/deploy.sh"
+        eh_post="${eh_current}/deploy.sh --reconcile-route" ;;
+      sentrybox-deploy-webhook.service)
+        eh_start="/opt/nodejs/current/bin/node --jitless ${eh_current}/deploy-webhook.mjs" ;;
+      sentrybox-deploy-request@guard-inspect.service)
+        eh_start="/usr/bin/python3 -I ${eh_current}/deploy-request.py" ;;
+      sentrybox-deploy-bootstrap.service)
+        eh_start="/opt/nodejs/current/bin/node --jitless ${eh_current}/bootstrap-release.mjs" ;;
+    esac
+    error_hub_require_v9_effective_cmd "${eh_unit}" ExecStart "${eh_start}"
+    error_hub_require_v9_effective_cmd "${eh_unit}" ExecReload "${eh_reload}"
+    error_hub_require_v9_effective_cmd "${eh_unit}" ExecStop "${eh_stop}"
+    error_hub_require_v9_effective_cmd "${eh_unit}" ExecStopPost "${eh_post}"
+    for eh_name in ExecCondition ExecStartPre ExecStartPost; do
+      error_hub_require_v9_effective_cmd "${eh_unit}" "${eh_name}" ""
+    done
+  done
+  for eh_installed in "${error_hub_caddy_fragment}" "${error_hub_caddy_deploy_fragment}"; do
+    [[ -f "${eh_installed}" && ! -L "${eh_installed}" ]]
+    [[ "$(stat -c '%a:%u:%g:%h' "${eh_installed}")" == '644:0:0:1' ]]
+    cmp -s "${eh_installed}" "${eh_old}/caddy-${eh_installed##*/}"
+  done
+}
+
+error_hub_require_v9_old_runtime_healthy() {
+  local eh_container eh_identity
+  eh_container="$(docker ps --no-trunc --filter label=com.docker.compose.project=sentrybox \
+    --filter label=com.docker.compose.service=sentrybox --format '{{.ID}}')"
+  [[ "${eh_container}" =~ ^[a-f0-9]{64}$ ]]
+  eh_identity="$(docker inspect --type container \
+    --format '{{.Config.Image}} {{.State.Status}} {{.State.Health.Status}}' "${eh_container}")"
+  [[ "${eh_identity}" == "${ERROR_HUB_STATE_IMAGE} running healthy" ]]
+  curl --noproxy '*' --fail --silent --show-error --connect-timeout 2 --max-time 5 \
+    --header "Host: ${ERROR_HUB_STATE_PRIVATE_ORIGIN#https://}" http://127.0.0.1:8141/health/ready \
+    | jq -e '.status == "ready"' >/dev/null
+}
+
 error_hub_install_v9_control_only() (
   set -euo pipefail
   umask 077
@@ -73,6 +148,8 @@ error_hub_install_v9_control_only() (
   eh_selected="$(readlink -- "${eh_selector}")"
   [[ "${eh_selected}" == "releases/${eh_old_sha}" || "${eh_selected}" == "releases/${eh_sha}" ]]
   error_hub_require_v9_same_unit_and_edge_assets "${eh_old_assets}" "${script_directory}"
+  error_hub_require_v9_effective_assets "${eh_old_assets}"
+  error_hub_require_v9_old_runtime_healthy
   [[ "$(error_hub_canonical_main)" == "${eh_sha}"$'\trefs/heads/main' ]]
   [[ "$("${script_directory}/approved-release.sh" "${eh_sha}")" == "${eh_index}" ]]
   error_hub_v9_pin_read
@@ -107,5 +184,8 @@ error_hub_install_v9_control_only() (
   fi
   sync -f "${error_hub_control_root}"
   [[ "$(readlink -- "${eh_selector}")" == "releases/${eh_sha}" ]]
+  error_hub_require_v9_intake_held "${eh_nonce}"
+  error_hub_require_v9_effective_assets "${eh_old_assets}"
+  error_hub_require_v9_old_runtime_healthy
   printf 'Pinned control selected; deploy intake remains held.\n'
 )

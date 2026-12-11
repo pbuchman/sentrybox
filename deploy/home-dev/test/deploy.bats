@@ -124,6 +124,10 @@ printf 'docker ERROR_HUB_IMAGE=%s %s\n' "${ERROR_HUB_IMAGE:-}" "$*" >>"${ERROR_H
 case "$1 $2 $3" in
   "info  "|"compose version ") exit 0 ;;
 esac
+if [ "${ERROR_HUB_CONTROL_ONLY_FIXTURE:-0}" = 1 ] && [ "$1 $2" = 'ps --no-trunc' ]; then
+  printf 'cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc\n'
+  exit 0
+fi
 if printf ' %s ' "$*" | grep -q ' compose .* ps -q sentrybox '; then
   if [ -f "${ERROR_HUB_FAKE_STATE}/running-image" ] || [ "${ERROR_HUB_FAKE_PORTS_BUSY:-0}" = 1 ]; then
     printf 'existing-container\n'
@@ -343,6 +347,12 @@ while [ "$#" -gt 0 ]; do
   esac
 done
 case "${request_url}" in
+  http://127.0.0.1:8141/health/ready)
+    if [ "${ERROR_HUB_CONTROL_ONLY_FIXTURE:-0}" = 1 ]; then
+      printf '%s\n' '{"status":"ready"}'
+      exit 0
+    fi
+    ;;
   http://127.0.0.1:9003/github/workflow-run)
     count_file="${ERROR_HUB_FAKE_STATE}/webhook-probe-count"
     count=0
@@ -479,6 +489,26 @@ if [ "$1" = show ]; then
         printf '%s\n' active
       else
         printf '%s\n' inactive
+      fi
+      ;;
+    *--property=FragmentPath*|*--property=WorkingDirectory*|*--property=Exec*)
+      [ "${ERROR_HUB_CONTROL_ONLY_FIXTURE:-0}" = 1 ] || exit 1
+      name="${unit}"
+      [ "${unit}" != sentrybox-deploy-request@guard-inspect.service ] || name=sentrybox-deploy-request@.service
+      fragment="${ERROR_HUB_TEST_ROOT}/etc/systemd/system/${name}"
+      property="${3#--property=}"
+      if [ "${property}" = FragmentPath ]; then
+        printf '%s\n' "${fragment}"
+      else
+        value="$(sed -n "s/^${property}=//p" "${fragment}")"
+        if [ "${property}" = WorkingDirectory ]; then
+          printf '%s\n' "${value}"
+        elif [ -n "${value}" ]; then
+          if [ "${name}:${property}" = sentrybox-deploy.service:ExecStopPost ] && [ -f "${ERROR_HUB_FAKE_STATE}/stale-effective-deploy-reconcile" ]; then
+            value="/opt/sentrybox-control/releases/${ERROR_HUB_FAKE_HEAD_SHA}/deploy/home-dev/deploy.sh --reconcile-route"
+          fi
+          printf '{ path=%s ; argv[]=%s ; ignore_errors=no ; start_time=[n/a] ; stop_time=[n/a] ; pid=0 }\n' "${value%% *}" "${value}"
+        fi
       fi
       ;;
     *--property=DropInPaths*)
@@ -3085,6 +3115,15 @@ set_v9_held_fixture() {
   ln -s "releases/${previous_sha}" "${control_path}/current"
   : >"${ERROR_HUB_FAKE_STATE}/active-sentrybox.service"
   : >"${ERROR_HUB_FAKE_STATE}/active-sentrybox-worker-relay.socket"
+  export ERROR_HUB_CONTROL_ONLY_FIXTURE=1
+  printf '%s' 'ghcr.io/pbuchman/sentrybox@sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa' >"${ERROR_HUB_FAKE_STATE}/running-image"
+  for installed in sentrybox.service sentrybox-deploy.service sentrybox-deploy-webhook.service \
+    sentrybox-deploy-request@.service sentrybox-deploy-bootstrap.service sentrybox-deploy-request.socket; do
+    install -m0644 "${repository_root}/deploy/home-dev/${installed}" "${fixture_root}/etc/systemd/system/${installed}"
+  done
+  for installed in sentrybox.caddy sentrybox-deploy.caddy; do
+    install -m0644 "${repository_root}/deploy/home-dev/caddy-${installed}" "${fixture_root}/etc/caddy/Caddyfile.d/${installed}"
+  done
   printf '%s\n' "${hold_nonce}" >"${state_path}/provision-v9-rollout.hold"
   for unit in sentrybox-deploy-webhook.service sentrybox-deploy-request.socket; do
     dropin="${fixture_root}/etc/systemd/system/${unit}.d"
@@ -3130,7 +3169,9 @@ STUB
   run "$target_install" --control-only-v9 "$previous_sha" "$target_sha" "$target_digest" "$hold_nonce"
   [ "$status" -eq 0 ]
   [ "$(readlink "${control_path}/current")" = "releases/${target_sha}" ]
-  ! grep -Eq '^docker |^caddy |^tailscale |^systemctl (start|stop|reload|restart|enable|daemon-reload)' "${ERROR_HUB_COMMAND_LOG}"
+  ! grep -Eq '^docker .* (pull|run|stop|start|compose|rm) |^caddy |^tailscale |^systemctl (start|stop|reload|restart|enable|daemon-reload)' "${ERROR_HUB_COMMAND_LOG}"
+  grep -q '^docker .* inspect --type container ' "${ERROR_HUB_COMMAND_LOG}"
+  grep -q '^curl .*127.0.0.1:8141/health/ready' "${ERROR_HUB_COMMAND_LOG}"
   [ -f "${ERROR_HUB_FAKE_STATE}/active-sentrybox-worker-relay.socket" ]
 }
 
@@ -3169,4 +3210,23 @@ STUB
   [ "$status" -eq 0 ]
   grep -Fq "ERROR_HUB_DEPLOYED_SHA=${ERROR_HUB_EXPECTED_SHA}" "${fixture_root}/var/lib/sentrybox-deploy/current.env"
   [ -f "${fixture_root}/var/lib/sentrybox-deploy/provision-v9-rollout.pin" ]
+}
+
+@test "control-only install refuses an effective frozen v8 reconcile path and never publishes a pin" {
+  set_v9_held_fixture
+  : >"${ERROR_HUB_FAKE_STATE}/stale-effective-deploy-reconcile"
+  run "$target_install" --control-only-v9 "$previous_sha" "$target_sha" "$target_digest" "$hold_nonce"
+  [ "$status" -ne 0 ]
+  [ ! -e "${state_path}/provision-v9-rollout.pin" ]
+  [ "$(readlink "${control_path}/current")" = "releases/${previous_sha}" ]
+  ! grep -Eq '^caddy |^tailscale |^systemctl (start|stop|reload|restart|enable|daemon-reload)' "${ERROR_HUB_COMMAND_LOG}"
+}
+
+@test "control-only requires the expected healthy old container, not just an active exited unit" {
+  set_v9_held_fixture
+  export ERROR_HUB_FAKE_CONTAINER_STATE="running unhealthy"
+  run "$target_install" --control-only-v9 "$previous_sha" "$target_sha" "$target_digest" "$hold_nonce"
+  [ "$status" -ne 0 ]
+  [ ! -e "${state_path}/provision-v9-rollout.pin" ]
+  [ "$(readlink "${control_path}/current")" = "releases/${previous_sha}" ]
 }
