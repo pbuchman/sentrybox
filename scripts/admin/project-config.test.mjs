@@ -1,3 +1,4 @@
+import { createHash } from "node:crypto";
 import assert from "node:assert/strict";
 import { Buffer } from "node:buffer";
 import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
@@ -1056,4 +1057,152 @@ test("managed runtime verifies every stored mixed binding without provisioning c
     () => verifyMixedRuntimeBindings(filename, mixed),
     /stored ingest key does not match/u,
   );
+});
+
+test("protected configure partitions verified runtime bindings without adopting or ignoring foreign rows", async () => {
+  const database = fixtureDatabase();
+  database.exec(
+    readFileSync(
+      new URL(
+        "../../apps/server/src/storage/migrations/009_runtime_project_provisions.sql",
+        import.meta.url,
+      ),
+      "utf8",
+    ),
+  );
+  try {
+    applyProjectConfiguration({
+      database,
+      configuration: CONFIG,
+      createdAt: CREATED_AT,
+    });
+    const check = () =>
+      validateStoredProjectConfiguration({
+        database,
+        configuration: CONFIG,
+        environment: "dev",
+        expectedWebhookMode: "disabled",
+      });
+    const id = 73,
+      slug = "runtime-fixture",
+      name = "Runtime fixture";
+    database
+      .prepare("INSERT INTO projects VALUES(?,?,?,1,?,?)")
+      .run(id, slug, name, CREATED_AT, CREATED_AT);
+    const addKey = database.prepare(
+      "INSERT INTO project_ingest_keys(project_id,environment,public_key_hash,cors_origins_json,forwarding_mode,webhook_mode,created_at,updated_at) VALUES(?,?,?,'[]','disabled','disabled',?,?)",
+    );
+    const hash = Buffer.alloc(32, 31);
+    const key = Number(
+      addKey.run(id, "staging", hash, CREATED_AT, CREATED_AT).lastInsertRowid,
+    );
+    assert.throws(check);
+    database
+      .prepare(
+        "INSERT INTO runtime_project_provisions(operation_id,project_id,key_id,request_fingerprint,derivation_version,issued_key_hash,receiver_origin_hash,created_at,current_key_hash) VALUES(?,?,?,?,1,?,?,?,?)",
+      )
+      .run(
+        "11000000-0000-4000-8000-000000000001",
+        id,
+        key,
+        createHash("sha256")
+          .update(JSON.stringify([slug, name]))
+          .digest("hex"),
+        hash,
+        "1".repeat(64),
+        CREATED_AT,
+        hash,
+      );
+    assert.doesNotThrow(check);
+    addKey.run(id, "prod", Buffer.alloc(32, 32), CREATED_AT, CREATED_AT);
+    assert.throws(check);
+    database
+      .prepare(
+        "DELETE FROM project_ingest_keys WHERE project_id=? AND environment='prod'",
+      )
+      .run(id);
+    database
+      .prepare("UPDATE project_ingest_keys SET public_key_hash=? WHERE id=?")
+      .run(Buffer.alloc(32, 33), key);
+    assert.throws(check);
+    database
+      .prepare("UPDATE project_ingest_keys SET public_key_hash=? WHERE id=?")
+      .run(hash, key);
+    const { prepareRuntimeKeyChange, applyRuntimeKeyChange } =
+      await import("./runtime-project-key-change.mjs");
+    assert.throws(() =>
+      prepareRuntimeKeyChange(
+        database,
+        CONFIG,
+        String(CONFIG.projects[0].id),
+        "revoke",
+      ),
+    );
+    const rotate = prepareRuntimeKeyChange(
+      database,
+      CONFIG,
+      String(id),
+      "rotate",
+    );
+    assert.throws(() =>
+      applyRuntimeKeyChange(database, CONFIG, { ...rotate, keyId: key + 1 }),
+    );
+    applyRuntimeKeyChange(database, CONFIG, rotate);
+    assert.throws(() => applyRuntimeKeyChange(database, CONFIG, rotate));
+    assert.doesNotThrow(check);
+    const revoke = prepareRuntimeKeyChange(
+      database,
+      CONFIG,
+      String(id),
+      "revoke",
+    );
+    const forgedKey = "f".repeat(32);
+    const forgedHash = createHash("sha256").update(forgedKey).digest("hex");
+    assert.throws(() =>
+      applyRuntimeKeyChange(database, CONFIG, {
+        ...revoke,
+        revokedHash: forgedHash,
+      }),
+    );
+    assert.equal(revoke.revokedHash, undefined);
+    applyRuntimeKeyChange(database, CONFIG, revoke);
+    const lifecycle = database
+      .prepare(
+        "SELECT key_revision,key_state,issued_key_hash FROM runtime_project_provisions WHERE project_id=?",
+      )
+      .get(id);
+    assert.deepEqual(lifecycle, {
+      key_revision: 2,
+      key_state: "revoked",
+      issued_key_hash: hash,
+    });
+    const digestMatchesIngress = (digest) =>
+      database
+        .prepare(
+          "SELECT 1 FROM project_ingest_keys WHERE project_id=? AND public_key_hash=?",
+        )
+        .get(id, digest);
+    assert.equal(
+      digestMatchesIngress(Buffer.from(forgedHash, "hex")),
+      undefined,
+    );
+    assert.equal(digestMatchesIngress(hash), undefined);
+    assert.equal(
+      digestMatchesIngress(
+        createHash("sha256").update(new URL(rotate.dsn).username).digest(),
+      ),
+      undefined,
+    );
+    database
+      .prepare("UPDATE project_ingest_keys SET public_key_hash=? WHERE id=?")
+      .run(hash, key);
+    database
+      .prepare(
+        "UPDATE runtime_project_provisions SET current_key_hash=? WHERE project_id=?",
+      )
+      .run(hash, id);
+    assert.throws(check);
+  } finally {
+    database.close();
+  }
 });

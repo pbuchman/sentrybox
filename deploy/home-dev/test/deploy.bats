@@ -124,6 +124,10 @@ printf 'docker ERROR_HUB_IMAGE=%s %s\n' "${ERROR_HUB_IMAGE:-}" "$*" >>"${ERROR_H
 case "$1 $2 $3" in
   "info  "|"compose version ") exit 0 ;;
 esac
+if [ "${ERROR_HUB_CONTROL_ONLY_FIXTURE:-0}" = 1 ] && [ "$1 $2" = 'ps --no-trunc' ]; then
+  printf 'cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc\n'
+  exit 0
+fi
 if printf ' %s ' "$*" | grep -q ' compose .* ps -q sentrybox '; then
   if [ -f "${ERROR_HUB_FAKE_STATE}/running-image" ] || [ "${ERROR_HUB_FAKE_PORTS_BUSY:-0}" = 1 ]; then
     printf 'existing-container\n'
@@ -153,6 +157,17 @@ if [ "$1" = rm ] && [ "${ERROR_HUB_FAKE_RESTORE_CLEANUP_FAIL:-0}" = 1 ]; then
 fi
 if printf ' %s ' "$*" | grep -q ' exec -T sentrybox sha256sum '; then
   sha256sum -- "${ERROR_HUB_PROJECT_CONFIG_FILE}"
+  exit 0
+fi
+if printf ' %s ' "$*" | grep -q ' exec -T sentrybox test -r /run/secrets/sentrybox-project-provision '; then
+  [ "${ERROR_HUB_FAKE_PROVISION_MOUNT_MISSING:-0}" = 0 ]
+  exit
+fi
+if printf ' %s ' "$*" | grep -q ' exec -T sentrybox node scripts/admin/project-provision-control.mjs reopen '; then
+  digest="$(printf '%s' "$*" | sed -n 's/.*--previous-sha256 \([^ ]*\).*/\1/p')"
+  nonce="$(printf '%s' "$*" | sed -n 's/.*--transition-id \([^ ]*\).*/\1/p')"
+  [ "$(cat "${ERROR_HUB_FAKE_STATE}/provision")" = "paused ${digest} ${nonce}" ] || exit 1
+  printf 'ready %s' "${digest}" >"${ERROR_HUB_FAKE_STATE}/provision"
   exit 0
 fi
 if [ "$1" = compose ]; then
@@ -251,6 +266,19 @@ if [ "$1" = run ]; then
     cp "${snapshot_root}/snapshot.sqlite" "${data_root}/error-hub.sqlite"
     chown 1000:1000 "${data_root}/error-hub.sqlite"
   fi
+  if printf '%s' "$*" | grep -q 'provision-inspect'; then
+    if [ -f "${ERROR_HUB_FAKE_STATE}/provision" ]; then
+      cat "${ERROR_HUB_FAKE_STATE}/provision"
+    else
+      printf '%s' "${ERROR_HUB_FAKE_PROVISION_STATE:-absent}"
+    fi
+  fi
+  if printf '%s' "$*" | grep -q 'sentrybox-check=provision-pause'; then
+    digest="$(printf '%s' "$*" | sed -n 's/.*--previous-sha256 \([^ ]*\).*/\1/p')"
+    nonce="$(printf '%s' "$*" | sed -n 's/.*--transition-id \([^ ]*\).*/\1/p')"
+    [ "$(cat "${ERROR_HUB_FAKE_STATE}/provision")" = "ready ${digest}" ] || exit 1
+    printf 'paused %s %s' "${digest}" "${nonce}" >"${ERROR_HUB_FAKE_STATE}/provision"
+  fi
   if printf '%s' "$*" | grep -q 'rollback-integrity'; then
     [ "${ERROR_HUB_FAKE_PROBE_FAIL:-0}" = 1 ] && exit 125
     if [ "${ERROR_HUB_FAKE_INTEGRITY_FAIL:-0}" = 1 ]; then
@@ -323,6 +351,12 @@ while [ "$#" -gt 0 ]; do
   esac
 done
 case "${request_url}" in
+  http://127.0.0.1:8141/health/ready)
+    if [ "${ERROR_HUB_CONTROL_ONLY_FIXTURE:-0}" = 1 ]; then
+      printf '%s\n' '{"status":"ready"}'
+      exit 0
+    fi
+    ;;
   http://127.0.0.1:9003/github/workflow-run)
     count_file="${ERROR_HUB_FAKE_STATE}/webhook-probe-count"
     count=0
@@ -454,12 +488,40 @@ fi
 if [ "$1" = show ]; then
   unit="$2"
   case "$*" in
+    *--property=UnitPath*)
+      [ "${ERROR_HUB_CONTROL_ONLY_FIXTURE:-0}" = 1 ] || exit 1
+      printf '%s\n' '/etc/systemd/system /run/systemd/system /usr/lib/systemd/system'
+      ;;
     *--property=ActiveState*)
       if [ -f "${ERROR_HUB_FAKE_STATE}/active-${unit}" ]; then
         printf '%s\n' active
       else
         printf '%s\n' inactive
       fi
+      ;;
+    *--property=FragmentPath*|*--property=WorkingDirectory*|*--property=Exec*)
+      [ "${ERROR_HUB_CONTROL_ONLY_FIXTURE:-0}" = 1 ] || exit 1
+      name="${unit}"
+      [ "${unit}" != sentrybox-deploy-request@guard-inspect.service ] || name=sentrybox-deploy-request@.service
+      fragment="${ERROR_HUB_TEST_ROOT}/etc/systemd/system/${name}"
+      property="${3#--property=}"
+      if [ "${property}" = FragmentPath ]; then
+        printf '%s\n' "${fragment}"
+      else
+        value="$(sed -n "s/^${property}=//p" "${fragment}")"
+        if [ "${property}" = WorkingDirectory ]; then
+          printf '%s\n' "${value}"
+        elif [ -n "${value}" ]; then
+          if [ "${name}:${property}" = sentrybox-deploy.service:ExecStopPost ] && [ -f "${ERROR_HUB_FAKE_STATE}/stale-effective-deploy-reconcile" ]; then
+            value="/opt/sentrybox-control/releases/${ERROR_HUB_FAKE_HEAD_SHA}/deploy/home-dev/deploy.sh --reconcile-route"
+          fi
+          printf '{ path=%s ; argv[]=%s ; ignore_errors=no ; start_time=[n/a] ; stop_time=[n/a] ; pid=0 }\n' "${value%% *}" "${value}"
+        fi
+      fi
+      ;;
+    *--property=DropInPaths*)
+      path="${ERROR_HUB_TEST_ROOT}/etc/systemd/system/${unit}.d/90-provision-v9-rollout-hold.conf"
+      [ ! -f "${path}" ] || printf '%s\n' "${path}"
       ;;
     *--property=SubState*)
       if [ -f "${ERROR_HUB_FAKE_STATE}/active-${unit}" ]; then
@@ -1486,6 +1548,68 @@ EOF
   [ "${status}" -ne 0 ]
 }
 
+write_optional_provision_fixture_files() {
+  printf 'synthetic-only\n' >"${fixture_root}/var/lib/sentrybox/project-provision"
+  chown 1000:1000 "${fixture_root}/var/lib/sentrybox/project-provision"
+  chmod 0600 "${fixture_root}/var/lib/sentrybox/project-provision"
+  cp "${repository_root}/deploy/home-dev/compose.provision.yaml" \
+    "${fixture_root}/opt/sentrybox-control/current/deploy/home-dev/compose.provision.yaml"
+}
+
+enable_optional_provision_fixture() {
+  local control="${fixture_root}/opt/sentrybox-control"
+  local committed_sha='aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa'
+  local committed_index='sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa'
+  mkdir -p "${control}/releases"
+  mv "${control}/current" "${control}/releases/${committed_sha}"
+  ln -s "releases/${committed_sha}" "${control}/current"
+  cp "${repository_root}/deploy/home-dev/rollout-pin.sh" "${control}/current/deploy/home-dev/rollout-pin.sh"
+  printf 'enabled-v9 %s %s\n' "${committed_sha}" "${committed_index}" \
+    >"${fixture_root}/var/lib/sentrybox-deploy/runtime-project-provision-enabled"
+  chmod 0600 "${fixture_root}/var/lib/sentrybox-deploy/runtime-project-provision-enabled"
+  write_optional_provision_fixture_files
+}
+
+setup_fenced_previous() {
+  enable_optional_provision_fixture
+  write_runtime_state
+  printf 'live-with-newer-event\n' >"${fixture_root}/var/lib/sentrybox/data/error-hub.sqlite"
+  digest="$(sha256sum "${fixture_root}/opt/sentrybox-control/current/deploy/home-dev/config.example.json")"
+  printf 'ready %s' "${digest%% *}" >"${ERROR_HUB_FAKE_STATE}/provision"
+  export ERROR_HUB_FAKE_READINESS_FAIL=1
+}
+
+@test "automatic rollback reuses the parent pause for the compatible old image without rewinding" {
+  setup_fenced_previous
+  run "${repository_root}/deploy/home-dev/deploy.sh"
+  [ "${status}" -ne 0 ]
+  [ "$(cat "${ERROR_HUB_FAKE_STATE}/provision")" = "ready ${digest%% *}" ]
+  [ "$(grep -c 'sentrybox-check=provision-pause' "${ERROR_HUB_COMMAND_LOG}")" -eq 1 ]
+  grep -F 'project-provision-control.mjs reopen' "${ERROR_HUB_COMMAND_LOG}"
+  ! grep -F 'rollback-restore' "${ERROR_HUB_COMMAND_LOG}"
+  grep -Fx 'live-with-newer-event' "${fixture_root}/var/lib/sentrybox/data/error-hub.sqlite"
+}
+
+@test "automatic rollback rejects incompatible schema after pause and does not rewind or reopen" {
+  setup_fenced_previous
+  export ERROR_HUB_FAKE_INTEGRITY_FAIL=1
+  run "${repository_root}/deploy/home-dev/deploy.sh"
+  [ "${status}" -ne 0 ]
+  grep -E '^paused [0-9a-f]{64} [0-9a-f-]{36}$' "${ERROR_HUB_FAKE_STATE}/provision"
+  ! grep -E 'rollback-restore|project-provision-control.mjs reopen' "${ERROR_HUB_COMMAND_LOG}"
+  grep -Fx 'live-with-newer-event' "${fixture_root}/var/lib/sentrybox/data/error-hub.sqlite"
+  grep -F 'respond "temporarily unavailable" 503' "${fixture_root}/etc/caddy/Caddyfile.d/sentrybox.caddy"
+}
+
+@test "automatic rollback refuses a supplied pause without its inherited deploy lock" {
+  setup_fenced_previous
+  printf 'paused %s %s' "${digest%% *}" "11000000-0000-4000-8000-000000000001" >"${ERROR_HUB_FAKE_STATE}/provision"
+  run "${repository_root}/deploy/home-dev/rollback.sh" --automatic bogus     'ghcr.io/pbuchman/sentrybox@sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa'     "${ERROR_HUB_PRIVATE_ORIGIN}" "${digest%% *}" "11000000-0000-4000-8000-000000000001"
+  [ "${status}" -ne 0 ]
+  [[ "${output}" == *'requires the active deploy lock'* ]]
+  ! grep -E 'rollback-restore|project-provision-control.mjs reopen' "${ERROR_HUB_COMMAND_LOG}"
+}
+
 @test "automatic rollback retries the complete reconciliation after a transient previous-image start failure" {
   previous_sha='aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa'
   write_runtime_state \
@@ -1568,7 +1692,7 @@ EOF
   [ "$(wc -l <"${fixture_root}/var/lib/sentrybox-deploy/previous.env" | tr -d ' ')" -eq 3 ]
 }
 
-@test "rollback keeps a healthy database and restores a backup only after a failed integrity check" {
+@test "rollback keeps a healthy database and refuses automatic rewind on an incompatible verdict" {
   write_runtime_state
   cp "${fixture_root}/var/lib/sentrybox-deploy/current.env" \
     "${fixture_root}/var/lib/sentrybox-deploy/previous.env"
@@ -1602,9 +1726,10 @@ PYTHON
   ! grep -q ' stop --timeout 30 sentrybox' "${ERROR_HUB_COMMAND_LOG}"
   unset ERROR_HUB_FAKE_CHECKPOINT_FAIL
   run "${repository_root}/deploy/home-dev/rollback.sh"
-  [ "${status}" -eq 0 ]
-  [ "$(read_events)" = original ]
-  [ "$(stat -c '%u:%g' "${fixture_root}/var/lib/sentrybox/data/error-hub.sqlite")" = '1000:1000' ]
+  [ "${status}" -ne 0 ]
+  [[ "${output}" == *"Live data was preserved"* ]]
+  [ "$(read_events)" = 'original,post-snapshot-event' ]
+  ! grep -Eq 'rollback-restore|validate-checkpoint| stop --timeout 30 sentrybox' "${ERROR_HUB_COMMAND_LOG}"
 }
 
 @test "operator rollback uses the locally recorded previous release and the protected Compose" {
@@ -2957,4 +3082,299 @@ commit_candidate_and_repeat_request() {
   [ "${status}" -ne 0 ]
   grep -F 'sentrybox-check=reload-integrity' "${ERROR_HUB_COMMAND_LOG}"
   ! grep -E ' up -d |systemctl reload caddy' "${ERROR_HUB_COMMAND_LOG}"
+}
+
+@test "invalid optional provision source does not prevent trusted base runtime startup" {
+  write_runtime_state
+  printf 'enabled\n' >"${fixture_root}/var/lib/sentrybox-deploy/runtime-project-provision-enabled"
+  chmod 0600 "${fixture_root}/var/lib/sentrybox-deploy/runtime-project-provision-enabled"
+  printf 'reference-and-runtime-events\n' >"${fixture_root}/var/lib/sentrybox/data/error-hub.sqlite"
+
+  run "${repository_root}/deploy/home-dev/runtime.sh" start
+
+  [ "${status}" -eq 0 ]
+  [[ "${output}" == *'Runtime project creation is disabled; the optional provisioning inputs are unavailable or invalid.'* ]]
+  grep -E 'compose .*compose.yaml up -d' "${ERROR_HUB_COMMAND_LOG}"
+  ! grep -F 'compose.provision.yaml' "${ERROR_HUB_COMMAND_LOG}"
+  grep -Fx 'reference-and-runtime-events' "${fixture_root}/var/lib/sentrybox/data/error-hub.sqlite"
+}
+
+@test "compatible base recovery does not report provisioning ready when optional source is missing" {
+  setup_fenced_previous
+  rm -- "${fixture_root}/var/lib/sentrybox/project-provision"
+  run "${repository_root}/deploy/home-dev/deploy.sh"
+
+  [ "${status}" -ne 0 ]
+  [[ "${output}" == *'Runtime project creation remains paused; optional provisioning was not restored.'* ]]
+  grep -E '^paused [0-9a-f]{64} [0-9a-f-]{36}$' "${ERROR_HUB_FAKE_STATE}/provision"
+  ! grep -E 'rollback-restore|project-provision-control.mjs reopen' "${ERROR_HUB_COMMAND_LOG}"
+  grep -Fx 'live-with-newer-event' "${fixture_root}/var/lib/sentrybox/data/error-hub.sqlite"
+  run grep -F 'respond "temporarily unavailable" 503' "${fixture_root}/etc/caddy/Caddyfile.d/sentrybox.caddy"
+  [ "${status}" -ne 0 ]
+}
+
+@test "compatible base recovery leaves creation paused if the optional mount is absent despite valid host inputs" {
+  setup_fenced_previous
+  export ERROR_HUB_FAKE_PROVISION_MOUNT_MISSING=1
+  run "${repository_root}/deploy/home-dev/deploy.sh"
+
+  [ "${status}" -ne 0 ]
+  [[ "${output}" == *'Runtime project creation remains paused; optional provisioning was not restored.'* ]]
+  grep -E '^paused [0-9a-f]{64} [0-9a-f-]{36}$' "${ERROR_HUB_FAKE_STATE}/provision"
+  grep -F 'exec -T sentrybox test -r /run/secrets/sentrybox-project-provision' "${ERROR_HUB_COMMAND_LOG}"
+  ! grep -E 'rollback-restore|project-provision-control.mjs reopen' "${ERROR_HUB_COMMAND_LOG}"
+  grep -Fx 'live-with-newer-event' "${fixture_root}/var/lib/sentrybox/data/error-hub.sqlite"
+  run grep -F 'respond "temporarily unavailable" 503' "${fixture_root}/etc/caddy/Caddyfile.d/sentrybox.caddy"
+  [ "${status}" -ne 0 ]
+}
+
+write_v9_rollout_pin() {
+  printf 'v1 %s %s %s\n' "$1" "$2" '66666666-6666-4666-8666-666666666666' >"${fixture_root}/var/lib/sentrybox-deploy/provision-v9-rollout.pin"
+  chmod 0600 "${fixture_root}/var/lib/sentrybox-deploy/provision-v9-rollout.pin"
+}
+
+set_v9_held_fixture() {
+  previous_sha="${ERROR_HUB_FAKE_HEAD_SHA}"
+  target_sha="${ERROR_HUB_EXPECTED_SHA}"
+  target_digest='sha256:bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb'
+  hold_nonce='66666666-6666-4666-8666-666666666666'
+  state_path="${fixture_root}/var/lib/sentrybox-deploy"
+  control_path="${fixture_root}/opt/sentrybox-control"
+  target_install="${control_path}/releases/${target_sha}/deploy/home-dev/install.sh"
+  rm "${state_path}/deploy-request.json"
+  write_runtime_state
+  mkdir -p "${control_path}/releases/${previous_sha}/deploy" "${control_path}/releases/${target_sha}/deploy"
+  cp -R "${repository_root}/deploy/home-dev" "${control_path}/releases/${previous_sha}/deploy/"
+  cp -R "${repository_root}/deploy/home-dev" "${control_path}/releases/${target_sha}/deploy/"
+  rm -r "${control_path}/current"
+  ln -s "releases/${previous_sha}" "${control_path}/current"
+  : >"${ERROR_HUB_FAKE_STATE}/active-sentrybox.service"
+  : >"${ERROR_HUB_FAKE_STATE}/active-sentrybox-worker-relay.socket"
+  export ERROR_HUB_CONTROL_ONLY_FIXTURE=1
+  cat >"${fixture_root}/fake-bin/busctl" <<'STUB'
+#!/bin/sh
+[ "$1 $2 $3 $4 $6 $7" = '--system --json=short get-property org.freedesktop.systemd1 org.freedesktop.systemd1.Unit Conditions' ] || exit 1
+case "$5" in
+  /org/freedesktop/systemd1/unit/sentrybox_2ddeploy_2dwebhook_2eservice|/org/freedesktop/systemd1/unit/sentrybox_2ddeploy_2drequest_2esocket) ;;
+  *) exit 1 ;;
+esac
+if [ -f "${ERROR_HUB_FAKE_STATE}/stale-v9-condition" ]; then
+  printf '%s\n' '{"type":"a(sbbsi)","data":[]}'
+else
+  printf '%s\n' '{"type":"a(sbbsi)","data":[["ConditionPathExists",false,true,"/var/lib/sentrybox-deploy/provision-v9-rollout.hold",0]]}'
+fi
+STUB
+  chmod +x "${fixture_root}/fake-bin/busctl"
+  printf '%s' 'ghcr.io/pbuchman/sentrybox@sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa' >"${ERROR_HUB_FAKE_STATE}/running-image"
+  for installed in sentrybox.service sentrybox-deploy.service sentrybox-deploy-webhook.service \
+    sentrybox-deploy-request@.service sentrybox-deploy-bootstrap.service sentrybox-deploy-request.socket; do
+    install -m0644 "${repository_root}/deploy/home-dev/${installed}" "${fixture_root}/etc/systemd/system/${installed}"
+  done
+  for installed in sentrybox.caddy sentrybox-deploy.caddy; do
+    install -m0644 "${repository_root}/deploy/home-dev/caddy-${installed}" "${fixture_root}/etc/caddy/Caddyfile.d/${installed}"
+  done
+  printf '%s\n' "${hold_nonce}" >"${state_path}/provision-v9-rollout.hold"
+  for unit in sentrybox-deploy-webhook.service sentrybox-deploy-request.socket; do
+    dropin="${fixture_root}/etc/systemd/system/${unit}.d"
+    mkdir -m0755 "$dropin"
+    printf '[Unit]\nConditionPathExists=!/var/lib/sentrybox-deploy/provision-v9-rollout.hold\n' >"${dropin}/90-provision-v9-rollout-hold.conf"
+    chmod 0644 "${dropin}/90-provision-v9-rollout-hold.conf"
+  done
+}
+
+@test "rollout pin rejects wrong request SHA or wrong approved index before any containers or routing" {
+  write_v9_rollout_pin "${ERROR_HUB_FAKE_HEAD_SHA}" "sha256:$(printf 'b%.0s' {1..64})"
+  run "${repository_root}/deploy/home-dev/deploy.sh"
+  [ "$status" -ne 0 ]
+  [[ "$output" == *"not the pinned canonical rollout"* ]]
+  ! grep -Eq '^docker |^caddy |^systemctl .* (start|stop|reload)' "${ERROR_HUB_COMMAND_LOG}"
+
+  write_valid_request
+  write_v9_rollout_pin "${ERROR_HUB_EXPECTED_SHA}" "sha256:$(printf 'a%.0s' {1..64})"
+  run "${repository_root}/deploy/home-dev/deploy.sh"
+  [ "$status" -ne 0 ]
+  [[ "$output" == *"not the pinned canonical rollout"* ]]
+  ! grep -Eq '^docker |^caddy |^systemctl .* (start|stop|reload)' "${ERROR_HUB_COMMAND_LOG}"
+}
+
+@test "control-only install holds pin through selector interruption and resumes only the exact target without service writes" {
+  set_v9_held_fixture
+  cat >"${fixture_root}/fake-bin/mv" <<'STUB'
+#!/bin/sh
+for last; do :; done
+if [ "$last" = "${ERROR_HUB_TEST_ROOT}/opt/sentrybox-control/current" ] && [ "${ERROR_HUB_FIXTURE_FAIL_SELECTOR:-0}" = 1 ]; then
+  [ -f "${ERROR_HUB_TEST_ROOT}/var/lib/sentrybox-deploy/provision-v9-rollout.pin" ] || exit 98
+  exit 73
+fi
+exec /bin/mv "$@"
+STUB
+  chmod +x "${fixture_root}/fake-bin/mv"
+  export ERROR_HUB_FIXTURE_FAIL_SELECTOR=1
+  run "$target_install" --control-only-v9 "$previous_sha" "$target_sha" "$target_digest" "$hold_nonce"
+  [ "$status" -ne 0 ]
+  [ "$(readlink "${control_path}/current")" = "releases/${previous_sha}" ]
+  grep -Fxq "v1 ${target_sha} ${target_digest} ${hold_nonce}" "${state_path}/provision-v9-rollout.pin"
+  unset ERROR_HUB_FIXTURE_FAIL_SELECTOR
+  run "$target_install" --control-only-v9 "$previous_sha" "$target_sha" "$target_digest" "$hold_nonce"
+  [ "$status" -eq 0 ]
+  [ "$(readlink "${control_path}/current")" = "releases/${target_sha}" ]
+  ! grep -Eq '^docker .* (pull|run|stop|start|compose|rm) |^caddy |^tailscale |^systemctl (start|stop|reload|restart|enable|daemon-reload)' "${ERROR_HUB_COMMAND_LOG}"
+  grep -q '^docker .* inspect --type container ' "${ERROR_HUB_COMMAND_LOG}"
+  grep -q '^curl .*127.0.0.1:8141/health/ready' "${ERROR_HUB_COMMAND_LOG}"
+  [ -f "${ERROR_HUB_FAKE_STATE}/active-sentrybox-worker-relay.socket" ]
+}
+
+@test "control-only install rejects a missing hold, changed unit and existing in-flight deployment" {
+  set_v9_held_fixture
+  test_cmd=("$target_install" --control-only-v9 "$previous_sha" "$target_sha" "$target_digest" "$hold_nonce")
+  : >"${ERROR_HUB_FAKE_STATE}/active-sentrybox-deploy.service"
+  run "${test_cmd[@]}"
+  [ "$status" -ne 0 ]
+  rm "${ERROR_HUB_FAKE_STATE}/active-sentrybox-deploy.service"
+  target_unit="${target_install%/*}/sentrybox.service"
+  printf '# wrong change\n' >>"$target_unit"
+  run "${test_cmd[@]}"
+  [ "$status" -ne 0 ]
+  cp "${repository_root}/deploy/home-dev/sentrybox.service" "$target_unit"
+  rm "${state_path}/provision-v9-rollout.hold"
+  run "${test_cmd[@]}"
+  [ "$status" -ne 0 ]
+  [ ! -e "${state_path}/provision-v9-rollout.pin" ]
+  [ "$(readlink "${control_path}/current")" = "releases/${previous_sha}" ]
+}
+
+@test "rollout pin preserves the hold and normal exact release lifecycle without accepting a successor" {
+  digest="sha256:$(printf 'b%.0s' {1..64})"
+  write_v9_rollout_pin "${ERROR_HUB_EXPECTED_SHA}" "$digest"
+  hold="${fixture_root}/var/lib/sentrybox-deploy/provision-v9-rollout.hold"
+  printf '%s\n' '66666666-6666-4666-8666-666666666666' >"$hold"
+  run "${repository_root}/deploy/home-dev/deploy.sh"
+  [ "$status" -ne 0 ]
+  [[ "$output" == *"intake is held"* ]]
+  [ -f "${fixture_root}/var/lib/sentrybox-deploy/deploy-request.json" ]
+  ! grep -Eq '^docker |^caddy ' "${ERROR_HUB_COMMAND_LOG}"
+
+  rm "$hold"
+  run "${repository_root}/deploy/home-dev/deploy.sh"
+  [ "$status" -eq 0 ]
+  grep -Fq "ERROR_HUB_DEPLOYED_SHA=${ERROR_HUB_EXPECTED_SHA}" "${fixture_root}/var/lib/sentrybox-deploy/current.env"
+  [ -f "${fixture_root}/var/lib/sentrybox-deploy/provision-v9-rollout.pin" ]
+}
+
+@test "control-only install refuses an effective frozen v8 reconcile path and never publishes a pin" {
+  set_v9_held_fixture
+  : >"${ERROR_HUB_FAKE_STATE}/stale-effective-deploy-reconcile"
+  run "$target_install" --control-only-v9 "$previous_sha" "$target_sha" "$target_digest" "$hold_nonce"
+  [ "$status" -ne 0 ]
+  [ ! -e "${state_path}/provision-v9-rollout.pin" ]
+  [ "$(readlink "${control_path}/current")" = "releases/${previous_sha}" ]
+  ! grep -Eq '^caddy |^tailscale |^systemctl (start|stop|reload|restart|enable|daemon-reload)' "${ERROR_HUB_COMMAND_LOG}"
+}
+
+@test "control-only requires the expected healthy old container, not just an active exited unit" {
+  set_v9_held_fixture
+  export ERROR_HUB_FAKE_CONTAINER_STATE="running unhealthy"
+  run "$target_install" --control-only-v9 "$previous_sha" "$target_sha" "$target_digest" "$hold_nonce"
+  [ "$status" -ne 0 ]
+  [ ! -e "${state_path}/provision-v9-rollout.pin" ]
+  [ "$(readlink "${control_path}/current")" = "releases/${previous_sha}" ]
+}
+
+@test "control-only rejects an instance-specific request override beyond the representative probe" {
+  set_v9_held_fixture
+  instance_override="${fixture_root}/run/systemd/system/sentrybox-deploy-request@9-peer.service.d"
+  mkdir -p "${instance_override}"
+  printf '[Service]\nExecStart=\n' >"${instance_override}/override.conf"
+  run "$target_install" --control-only-v9 "$previous_sha" "$target_sha" "$target_digest" "$hold_nonce"
+  [ "$status" -ne 0 ]
+  [ ! -e "${state_path}/provision-v9-rollout.pin" ]
+  [ "$(readlink "${control_path}/current")" = "releases/${previous_sha}" ]
+}
+
+@test "control-only rejects a stale manager condition even when the expected drop-in bytes are present" {
+  set_v9_held_fixture
+  : >"${ERROR_HUB_FAKE_STATE}/stale-v9-condition"
+  run "$target_install" --control-only-v9 "$previous_sha" "$target_sha" "$target_digest" "$hold_nonce"
+  [ "$status" -ne 0 ]
+  [ ! -e "${state_path}/provision-v9-rollout.pin" ]
+}
+
+select_bootstrap_image_gate_fixture() {
+  set_v9_held_fixture
+  : >"${ERROR_HUB_COMMAND_LOG}"
+  ln -sfn "releases/${target_sha}" "${control_path}/current"
+  rm "${state_path}/provision-v9-rollout.hold"
+  write_optional_provision_fixture_files
+  printf 'enabled\n' >"${state_path}/runtime-project-provision-enabled"
+  chmod 0600 "${state_path}/runtime-project-provision-enabled"
+  write_v9_rollout_pin "${target_sha}" "${target_digest}"
+}
+
+try_bootstrap_compose_up() {
+  run env ERROR_HUB_IMAGE="$1" bash -c '
+    set -euo pipefail
+    source "$1"
+    ERROR_HUB_RUNTIME_ENV_FILE="${error_hub_runtime_environment_file}" error_hub_docker_compose up -d sentrybox
+  ' _ "${repository_root}/deploy/home-dev/common.sh"
+  [ "$status" -eq 0 ]
+}
+
+@test "ordinary reboot of the old committed image cannot inherit the optional mount via a generic enabled marker" {
+  select_bootstrap_image_gate_fixture
+  run "${repository_root}/deploy/home-dev/runtime.sh" start
+  [ "$status" -eq 0 ]
+  grep -F ' up -d' "${ERROR_HUB_COMMAND_LOG}"
+  ! grep -F 'compose.provision.yaml' "${ERROR_HUB_COMMAND_LOG}"
+}
+
+@test "only the exact approved first image and selected guarded controller get the bootstrap mount" {
+  select_bootstrap_image_gate_fixture
+  flag="${state_path}/runtime-project-provision-enabled"
+  printf 'enabled-v9 %s %s\n' "${target_sha}" "${target_digest}" >"$flag"
+  candidate="ghcr.io/pbuchman/sentrybox@${target_digest}"
+  old="ghcr.io/pbuchman/sentrybox@sha256:$(printf 'a%.0s' {1..64})"
+
+  run "${repository_root}/deploy/home-dev/runtime.sh" start
+  [ "$status" -eq 0 ]
+  ! grep -F 'compose.provision.yaml' "${ERROR_HUB_COMMAND_LOG}"
+
+  : >"${ERROR_HUB_COMMAND_LOG}"
+  try_bootstrap_compose_up "$candidate"
+  grep -F 'compose.provision.yaml' "${ERROR_HUB_COMMAND_LOG}"
+
+  : >"${ERROR_HUB_COMMAND_LOG}"
+  printf '%s\n' "${hold_nonce}" >"${state_path}/provision-v9-rollout.hold"
+  try_bootstrap_compose_up "$candidate"
+  ! grep -F 'compose.provision.yaml' "${ERROR_HUB_COMMAND_LOG}"
+  rm "${state_path}/provision-v9-rollout.hold"
+
+  : >"${ERROR_HUB_COMMAND_LOG}"
+  ln -sfn "releases/${previous_sha}" "${control_path}/current"
+  try_bootstrap_compose_up "$candidate"
+  ! grep -F 'compose.provision.yaml' "${ERROR_HUB_COMMAND_LOG}"
+
+  ln -sfn "releases/${target_sha}" "${control_path}/current"
+  chmod 0644 "$flag"
+  : >"${ERROR_HUB_COMMAND_LOG}"
+  try_bootstrap_compose_up "$candidate"
+  ! grep -F 'compose.provision.yaml' "${ERROR_HUB_COMMAND_LOG}"
+  chmod 0600 "$flag"
+
+  : >"${ERROR_HUB_COMMAND_LOG}"
+  rm "${state_path}/provision-v9-rollout.pin"
+  try_bootstrap_compose_up "$candidate"
+  ! grep -F 'compose.provision.yaml' "${ERROR_HUB_COMMAND_LOG}"
+
+  : >"${ERROR_HUB_COMMAND_LOG}"
+  write_runtime_state "$candidate" "${target_sha}"
+  try_bootstrap_compose_up "$candidate"
+  grep -F 'compose.provision.yaml' "${ERROR_HUB_COMMAND_LOG}"
+  : >"${ERROR_HUB_COMMAND_LOG}"
+  write_v9_rollout_pin "${target_sha}" "sha256:$(printf 'a%.0s' {1..64})"
+  try_bootstrap_compose_up "$candidate"
+  ! grep -F 'compose.provision.yaml' "${ERROR_HUB_COMMAND_LOG}"
+  rm "${state_path}/provision-v9-rollout.pin"
+  : >"${ERROR_HUB_COMMAND_LOG}"
+  try_bootstrap_compose_up "$old"
+  ! grep -F 'compose.provision.yaml' "${ERROR_HUB_COMMAND_LOG}"
 }

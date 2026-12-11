@@ -328,24 +328,17 @@ describe("batch issue list", () => {
     ).toBe(true);
   });
 
-  it("does not leave the replacement scope blocked when catalog arrives with the abandoned drain", async () => {
+  it("does not leave the replacement scope blocked while the shared catalogue is preserved", async () => {
     const { base, response, first, second } = await setupPaginated();
-    const originalCatalog = await base.getFacets(new URLSearchParams());
-    const newCatalog = delayed<typeof originalCatalog>();
     const mutation = delayed<IssueMutationResult>();
     const mutateIssue = vi.fn(async () => mutation.promise);
-    let replacement = false;
-    const getFacets = vi.fn(async (filters: URLSearchParams) =>
-      replacement && !filters.has("project")
-        ? newCatalog.promise
-        : base.getFacets(filters),
-    );
+    const listProjects = vi.fn(base.listProjects);
     const listIssues = vi.fn(async (filters: URLSearchParams) => ({
       ...response,
       items: filters.get("status") === "resolved" ? [second] : [first],
       nextCursor: null,
     }));
-    await open({ ...base, getFacets, listIssues, mutateIssue });
+    await open({ ...base, listProjects, listIssues, mutateIssue });
     await userEvent.click(
       screen.getByRole("checkbox", { name: /^Select displayed issues/ }),
     );
@@ -354,20 +347,16 @@ describe("batch issue list", () => {
     );
     expect(mutateIssue).toHaveBeenCalledTimes(1);
 
-    replacement = true;
     await act(async () => {
       window.history.pushState({}, "", "/?project=intexuraos&status=resolved");
       window.dispatchEvent(new PopStateEvent("popstate"));
     });
-    await screen.findByText("Loading projects…");
-    await waitFor(() =>
-      expect(
-        getFacets.mock.calls.filter(([f]) => !f.has("project")).length,
-      ).toBe(2),
-    );
+    expect(screen.queryByText("Loading projects…")).toBeNull();
+    expect(listProjects).toHaveBeenCalledTimes(1);
+    // The persistent catalogue now lets the replacement route load at once.
+    await screen.findByRole("link", { name: second.title });
 
     await act(async () => {
-      newCatalog.complete(originalCatalog);
       mutation.complete("confirmed");
     });
     await screen.findByRole("link", { name: second.title });
@@ -375,7 +364,7 @@ describe("batch issue list", () => {
       listIssues.mock.calls.filter(
         ([filters]) => filters.get("status") === "resolved",
       ),
-    ).toHaveLength(1);
+    ).toHaveLength(2); // Initial read, followed by one abandoned-drain reconciliation.
     await waitFor(() => {
       expect((checkboxes()[0] as HTMLInputElement).disabled).toBe(false);
     });

@@ -1,0 +1,108 @@
+import { createHash } from "node:crypto";
+import {
+  chmodSync,
+  mkdtempSync,
+  rmSync,
+  symlinkSync,
+  writeFileSync,
+} from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { afterEach, expect, it } from "vitest";
+import { readOptionalProjectProvisionAuthority } from "./main.js";
+import { loadProjectProvisionAuthority as load } from "./secrets.js";
+
+const token = "1".repeat(64);
+const seed = "2".repeat(64);
+const host = "receiver.example.test:8443";
+const origin = `https://${host}`;
+const manifest =
+  JSON.stringify({
+    version: 3,
+    publicBaseUrl: origin,
+    projects: [{ id: 7, slug: "reserved" }],
+  }) + "\n";
+const refs = `SENTRYBOX_PROJECT_PROVISION_TOKEN=${token}\nSENTRYBOX_PROJECT_RECEIPT_SEED_V1=${seed}\n`;
+const dirs: string[] = [];
+afterEach(() => {
+  for (const dir of dirs.splice(0))
+    rmSync(dir, { recursive: true, force: true });
+});
+
+function files() {
+  const dir = mkdtempSync(join(tmpdir(), "sentrybox-provision-config-"));
+  dirs.push(dir);
+  const credentials = join(dir, "private.env");
+  const config = join(dir, "admitted.json");
+  writeFileSync(credentials, refs, { mode: 0o600 });
+  writeFileSync(config, manifest);
+  return {
+    dir,
+    credentials,
+    config,
+    env: {
+      ERROR_HUB_PROJECT_PROVISION_SECRETS_FILE: credentials,
+      ERROR_HUB_PROJECT_CONFIG_FILE: config,
+    },
+  };
+}
+
+it("does not read configuration files unless a separate protected writer credential is configured", () => {
+  expect(
+    load({ ERROR_HUB_PROJECT_CONFIG_FILE: "/fixture/missing" }, [host]),
+  ).toBeUndefined();
+});
+
+it("projects exact immutable manifest bytes and hides credentials behind narrow operations", () => {
+  const { env } = files();
+  const authority = load(env, [host]);
+  expect(authority?.configuration).toEqual({
+    manifestSha256: createHash("sha256").update(manifest).digest("hex"),
+    publicOrigin: origin,
+    reservations: [{ id: 7, slug: "reserved" }],
+  });
+  expect(authority?.authorize(token)).toBe(true);
+  expect(authority?.authorize(seed)).toBe(false);
+  expect(authority?.derive("fixture")).toMatch(/^[a-f0-9]{32}$/u);
+  expect(authority?.derive("other")).not.toBe(authority?.derive("fixture"));
+  expect(JSON.stringify(authority)).not.toContain(seed);
+});
+
+it("refuses a credential symlink, unsafe mode, unexpected secret or unapproved public receiver", () => {
+  const { env, dir, credentials } = files();
+  const symlink = join(dir, "link.env");
+  symlinkSync(credentials, symlink);
+  expect(() =>
+    load({ ...env, ERROR_HUB_PROJECT_PROVISION_SECRETS_FILE: symlink }, [host]),
+  ).toThrow("Invalid project provision credentials");
+  chmodSync(credentials, 0o640);
+  expect(() => load(env, [host])).toThrow(
+    "Invalid project provision credentials",
+  );
+  chmodSync(credentials, 0o600);
+  writeFileSync(credentials, refs + `UNRELATED=${token}\n`);
+  expect(() => load(env, [host])).toThrow(
+    "Invalid project provision credentials",
+  );
+  writeFileSync(credentials, refs);
+  expect(() => load(env, ["other.example.test"])).toThrow(
+    "Invalid admitted project configuration",
+  );
+});
+
+it("disables only optional runtime provisioning when an admitted file cannot be read", () => {
+  const { env } = files();
+  const report: string[] = [];
+  const ignored = {
+    ...env,
+    ERROR_HUB_PROJECT_PROVISION_SECRETS_FILE: "/fixture/missing",
+  };
+  expect(
+    readOptionalProjectProvisionAuthority(ignored, [host], (text) =>
+      report.push(text),
+    ),
+  ).toBeUndefined();
+  expect(report).toEqual([
+    "Optional project provisioning disabled: invalid configuration",
+  ]);
+});

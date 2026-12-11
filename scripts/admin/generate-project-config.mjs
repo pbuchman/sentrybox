@@ -6,6 +6,7 @@ import { resolve } from "node:path";
 import process from "node:process";
 import { fileURLToPath, pathToFileURL, URL } from "node:url";
 
+import { verifyRuntimeProjectPartition } from "./runtime-project-bindings.mjs";
 import {
   validateDeliveryTransition,
   validateHomeDevProfile,
@@ -16,6 +17,10 @@ const require = createRequire(moduleAnchor());
 const Database = require("better-sqlite3");
 
 export function verifyMixedRuntimeBindings(filename, configuration) {
+  return verifyProtectedRuntimeBindings(filename, configuration);
+}
+
+export function verifyProtectedRuntimeBindings(filename, configuration) {
   const database = new Database(filename, {
     readonly: true,
     fileMustExist: true,
@@ -26,7 +31,8 @@ export function verifyMixedRuntimeBindings(filename, configuration) {
       validateStoredProjectConfiguration({
         database,
         configuration,
-        incrementalMixed: true,
+        incrementalMixed: configuration.version === 3,
+        allowCurrentDelivery: configuration.version !== 2,
         expectedWebhookMode: "disabled",
       }),
     )();
@@ -344,13 +350,18 @@ export function validateStoredProjectConfiguration(options) {
     throw new TypeError("live validation requires the expected baseline");
   }
   assertConfigurationSchema(options.database);
+  const { runtimeProjects, runtimeKeys } = verifyRuntimeProjectPartition(
+    options.database,
+    configuration,
+  );
   const projects = options.database
     .prepare(
       `SELECT id, slug, name, enabled
        FROM projects
        ORDER BY id`,
     )
-    .all();
+    .all()
+    .filter((row) => !runtimeProjects.has(row.id));
   if (!incrementalMixed && projects.length !== configuration.projects.length) {
     throw new Error("stored project count does not match configuration");
   }
@@ -378,17 +389,33 @@ export function validateStoredProjectConfiguration(options) {
     }
   }
 
-  const selectRows = `SELECT project_id, environment, public_key_hash,
-                             cors_origins_json, forwarding_mode,
-                             forwarding_secret_ref, webhook_mode,
-                             webhook_target_url, webhook_secret_ref, enabled_at
-                      FROM project_ingest_keys
-                      ${mixed || environment === null ? "" : "WHERE environment = ?"}
-                      ORDER BY project_id, environment`;
+  const manifestKeys = new Set(
+    configuration.ingestKeys.map((key) =>
+      JSON.stringify([key.projectId, key.environment]),
+    ),
+  );
+  const allRows = options.database
+    .prepare(
+      `SELECT id, project_id, environment, public_key_hash, cors_origins_json,
+            forwarding_mode, forwarding_secret_ref, webhook_mode, webhook_target_url,
+            webhook_secret_ref, enabled_at
+     FROM project_ingest_keys ORDER BY project_id, environment`,
+    )
+    .all()
+    .filter((row) => !runtimeKeys.has(row.id));
+  if (
+    allRows.some(
+      (row) =>
+        !manifestKeys.has(JSON.stringify([row.project_id, row.environment])) ||
+        !Buffer.isBuffer(row.public_key_hash) ||
+        row.public_key_hash.length !== 32,
+    )
+  )
+    throw new Error("stored ingest key is not configured");
   const rows =
     mixed || environment === null
-      ? options.database.prepare(selectRows).all()
-      : options.database.prepare(selectRows).all(environment);
+      ? allRows
+      : allRows.filter((row) => row.environment === environment);
   if (!incrementalMixed && rows.length !== expectedIngestKeys.length) {
     throw new Error("stored ingest key count does not match configuration");
   }
@@ -432,9 +459,10 @@ export function validateStoredProjectConfiguration(options) {
     }
     hashes.add(hash);
     const outOfScope =
-      mixed &&
-      (incrementalMixed ||
-        (environment !== null && key.environment !== environment));
+      options.allowCurrentDelivery === true ||
+      (mixed &&
+        (incrementalMixed ||
+          (environment !== null && key.environment !== environment)));
     const custom = mixed && key.codeAgent === null;
     const rowExpectedMode = custom
       ? "disabled"

@@ -2,7 +2,7 @@ import { fileURLToPath, pathToFileURL } from "node:url";
 import { dirname, resolve } from "node:path";
 import { loadPublicServerConfig } from "./config.js";
 import { startRuntime } from "./runtime.js";
-import { loadSecretStore } from "./secrets.js";
+import { loadProjectProvisionAuthority, loadSecretStore } from "./secrets.js";
 
 type Environment = Readonly<Record<string, string | undefined>>;
 
@@ -20,7 +20,15 @@ export async function runMain(
     environment.ERROR_HUB_REQUIRED_SECRET_REFERENCES ?? "",
   );
   const secrets = loadSecretStore({ environment, requiredReferences });
+  const publicIngestHosts = commaSeparated(
+    environment.ERROR_HUB_PUBLIC_INGEST_HOSTS ?? "errors.intexuraos.cloud",
+  );
+  const projectProvisioning = readOptionalProjectProvisionAuthority(
+    environment,
+    publicIngestHosts,
+  );
   const runtime = await startRuntime({
+    ...(projectProvisioning === undefined ? {} : { projectProvisioning }),
     databasePath,
     dataDirectory: dirname(databasePath),
     staticRoot: fileURLToPath(new URL("../private-ui/", import.meta.url)),
@@ -48,9 +56,7 @@ export async function runMain(
     organizationSlug: environment.ERROR_HUB_ORGANIZATION_SLUG ?? "intexuraos",
     allowedHosts: [privateOrigin.host],
     allowedOrigins: [privateOrigin.origin],
-    publicIngestHosts: commaSeparated(
-      environment.ERROR_HUB_PUBLIC_INGEST_HOSTS ?? "errors.intexuraos.cloud",
-    ),
+    publicIngestHosts,
     grafanaExploreUrl: readGrafanaExploreUrl(environment),
     secrets,
     publicLimits: {
@@ -70,6 +76,22 @@ export async function runMain(
     },
   });
   await waitForShutdown(runtime.close);
+}
+
+export function readOptionalProjectProvisionAuthority(
+  environment: Environment,
+  publicIngestHosts: readonly string[],
+  report: (message: string) => void = (message) => {
+    process.stderr.write(`${message}\n`);
+  },
+): ReturnType<typeof loadProjectProvisionAuthority> {
+  try {
+    return loadProjectProvisionAuthority(environment, publicIngestHosts);
+  } catch {
+    // Invalid optional provisioning authority may not disable ordinary ingest.
+    report("Optional project provisioning disabled: invalid configuration");
+    return undefined;
+  }
 }
 
 export function readGrafanaExploreUrl(environment: Environment): URL | null {

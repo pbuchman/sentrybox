@@ -1,10 +1,12 @@
 import type { ReactNode } from "react";
-import type { FacetValue, SystemStatus } from "../api/client.js";
+import type { SystemStatus } from "../api/client.js";
+import type { ProjectEntry } from "../api/project-contract.js";
 import { Icon } from "./icons.js";
 import { useMedia } from "./use-media.js";
 
 interface AppShellProps {
-  readonly projects: readonly FacetValue[];
+  readonly projects: readonly ProjectEntry[];
+  readonly onNewProject: ((trigger: HTMLButtonElement) => void) | undefined;
   readonly activeProjectSlug: string | null;
   readonly system: SystemStatus | null;
   readonly onSelectProject: (slug: string) => void;
@@ -14,6 +16,7 @@ interface AppShellProps {
 
 export function AppShell({
   projects,
+  onNewProject,
   activeProjectSlug,
   system,
   onSelectProject,
@@ -21,9 +24,7 @@ export function AppShell({
   children,
 }: AppShellProps) {
   const mobile = useMedia("(max-width: 760px)");
-  const active = projects.find(
-    (project) => project.queryValue === activeProjectSlug,
-  );
+  const active = projects.find((project) => project.slug === activeProjectSlug);
   const healthy =
     system?.status === "ok" &&
     system.ingest.accepting &&
@@ -38,33 +39,34 @@ export function AppShell({
             <span>SentryBox</span>
           </a>
           <nav className="project-navigation" aria-label="Projects">
-            <h2>Projects</h2>
+            <div className="project-navigation-heading">
+              <h2>Projects</h2>
+              <NewProjectButton onNewProject={onNewProject} />
+            </div>
             {projects.length === 0 ? (
-              <p className="rail-empty">No retained project activity</p>
+              <p className="rail-empty">No projects yet</p>
             ) : (
               <ul>
                 {projects.map((project) => (
-                  <li key={project.queryValue}>
+                  <li key={project.id}>
                     <button
                       className={
-                        project.queryValue === activeProjectSlug
+                        project.slug === activeProjectSlug
                           ? "project-link is-active"
                           : "project-link"
                       }
                       type="button"
                       aria-current={
-                        project.queryValue === activeProjectSlug
-                          ? "page"
-                          : undefined
+                        project.slug === activeProjectSlug ? "page" : undefined
                       }
-                      onClick={() => onSelectProject(project.queryValue)}
+                      onClick={() => onSelectProject(project.slug)}
                     >
                       <span className="project-avatar" aria-hidden="true">
-                        {(project.label ?? project.value ?? "P")
-                          .slice(0, 1)
-                          .toUpperCase()}
+                        {project.name.slice(0, 1).toUpperCase()}
                       </span>
-                      <span>{project.label ?? project.value ?? "Unknown"}</span>
+                      <span>
+                        {project.name + (project.enabled ? "" : " (disabled)")}
+                      </span>
                     </button>
                   </li>
                 ))}
@@ -96,32 +98,47 @@ export function AppShell({
       ) : null}
       <div className="product-main">
         {mobile ? (
-          <label className="mobile-project-picker">
-            <span className="sr-only">Active project</span>
-            <span className="project-avatar" aria-hidden="true">
-              {(active?.label ?? active?.value ?? "P")
-                .slice(0, 1)
-                .toUpperCase()}
-            </span>
-            <select
-              aria-label="Active project"
-              value={activeProjectSlug ?? ""}
-              onChange={(event) => onSelectProject(event.target.value)}
-            >
-              <option value="" disabled>
-                Select a project
-              </option>
-              {projects.map((project) => (
-                <option key={project.queryValue} value={project.queryValue}>
-                  {project.label ?? project.value ?? "Unknown"}
+          <div className="mobile-project-region">
+            <label className="mobile-project-picker">
+              <span className="sr-only">Active project</span>
+              <span className="project-avatar" aria-hidden="true">
+                {(active?.name ?? "P").slice(0, 1).toUpperCase()}
+              </span>
+              <select
+                aria-label="Active project"
+                value={activeProjectSlug ?? ""}
+                onChange={(event) => onSelectProject(event.target.value)}
+              >
+                <option value="" disabled>
+                  Select a project
                 </option>
-              ))}
-            </select>
-          </label>
+                {projects.map((project) => (
+                  <option key={project.id} value={project.slug}>
+                    {project.name + (project.enabled ? "" : " (disabled)")}
+                  </option>
+                ))}
+              </select>
+            </label>
+            <NewProjectButton onNewProject={onNewProject} />
+          </div>
         ) : null}
         {children}
       </div>
     </div>
+  );
+}
+
+function NewProjectButton({
+  onNewProject,
+}: Pick<AppShellProps, "onNewProject">) {
+  return onNewProject === undefined ? null : (
+    <button
+      className="button new-project-button"
+      type="button"
+      onClick={(event) => onNewProject(event.currentTarget)}
+    >
+      New project
+    </button>
   );
 }
 

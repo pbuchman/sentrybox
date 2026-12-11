@@ -12,23 +12,26 @@ for executable in chmod curl docker find flock jq stat; do
 done
 
 automatic_rollback=0
-if (( $# == 2 )) && [[ "$1" == "--automatic" ]]; then
+if (( $# == 6 )) && [[ "$1" == "--automatic" ]]; then
   automatic_rollback=1
 elif (( $# != 0 )); then
-  printf 'Usage: rollback.sh [--automatic STAGED_GENERATION].\n' >&2
+  printf 'Usage: rollback.sh [--automatic STAGED_GENERATION IMAGE ORIGIN PAUSED_DIGEST TRANSITION].\n' >&2
   exit 2
 fi
 readonly automatic_rollback
 
+error_hub_require_root_private_directory \
+  "${error_hub_state_directory}" "SentryBox deployment state directory"
 if (( automatic_rollback == 0 )); then
-  error_hub_require_root_private_directory \
-    "${error_hub_state_directory}" "SentryBox deployment state directory"
   umask 077
   exec 9>"${error_hub_lock_file}"
   if ! flock -n 9; then
     printf 'SentryBox deployment or maintenance owns the runtime lock.\n' >&2
     exit 1
   fi
+elif ! error_hub_require_inherited_deploy_lock; then
+  printf 'Automatic rollback requires the active deploy lock.\n' >&2
+  exit 1
 fi
 
 error_hub_read_state "${error_hub_current_state}"
@@ -42,6 +45,12 @@ error_hub_read_state "${ERROR_HUB_CHECKPOINT_PREVIOUS}"
 readonly previous_image="${ERROR_HUB_STATE_IMAGE}"
 readonly previous_origin="${ERROR_HUB_STATE_PRIVATE_ORIGIN}"
 readonly previous_sha="${ERROR_HUB_STATE_SHA}"
+if (( automatic_rollback == 1 )) && [[ "$3" != "${previous_image}" || "$4" != "${previous_origin}" ||
+    "${previous_image}" != "${current_image}" || "${previous_origin}" != "${current_origin}" ||
+    "${previous_sha}" != "${current_sha}" ]]; then
+  printf 'Automatic rollback target does not match the previously committed payload.\n' >&2
+  exit 1
+fi
 
 if ! error_hub_validate_project_config "${previous_image}"; then
   printf 'Previous image cannot validate the selected project profile. Live data was preserved.\n' >&2
@@ -51,7 +60,6 @@ readonly rollback_profile="${error_hub_project_profile}"
 
 runtime_changed=0
 rollback_committed=0
-restore_staging=""
 state_write_started=0
 
 cleanup() {
@@ -60,9 +68,6 @@ cleanup() {
   local state_restore_status=0
   trap - EXIT INT TERM
   set +e
-  if [[ -n "${restore_staging}" ]]; then
-    rm -rf -- "${restore_staging}" || exit_status=1
-  fi
   if (( runtime_changed == 1 && rollback_committed == 0 )); then
     error_hub_compose_up "${current_image}" "${current_origin}" \
       || runtime_restore_status=$?
@@ -142,33 +147,8 @@ case "${verdict}" in
     fi
     ;;
   recovery-required)
-    if [[ "${rollback_profile}" == "home-dev-mixed" ]]; then
-      printf 'Mixed profile requires operator database recovery. Live data was preserved.\n' >&2
-      exit 1
-    fi
-    error_hub_require_root_private_file "${backup_file}" "Pre-deployment backup"
-    [[ -s "${backup_file}" ]]
-    restore_staging="$(mktemp -d "${error_hub_state_directory}/rollback.XXXXXX")"
-    install -o "${runtime_uid}" -g "${runtime_gid}" -m 0600 \
-      "${backup_file}" "${restore_staging}/snapshot.sqlite"
-    chown "${runtime_uid}:${runtime_gid}" "${restore_staging}"
-    docker run --rm --interactive \
-      --label sentrybox-check=validate-checkpoint --user "${runtime_uid}:${runtime_gid}" \
-      --network none --read-only --cap-drop ALL --security-opt no-new-privileges:true \
-      --mount "type=bind,src=${restore_staging},dst=/snapshot" \
-      --entrypoint node "${previous_image}" \
-      --input-type=module - validate-checkpoint <"${database_operations}"
-
-    runtime_changed=1
-    ERROR_HUB_IMAGE="${previous_image}" ERROR_HUB_PRIVATE_ORIGIN="${previous_origin}" \
-      error_hub_docker_compose stop --timeout 30 sentrybox >/dev/null
-    docker run --rm --interactive \
-      --label sentrybox-check=rollback-restore --user "${runtime_uid}:${runtime_gid}" \
-      --network none --read-only --cap-drop ALL --security-opt no-new-privileges:true \
-      --mount "type=bind,src=${error_hub_data_directory},dst=/data" \
-      --mount "type=bind,src=${restore_staging},dst=/snapshot,readonly" \
-      --entrypoint node "${previous_image}" \
-      --input-type=module - rollback-restore <"${database_operations}"
+    printf 'Rollback requires a compatible runtime or reviewed forward recovery. Live data was preserved.\n' >&2
+    exit 1
     ;;
   *)
     printf 'Rollback database verdict was missing or invalid. Live data was preserved.\n' >&2
@@ -176,6 +156,20 @@ case "${verdict}" in
     ;;
 esac
 
+if (( automatic_rollback == 1 )); then
+  if ! error_hub_adopt_project_provision_pause "${current_image}" "$5" "$6"; then
+    printf 'Automatic rollback cannot use an unrelated or unverified deployment pause.\n' >&2
+    exit 1
+  fi
+else
+  error_hub_pause_project_provision "${current_image}"
+fi
+provision_manifest="$(sha256sum -- "${error_hub_project_config}")"
+if (( automatic_rollback == 1 )) && [[ -n "${error_hub_provision_transition}" &&
+    "${provision_manifest%% *}" != "${error_hub_provision_previous}" ]]; then
+  printf 'Automatic rollback project manifest does not match the previous deployment.\n' >&2
+  exit 1
+fi
 runtime_changed=1
 error_hub_compose_up "${previous_image}" "${previous_origin}"
 error_hub_health_checks "${previous_origin}" "${previous_image}"
@@ -190,5 +184,6 @@ if [[ "${previous_image}" != "${current_image}" \
     "${previous_sha}" "${current_generation}"
 fi
 rollback_committed=1
+error_hub_verify_and_reopen_project_provision "${previous_image}" "${previous_origin}" "${provision_manifest%% *}"
 
 printf 'SentryBox rolled back to %s.\n' "${previous_sha}"

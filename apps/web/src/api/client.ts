@@ -1,3 +1,11 @@
+import {
+  projectCatalogue,
+  projectReceipt,
+  type ProjectCatalogue,
+  type ProjectCreation,
+  type ProjectForm,
+} from "./project-contract.js";
+
 export type ErrorLevel = "warn" | "error" | "fatal";
 export type IssueStatus = "unresolved" | "resolved";
 
@@ -218,6 +226,13 @@ export type IssueMutationResult =
   "confirmed" | "missing" | "rejected" | "unknown";
 
 export interface OperatorApi {
+  listProjects(signal: AbortSignal): Promise<ProjectCatalogue>;
+  createProject(
+    form: ProjectForm,
+    token: string,
+    operationId: string,
+    signal: AbortSignal,
+  ): Promise<ProjectCreation>;
   listIssues(filters: URLSearchParams): Promise<IssueListResponse>;
   getFacets(filters: URLSearchParams): Promise<Facets>;
   getSystemStatus(): Promise<SystemStatus>;
@@ -242,6 +257,13 @@ export function createReadOnlyApi(api: OperatorApi): OperatorApi {
   };
   return {
     ...api,
+    async listProjects(signal) {
+      const catalogue = await api.listProjects(signal);
+      return { ...catalogue, canCreate: false };
+    },
+    async createProject() {
+      return { kind: "denied" };
+    },
     resolveIssue: disabled,
     reopenIssue: disabled,
     deleteIssue: disabled,
@@ -271,6 +293,52 @@ export function createApiClient(
   fetcher: Fetcher = globalThis.fetch.bind(globalThis),
 ): OperatorApi {
   return {
+    async listProjects(signal) {
+      const response = await fetcher("/api/projects", {
+        ...READ_OPTIONS,
+        cache: "no-store",
+        redirect: "error",
+        credentials: "same-origin",
+        mode: "same-origin",
+        signal,
+      });
+      if (response.status !== 200 || response.redirected)
+        throw new Error("Project catalogue is unavailable.");
+      return projectCatalogue(await response.json());
+    },
+    async createProject(form, token, operationId, signal) {
+      try {
+        const response = await fetcher("/api/projects", {
+          method: "POST",
+          cache: "no-store",
+          redirect: "error",
+          credentials: "same-origin",
+          mode: "same-origin",
+          signal,
+          headers: {
+            Accept: "application/json",
+            "Content-Type": "application/json",
+            Authorization: `Bearer ${token}`,
+            "Idempotency-Key": operationId,
+          },
+          body: JSON.stringify({ slug: form.slug, name: form.name }),
+        });
+        if (response.redirected) return { kind: "uncertain" };
+        if (response.status === 200 || response.status === 201) {
+          const receipt = projectReceipt(await response.json(), form);
+          return receipt === null
+            ? { kind: "uncertain" }
+            : { kind: "created", receipt };
+        }
+        if (response.status === 400) return { kind: "invalid" };
+        if (response.status === 409) return { kind: "conflict" };
+        if ([401, 403, 404, 405].includes(response.status))
+          return { kind: "denied" };
+        return { kind: "uncertain" };
+      } catch {
+        return { kind: "uncertain" };
+      }
+    },
     async listIssues(filters) {
       const query = filters.toString();
       return requestJson<IssueListResponse>(

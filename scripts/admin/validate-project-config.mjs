@@ -550,15 +550,15 @@ async function runCli() {
   );
   const configuration = validate(JSON.parse(readFileSync(args.config, "utf8")));
   if (args.runtimeBindings !== null) {
-    // Older images reject this explicit flag; it is also a capability gate.
-    if (
-      configuration.version !== 3 ||
-      process.env.SENTRYBOX_PROJECT_PROFILE !== "home-dev-mixed"
-    )
-      throw new Error("runtime bindings require the explicit mixed profile");
-    const { verifyMixedRuntimeBindings } =
+    const profile = process.env.SENTRYBOX_PROJECT_PROFILE;
+    if (!(
+      (configuration.version === 3 && profile === "home-dev-mixed") ||
+      (configuration.version === 1 && profile === "home-dev")
+    ))
+      throw new Error("runtime bindings require an explicit Home Dev profile");
+    const { verifyProtectedRuntimeBindings } =
       await import("./generate-project-config.mjs");
-    verifyMixedRuntimeBindings(args.runtimeBindings, configuration);
+    verifyProtectedRuntimeBindings(args.runtimeBindings, configuration);
   }
   if (args.database !== null) {
     const { openAdminDatabase, validateStoredProjectConfiguration } =

@@ -1886,3 +1886,135 @@ h3 {
     min-width: 0;
   }
 }
+
+.project-navigation-heading {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.3rem;
+  margin-bottom: 0.4rem;
+}
+
+.project-navigation-heading h2 {
+  margin-bottom: 0;
+}
+
+.new-project-button {
+  min-height: 2.45rem;
+  padding-inline: 0.55rem;
+  color: var(--blue-deep);
+  font-size: 0.83rem;
+  white-space: nowrap;
+}
+
+.project-dialog {
+  width: min(32rem, calc(100vw - 2rem));
+  max-height: calc(100dvh - 2rem);
+  overflow: auto;
+  padding: clamp(0.9rem, 3vw, 1.4rem);
+  border: 1px solid var(--border-strong);
+  border-radius: var(--radius);
+  background: var(--surface);
+  color: var(--ink);
+  box-shadow: var(--shadow);
+}
+
+.project-dialog::backdrop {
+  background: rgb(16 24 40 / 60%);
+}
+
+.project-dialog-top,
+.project-dialog-actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.65rem;
+}
+
+.project-dialog-actions {
+  justify-content: flex-end;
+  margin-top: 0.25rem;
+}
+
+.project-dialog p,
+.project-dialog h2,
+.project-dialog h3 {
+  margin: 0;
+}
+
+.project-create-form,
+.project-create-result {
+  display: grid;
+  gap: 0.9rem;
+  margin-top: 0.75rem;
+}
+
+.project-create-form label {
+  display: grid;
+  gap: 0.35rem;
+  font-weight: 700;
+}
+
+.project-create-form input {
+  width: 100%;
+  min-height: 2.65rem;
+  padding: 0.45rem 0.65rem;
+  border: 1px solid var(--border-strong);
+  border-radius: 0.5rem;
+  background: var(--surface);
+  color: var(--ink);
+  font: inherit;
+  font-weight: 400;
+}
+
+.project-create-error {
+  color: var(--error-deep);
+}
+
+.project-copy-field {
+  display: grid;
+  min-width: 0;
+  grid-template-columns: minmax(0, 1fr) auto;
+  align-items: center;
+  gap: 0.4rem 0.65rem;
+}
+
+.project-copy-field span {
+  grid-column: 1 / -1;
+  font-weight: 700;
+}
+
+.project-copy-field code {
+  padding: 0.45rem;
+  border-radius: 0.4rem;
+  background: var(--surface-subtle);
+  overflow-wrap: anywhere;
+}
+
+.project-copy-status:empty {
+  display: none;
+}
+
+@media (max-width: 760px) {
+  .mobile-project-region {
+    display: flex;
+    min-height: 3.55rem;
+    align-items: center;
+    gap: 0.35rem;
+    padding-right: 1rem;
+    border-bottom: 1px solid var(--border);
+    background: var(--surface);
+  }
+
+  .mobile-project-region .mobile-project-picker {
+    min-width: 0;
+    flex: 1;
+    padding-right: 0;
+    border-bottom: 0;
+  }
+
+  .new-project-button {
+    min-height: 2.75rem;
+  }
+}

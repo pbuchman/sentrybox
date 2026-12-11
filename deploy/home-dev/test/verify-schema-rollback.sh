@@ -55,8 +55,11 @@ docker run --rm -i --network none --read-only --cap-drop ALL \
 mv "${fixture}/retained/.retained.sqlite.COPY000" "${fixture}/checkpoint/snapshot.sqlite"
 [[ "$(operation "${previous}" rollback-integrity "${live[@]}")" == recovery-required ]]
 operation "${previous}" validate-checkpoint "${checkpoint[@]}"
-operation "${previous}" rollback-restore "${checkpoint[@]}" "${live[@]}"
-[[ "$(operation "${previous}" rollback-integrity "${live[@]}")" == valid ]]
-[[ "$(inspect_rows "${previous}" inspect "${live[@]}")" == "${previous_version}" ]]
-printf 'Schema %s -> %s -> %s verified. The original issue, both normalized events and the ingest key were recovered. The post-upgrade event was discarded.\n' \
-  "${previous_version}" "${candidate_version}" "${previous_version}"
+if operation "${previous}" rollback-restore "${checkpoint[@]}" "${live[@]}"; then
+  printf 'Unsafe checkpoint restoration unexpectedly succeeded.\n' >&2
+  exit 1
+fi
+[[ "$(operation "${previous}" rollback-integrity "${live[@]}")" == recovery-required ]]
+[[ "$(inspect_rows "${candidate}" inspect-preserved "${live[@]}")" == "${candidate_version}" ]]
+printf 'Schema %s -> %s verified. Rollback that would lose events refused; all three live events and the ingest key remain.\n' \
+  "${previous_version}" "${candidate_version}"

@@ -11,6 +11,14 @@ import {
   openAdminDatabase,
   validateStoredProjectConfiguration,
 } from "./generate-project-config.mjs";
+import {
+  runCreateRuntimeProject,
+  writeProtectedRuntimeReceipt,
+} from "./create-runtime-project.mjs";
+import {
+  applyRuntimeKeyChange,
+  prepareRuntimeKeyChange,
+} from "./runtime-project-key-change.mjs";
 import { validateProjectConfiguration } from "./validate-project-config.mjs";
 
 function target(configuration, keyId) {
@@ -201,48 +209,102 @@ if (
   pathToFileURL(resolve(process.argv[1])).href === import.meta.url
 ) {
   try {
-    const { values, positionals } = parseArgs({
-      allowPositionals: true,
-      options: {
-        database: { type: "string" },
-        config: { type: "string" },
-        key: { type: "string" },
-      },
-    });
-    const [command] = positionals;
-    if (
-      positionals.length !== 1 ||
-      !values.database ||
-      !values.config ||
-      !["add", "rotate", "revoke", "apply"].includes(command) ||
-      (command === "apply" ? values.key !== undefined : !values.key)
+    if (process.argv[2] === "create-project") {
+      await runCreateRuntimeProject(process.argv.slice(3));
+    } else if (
+      ["prepare-runtime-key", "apply-runtime-key"].includes(process.argv[2])
     ) {
-      throw new Error(
-        "expected add|rotate|revoke --key ID, or apply, with --database and --config",
-      );
-    }
-    const config = JSON.parse(readFileSync(values.config, "utf8"));
-    const database = openAdminDatabase(values.database);
-    try {
-      if (command === "apply") {
-        const receipt = await readPreparedReceipt(process.stdin);
-        applyKeyChange(database, config, receipt);
-        process.stdout.write(
-          receipt.revokedHash === undefined
-            ? "Prepared ingest key is active.\n"
-            : "Ingest key revoked.\n",
-        );
-      } else {
-        const receipt = prepareKeyChange(database, config, values.key, command);
-        writeFileSync(process.stdout.fd, JSON.stringify(receipt) + "\n");
-      }
-    } finally {
-      database.close();
-    }
+      await runRuntimeKeyCommand(process.argv[2], process.argv.slice(3));
+    } else await runExistingCommand();
   } catch (error) {
     process.stderr.write(
       `${error instanceof Error ? error.message : "Key change failed"}\n`,
     );
     process.exitCode = 1;
   }
+}
+
+async function runExistingCommand() {
+  const { values, positionals } = parseArgs({
+    allowPositionals: true,
+    options: {
+      database: { type: "string" },
+      config: { type: "string" },
+      key: { type: "string" },
+    },
+  });
+  const [command] = positionals;
+  if (
+    positionals.length !== 1 ||
+    !values.database ||
+    !values.config ||
+    !["add", "rotate", "revoke", "apply"].includes(command) ||
+    (command === "apply" ? values.key !== undefined : !values.key)
+  ) {
+    throw new Error(
+      "expected add|rotate|revoke --key ID, or apply, with --database and --config",
+    );
+  }
+  const config = JSON.parse(readFileSync(values.config, "utf8"));
+  const database = openAdminDatabase(values.database);
+  try {
+    if (command === "apply") {
+      const receipt = await readPreparedReceipt(process.stdin);
+      applyKeyChange(database, config, receipt);
+      process.stdout.write(
+        receipt.revokedHash === undefined
+          ? "Prepared ingest key is active.\n"
+          : "Ingest key revoked.\n",
+      );
+    } else {
+      const receipt = prepareKeyChange(database, config, values.key, command);
+      writeFileSync(process.stdout.fd, JSON.stringify(receipt) + "\n");
+    }
+  } finally {
+    database.close();
+  }
+}
+
+async function runRuntimeKeyCommand(command, args) {
+  try {
+    const { values } = parseArgs({
+      args,
+      options: {
+        database: { type: "string" },
+        config: { type: "string" },
+        "project-id": { type: "string" },
+        action: { type: "string" },
+        out: { type: "string" },
+      },
+    });
+    if (!values.database || !values.config) throw new Error();
+    const configuration = JSON.parse(readFileSync(values.config, "utf8"));
+    const database = openAdminDatabase(values.database);
+    try {
+      if (command === "prepare-runtime-key") {
+        if (!values["project-id"] || !values.action || !values.out)
+          throw new Error();
+        const receipt = prepareRuntimeKeyChange(
+          database,
+          configuration,
+          values["project-id"],
+          values.action,
+        );
+        await writeProtectedRuntimeReceipt(values.out, receipt);
+      } else {
+        if (values["project-id"] || values.action || values.out)
+          throw new Error();
+        applyRuntimeKeyChange(
+          database,
+          configuration,
+          await readPreparedReceipt(process.stdin),
+        );
+      }
+    } finally {
+      database.close();
+    }
+  } catch {
+    throw new Error("Runtime staging key authority or receipt does not match.");
+  }
+  process.stdout.write("Protected runtime staging key operation completed.\n");
 }

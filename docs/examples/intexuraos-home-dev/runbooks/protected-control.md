@@ -173,6 +173,121 @@ Compose loopback port. An image upgrade alone does not update the installed
 relay. Complete the [worker checks](network-exposure.md#reach-private-tailscale-serve-from-code-workers)
 before resuming workers.
 
+## Install the project-provisioning guard before schema 9
+
+This is a one-time control change, not part of creating a project. A signed
+successful main-branch release can enqueue Home Dev deployment automatically.
+Before merging the first release that can migrate live SQLite to schema 9,
+the owner must confirm a reviewed persistent hold on both
+`sentrybox-deploy-webhook.service` and `sentrybox-deploy-request.socket`. A
+stopped webhook by itself is not enough. With the request socket and
+deployment lock still available, stop the old webhook and require its graceful
+exit so it can finish handling any accepted delivery. Then take the deployment
+lock, recheck the original running image and absence of in-flight or queued
+requests and pending routing changes, apply the persistent hold, and stop the
+request socket. Holding the deployment lock while the old webhook drains can
+consume a signed delivery without running its deployment. Keep ingest, operator
+reads, worker access and the existing deployment intact throughout. If any
+check fails, leave main unmerged. Do not start units to clear a preflight
+failure.
+
+After merge, stage the exact reviewed reachable canonical control release
+through the protected archive process above. Do not use the ordinary installer
+for the isolated selector switch: it republishes unit and Caddy files and can
+start timers or reconfigure an enabled relay. While the verified active-state
+hold is still in place, use only its approved selector-only path:
+
+```bash
+sudo "/opt/sentrybox-control/releases/${target_sha}/deploy/home-dev/install.sh" \
+  --control-only-v9 "$original_sha" "$target_sha" "$approved_index" "$hold_nonce"
+```
+
+This checks the original committed release, exact new main/workflow-approved
+index, two held units' loaded negated Conditions, local nonce, installed unit and
+Caddy bytes, and the effective systemd execution paths. It refuses
+request-instance overrides across supported systemd lookup directories. Those paths must still traverse the
+protected `current` selector. It also checks the exact old running container
+and private readiness through read-only calls. It writes a durable root-only
+release pin before moving the control selector, leaves deployment intake held,
+does not alter Caddy or the relay, and does not open the live database. Reconcile a failed install using only the verified
+original hold/pin/selector; never overwrite a stale pin or redeploy with older
+controls to clear the error.
+
+Repeat the exact selector-only verification immediately before restoring
+the original intake service states. It is idempotent while the same
+original image and hold/pin are still in place. Under the deployment lock,
+recheck the pin, selector, current health and no pending request, verify and
+remove only the owned hold artifacts, and reload the unit metadata. Recheck
+the resulting effective units and keep the pin intact. **Release the lock
+before starting the request socket and then webhook.** Otherwise the handler
+can consume a valid signed delivery while the deployer still cannot acquire
+its nonblocking lock. Only the exact pinned release may then run. Preserve
+the existing signed workflow and freshness checks. In particular, delivery
+redelivery does not update the original workflow timestamp; if the host's
+freshness window or owner permission cannot be proved, do not open intake for
+that attempt. Stage the reviewed control while the original release workflow
+runs so there is time to verify the exact successful workflow attempt, approved
+index and original signed delivery. A rerun after publication cannot refresh
+the original delivery: the release workflow refuses to overwrite an existing
+commit tag. If the original completion is no longer fresh or its delivery
+cannot be identified and redelivered in time, keep the rollout held and use a
+separately reviewed recovery. Do not forge a webhook, handwrite a deployment
+request, use the first-install bootstrap or bypass the approval check. After
+the exact image is proven healthy on the existing SQLite volume, retire only
+that reviewed pin under the deployment lock. Do not use it for another release.
+
+Leave project creation disabled until protected provision credentials and
+admission have been separately set up and verified. Use compatible forward
+repair when the previous image cannot open schema 9. Do not restore an older
+image, control or backup to make project creation available.
+
+### Mount optional provisioning only into an approved image
+
+Leave the file and mount absent unless the owner explicitly approved startup
+provisioning. Use the independent, owner-only credential file and the protected
+source flags, not the existing webhook credentials. The separate Home Dev
+opt-in flag contains one protected line:
+
+```text
+enabled-v9 <exact-selected-control-sha> <exact-approved-image-index>
+```
+
+The flag is root-owned, singly linked and mode `0600`. After the control-first
+checks, an operator may create it while deployment intake is still held
+alongside the verified version-9 credential file. The held state itself
+does not permit a mount. Only the exact approved image from the live rollout
+pin, or the same exact committed healthy release after pin retirement, receives
+the optional read-only mount under that selected controller. An old restart,
+unmatched future image or simple `enabled` flag starts only the base runtime.
+Do not reset or reuse another release's opt-in to patch a failed activation.
+
+Once the exact newly deployed container is healthy and its actual mounted
+manifest and optional credential target are verified, run the packaged
+`project-provision-control.mjs init` explicitly under the protected deployment
+lock. Verify the catalogue's `canCreate:true`. This can use the single planned
+release startup; no separate app recreate is needed for initialization. Do
+not treat an available catalogue with `canCreate:false` as enabled. Issue
+reads and working existing DSNs do not depend on the optional mount and
+preserve their normal purpose across image changes.
+
+### Recover a paused project-creation fence
+
+A failed transition can leave existing ingest available but creation paused.
+An ordinary restart, retry or reinstall is not authority to clear the pause.
+A root-authorized operator must hold the original protected deployment lock,
+prove the exact compatible committed image and operator origin, actual healthy
+container and SQLite schema, and confirm the digest and complete stored
+bindings of the reviewed mounted manifest. Obtain the paused prior digest and
+transition ownership through local protected inspection. Reopen using
+`project-provision-control.mjs reopen` **inside that exact live container**
+with its actual database and mounted manifest, exact previous digest,
+transition ID and mounted SHA-256. A missing optional grant should leave
+creation unavailable. Do not forward the transition ID through chat or logs,
+seed a missing row over existing history, reset the pause or restore SQLite.
+If proof is incomplete or a different transition is in progress, keep
+creation fenced while preserving ingest. Verify the catalogue's `canCreate`
+status after an authorized and successful reopen.
+
 ## Roll back to control without the worker relay
 
 Pause use of the relay in the worker runtime before removing it. When the

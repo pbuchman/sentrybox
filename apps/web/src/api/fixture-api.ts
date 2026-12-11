@@ -1,4 +1,9 @@
 import type {
+  ProjectEntry,
+  ProjectForm,
+  ProjectReceipt,
+} from "./project-contract.js";
+import type {
   EventDetail,
   EventSummary,
   Facets,
@@ -67,6 +72,14 @@ const seedOccurrences = new Map(
 
 export function createFixtureApi(): OperatorApi {
   let issues = [...seedIssues];
+  const catalogue: ProjectEntry[] = [
+    ...projects.map((project) => ({ ...project, enabled: true })),
+    { id: "4", slug: "empty-fixture", name: "Empty fixture", enabled: true },
+  ];
+  const attempts = new Map<
+    string,
+    { form: ProjectForm; receipt: ProjectReceipt }
+  >();
 
   const detailFor = (id: number): IssueDetail => {
     const issue = requiredIssue(issues, id);
@@ -108,6 +121,46 @@ export function createFixtureApi(): OperatorApi {
   };
 
   return {
+    async listProjects(signal) {
+      signal.throwIfAborted();
+      return {
+        items: catalogue.toSorted(
+          (a, b) =>
+            a.name.localeCompare(b.name) || a.slug.localeCompare(b.slug),
+        ),
+        canCreate: true,
+      };
+    },
+    async createProject(form, token, operationId, signal) {
+      signal.throwIfAborted();
+      if (token !== "f".repeat(64)) return { kind: "denied" };
+      const previous = attempts.get(operationId);
+      if (previous !== undefined) {
+        return previous.form.slug === form.slug &&
+          previous.form.name === form.name
+          ? { kind: "created", receipt: previous.receipt }
+          : { kind: "conflict" };
+      }
+      if (catalogue.some(({ slug }) => slug === form.slug))
+        return { kind: "conflict" };
+      const project = {
+        id: String(catalogue.length + 1),
+        slug: form.slug,
+        name: form.name,
+        enabled: true,
+      };
+      const receipt: ProjectReceipt = {
+        project,
+        ingest: {
+          environment: "staging",
+          url: `https://ingest.example.test/api/${project.id}/envelope/`,
+          dsn: `https://${"0".repeat(32)}@ingest.example.test/${project.id}`,
+        },
+      };
+      catalogue.push(project);
+      attempts.set(operationId, { form, receipt });
+      return { kind: "created", receipt };
+    },
     async listIssues(filters) {
       const matches = filterOccurrences(issues, filters);
       const sorted = issues.toSorted(

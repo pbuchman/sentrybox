@@ -1,0 +1,358 @@
+import { expect, test, type BrowserContext } from "@playwright/test";
+
+// Synthetic inputs stay out of any browser trace or screenshots, even on failure.
+test.use({ trace: "off", screenshot: "off", video: "off" });
+
+const original = {
+  id: "1",
+  slug: "current",
+  name: "Current project",
+  enabled: true,
+};
+const created = {
+  id: "2",
+  slug: "empty-project",
+  name: "Empty project",
+  enabled: true,
+};
+const syntheticBearer = "f".repeat(64);
+const result = {
+  project: created,
+  ingest: {
+    environment: "staging",
+    url: "https://ingest.example.test/api/2/envelope/",
+    dsn: `https://${"a".repeat(32)}@ingest.example.test/2`,
+  },
+};
+const facets = {
+  project: [],
+  release: [],
+  environment: [],
+  service: [],
+  level: [],
+  status: [],
+};
+
+async function installApi(context: BrowserContext) {
+  const state = {
+    items: [original],
+    canCreate: true,
+    loseNextResponse: false,
+    holdNextCatalogue: (() => undefined) as () => Promise<void> | undefined,
+    posts: [] as string[],
+    reads: 0,
+  };
+  await context.route(
+    (url) => url.pathname.startsWith("/api/"),
+    async (route) => {
+      const request = route.request();
+      const path = new URL(request.url()).pathname;
+      if (path === "/api/projects" && request.method() === "GET") {
+        state.reads++;
+        const snapshot = {
+          items: [...state.items],
+          canCreate: state.canCreate,
+        };
+        const waiting = state.holdNextCatalogue();
+        if (waiting !== undefined) await waiting;
+        await route.fulfill({ json: snapshot });
+      } else if (path === "/api/projects" && request.method() === "POST") {
+        const id = request.headers()["idempotency-key"] ?? "";
+        const body: unknown = request.postDataJSON();
+        if (
+          !state.canCreate ||
+          request.headers().origin !== new URL(request.url()).origin ||
+          request.headers().authorization !== `Bearer ${syntheticBearer}` ||
+          !/^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/u.test(
+            id,
+          ) ||
+          JSON.stringify(body) !==
+            JSON.stringify({ slug: created.slug, name: created.name })
+        ) {
+          await route.fulfill({ status: 403, json: {} });
+          return;
+        }
+        state.posts.push(id);
+        if (!state.items.some(({ id: itemId }) => itemId === created.id)) {
+          state.items = [...state.items, created];
+        }
+        if (state.loseNextResponse) {
+          state.loseNextResponse = false;
+          await route.abort("failed");
+        } else {
+          await route.fulfill({
+            status: state.posts.length === 1 ? 201 : 200,
+            json: result,
+          });
+        }
+      } else if (path === "/api/issues") {
+        await route.fulfill({ json: { items: [], nextCursor: null, facets } });
+      } else if (path === "/api/facets") {
+        await route.fulfill({ json: facets });
+      } else if (path === "/api/system/status") {
+        await route.fulfill({
+          json: {
+            status: "ok",
+            storage: { physicalBytes: 0, budgetBytes: 10 },
+            ingest: { accepting: true },
+            outbox: { deadLetter: 0 },
+          },
+        });
+      } else {
+        await route.fulfill({ status: 404, json: {} });
+      }
+    },
+  );
+  return state;
+}
+
+const existingQuery = "/?project=current&status=resolved";
+
+test("shows a zero-event creation immediately and ignores a pre-commit catalogue response", async ({
+  context,
+  page,
+}) => {
+  const state = await installApi(context);
+  await page.goto(existingQuery);
+  const rail = page.getByRole("navigation", { name: "Projects" });
+  await expect(rail.getByRole("button", { name: original.name })).toBeVisible();
+  const newProject = rail.getByRole("button", { name: "New project" });
+  await expect(newProject).toBeVisible();
+  await context.grantPermissions(["clipboard-read", "clipboard-write"]);
+  let release = (): void => undefined;
+  const stale = new Promise<void>((resolve) => {
+    release = resolve;
+  });
+  let held = false;
+  state.holdNextCatalogue = () => {
+    if (held) return undefined;
+    held = true;
+    return stale;
+  };
+  await expect.poll(() => held).toBe(true);
+  try {
+    await newProject.click();
+    const dialog = page.getByRole("dialog", { name: "New project" });
+    await dialog.getByLabel("Project name").fill(created.name);
+    await dialog.getByLabel("Project slug").fill(created.slug);
+    await dialog.getByLabel("Provisioning token").fill(syntheticBearer);
+    await dialog.getByRole("button", { name: "Create project" }).click();
+    await expect(dialog.getByText("Staging ingest is ready")).toBeVisible();
+    await expect(
+      dialog.getByRole("button", { name: "Copy DSN" }),
+    ).toBeVisible();
+    expect(
+      (await dialog.getByTestId("project-dsn").textContent()) ===
+        result.ingest.dsn,
+    ).toBe(true);
+    await expect(
+      page.locator(".project-navigation").getByText(created.name),
+    ).toBeAttached();
+    release();
+    await dialog.getByRole("button", { name: "Done" }).click();
+    await expect(newProject).toBeFocused();
+    await expect(
+      rail.getByRole("button", { name: created.name }),
+    ).toBeVisible();
+    await expect(page).toHaveURL(
+      new RegExp(`/\\?project=current&status=resolved$`, "u"),
+    );
+    expect(await page.getByTestId("project-dsn").count()).toBe(0);
+  } finally {
+    release();
+  }
+});
+
+test("an already-open tab observes a separately committed empty project within two seconds", async ({
+  context,
+  page,
+}) => {
+  const state = await installApi(context);
+  await page.goto(existingQuery);
+  const rail = page.getByRole("navigation", { name: "Projects" });
+  await expect(rail.getByRole("button", { name: original.name })).toBeVisible();
+  const other = await context.newPage();
+  await other.goto("/");
+  await expect(
+    other.getByRole("navigation", { name: "Projects" }),
+  ).toBeVisible();
+  expect(await page.evaluate(() => document.visibilityState)).toBe("visible");
+  const otherUrlBeforeCommit = other.url();
+  const committed = await other.evaluate(
+    async ({ slug, name, bearer }) => {
+      const response = await fetch("/api/projects", {
+        method: "POST",
+        headers: {
+          "Content-Type": "application/json",
+          Authorization: `Bearer ${bearer}`,
+          "Idempotency-Key": crypto.randomUUID(),
+        },
+        body: JSON.stringify({ slug, name }),
+      });
+      return response.status;
+    },
+    { slug: created.slug, name: created.name, bearer: syntheticBearer },
+  );
+  expect(committed).toBe(201);
+  await expect(rail.getByRole("button", { name: created.name })).toBeVisible({
+    timeout: 2_000,
+  });
+  await expect(page).toHaveURL(
+    new RegExp(`/\\?project=current&status=resolved$`, "u"),
+  );
+  await expect(other).toHaveURL(otherUrlBeforeCommit);
+  expect(new URL(other.url()).searchParams.has("project")).toBe(false);
+  expect(state.posts).toHaveLength(1);
+});
+
+test("reuses the exact attempt after uncertain delivery and never stores the token or DSN", async ({
+  context,
+  page,
+}) => {
+  const state = await installApi(context);
+  state.loseNextResponse = true;
+  await page.goto(existingQuery);
+  const create = async () => {
+    await page.getByRole("button", { name: "New project" }).click();
+    const dialog = page.getByRole("dialog", { name: "New project" });
+    await dialog.getByLabel("Project name").fill(` ${created.name} `);
+    await dialog.getByLabel("Project slug").fill(created.slug);
+    await dialog.getByLabel("Provisioning token").fill(syntheticBearer);
+    await dialog.getByRole("button", { name: "Create project" }).click();
+    return dialog;
+  };
+  const first = await create();
+  await expect(first.getByRole("alert")).toContainText("same project details");
+  await expect(first.getByRole("alert")).toBeFocused();
+  await page.reload();
+  const second = await create();
+  await expect(second.getByText("Staging ingest is ready")).toBeVisible();
+  expect(state.posts).toHaveLength(2);
+  expect(state.posts[0] === state.posts[1]).toBe(true);
+  const noSecret = await page.evaluate(
+    ({ bearer, dsn, name }) => {
+      return [
+        JSON.stringify(localStorage),
+        JSON.stringify(sessionStorage),
+      ].every(
+        (text) =>
+          !text.includes(bearer) && !text.includes(dsn) && !text.includes(name),
+      );
+    },
+    { bearer: syntheticBearer, dsn: result.ingest.dsn, name: created.name },
+  );
+  expect(noSecret).toBe(true);
+});
+
+test("mobile create is discoverable, restores keyboard focus, and disappears when disabled", async ({
+  context,
+  page,
+}) => {
+  await page.setViewportSize({ width: 390, height: 844 });
+  const state = await installApi(context);
+  await page.goto(existingQuery);
+  const trigger = page.getByRole("button", { name: "New project" });
+  await expect(
+    page.getByRole("combobox", { name: "Active project" }),
+  ).toBeVisible();
+  await trigger.click();
+  const dialog = page.getByRole("dialog", { name: "New project" });
+  await expect(dialog.getByLabel("Project name")).toBeFocused();
+  const fits = await dialog.evaluate((node) => {
+    const box = node.getBoundingClientRect();
+    return (
+      box.x >= 0 &&
+      box.right <= innerWidth &&
+      node.scrollWidth <= node.clientWidth
+    );
+  });
+  expect(fits).toBe(true);
+  await page.keyboard.press("Shift+Tab");
+  await expect(
+    dialog.getByRole("button", { name: "Close new project" }),
+  ).toBeFocused();
+  await page.keyboard.press("Escape");
+  await expect(dialog).toHaveCount(0);
+  await expect(trigger).toBeFocused();
+  await trigger.click();
+  state.canCreate = false;
+  await expect(trigger).toHaveCount(0, { timeout: 2_000 });
+  await expect(dialog).toHaveCount(0);
+  expect(state.posts).toHaveLength(0);
+});
+
+test("does not dispatch if the local retry receipt cannot be stored", async ({
+  context,
+  page,
+}) => {
+  const state = await installApi(context);
+  await page.addInitScript(() => {
+    const save = Storage.prototype.setItem;
+    Storage.prototype.setItem = function (key, value) {
+      if (key.startsWith("sentrybox.project-create.v1."))
+        throw new Error("synthetic storage unavailable");
+      save.call(this, key, value);
+    };
+  });
+  await page.goto(existingQuery);
+  await page.getByRole("button", { name: "New project" }).click();
+  const dialog = page.getByRole("dialog", { name: "New project" });
+  await dialog.getByLabel("Project name").fill(created.name);
+  await dialog.getByLabel("Project slug").fill(created.slug);
+  await dialog.getByLabel("Provisioning token").fill(syntheticBearer);
+  await dialog.getByRole("button", { name: "Create project" }).click();
+  await expect(dialog.getByRole("alert")).toContainText("Nothing was sent");
+  expect(state.posts).toHaveLength(0);
+});
+
+test("clears the receipt on a document navigation that may use the back-forward cache", async ({
+  context,
+  page,
+}) => {
+  await installApi(context);
+  await page.goto(existingQuery);
+  await page.getByRole("button", { name: "New project" }).click();
+  const dialog = page.getByRole("dialog", { name: "New project" });
+  await dialog.getByLabel("Project name").fill(created.name);
+  await dialog.getByLabel("Project slug").fill(created.slug);
+  await dialog.getByLabel("Provisioning token").fill(syntheticBearer);
+  await dialog.getByRole("button", { name: "Create project" }).click();
+  await expect(dialog.getByText("Staging ingest is ready")).toBeVisible();
+  // The same DOM event fires synchronously before a real document is cached.
+  const scrubbed = await page.evaluate(() => {
+    window.dispatchEvent(
+      new PageTransitionEvent("pagehide", { persisted: true }),
+    );
+    return document.querySelector(".project-dialog") === null;
+  });
+  expect(scrubbed).toBe(true);
+});
+
+test("returns keyboard focus to the dialog after a denied create", async ({
+  context,
+  page,
+}) => {
+  const state = await installApi(context);
+  await page.goto(existingQuery);
+  const newProject = page.getByRole("button", { name: "New project" });
+  await newProject.focus();
+  await page.keyboard.press("Enter");
+  const dialog = page.getByRole("dialog", { name: "New project" });
+  await dialog.getByLabel("Project name").fill(created.name);
+  await dialog.getByLabel("Project slug").fill(created.slug);
+  const token = dialog.getByLabel("Provisioning token");
+  await token.fill("e".repeat(64));
+  await page.keyboard.press("Tab"); // Cancel.
+  await page.keyboard.press("Tab"); // Create.
+  await expect(
+    dialog.getByRole("button", { name: "Create project" }),
+  ).toBeFocused();
+  await page.keyboard.press("Enter");
+  const error = dialog.getByRole("alert");
+  await expect(error).toContainText("Project creation is not permitted");
+  await expect(error).toBeFocused();
+  await expect(token).toHaveValue("");
+  await page.keyboard.press("Shift+Tab");
+  await expect(token).toBeFocused();
+  expect(state.posts).toHaveLength(0);
+});

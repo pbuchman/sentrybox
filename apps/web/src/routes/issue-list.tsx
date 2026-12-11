@@ -27,18 +27,16 @@ import { Icon } from "../components/icons.js";
 import { IssueRow } from "../components/issue-row.js";
 import { useMedia } from "../components/use-media.js";
 import { issueSort, type IssueSort } from "../issue-sort.js";
+import type { ProjectEntry } from "../api/project-contract.js";
+import type { ProjectNavigation } from "../use-project-catalogue.js";
 
 interface IssueListProps {
   readonly api: OperatorApi;
+  readonly projectNavigation: ProjectNavigation;
   readonly batchGate: BatchGate;
   readonly readOnly: boolean;
   readonly headingRef: (heading: HTMLHeadingElement | null) => void;
   readonly onNavigate: (path: string) => void;
-}
-
-interface CatalogState {
-  readonly projects: Facets["project"];
-  readonly system: SystemStatus | null;
 }
 
 interface ListState {
@@ -58,6 +56,7 @@ const EMPTY_FACETS: Facets = {
 
 export function IssueList({
   api,
+  projectNavigation,
   batchGate,
   readOnly,
   headingRef,
@@ -65,8 +64,7 @@ export function IssueList({
 }: IssueListProps) {
   const mobile = useMedia("(max-width: 760px)");
   const [filters, setFilters] = useState(defaultFilters);
-  const [catalog, setCatalog] = useState<CatalogState | null>(null);
-  const [catalogError, setCatalogError] = useState(false);
+  const [system, setSystem] = useState<SystemStatus | null>(null);
   const [state, setState] = useState<ListState | null>(null);
   const [error, setError] = useState(false);
   const [retry, setRetry] = useState(0);
@@ -97,9 +95,11 @@ export function IssueList({
   const { invalidate: cancelBatch } = batchGate;
   const requestScope = useRef<symbol | null>(null);
   const activeProjectSlug = filters.get("project");
-  const activeProject = catalog?.projects.find(
-    (project) => project.queryValue === activeProjectSlug,
+  const projects = projectNavigation.items;
+  const activeProject = projects?.find(
+    (project) => project.slug === activeProjectSlug,
   );
+  const hasActiveProject = activeProject !== undefined;
 
   useLayoutEffect(
     () => () => {
@@ -130,25 +130,16 @@ export function IssueList({
 
   useEffect(() => {
     let active = true;
-    setCatalogError(false);
-    void Promise.allSettled([
-      api.getFacets(new URLSearchParams()),
-      api.getSystemStatus(),
-    ]).then(([facetsResult, systemResult]) => {
-      if (!active) return;
-      if (facetsResult.status === "rejected") {
-        setCatalogError(true);
-        return;
-      }
-      setCatalog({
-        projects: facetsResult.value.project,
-        system: systemResult.status === "fulfilled" ? systemResult.value : null,
-      });
-    });
+    void api
+      .getSystemStatus()
+      .then((value) => {
+        if (active) setSystem(value);
+      })
+      .catch(() => undefined);
     return () => {
       active = false;
     };
-  }, [api, retry]);
+  }, [api]);
 
   const applyFilters = useCallback(
     (next: URLSearchParams): void => {
@@ -184,16 +175,6 @@ export function IssueList({
     },
     [applyFilters],
   );
-
-  useEffect(() => {
-    if (
-      catalog?.projects.length === 1 &&
-      activeProjectSlug === null &&
-      catalog.projects[0] !== undefined
-    ) {
-      selectProject(catalog.projects[0].queryValue);
-    }
-  }, [activeProjectSlug, catalog, selectProject]);
 
   const clearFilters = useCallback((): void => {
     if (activeProjectSlug === null) return;
@@ -301,7 +282,7 @@ export function IssueList({
     const mustRevalidate =
       seenAbandonedDrains.current !== batchGate.abandonedDrains;
     seenAbandonedDrains.current = batchGate.abandonedDrains;
-    if (activeProjectSlug === null || catalog === null) {
+    if (activeProjectSlug === null || !hasActiveProject) {
       setState(null);
       return;
     }
@@ -350,7 +331,7 @@ export function IssueList({
     activeProjectSlug,
     api,
     batchGate.abandonedDrains,
-    catalog,
+    hasActiveProject,
     filters,
     refreshResults,
     retry,
@@ -463,38 +444,39 @@ export function IssueList({
         };
   }
 
-  const projectName = activeProject?.label ?? activeProject?.value ?? null;
+  const projectName = activeProject?.name ?? null;
   const resultLabel = useMemo(() => {
     if (state === null) return "";
     return `${String(visible.length)} issue${visible.length === 1 ? "" : "s"}${state.nextCursor === null ? "" : "+"}`;
   }, [state, visible.length]);
 
-  if (catalog === null && !catalogError) {
+  if (projects === null && !projectNavigation.unavailable) {
     return <LoadingScreen label="Loading projects…" />;
   }
-  if (catalogError || catalog === null) {
+  if (projects === null) {
     return (
       <ErrorScreen
         headingRef={headingRef}
         title="Projects could not be loaded"
         message="SentryBox could not reach the private project catalog."
-        onRetry={() => setRetry((value) => value + 1)}
+        onRetry={projectNavigation.onRetry}
       />
     );
   }
 
   return (
     <AppShell
-      projects={catalog.projects}
+      projects={projects}
+      onNewProject={projectNavigation.onCreate}
       activeProjectSlug={activeProjectSlug}
-      system={catalog.system}
+      system={system}
       onSelectProject={selectProject}
     >
       <main ref={mainRef} id="main-content" className="issues-page">
         {activeProject === undefined ? (
           <ProjectChooser
             headingRef={headingRef}
-            projects={catalog.projects}
+            projects={projects}
             onSelectProject={selectProject}
           />
         ) : (
@@ -683,7 +665,7 @@ function ProjectChooser({
   onSelectProject,
 }: {
   readonly headingRef: IssueListProps["headingRef"];
-  readonly projects: Facets["project"];
+  readonly projects: readonly ProjectEntry[];
   readonly onSelectProject: (slug: string) => void;
 }) {
   return (
@@ -695,23 +677,24 @@ function ProjectChooser({
       <p>Issues, filters and releases are always scoped to one project.</p>
       {projects.length === 0 ? (
         <div className="empty-state">
-          <h2>No project activity yet</h2>
-          <p>Projects appear here after SentryBox retains their first event.</p>
+          <h2>No projects yet</h2>
+          <p>Projects appear here as soon as they are created.</p>
         </div>
       ) : (
         <div className="project-choice-list">
           {projects.map((project) => (
             <button
-              key={project.queryValue}
+              key={project.id}
               type="button"
-              onClick={() => onSelectProject(project.queryValue)}
+              onClick={() => onSelectProject(project.slug)}
             >
               <span className="project-avatar" aria-hidden="true">
-                {(project.label ?? project.value ?? "P")
-                  .slice(0, 1)
-                  .toUpperCase()}
+                {project.name.slice(0, 1).toUpperCase()}
               </span>
-              <span>{project.label ?? project.value ?? "Unknown"}</span>
+              <span>
+                {project.name}
+                {project.enabled ? "" : " (disabled)"}
+              </span>
             </button>
           ))}
         </div>

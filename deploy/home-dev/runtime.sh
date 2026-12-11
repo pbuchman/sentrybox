@@ -23,7 +23,11 @@ fail_protected_remount() {
   if ! stop_current_runtime; then
     printf 'Candidate shutdown was not verified; operator intervention required.\n' >&2
   else
-    printf 'Candidate stopped. Correct the manifest and retry the protected command.\n' >&2
+    if [[ -n "${error_hub_provision_transition:-}" ]]; then
+      printf 'Candidate stopped. Creation remains paused; use verified operator recovery, not an ordinary retry.\n' >&2
+    else
+      printf 'Candidate stopped. Correct the manifest and retry the protected command.\n' >&2
+    fi
   fi
   exit "${status}"
 }
@@ -46,6 +50,16 @@ case "${1:-}" in
     # Rollback or deploy may have completed just before we acquired the lock.
     error_hub_read_state "${error_hub_current_state}"
     error_hub_select_project_config
+    if [[ "$1" == "reload" && "${error_hub_project_profile}" == "home-dev-mixed" ]]; then
+      printf 'Mixed profile reload requires the protected reload-project-config command.\n' >&2
+      exit 1
+    fi
+    if [[ "$1" == "reload-project-config" ]] && { (( EUID != 0 )) || [[ "${error_hub_project_profile}" != "home-dev-mixed" ]]; }; then
+      printf 'Protected project config reload requires root and the mixed profile.\n' >&2
+      exit 1
+    fi
+    error_hub_pause_project_provision "${ERROR_HUB_STATE_IMAGE}"
+    provision_manifest="$(sha256sum -- "${error_hub_project_config}")"
     if [[ "$1" == "reload" ]]; then
       if [[ "${error_hub_project_profile}" == "home-dev-mixed" ]]; then
         printf 'Mixed profile reload requires the protected reload-project-config command.\n' >&2
@@ -59,6 +73,7 @@ case "${1:-}" in
         exit 1
       fi
       error_hub_compose_up_prepared "${ERROR_HUB_STATE_IMAGE}" "${ERROR_HUB_STATE_PRIVATE_ORIGIN}"
+      error_hub_verify_and_reopen_project_provision "${ERROR_HUB_STATE_IMAGE}" "${ERROR_HUB_STATE_PRIVATE_ORIGIN}" "${provision_manifest%% *}"
     else
       if (( EUID != 0 )) || [[ "${error_hub_project_profile}" != "home-dev-mixed" ]]; then
         printf 'Protected project config reload requires root and the mixed profile.\n' >&2
@@ -91,6 +106,7 @@ case "${1:-}" in
         --header "Host: ${ERROR_HUB_STATE_PRIVATE_ORIGIN#https://}" \
         http://127.0.0.1:8141/health/ready >/dev/null
       error_hub_apply_caddy_fragment "${error_hub_caddy_normal_source}"
+      error_hub_verify_and_reopen_project_provision "${ERROR_HUB_STATE_IMAGE}" "${ERROR_HUB_STATE_PRIVATE_ORIGIN}" "${provision_manifest%% *}"
       trap - EXIT HUP INT TERM
     fi
     ;;

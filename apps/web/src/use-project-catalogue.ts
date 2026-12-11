@@ -1,0 +1,164 @@
+import { useCallback, useEffect, useRef, useState } from "react";
+import type { OperatorApi } from "./api/client.js";
+import type { ProjectCatalogue, ProjectEntry } from "./api/project-contract.js";
+
+const FOREGROUND_INTERVAL_MS = 1_000;
+const MAX_BACKOFF_MS = 8_000;
+const READ_DEADLINE_MS = 4_000;
+
+export interface ProjectNavigation {
+  readonly items: readonly ProjectEntry[] | null;
+  readonly unavailable: boolean;
+  readonly onRetry: () => void;
+  readonly onCreate: ((trigger: HTMLButtonElement) => void) | undefined;
+}
+
+export function useProjectCatalogue(api: OperatorApi) {
+  const [snapshot, setSnapshot] = useState<{
+    api: OperatorApi;
+    value: ProjectCatalogue | null;
+    unavailable: boolean;
+  }>({ api, value: null, unavailable: false });
+  const revision = useRef(0);
+  const requestRefresh = useRef<() => void>(() => undefined);
+
+  useEffect(() => {
+    let mounted = true;
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    let flight: AbortController | undefined;
+    let queued = false;
+    let delay = FOREGROUND_INTERVAL_MS;
+    const visible = (): boolean => document.visibilityState !== "hidden";
+    function schedule(ms: number): void {
+      clearTimeout(timer);
+      if (mounted && visible())
+        timer = setTimeout(() => {
+          void read();
+        }, ms);
+    }
+    async function read(): Promise<void> {
+      if (!mounted || !visible() || flight !== undefined) return;
+      const controller = new AbortController();
+      flight = controller;
+      queued = false;
+      const readingRevision = revision.current;
+      const timeout = setTimeout(() => controller.abort(), READ_DEADLINE_MS);
+      try {
+        const value = await api.listProjects(controller.signal);
+        if (
+          !mounted ||
+          controller.signal.aborted ||
+          revision.current !== readingRevision
+        )
+          return;
+        delay = FOREGROUND_INTERVAL_MS;
+        setSnapshot((previous) =>
+          previous.api === api &&
+          !previous.unavailable &&
+          sameCatalogue(previous.value, value)
+            ? previous
+            : { api, value, unavailable: false },
+        );
+      } catch {
+        if (
+          !mounted ||
+          !visible() ||
+          queued ||
+          revision.current !== readingRevision
+        )
+          return;
+        delay = Math.min(delay * 2, MAX_BACKOFF_MS);
+        setSnapshot((previous) => ({
+          api,
+          value: previous.api === api ? previous.value : null,
+          unavailable: true,
+        }));
+      } finally {
+        clearTimeout(timeout);
+        flight = undefined;
+        schedule(queued ? 0 : delay);
+      }
+    }
+    function refresh(): void {
+      clearTimeout(timer);
+      if (!visible()) return;
+      if (flight === undefined) void read();
+      else queued = true;
+    }
+    function onVisibility(): void {
+      if (visible()) refresh();
+      else {
+        clearTimeout(timer);
+        flight?.abort();
+      }
+    }
+    requestRefresh.current = refresh;
+    document.addEventListener("visibilitychange", onVisibility);
+    refresh();
+    return () => {
+      mounted = false;
+      clearTimeout(timer);
+      flight?.abort();
+      document.removeEventListener("visibilitychange", onVisibility);
+      requestRefresh.current = () => undefined;
+    };
+  }, [api]);
+
+  const mergeCreated = useCallback(
+    (project: ProjectEntry): void => {
+      revision.current++;
+      setSnapshot((previous) => {
+        if (previous.api !== api || previous.value === null) return previous;
+        const items = previous.value.items.filter(
+          ({ id, slug }) => id !== project.id && slug !== project.slug,
+        );
+        items.push(project);
+        items.sort(
+          (a, b) =>
+            compare(a.name, b.name) ||
+            compare(a.slug, b.slug) ||
+            compare(a.id, b.id),
+        );
+        return { ...previous, value: { ...previous.value, items } };
+      });
+      requestRefresh.current();
+    },
+    [api],
+  );
+  const retry = useCallback((): void => requestRefresh.current(), []);
+  return {
+    items: snapshot.api === api ? (snapshot.value?.items ?? null) : null,
+    enabled:
+      snapshot.api === api &&
+      !snapshot.unavailable &&
+      snapshot.value?.canCreate === true,
+    unavailable: snapshot.api === api && snapshot.unavailable,
+    mergeCreated,
+    retry,
+  };
+}
+
+function compare(a: string, b: string): number {
+  return a < b ? -1 : a > b ? 1 : 0;
+}
+
+function sameCatalogue(
+  a: ProjectCatalogue | null,
+  b: ProjectCatalogue,
+): boolean {
+  return (
+    a !== null &&
+    a.canCreate === b.canCreate &&
+    a.items.length === b.items.length &&
+    a.items.every((item, index) => {
+      const other = b.items[index];
+      return (
+        other !== undefined &&
+        other.id === item.id &&
+        other.slug === item.slug &&
+        other.name === item.name &&
+        other.enabled === item.enabled
+      );
+    })
+  );
+}

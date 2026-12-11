@@ -1,0 +1,13 @@
+# An explicit operator opt-in. The base starter never mounts this file or secret.
+services:
+  app:
+    environment:
+      ERROR_HUB_PROJECT_CONFIG_FILE: /run/config/projects.json
+      ERROR_HUB_PROJECT_PROVISION_SECRETS_FILE: /run/secrets/sentrybox-project-provision
+    volumes:
+      - type: bind
+        source: ${SENTRYBOX_PROJECT_PROVISION_FILE:?Select an owner-only provisioning credentials file}
+        target: /run/secrets/sentrybox-project-provision
+        read_only: true
+        bind:
+          create_host_path: false

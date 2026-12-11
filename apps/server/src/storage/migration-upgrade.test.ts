@@ -45,6 +45,15 @@ describe("ordered database migration upgrade", () => {
     expect(migrationChecksum("005_retention_indexes.sql")).toBe(
       ORIGINAL_005_SHA256,
     );
+    expect(migrationChecksum("006_retention_accounting.sql")).toBe(
+      "0cdd4eb411ea66bb72bda3711887cca8a599e4cb4ef62afcc1e468950b3d9db0",
+    );
+    expect(migrationChecksum("007_reconciliation_appends.sql")).toBe(
+      "ae0d550be9e2c4a838d1608c15df6fabcd16ada46c5a14c2584398305baaa968",
+    );
+    expect(migrationChecksum("008_event_search_projection.sql")).toBe(
+      "b0b96f18e196113f9708011857523ebc33f0c0d82b5535c4cd06da52ed0716b6",
+    );
   });
 
   it("adds the search projection without visiting previously stored events", () => {
@@ -159,6 +168,7 @@ describe("ordered database migration upgrade", () => {
       { version: 6, name: "006_retention_accounting" },
       { version: 7, name: "007_reconciliation_appends" },
       { version: 8, name: "008_event_search_projection" },
+      { version: 9, name: "009_runtime_project_provisions" },
     ]);
     expect(historicalRows(database)).toEqual(before);
     const outbox = new OutboxRepository(database);
@@ -271,6 +281,7 @@ describe("ordered database migration upgrade", () => {
       { version: 6, name: "006_retention_accounting" },
       { version: 7, name: "007_reconciliation_appends" },
       { version: 8, name: "008_event_search_projection" },
+      { version: 9, name: "009_runtime_project_provisions" },
     ]);
     expect(
       database.prepare("SELECT * FROM webhook_outbox ORDER BY id").all(),
@@ -339,6 +350,7 @@ describe("ordered database migration upgrade", () => {
       { version: 6, name: "006_retention_accounting" },
       { version: 7, name: "007_reconciliation_appends" },
       { version: 8, name: "008_event_search_projection" },
+      { version: 9, name: "009_runtime_project_provisions" },
     ]);
     expectPrivateApiPlans(database);
     expectRetentionPlans(database);

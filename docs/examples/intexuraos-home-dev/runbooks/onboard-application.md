@@ -1,11 +1,74 @@
 # Add an application to an existing SentryBox installation
 
+## Add a backend project without restarting
+
+When the operator has enabled project creation, choose **New project** in the
+private dashboard. Enter the display name and lowercase slug, then authorize
+with the separately granted project provision token. Copy the ingestion URL and
+DSN into the intended client’s protected configuration. The project is listed
+before its first event. Configure the client with the returned DSN and
+`environment: "staging"`. No restart, reload, manifest change, or dashboard
+refresh is needed for routine creation.
+
+The same operation is available to an approved CLI or API client:
+
+```bash
+node scripts/admin/manage-ingest-key.mjs create-project \
+  --origin "$private_origin" --slug example-backend --name "Example Backend" \
+  --token-file "$protected_token_file" --request-id "$saved_operation_id" \
+  --out "$new_protected_receipt_file"
+```
+
+Generate and save a lowercase UUIDv4 before dispatch. The CLI writes to a new,
+owner-only output file, not to the terminal. The token file holds only the token
+assigned to the operator, not the server's receipt derivation seed. Keep both
+the token and returned DSN out of Git, logs and chat. The
+[private API contract](../../../specification.md#runtime-project-creation)
+describes the same request and retry rules. If the reply is lost, retry the same
+slug and name with the original operation ID. If the original operation cannot
+be recovered, do not create a replacement project or overwrite the key. Use
+the separately authorized, project-scoped key recovery procedure.
+
 A fresh installation begins with the [standalone starter](../../standalone/README.md).
-On an already populated Home Dev installation, the bundled reference manifest
-is strict version 1. It cannot accept additional projects, and initial seeding
-refuses a populated database. Do not edit that bundled file, seed again, or
-apply a detached standalone manifest to the reference database. Both shortcuts
-break the reference configuration checks.
+If **New project** is absent, provisioning may be disabled or temporarily
+unavailable. The initial software and credential rollout is an operator task,
+not part of project creation. Do not bypass it by seeding a populated database.
+
+### Recover or revoke a runtime staging key
+
+If the original creation attempt cannot safely return its DSN, an approved
+operator can use the installed management CLI against the exact runtime
+project ID and admitted mounted manifest. The ordinary provision token and
+the browser do not authorize a key change. Never pick an ID by title or reuse
+a reference project's credential.
+
+From the protected operator context, run with the actual authorized database
+and its mounted manifest, and use a new file under an owner-only directory:
+
+```bash
+node scripts/admin/manage-ingest-key.mjs prepare-runtime-key \
+  --database "$database" --config "$mounted_manifest" \
+  --project-id "$exact_id" --action rotate --out "$new_protected_receipt"
+node scripts/admin/manage-ingest-key.mjs apply-runtime-key \
+  --database "$database" --config "$mounted_manifest" < "$new_protected_receipt"
+```
+
+Preparation does not write SQLite. For rotation, only read the replacement DSN
+inside the protected client-configuration mechanism and coordinate the client
+switch. For revocation, use `--action revoke` in preparation. Apply checks the
+current project, staging key, and key revision before changing anything.
+Existing history and the catalogue remain; the revoked or rotated key is no
+longer accepted and the original create receipt cannot resurrect it. No restart
+or manifest change is needed for either operation. The manifest-only key
+commands remain distinct.
+
+## Protected manifest-managed changes
+
+The remaining sections describe the separate, access-controlled manifest path
+for authorized changes that need manifest management. Do not edit the installed
+version 1 reference manifest, seed again, or apply a detached standalone
+manifest to the reference database. This path remains separate from routine
+runtime project creation.
 
 ## Rehearse on an isolated instance
 
