@@ -197,8 +197,9 @@ sudo "/opt/sentrybox-control/releases/${target_sha}/deploy/home-dev/install.sh" 
 ```
 
 This checks the original committed release, exact new main/workflow-approved
-index, two hold drop-ins, local nonce, installed unit and Caddy bytes, and the
-effective systemd execution paths. Those paths must still traverse the
+index, two held units' loaded negated Conditions, local nonce, installed unit and
+Caddy bytes, and the effective systemd execution paths. It refuses
+request-instance overrides across supported systemd lookup directories. Those paths must still traverse the
 protected `current` selector. It also checks the exact old running container
 and private readiness through read-only calls. It writes a durable root-only
 release pin before moving the control selector, leaves deployment intake held,
@@ -208,8 +209,13 @@ controls to clear the error.
 
 Repeat the exact selector-only verification immediately before restoring
 the original intake service states. It is idempotent while the same
-original image and hold/pin are still in place. Only the exact pinned
-release may then run. Preserve
+original image and hold/pin are still in place. Under the deployment lock,
+recheck the pin, selector, current health and no pending request, verify and
+remove only the owned hold artifacts, and reload the unit metadata. Recheck
+the resulting effective units and keep the pin intact. **Release the lock
+before starting the request socket and then webhook.** Otherwise the handler
+can consume a valid signed delivery while the deployer still cannot acquire
+its nonblocking lock. Only the exact pinned release may then run. Preserve
 the existing signed workflow and freshness checks. In particular, delivery
 redelivery does not update the original workflow timestamp; if the host's
 freshness window or owner permission cannot be proved, do not open intake for

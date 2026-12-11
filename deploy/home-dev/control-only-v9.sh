@@ -5,6 +5,42 @@
 # shellcheck source=deploy/home-dev/rollout-pin.sh
 source "${script_directory}/rollout-pin.sh"
 
+error_hub_require_v9_loaded_hold() {
+  local eh_unit="$1" eh_object
+  case "${eh_unit}" in
+    sentrybox-deploy-webhook.service) eh_object=sentrybox_2ddeploy_2dwebhook_2eservice ;;
+    sentrybox-deploy-request.socket) eh_object=sentrybox_2ddeploy_2drequest_2esocket ;;
+    *) return 1 ;;
+  esac
+  busctl --system --json=short get-property org.freedesktop.systemd1 \
+    "/org/freedesktop/systemd1/unit/${eh_object}" org.freedesktop.systemd1.Unit Conditions \
+    | jq -e --arg hold '/var/lib/sentrybox-deploy/provision-v9-rollout.hold' '
+      .type == "a(sbbsi)" and
+      ([.data[] | select(.[0] == "ConditionPathExists" and .[1] == false and .[2] == true and .[3] == $hold)] | length == 1)
+    ' >/dev/null
+}
+
+error_hub_require_v9_no_request_instances() {
+  local eh_search eh_dir eh_entry
+  local -a eh_lookup
+  eh_search="$(systemctl show --property=UnitPath --value)"
+  [[ -n "${eh_search}" && "${eh_search}" != *$'\n'* ]]
+  read -r -a eh_lookup <<<"${eh_search}"
+  for eh_dir in "${eh_lookup[@]}"; do
+    case "${eh_dir}" in
+      /etc/systemd/system|/etc/systemd/system.control|/etc/systemd/system.attached|\
+      /run/systemd/system|/run/systemd/system.control|/run/systemd/system.attached|/run/systemd/transient|\
+      /run/systemd/generator|/run/systemd/generator.early|/run/systemd/generator.late|\
+      /usr/lib/systemd/system|/lib/systemd/system|/usr/local/lib/systemd/system) ;;
+      *) return 1 ;;
+    esac
+    for eh_entry in "${error_hub_prefix}${eh_dir}"/sentrybox-deploy-request@*.service{,.d}; do
+      [[ -e "${eh_entry}" || -L "${eh_entry}" ]] || continue
+      [[ "${eh_entry}" == "${error_hub_prefix}/etc/systemd/system/sentrybox-deploy-request@.service" ]] || return 1
+    done
+  done
+}
+
 error_hub_require_v9_intake_held() {
   local eh_nonce="$1" eh_unit eh_dropin eh_status eh_active_requests
   error_hub_require_root_private_file "${error_hub_v9_hold}" "Rollout intake hold"
@@ -16,6 +52,7 @@ error_hub_require_v9_intake_held() {
     [[ "$(stat -c '%a:%u:%g' "${eh_dropin%/*}")" == '755:0:0' ]]
     cmp -s "${eh_dropin}" <(printf '%s\n' '[Unit]' 'ConditionPathExists=!/var/lib/sentrybox-deploy/provision-v9-rollout.hold')
     [[ "$(systemctl show "${eh_unit}" --property=DropInPaths --value)" == "${eh_dropin}" ]]
+    error_hub_require_v9_loaded_hold "${eh_unit}"
   done
   for eh_unit in sentrybox-deploy-webhook.service sentrybox-deploy-request.socket sentrybox-deploy.service sentrybox-deploy-bootstrap.service; do
     eh_status="$(systemctl show "${eh_unit}" --property=ActiveState --value)"
@@ -24,6 +61,7 @@ error_hub_require_v9_intake_held() {
   [[ "$(systemctl show sentrybox.service --property=ActiveState --value)" == active ]]
   eh_active_requests="$(systemctl list-units 'sentrybox-deploy-request@*.service' --state=active,activating,deactivating --no-legend --plain --no-pager)"
   [[ -z "${eh_active_requests}" ]]
+  error_hub_require_v9_no_request_instances
   [[ ! -e "${error_hub_prefix}/run/sentrybox-deploy-request.sock" && ! -L "${error_hub_prefix}/run/sentrybox-deploy-request.sock" ]]
   [[ ! -e "${error_hub_request_file}" && ! -L "${error_hub_request_file}" ]]
   [[ ! -e "${error_hub_routing_pending}" && ! -L "${error_hub_routing_pending}" ]]

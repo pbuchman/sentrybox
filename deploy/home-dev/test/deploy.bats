@@ -484,6 +484,10 @@ fi
 if [ "$1" = show ]; then
   unit="$2"
   case "$*" in
+    *--property=UnitPath*)
+      [ "${ERROR_HUB_CONTROL_ONLY_FIXTURE:-0}" = 1 ] || exit 1
+      printf '%s\n' '/etc/systemd/system /run/systemd/system /usr/lib/systemd/system'
+      ;;
     *--property=ActiveState*)
       if [ -f "${ERROR_HUB_FAKE_STATE}/active-${unit}" ]; then
         printf '%s\n' active
@@ -3116,6 +3120,20 @@ set_v9_held_fixture() {
   : >"${ERROR_HUB_FAKE_STATE}/active-sentrybox.service"
   : >"${ERROR_HUB_FAKE_STATE}/active-sentrybox-worker-relay.socket"
   export ERROR_HUB_CONTROL_ONLY_FIXTURE=1
+  cat >"${fixture_root}/fake-bin/busctl" <<'STUB'
+#!/bin/sh
+[ "$1 $2 $3 $4 $6 $7" = '--system --json=short get-property org.freedesktop.systemd1 org.freedesktop.systemd1.Unit Conditions' ] || exit 1
+case "$5" in
+  /org/freedesktop/systemd1/unit/sentrybox_2ddeploy_2dwebhook_2eservice|/org/freedesktop/systemd1/unit/sentrybox_2ddeploy_2drequest_2esocket) ;;
+  *) exit 1 ;;
+esac
+if [ -f "${ERROR_HUB_FAKE_STATE}/stale-v9-condition" ]; then
+  printf '%s\n' '{"type":"a(sbbsi)","data":[]}'
+else
+  printf '%s\n' '{"type":"a(sbbsi)","data":[["ConditionPathExists",false,true,"/var/lib/sentrybox-deploy/provision-v9-rollout.hold",0]]}'
+fi
+STUB
+  chmod +x "${fixture_root}/fake-bin/busctl"
   printf '%s' 'ghcr.io/pbuchman/sentrybox@sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa' >"${ERROR_HUB_FAKE_STATE}/running-image"
   for installed in sentrybox.service sentrybox-deploy.service sentrybox-deploy-webhook.service \
     sentrybox-deploy-request@.service sentrybox-deploy-bootstrap.service sentrybox-deploy-request.socket; do
@@ -3229,4 +3247,23 @@ STUB
   [ "$status" -ne 0 ]
   [ ! -e "${state_path}/provision-v9-rollout.pin" ]
   [ "$(readlink "${control_path}/current")" = "releases/${previous_sha}" ]
+}
+
+@test "control-only rejects an instance-specific request override beyond the representative probe" {
+  set_v9_held_fixture
+  instance_override="${fixture_root}/run/systemd/system/sentrybox-deploy-request@9-peer.service.d"
+  mkdir -p "${instance_override}"
+  printf '[Service]\nExecStart=\n' >"${instance_override}/override.conf"
+  run "$target_install" --control-only-v9 "$previous_sha" "$target_sha" "$target_digest" "$hold_nonce"
+  [ "$status" -ne 0 ]
+  [ ! -e "${state_path}/provision-v9-rollout.pin" ]
+  [ "$(readlink "${control_path}/current")" = "releases/${previous_sha}" ]
+}
+
+@test "control-only rejects a stale manager condition even when the expected drop-in bytes are present" {
+  set_v9_held_fixture
+  : >"${ERROR_HUB_FAKE_STATE}/stale-v9-condition"
+  run "$target_install" --control-only-v9 "$previous_sha" "$target_sha" "$target_digest" "$hold_nonce"
+  [ "$status" -ne 0 ]
+  [ ! -e "${state_path}/provision-v9-rollout.pin" ]
 }
