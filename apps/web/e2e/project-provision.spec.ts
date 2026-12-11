@@ -223,6 +223,7 @@ test("reuses the exact attempt after uncertain delivery and never stores the tok
   };
   const first = await create();
   await expect(first.getByRole("alert")).toContainText("same project details");
+  await expect(first.getByRole("alert")).toBeFocused();
   await page.reload();
   const second = await create();
   await expect(second.getByText("Staging ingest is ready")).toBeVisible();
@@ -325,4 +326,33 @@ test("clears the receipt on a document navigation that may use the back-forward 
     return document.querySelector(".project-dialog") === null;
   });
   expect(scrubbed).toBe(true);
+});
+
+test("returns keyboard focus to the dialog after a denied create", async ({
+  context,
+  page,
+}) => {
+  const state = await installApi(context);
+  await page.goto(existingQuery);
+  const newProject = page.getByRole("button", { name: "New project" });
+  await newProject.focus();
+  await page.keyboard.press("Enter");
+  const dialog = page.getByRole("dialog", { name: "New project" });
+  await dialog.getByLabel("Project name").fill(created.name);
+  await dialog.getByLabel("Project slug").fill(created.slug);
+  const token = dialog.getByLabel("Provisioning token");
+  await token.fill("e".repeat(64));
+  await page.keyboard.press("Tab"); // Cancel.
+  await page.keyboard.press("Tab"); // Create.
+  await expect(
+    dialog.getByRole("button", { name: "Create project" }),
+  ).toBeFocused();
+  await page.keyboard.press("Enter");
+  const error = dialog.getByRole("alert");
+  await expect(error).toContainText("Project creation is not permitted");
+  await expect(error).toBeFocused();
+  await expect(token).toHaveValue("");
+  await page.keyboard.press("Shift+Tab");
+  await expect(token).toBeFocused();
+  expect(state.posts).toHaveLength(0);
 });

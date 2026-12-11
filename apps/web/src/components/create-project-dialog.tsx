@@ -38,6 +38,7 @@ export function CreateProjectDialog({
   const dialog = useRef<HTMLDialogElement>(null);
   const nameInput = useRef<HTMLInputElement>(null);
   const resultHeading = useRef<HTMLHeadingElement>(null);
+  const errorMessage = useRef<HTMLParagraphElement>(null);
   const active = useRef<AbortController | null>(null);
   const alive = useRef(true);
   const [name, setName] = useState("");
@@ -64,7 +65,9 @@ export function CreateProjectDialog({
 
   useLayoutEffect(() => {
     if (receipt !== null) resultHeading.current?.focus();
-  }, [receipt]);
+    // The disabled submit button lost focus while the request was in flight.
+    else if (!pending && problem !== null) errorMessage.current?.focus();
+  }, [pending, problem, receipt]);
 
   const submit = async (event: FormEvent<HTMLFormElement>): Promise<void> => {
     event.preventDefault();
@@ -224,7 +227,12 @@ export function CreateProjectDialog({
             />
           </label>
           {problem === null ? null : (
-            <p className="project-create-error" role="alert">
+            <p
+              ref={errorMessage}
+              className="project-create-error"
+              role="alert"
+              tabIndex={-1}
+            >
               {problem}
             </p>
           )}
