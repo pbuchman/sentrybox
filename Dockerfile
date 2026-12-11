@@ -2,15 +2,28 @@ ARG NODE_IMAGE=node:22.23.5-bookworm-slim@sha256:e9f565d32859f0cbfb52125eafe8be3
 
 FROM ${NODE_IMAGE} AS patched-base
 
-# Keep the pinned Node runtime while applying Debian's fixes for CVE-2025-6020
-# and CVE-2026-124851, which are absent from the upstream image.
+# Keep the pinned Node runtime and apply Bookworm security fixes absent from
+# the base digest. The earlier PAM and zstd pins cover CVE-2025-6020 and
+# CVE-2026-124851. The util-linux, glibc and zlib pins follow Debian advisories
+# DLA-4976-1, DLA-4975-1 and DLA-4951-1, respectively.
 RUN apt-get update \
   && DEBIAN_FRONTEND=noninteractive apt-get install --yes --no-install-recommends --only-upgrade \
+    bsdutils=1:2.38.1-5+deb12u4 \
+    libblkid1=2.38.1-5+deb12u4 \
+    libc-bin=2.36-9+deb12u15 \
+    libc6=2.36-9+deb12u15 \
+    libmount1=2.38.1-5+deb12u4 \
     libpam-modules=1.5.2-6+deb12u3 \
     libpam-modules-bin=1.5.2-6+deb12u3 \
     libpam-runtime=1.5.2-6+deb12u3 \
     libpam0g=1.5.2-6+deb12u3 \
+    libsmartcols1=2.38.1-5+deb12u4 \
+    libuuid1=2.38.1-5+deb12u4 \
     libzstd1=1.5.4+dfsg2-5+deb12u1 \
+    mount=2.38.1-5+deb12u4 \
+    util-linux=2.38.1-5+deb12u4 \
+    util-linux-extra=2.38.1-5+deb12u4 \
+    zlib1g=1:1.2.13.dfsg-1+deb12u1 \
   && rm -rf /var/lib/apt/lists/*
 
 FROM patched-base AS builder
