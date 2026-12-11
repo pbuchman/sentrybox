@@ -184,7 +184,18 @@ describe("project-scoped issue detail", () => {
         .closest("details")
         ?.hasAttribute("open"),
     ).toBe(false);
-    expect(api.getEvent).toHaveBeenCalledWith(501);
+    expect(api.getEvent).toHaveBeenCalledWith(501, expect.any(AbortSignal));
+  });
+
+  it("cancels the mounted issue evidence reads when leaving the route", async () => {
+    const api = makeApi();
+    const { unmount } = render(<App api={api} />);
+    await screen.findByRole("heading", { name: issue.title });
+
+    const signal = vi.mocked(api.getEvent).mock.calls[0]?.[1];
+    expect(signal?.aborted).toBe(false);
+    unmount();
+    expect(signal?.aborted).toBe(true);
   });
 
   it("selects another occurrence without reloading the issue and updates its permalink", async () => {
@@ -309,7 +320,11 @@ describe("project-scoped issue detail", () => {
     expect(
       await screen.findByText("Occurrence no longer retained"),
     ).not.toBeNull();
-    expect(api.listIssueEvents).toHaveBeenCalledExactlyOnceWith(41);
+    expect(api.listIssueEvents).toHaveBeenCalledExactlyOnceWith(
+      41,
+      undefined,
+      expect.any(AbortSignal),
+    );
     expect(api.getEvent).not.toHaveBeenCalled();
     expect(
       screen.getByRole("complementary", { name: "Occurrences" }),

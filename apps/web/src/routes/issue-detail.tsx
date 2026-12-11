@@ -71,26 +71,27 @@ export function IssueDetail({
   }, [deleteOpen]);
 
   useEffect(() => {
-    let active = true;
+    const controller = new AbortController();
+    const { signal } = controller;
     selectionRequest.current += 1;
     setError(false);
     setState(null);
     void Promise.all([
-      api.getIssue(issueId),
-      api.listIssueEvents(issueId),
+      api.getIssue(issueId, signal),
+      api.listIssueEvents(issueId, undefined, signal),
       safeRead(() => api.getSystemStatus()),
       requestedEventId === undefined
         ? null
-        : api.getIssueEvent(issueId, requestedEventId),
+        : api.getIssueEvent(issueId, requestedEventId, signal),
     ])
       .then(async ([issue, firstPage, system, requestedEvent]) => {
-        if (!active) return;
+        if (signal.aborted) return;
         const latest = firstPage.items[0];
         const event =
           requestedEventId === undefined && latest !== undefined
-            ? await api.getEvent(latest.rowId)
+            ? await api.getEvent(latest.rowId, signal)
             : requestedEvent;
-        if (!active) return;
+        if (signal.aborted) return;
         const events =
           event !== null &&
           !firstPage.items.some((item) => item.rowId === event.id)
@@ -107,10 +108,10 @@ export function IssueDetail({
         });
       })
       .catch(() => {
-        if (active) setError(true);
+        if (!signal.aborted) setError(true);
       });
     return () => {
-      active = false;
+      controller.abort();
       selectionRequest.current += 1;
     };
   }, [api, issueId, requestedEventId, retry]);

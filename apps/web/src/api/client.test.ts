@@ -71,6 +71,120 @@ describe("private API client", () => {
     });
   });
 
+  it.each([
+    {
+      path: "/api/issues/41",
+      request: (api: ReturnType<typeof createApiClient>, signal: AbortSignal) =>
+        api.getIssue(41, signal),
+    },
+    {
+      path: "/api/issues/41/events?cursor=cursor",
+      request: (api: ReturnType<typeof createApiClient>, signal: AbortSignal) =>
+        api.listIssueEvents(41, "cursor", signal),
+    },
+    {
+      path: "/api/issues/41/events/by-id?eventId=sdk-event",
+      request: (api: ReturnType<typeof createApiClient>, signal: AbortSignal) =>
+        api.getIssueEvent(41, "sdk-event", signal),
+    },
+    {
+      path: "/api/events/501",
+      request: (api: ReturnType<typeof createApiClient>, signal: AbortSignal) =>
+        api.getEvent(501, signal),
+    },
+  ])(
+    "retries one transport interruption for $path",
+    async ({ path, request }) => {
+      const signal = new AbortController().signal;
+      const fetcher = vi
+        .fn()
+        .mockRejectedValueOnce(new TypeError("Failed to fetch"))
+        .mockResolvedValueOnce(Response.json({ id: 501 }));
+      await expect(request(createApiClient(fetcher), signal)).resolves.toEqual({
+        id: 501,
+      });
+      expect(fetcher).toHaveBeenCalledTimes(2);
+      for (const [url, options] of fetcher.mock.calls) {
+        expect(url).toBe(path);
+        expect(options).toMatchObject({ method: "GET", signal });
+      }
+    },
+  );
+
+  it("does not retry cancelled evidence reads or fetches already aborted", async () => {
+    const controller = new AbortController();
+    const fetcher = vi.fn(async () => {
+      controller.abort();
+      throw new TypeError("Failed to fetch");
+    });
+    const api = createApiClient(fetcher);
+    await expect(api.getEvent(501, controller.signal)).rejects.toThrow();
+    await expect(api.getIssue(41, controller.signal)).rejects.toMatchObject({
+      name: "AbortError",
+    });
+    expect(fetcher).toHaveBeenCalledOnce();
+  });
+
+  it("does not retry after an abort between the first failure and the replay", async () => {
+    vi.useFakeTimers();
+    try {
+      const controller = new AbortController();
+      const fetcher = vi
+        .fn()
+        .mockRejectedValue(new TypeError("Failed to fetch"));
+      const settled = createApiClient(fetcher).getEvent(501, controller.signal);
+      const rejected = expect(settled).rejects.toMatchObject({
+        name: "AbortError",
+      });
+      await vi.advanceTimersByTimeAsync(0);
+      controller.abort();
+      await vi.runAllTimersAsync();
+      await rejected;
+      expect(fetcher).toHaveBeenCalledOnce();
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it("returns the second transport failure without a third evidence request", async () => {
+    const fetcher = vi
+      .fn()
+      .mockRejectedValueOnce(new TypeError("network changed"))
+      .mockRejectedValueOnce(new TypeError("still offline"));
+    await expect(createApiClient(fetcher).getEvent(501)).rejects.toThrow(
+      "still offline",
+    );
+    expect(fetcher).toHaveBeenCalledTimes(2);
+  });
+
+  it("does not retry evidence HTTP errors or unreadable success bodies", async () => {
+    const fetcher = vi
+      .fn()
+      .mockResolvedValueOnce(new Response(null, { status: 503 }))
+      .mockResolvedValueOnce(
+        Object.assign(new Response(""), {
+          json: async () => {
+            throw new TypeError("body stream closed");
+          },
+        }),
+      );
+    const api = createApiClient(fetcher);
+    await expect(api.getIssue(41)).rejects.toThrow("503");
+    await expect(api.getEvent(501)).rejects.toThrow("body stream closed");
+    expect(fetcher).toHaveBeenCalledTimes(2);
+  });
+
+  it("never replays a mutation or a non-evidence read after a lost response", async () => {
+    const fetcher = vi.fn().mockRejectedValue(new TypeError("Failed to fetch"));
+    const api = createApiClient(fetcher);
+    await expect(api.resolveIssue(41)).rejects.toThrow("Failed to fetch");
+    await expect(api.deleteIssue(41)).rejects.toThrow("Failed to fetch");
+    await expect(api.listIssues(new URLSearchParams())).rejects.toThrow(
+      "Failed to fetch",
+    );
+    expect(fetcher).toHaveBeenCalledTimes(3);
+  });
+
   it("uses the occurrence rowId for event routes and downloads", async () => {
     const fetcher = vi.fn(
       async () =>

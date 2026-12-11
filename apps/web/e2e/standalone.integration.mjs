@@ -254,6 +254,7 @@ test(
     const download = await json(`/api/events/${first.rowId}/download`);
     assert.equal(download.id, first.id);
     assert.equal(download.exception.value, "Checkout example for [REDACTED]");
+    const issue = await json(`/api/issues/${first.issueId}`);
     const issueUrl = `/api/0/organizations/trial-shop/issues/${first.issueId}/`;
     const issueLink = (await json(issueUrl)).permalink;
     const eventLink = (await json(issueUrl + "events/" + first.id + "/"))
@@ -284,9 +285,28 @@ test(
     for (const link of [issueLink, eventLink]) {
       assert.ok(link.startsWith(operator + "/organizations/trial-shop/"));
       const page = await context.newPage();
+      let evidenceRequests = 0;
+      if (link === issueLink) {
+        // Linux network changes can interrupt the first occurrence GET
+        // after successful HTML/assets and issue metadata. Drop exactly one
+        // read; the replay must reach the real packaged HTTPS backend.
+        await page.route(/\/api\/events\/[1-9]\d*$/u, async (route) => {
+          assert.equal(route.request().method(), "GET");
+          evidenceRequests += 1;
+          if (evidenceRequests === 1) {
+            await route.abort("internetdisconnected");
+          } else {
+            await route.continue();
+          }
+        });
+      }
       const response = await page.goto(link);
       assert.equal(response.status(), 200);
       await page.getByRole("heading", { name: "Error", exact: true }).waitFor();
+      await page
+        .getByRole("heading", { name: issue.title, exact: true, level: 1 })
+        .waitFor();
+      if (link === issueLink) assert.equal(evidenceRequests, 2);
       if (link === eventLink) {
         const selected = page
           .locator("li")
