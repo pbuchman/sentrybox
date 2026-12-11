@@ -23,7 +23,7 @@ export async function runMain(
   const publicIngestHosts = commaSeparated(
     environment.ERROR_HUB_PUBLIC_INGEST_HOSTS ?? "errors.intexuraos.cloud",
   );
-  const projectProvisioning = loadProjectProvisionAuthority(
+  const projectProvisioning = readOptionalProjectProvisionAuthority(
     environment,
     publicIngestHosts,
   );
@@ -76,6 +76,22 @@ export async function runMain(
     },
   });
   await waitForShutdown(runtime.close);
+}
+
+export function readOptionalProjectProvisionAuthority(
+  environment: Environment,
+  publicIngestHosts: readonly string[],
+  report: (message: string) => void = (message) => {
+    process.stderr.write(`${message}\n`);
+  },
+): ReturnType<typeof loadProjectProvisionAuthority> {
+  try {
+    return loadProjectProvisionAuthority(environment, publicIngestHosts);
+  } catch {
+    // Invalid optional provisioning authority may not disable ordinary ingest.
+    report("Optional project provisioning disabled: invalid configuration");
+    return undefined;
+  }
 }
 
 export function readGrafanaExploreUrl(environment: Environment): URL | null {

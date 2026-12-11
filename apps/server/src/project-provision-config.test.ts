@@ -9,6 +9,7 @@ import {
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, expect, it } from "vitest";
+import { readOptionalProjectProvisionAuthority } from "./main.js";
 import { loadProjectProvisionAuthority as load } from "./secrets.js";
 
 const token = "1".repeat(64);
@@ -87,4 +88,21 @@ it("refuses a credential symlink, unsafe mode, unexpected secret or unapproved p
   expect(() => load(env, ["other.example.test"])).toThrow(
     "Invalid admitted project configuration",
   );
+});
+
+it("disables only optional runtime provisioning when an admitted file cannot be read", () => {
+  const { env } = files();
+  const report: string[] = [];
+  const ignored = {
+    ...env,
+    ERROR_HUB_PROJECT_PROVISION_SECRETS_FILE: "/fixture/missing",
+  };
+  expect(
+    readOptionalProjectProvisionAuthority(ignored, [host], (text) =>
+      report.push(text),
+    ),
+  ).toBeUndefined();
+  expect(report).toEqual([
+    "Optional project provisioning disabled: invalid configuration",
+  ]);
 });
