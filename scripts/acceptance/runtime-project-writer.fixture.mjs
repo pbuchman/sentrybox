@@ -1,4 +1,5 @@
 import { parentPort, workerData } from "node:worker_threads";
+import { pauseProvisionControl } from "../admin/project-provision-control.mjs";
 import { openDatabase } from "../../apps/server/dist/src/storage/database.js";
 import {
   makeReceiptDeriver,
@@ -26,16 +27,18 @@ parentPort.on("message", (action) => {
   }
   try {
     if (action === "pause-holding") {
-      connection
-        .transaction(() => {
-          connection
-            .prepare(
-              "UPDATE runtime_project_provision_control SET state='paused',transition_id=? WHERE singleton=1 AND state='ready' AND manifest_sha256=?",
-            )
-            .run(transitionId, configuration.manifestSha256);
-          hold();
-        })
-        .immediate();
+      connection.function("hold_test_transition", () => {
+        hold();
+        return 1;
+      });
+      connection.exec(`CREATE TEMP TRIGGER fixture_after_pause
+        AFTER UPDATE ON main.runtime_project_provision_control
+        WHEN NEW.state='paused' BEGIN SELECT hold_test_transition(); END`);
+      pauseProvisionControl(
+        connection,
+        configuration.manifestSha256,
+        transitionId,
+      );
       parentPort.postMessage({ kind: "paused" });
       return;
     }

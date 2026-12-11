@@ -245,11 +245,25 @@ export async function startMixedFixture({
           },
           [ingest.host],
         );
-        conn
-          .prepare(
-            "INSERT INTO runtime_project_provision_control VALUES(1,'ready',?,NULL)",
-          )
-          .run(provision.configuration.manifestSha256);
+        const admission = spawnSync(
+          process.execPath,
+          [
+            join(repository, "scripts/admin/project-provision-control.mjs"),
+            "init",
+            "--database",
+            database,
+            "--config",
+            baseline,
+            "--mounted-sha256",
+            provision.configuration.manifestSha256,
+          ],
+          { encoding: "utf8" },
+        );
+        if (admission.status !== 0 || admission.stdout.trim() !== "ready") {
+          throw new Error(
+            "could not initialize fixture admission through the packaged control",
+          );
+        }
       } finally {
         conn.close();
       }
