@@ -155,6 +155,10 @@ if printf ' %s ' "$*" | grep -q ' exec -T sentrybox sha256sum '; then
   sha256sum -- "${ERROR_HUB_PROJECT_CONFIG_FILE}"
   exit 0
 fi
+if printf ' %s ' "$*" | grep -q ' exec -T sentrybox test -r /run/secrets/sentrybox-project-provision '; then
+  [ "${ERROR_HUB_FAKE_PROVISION_MOUNT_MISSING:-0}" = 0 ]
+  exit
+fi
 if printf ' %s ' "$*" | grep -q ' exec -T sentrybox node scripts/admin/project-provision-control.mjs reopen '; then
   digest="$(printf '%s' "$*" | sed -n 's/.*--previous-sha256 \([^ ]*\).*/\1/p')"
   nonce="$(printf '%s' "$*" | sed -n 's/.*--transition-id \([^ ]*\).*/\1/p')"
@@ -3053,6 +3057,21 @@ commit_candidate_and_repeat_request() {
   [ "${status}" -ne 0 ]
   [[ "${output}" == *'Runtime project creation remains paused; optional provisioning was not restored.'* ]]
   grep -E '^paused [0-9a-f]{64} [0-9a-f-]{36}$' "${ERROR_HUB_FAKE_STATE}/provision"
+  ! grep -E 'rollback-restore|project-provision-control.mjs reopen' "${ERROR_HUB_COMMAND_LOG}"
+  grep -Fx 'live-with-newer-event' "${fixture_root}/var/lib/sentrybox/data/error-hub.sqlite"
+  run grep -F 'respond "temporarily unavailable" 503' "${fixture_root}/etc/caddy/Caddyfile.d/sentrybox.caddy"
+  [ "${status}" -ne 0 ]
+}
+
+@test "compatible base recovery leaves creation paused if the optional mount is absent despite valid host inputs" {
+  setup_fenced_previous
+  export ERROR_HUB_FAKE_PROVISION_MOUNT_MISSING=1
+  run "${repository_root}/deploy/home-dev/deploy.sh"
+
+  [ "${status}" -ne 0 ]
+  [[ "${output}" == *'Runtime project creation remains paused; optional provisioning was not restored.'* ]]
+  grep -E '^paused [0-9a-f]{64} [0-9a-f-]{36}$' "${ERROR_HUB_FAKE_STATE}/provision"
+  grep -F 'exec -T sentrybox test -r /run/secrets/sentrybox-project-provision' "${ERROR_HUB_COMMAND_LOG}"
   ! grep -E 'rollback-restore|project-provision-control.mjs reopen' "${ERROR_HUB_COMMAND_LOG}"
   grep -Fx 'live-with-newer-event' "${fixture_root}/var/lib/sentrybox/data/error-hub.sqlite"
   run grep -F 'respond "temporarily unavailable" 503' "${fixture_root}/etc/caddy/Caddyfile.d/sentrybox.caddy"

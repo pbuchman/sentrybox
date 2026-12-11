@@ -143,15 +143,6 @@ error_hub_adopt_project_provision_pause() {
 error_hub_verify_and_reopen_project_provision() {
   local eh_image="$1" eh_origin="$2" eh_expected="$3" eh_mounted
   [[ -n "${error_hub_provision_transition:-}" ]] || return 0
-  if ! error_hub_provision_override; then
-    printf 'Runtime project creation remains paused; optional provisioning was not restored.\n' >&2
-    return 0
-  fi
-  # The actual running container must have the optional mount, not just good
-  # host metadata reappearing after a fallback start.
-  ERROR_HUB_IMAGE="${eh_image}" ERROR_HUB_PRIVATE_ORIGIN="${eh_origin}" \
-    ERROR_HUB_PROJECT_CONFIG_FILE="${error_hub_project_config}" \
-    error_hub_docker_compose exec -T sentrybox test -r /run/secrets/sentrybox-project-provision || return 1
   [[ "${eh_expected}" =~ ^[a-f0-9]{64}$ ]] || return 1
   eh_mounted="$(ERROR_HUB_IMAGE="${eh_image}" ERROR_HUB_PRIVATE_ORIGIN="${eh_origin}" \
     ERROR_HUB_PROJECT_CONFIG_FILE="${error_hub_project_config}" \
@@ -159,6 +150,16 @@ error_hub_verify_and_reopen_project_provision() {
   [[ "${eh_mounted%% *}" == "${eh_expected}" ]] || return 1
   curl --silent --show-error --fail --max-time 10 --header "Host: ${eh_origin#https://}" \
     http://127.0.0.1:8141/health/ready >/dev/null || return 1
+  # Only optional I/O can degrade to a healthy base with creation paused.
+  # Verify the compatible app/manifest first. Also require the actual running
+  # container's mount; good host metadata might return after a fallback start.
+  if ! error_hub_provision_override ||
+    ! ERROR_HUB_IMAGE="${eh_image}" ERROR_HUB_PRIVATE_ORIGIN="${eh_origin}" \
+      ERROR_HUB_PROJECT_CONFIG_FILE="${error_hub_project_config}" \
+      error_hub_docker_compose exec -T sentrybox test -r /run/secrets/sentrybox-project-provision >/dev/null 2>&1; then
+    printf 'Runtime project creation remains paused; optional provisioning was not restored.\n' >&2
+    return 0
+  fi
   ERROR_HUB_IMAGE="${eh_image}" ERROR_HUB_PRIVATE_ORIGIN="${eh_origin}" \
     ERROR_HUB_PROJECT_CONFIG_FILE="${error_hub_project_config}" \
     error_hub_docker_compose exec -T sentrybox node scripts/admin/project-provision-control.mjs reopen \
