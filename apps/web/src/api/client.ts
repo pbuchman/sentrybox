@@ -213,6 +213,10 @@ export type DownloadSource =
   | { readonly href: string }
   | { readonly filename: string; readonly createBlob: () => Promise<Blob> };
 
+export type IssueMutation = "resolve" | "delete";
+export type IssueMutationResult =
+  "confirmed" | "missing" | "rejected" | "unknown";
+
 export interface OperatorApi {
   listIssues(filters: URLSearchParams): Promise<IssueListResponse>;
   getFacets(filters: URLSearchParams): Promise<Facets>;
@@ -224,6 +228,7 @@ export interface OperatorApi {
   resolveIssue(id: number): Promise<IssueDetail>;
   reopenIssue(id: number): Promise<IssueDetail>;
   deleteIssue(id: number): Promise<void>;
+  mutateIssue(action: IssueMutation, id: number): Promise<IssueMutationResult>;
   retryDelivery(id: number): Promise<WebhookRedrive>;
   eventDownload(rowId: number): DownloadSource;
   issueDownload(id: number): DownloadSource;
@@ -240,6 +245,7 @@ export function createReadOnlyApi(api: OperatorApi): OperatorApi {
     resolveIssue: disabled,
     reopenIssue: disabled,
     deleteIssue: disabled,
+    mutateIssue: disabled,
     retryDelivery: disabled,
   };
 }
@@ -348,6 +354,9 @@ export function createApiClient(
         body: "{}",
       });
     },
+    async mutateIssue(action, id) {
+      return confirmIssueMutation(fetcher, action, id);
+    },
     async retryDelivery(id) {
       return requestJson<WebhookRedrive>(
         fetcher,
@@ -362,6 +371,65 @@ export function createApiClient(
       return { href: `/api/issues/${String(id)}/download` };
     },
   };
+}
+
+async function confirmIssueMutation(
+  fetcher: Fetcher,
+  action: IssueMutation,
+  id: number,
+): Promise<IssueMutationResult> {
+  const issue = `/api/issues/${String(id)}`;
+  try {
+    const response = await fetcher(
+      action === "resolve" ? `${issue}/resolve` : issue,
+      {
+        ...JSON_MUTATION_OPTIONS,
+        redirect: "error",
+        method: action === "resolve" ? "POST" : "DELETE",
+      },
+    );
+    if (
+      response.redirected ||
+      response.type === "opaqueredirect" ||
+      response.status === 0
+    )
+      return "unknown";
+    if (response.status === 404) {
+      const body: unknown = await response.json();
+      return isRecord(body) &&
+        isRecord(body.error) &&
+        body.error.code === "not_found" &&
+        body.error.message === "Issue not found"
+        ? "missing"
+        : "unknown";
+    }
+    if (!response.ok)
+      return response.status >= 500 ||
+        (response.status >= 300 && response.status < 400)
+        ? "unknown"
+        : "rejected";
+    if (action === "delete")
+      return response.status === 204 ? "confirmed" : "unknown";
+    if (response.status !== 200) return "unknown";
+    const body: unknown = await response.json();
+    return isRecord(body) &&
+      body.id === id &&
+      body.status === "resolved" &&
+      typeof body.generation === "number" &&
+      Number.isSafeInteger(body.generation) &&
+      body.generation >= 1 &&
+      typeof body.resolvedAt === "string" &&
+      Number.isFinite(Date.parse(body.resolvedAt))
+      ? "confirmed"
+      : "unknown";
+  } catch {
+    // A response can be lost after the server has already applied the write.
+    return "unknown";
+  }
+}
+
+function isRecord(value: unknown): value is Record<string, unknown> {
+  return typeof value === "object" && value !== null;
 }
 
 class ApiRequestError extends Error {

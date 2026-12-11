@@ -1,10 +1,26 @@
-import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import {
+  useCallback,
+  useEffect,
+  useLayoutEffect,
+  useMemo,
+  useRef,
+  useState,
+} from "react";
 import type {
   Facets,
   IssueListItem,
+  IssueMutation,
   OperatorApi,
   SystemStatus,
 } from "../api/client.js";
+import { runIssueBatch } from "../batch-issues.js";
+import type { BatchGate } from "../use-batch-gate.js";
+import { ConfirmDeleteDialog } from "../components/confirm-delete-dialog.js";
+import {
+  IssueBatchFeedback,
+  type IssueBatchFeedbackState,
+} from "../components/issue-batch-feedback.js";
+import { IssueSelectionToolbar } from "../components/issue-selection-toolbar.js";
 import { AppShell } from "../components/app-shell.js";
 import { FilterBar } from "../components/filter-bar.js";
 import { Icon } from "../components/icons.js";
@@ -14,6 +30,8 @@ import { issueSort, type IssueSort } from "../issue-sort.js";
 
 interface IssueListProps {
   readonly api: OperatorApi;
+  readonly batchGate: BatchGate;
+  readonly readOnly: boolean;
   readonly headingRef: (heading: HTMLHeadingElement | null) => void;
   readonly onNavigate: (path: string) => void;
 }
@@ -38,7 +56,13 @@ const EMPTY_FACETS: Facets = {
   status: [],
 };
 
-export function IssueList({ api, headingRef, onNavigate }: IssueListProps) {
+export function IssueList({
+  api,
+  batchGate,
+  readOnly,
+  headingRef,
+  onNavigate,
+}: IssueListProps) {
   const mobile = useMedia("(max-width: 760px)");
   const [filters, setFilters] = useState(defaultFilters);
   const [catalog, setCatalog] = useState<CatalogState | null>(null);
@@ -48,11 +72,61 @@ export function IssueList({ api, headingRef, onNavigate }: IssueListProps) {
   const [retry, setRetry] = useState(0);
   const [loadingMore, setLoadingMore] = useState(false);
   const [loadMoreError, setLoadMoreError] = useState(false);
+  const [selected, setSelected] = useState<ReadonlySet<number>>(
+    () => new Set(),
+  );
+  const [unknown, setUnknown] = useState<ReadonlySet<number>>(() => new Set());
+  const [confirmIds, setConfirmIds] = useState<readonly number[] | null>(null);
+  const [progress, setProgress] = useState<{
+    action: IssueMutation;
+    completed: number;
+    total: number;
+  } | null>(null);
+  const [feedback, setFeedback] = useState<IssueBatchFeedbackState | null>(
+    null,
+  );
+  const [refreshing, setRefreshing] = useState(false);
+  const [refreshFailed, setRefreshFailed] = useState(false);
+  const [scopeNeedsRefresh, setScopeNeedsRefresh] = useState(false);
+  const seenAbandonedDrains = useRef(batchGate.abandonedDrains);
+  const summaryRef = useRef<HTMLDivElement>(null);
+  const mainRef = useRef<HTMLElement>(null);
+  const focusRequest = useRef<"delete" | "feedback" | number | null>(null);
+  const previousExtent = useRef(0);
+  const visibleExtent = useRef(0);
+  const { invalidate: cancelBatch } = batchGate;
   const requestScope = useRef<symbol | null>(null);
   const activeProjectSlug = filters.get("project");
   const activeProject = catalog?.projects.find(
     (project) => project.queryValue === activeProjectSlug,
   );
+
+  useLayoutEffect(
+    () => () => {
+      requestScope.current = null;
+      cancelBatch();
+    },
+    [cancelBatch],
+  );
+
+  useLayoutEffect(() => {
+    const target = focusRequest.current;
+    if (target === null || confirmIds !== null || progress !== null) return;
+    if (typeof target === "number" && refreshing) {
+      summaryRef.current?.focus();
+      return;
+    }
+    focusRequest.current = null;
+    const element =
+      target === "feedback"
+        ? summaryRef.current
+        : mainRef.current?.querySelector<HTMLElement>(
+            target === "delete"
+              ? "[data-issue-delete]"
+              : `[data-issue-checkbox="${String(target)}"]`,
+          );
+    (element ?? summaryRef.current)?.focus();
+  }, [confirmIds, progress, feedback, refreshing]);
 
   useEffect(() => {
     let active = true;
@@ -76,15 +150,30 @@ export function IssueList({ api, headingRef, onNavigate }: IssueListProps) {
     };
   }, [api, retry]);
 
-  const applyFilters = useCallback((next: URLSearchParams): void => {
-    requestScope.current = null;
-    updateQuery(next);
-    setState(null);
-    setError(false);
-    setLoadingMore(false);
-    setLoadMoreError(false);
-    setFilters(new URLSearchParams(next));
-  }, []);
+  const applyFilters = useCallback(
+    (next: URLSearchParams): void => {
+      requestScope.current = null;
+      cancelBatch();
+      previousExtent.current = 0;
+      focusRequest.current = null;
+      setSelected(new Set());
+      setUnknown(new Set());
+      setConfirmIds(null);
+      setProgress(null);
+      setFeedback(null);
+      setRefreshing(false);
+      setRefreshFailed(false);
+      setScopeNeedsRefresh(false);
+      canonicalizeProject(next);
+      updateQuery(next);
+      setState(null);
+      setError(false);
+      setLoadingMore(false);
+      setLoadMoreError(false);
+      setFilters(new URLSearchParams(next));
+    },
+    [cancelBatch],
+  );
 
   const selectProject = useCallback(
     (slug: string): void => {
@@ -106,39 +195,6 @@ export function IssueList({ api, headingRef, onNavigate }: IssueListProps) {
     }
   }, [activeProjectSlug, catalog, selectProject]);
 
-  useEffect(() => {
-    if (activeProjectSlug === null || catalog === null) {
-      setState(null);
-      return;
-    }
-    const scope = Symbol();
-    requestScope.current = scope;
-    const isCurrent = () => requestScope.current === scope;
-    setError(false);
-    setState(null);
-    const sort = issueSort(filters.get("sort"));
-    const apiFilters = apiFiltersFor(filters);
-    const facetsRequest = api.getFacets(facetCatalogScope(filters));
-    void Promise.all([
-      listForSort(api, apiFilters, sort, isCurrent),
-      facetsRequest,
-    ])
-      .then(([page, facets]) => {
-        if (!isCurrent()) return;
-        setState({
-          items: sortIssues(page.items, sort),
-          facets,
-          nextCursor: page.nextCursor,
-        });
-      })
-      .catch(() => {
-        if (isCurrent()) setError(true);
-      });
-    return () => {
-      if (isCurrent()) requestScope.current = null;
-    };
-  }, [activeProjectSlug, api, catalog, filters, retry]);
-
   const clearFilters = useCallback((): void => {
     if (activeProjectSlug === null) return;
     const next = new URLSearchParams([
@@ -153,6 +209,9 @@ export function IssueList({ api, headingRef, onNavigate }: IssueListProps) {
     if (
       scope === null ||
       loadingMore ||
+      batchGate.busy ||
+      refreshing ||
+      refreshFailed ||
       state === null ||
       state.nextCursor === null
     )
@@ -179,11 +238,236 @@ export function IssueList({ api, headingRef, onNavigate }: IssueListProps) {
     }
   };
 
+  const visible = uniqueProjectRows(state?.items ?? [], activeProjectSlug);
+  useLayoutEffect(() => {
+    visibleExtent.current = visible.length;
+  }, [visible.length]);
+  const eligible = visible.filter((item) => !unknown.has(item.id));
+  const targets = eligible.filter((item) => selected.has(item.id));
+  const resolvable = targets.filter(
+    (item) => item.status === "unresolved",
+  ).length;
+  const abandonedDrain =
+    seenAbandonedDrains.current !== batchGate.abandonedDrains;
+  const interactionDisabled =
+    batchGate.busy || refreshing || scopeNeedsRefresh || abandonedDrain;
+  const cancelConfirmation = useCallback(() => {
+    focusRequest.current = "delete";
+    setConfirmIds(null);
+  }, []);
+
+  const refreshResults = useCallback(async (): Promise<void> => {
+    const generation = Symbol();
+    requestScope.current = generation;
+    setLoadingMore(false);
+    setLoadMoreError(false);
+    setRefreshing(true);
+    setRefreshFailed(false);
+    setError(false);
+    const isCurrent = () => requestScope.current === generation;
+    try {
+      const sort = issueSort(filters.get("sort"));
+      const [page, facets] = await Promise.all([
+        listForSort(
+          api,
+          apiFiltersFor(filters),
+          sort,
+          isCurrent,
+          previousExtent.current,
+        ),
+        api.getFacets(facetCatalogScope(filters)),
+      ]);
+      if (!isCurrent()) return;
+      const items = uniqueProjectRows(
+        sortIssues(page.items, sort),
+        activeProjectSlug,
+      );
+      const currentIds = new Set(items.map((item) => item.id));
+      setSelected(
+        (current) => new Set([...current].filter((id) => currentIds.has(id))),
+      );
+      setUnknown(new Set());
+      setScopeNeedsRefresh(false);
+      setError(false);
+      setState({ items, facets, nextCursor: page.nextCursor });
+    } catch {
+      if (isCurrent()) setRefreshFailed(true);
+    } finally {
+      if (isCurrent()) setRefreshing(false);
+    }
+  }, [activeProjectSlug, api, filters]);
+
+  useEffect(() => {
+    const mustRevalidate =
+      seenAbandonedDrains.current !== batchGate.abandonedDrains;
+    seenAbandonedDrains.current = batchGate.abandonedDrains;
+    if (activeProjectSlug === null || catalog === null) {
+      setState(null);
+      return;
+    }
+    if (mustRevalidate) {
+      // The new route may have read before the previous route's writes settled.
+      // Let this effect own the new generation, including when its catalog
+      // becomes available in the very same commit as the abandoned drain.
+      setScopeNeedsRefresh(true);
+      previousExtent.current = visibleExtent.current;
+      void refreshResults();
+      const scope = requestScope.current;
+      return () => {
+        if (requestScope.current === scope) requestScope.current = null;
+      };
+    }
+    const scope = Symbol();
+    requestScope.current = scope;
+    const isCurrent = () => requestScope.current === scope;
+    setError(false);
+    setRefreshing(false);
+    setRefreshFailed(false);
+    setState(null);
+    const sort = issueSort(filters.get("sort"));
+    const apiFilters = apiFiltersFor(filters);
+    const facetsRequest = api.getFacets(facetCatalogScope(filters));
+    void Promise.all([
+      listForSort(api, apiFilters, sort, isCurrent),
+      facetsRequest,
+    ])
+      .then(([page, facets]) => {
+        if (!isCurrent()) return;
+        setScopeNeedsRefresh(false);
+        setState({
+          items: sortIssues(page.items, sort),
+          facets,
+          nextCursor: page.nextCursor,
+        });
+      })
+      .catch(() => {
+        if (isCurrent()) setError(true);
+      });
+    return () => {
+      if (isCurrent()) requestScope.current = null;
+    };
+  }, [
+    activeProjectSlug,
+    api,
+    batchGate.abandonedDrains,
+    catalog,
+    filters,
+    refreshResults,
+    retry,
+  ]);
+
+  const startBatch = async (action: IssueMutation): Promise<void> => {
+    if (readOnly || interactionDisabled || targets.length === 0) return;
+    // Recheck the rendered scope and the exact dialog snapshot before touching the API.
+    if (
+      action === "delete" &&
+      (confirmIds?.length !== targets.length ||
+        targets.some((item) => !confirmIds.includes(item.id)))
+    )
+      return;
+    if (action === "resolve" && resolvable === 0) return;
+    const lease = batchGate.acquire();
+    if (lease === null) return;
+    previousExtent.current = visible.length;
+    requestScope.current = null; // Includes older same-scope Load more calls.
+    setLoadingMore(false);
+    setLoadMoreError(false);
+    setFeedback(null);
+    setRefreshFailed(false);
+    setProgress({ action, completed: 0, total: targets.length });
+    try {
+      const outcomes = await runIssueBatch(
+        api,
+        action,
+        targets,
+        lease.isCurrent,
+        (completed) => {
+          if (lease.isCurrent())
+            setProgress({ action, completed, total: targets.length });
+        },
+      );
+      if (!lease.isCurrent()) return;
+      const hidden = new Set(
+        outcomes
+          .filter(
+            ({ result }) =>
+              result === "missing" ||
+              (result === "confirmed" &&
+                (action === "delete" ||
+                  filters.get("status") === "unresolved")),
+          )
+          .map(({ target }) => target.id),
+      );
+      const resolved = new Set(
+        outcomes
+          .filter(
+            ({ result }) => action === "resolve" && result === "confirmed",
+          )
+          .map(({ target }) => target.id),
+      );
+      const rejected = outcomes.filter(({ result }) => result === "rejected");
+      setUnknown(
+        (current) =>
+          new Set([
+            ...current,
+            ...outcomes
+              .filter(({ result }) => result === "unknown")
+              .map(({ target }) => target.id),
+          ]),
+      );
+      setSelected(new Set(rejected.map(({ target }) => target.id)));
+      setState((current) =>
+        current === null
+          ? null
+          : {
+              ...current,
+              items: current.items
+                .filter((item) => !hidden.has(item.id))
+                .map((item) =>
+                  resolved.has(item.id)
+                    ? { ...item, status: "resolved" }
+                    : item,
+                ),
+            },
+      );
+      setFeedback({ action, outcomes });
+      focusRequest.current = rejected[0]?.target.id ?? "feedback";
+      setConfirmIds(null);
+      setProgress(null);
+      void refreshResults();
+    } finally {
+      lease.release();
+    }
+  };
+
+  function selectionFor(item: IssueListItem) {
+    return readOnly
+      ? undefined
+      : {
+          checked: selected.has(item.id),
+          disabled: interactionDisabled || unknown.has(item.id),
+          onToggle() {
+            if (
+              interactionDisabled ||
+              unknown.has(item.id) ||
+              item.project.slug !== activeProjectSlug
+            )
+              return;
+            setSelected((current) => {
+              const next = new Set(current);
+              if (next.has(item.id)) next.delete(item.id);
+              else next.add(item.id);
+              return next;
+            });
+          },
+        };
+  }
+
   const projectName = activeProject?.label ?? activeProject?.value ?? null;
   const resultLabel = useMemo(() => {
     if (state === null) return "";
-    return `${String(state.items.length)} issue${state.items.length === 1 ? "" : "s"}${state.nextCursor === null ? "" : "+"}`;
-  }, [state]);
+    return `${String(visible.length)} issue${visible.length === 1 ? "" : "s"}${state.nextCursor === null ? "" : "+"}`;
+  }, [state, visible.length]);
 
   if (catalog === null && !catalogError) {
     return <LoadingScreen label="Loading projects…" />;
@@ -206,7 +490,7 @@ export function IssueList({ api, headingRef, onNavigate }: IssueListProps) {
       system={catalog.system}
       onSelectProject={selectProject}
     >
-      <main id="main-content" className="issues-page">
+      <main ref={mainRef} id="main-content" className="issues-page">
         {activeProject === undefined ? (
           <ProjectChooser
             headingRef={headingRef}
@@ -227,7 +511,30 @@ export function IssueList({ api, headingRef, onNavigate }: IssueListProps) {
               onApply={applyFilters}
               onClear={clearFilters}
             />
-            {state === null && !error ? (
+            <IssueBatchFeedback
+              summaryRef={summaryRef}
+              feedback={feedback}
+              progress={
+                progress === null
+                  ? null
+                  : `${progress.action === "resolve" ? "Resolving" : "Deleting"} issues: ${String(progress.completed)} of ${String(progress.total)} processed.`
+              }
+              refreshFailed={refreshFailed}
+              onRefresh={() => void refreshResults()}
+            />
+            {batchGate.busy && progress === null ? (
+              <p role="status">Waiting for the previous batch to finish.</p>
+            ) : null}
+            {confirmIds !== null && projectName !== null ? (
+              <ConfirmDeleteDialog
+                eventCount={0}
+                batch={{ count: confirmIds.length, project: projectName }}
+                pending={progress !== null}
+                onCancel={cancelConfirmation}
+                onConfirm={() => void startBatch("delete")}
+              />
+            ) : null}
+            {state === null && !error && !refreshFailed ? (
               <IssueSkeleton
                 label={
                   filters.has("sort")
@@ -243,7 +550,7 @@ export function IssueList({ api, headingRef, onNavigate }: IssueListProps) {
                 onRetry={() => setRetry((value) => value + 1)}
               />
             ) : null}
-            {state !== null && state.items.length === 0 ? (
+            {state !== null && visible.length === 0 ? (
               <div className="empty-state">
                 <h2>No issues match these filters</h2>
                 <p>
@@ -259,15 +566,43 @@ export function IssueList({ api, headingRef, onNavigate }: IssueListProps) {
                 </button>
               </div>
             ) : null}
-            {state !== null && state.items.length > 0 ? (
+            {state !== null && visible.length > 0 ? (
               <section className="issue-results" aria-labelledby="result-count">
                 <p id="result-count" className="result-count">
                   {resultLabel}
                 </p>
+                {!readOnly ? (
+                  <IssueSelectionToolbar
+                    displayed={eligible.length}
+                    selected={targets.length}
+                    resolvable={resolvable}
+                    disabled={interactionDisabled}
+                    onToggleAll={() =>
+                      setSelected(
+                        targets.length === eligible.length
+                          ? new Set()
+                          : new Set(eligible.map((item) => item.id)),
+                      )
+                    }
+                    onClear={() => setSelected(new Set())}
+                    onResolve={() => void startBatch("resolve")}
+                    onDelete={() =>
+                      setConfirmIds(targets.map((item) => item.id))
+                    }
+                  />
+                ) : null}
                 {!mobile ? (
-                  <table aria-label="Issues">
+                  <table
+                    aria-label="Issues"
+                    className={readOnly ? undefined : "issues-selectable-table"}
+                  >
                     <thead>
                       <tr>
+                        {readOnly ? null : (
+                          <th className="issue-selection-cell">
+                            <span className="sr-only">Select</span>
+                          </th>
+                        )}
                         <th className="severity-cell">
                           <span className="sr-only">Severity</span>
                         </th>
@@ -280,11 +615,12 @@ export function IssueList({ api, headingRef, onNavigate }: IssueListProps) {
                       </tr>
                     </thead>
                     <tbody>
-                      {state.items.map((issue) => (
+                      {visible.map((issue) => (
                         <IssueRow
                           key={issue.id}
                           issue={issue}
                           filters={filters}
+                          selection={selectionFor(issue)}
                           variant="table"
                           onNavigate={onNavigate}
                         />
@@ -293,11 +629,12 @@ export function IssueList({ api, headingRef, onNavigate }: IssueListProps) {
                   </table>
                 ) : (
                   <div className="issue-card-list" aria-label="Issues">
-                    {state.items.map((issue) => (
+                    {visible.map((issue) => (
                       <IssueRow
                         key={issue.id}
                         issue={issue}
                         filters={filters}
+                        selection={selectionFor(issue)}
                         variant="card"
                         onNavigate={onNavigate}
                       />
@@ -326,7 +663,7 @@ export function IssueList({ api, headingRef, onNavigate }: IssueListProps) {
                 <button
                   className="button"
                   type="button"
-                  disabled={loadingMore}
+                  disabled={loadingMore || interactionDisabled || refreshFailed}
                   onClick={() => void loadMore()}
                 >
                   {loadingMore ? "Loading…" : "Load more"}
@@ -452,9 +789,22 @@ async function listForSort(
   filters: URLSearchParams,
   sort: IssueSort,
   isCurrent: () => boolean,
+  previousExtent = 0,
 ) {
   const first = await api.listIssues(filters);
-  if (sort === "last-desc" || first.nextCursor === null) return first;
+  const project = filters.get("project");
+  const countable = new Set<number>();
+  const tally = (items: readonly IssueListItem[]) => {
+    for (const item of items) {
+      if (item.project.slug === project) countable.add(item.id);
+    }
+  };
+  tally(first.items);
+  if (
+    first.nextCursor === null ||
+    (sort === "last-desc" && countable.size >= previousExtent)
+  )
+    return first;
   const items = [...first.items];
   let cursor: string | null = first.nextCursor;
   const seen = new Set<string>();
@@ -464,9 +814,18 @@ async function listForSort(
     next.set("cursor", cursor);
     const page = await api.listIssues(next);
     items.push(...page.items);
+    tally(page.items);
     cursor = page.nextCursor;
+    if (sort === "last-desc" && countable.size >= previousExtent) break;
   }
-  return { ...first, items, nextCursor: null };
+  return {
+    ...first,
+    items,
+    nextCursor:
+      sort === "last-desc" && cursor !== null && !seen.has(cursor)
+        ? cursor
+        : null,
+  };
 }
 
 function sortIssues(items: readonly IssueListItem[], sort: IssueSort) {
@@ -492,6 +851,7 @@ function sortIssues(items: readonly IssueListItem[], sort: IssueSort) {
 
 function defaultFilters(): URLSearchParams {
   const filters = new URLSearchParams(window.location.search);
+  canonicalizeProject(filters);
   if (!isIssueStatus(filters.get("status"))) {
     filters.set("status", "unresolved");
   }
@@ -506,8 +866,27 @@ function defaultFilters(): URLSearchParams {
   return filters;
 }
 
+function uniqueProjectRows(
+  items: readonly IssueListItem[],
+  slug: string | null,
+): IssueListItem[] {
+  return [
+    ...new Map(
+      items
+        .filter((item) => item.project.slug === slug)
+        .map((item) => [item.id, item]),
+    ).values(),
+  ];
+}
+
+function canonicalizeProject(filters: URLSearchParams): void {
+  const project = filters.get("project");
+  if (project !== null) filters.set("project", project);
+}
+
 function apiFiltersFor(filters: URLSearchParams): URLSearchParams {
   const next = new URLSearchParams(filters);
+  canonicalizeProject(next);
   next.delete("sort");
   next.delete("cursor");
   if (next.get("status") === "all") next.delete("status");

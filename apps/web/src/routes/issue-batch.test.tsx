@@ -1,0 +1,383 @@
+import {
+  act,
+  cleanup,
+  render,
+  screen,
+  waitFor,
+  within,
+} from "@testing-library/react";
+import userEvent from "@testing-library/user-event";
+import { afterEach, describe, expect, it, vi } from "vitest";
+import type {
+  IssueListItem,
+  IssueMutationResult,
+  OperatorApi,
+} from "../api/client.js";
+import { createFixtureApi } from "../api/fixture-api.js";
+import { App } from "../app.js";
+
+const TITLE = "TypeError: Cannot read properties of undefined";
+
+function open(
+  api: OperatorApi = createFixtureApi(),
+  search = "project=intexuraos&status=all",
+  readOnly = false,
+) {
+  window.history.replaceState({}, "", `/?${search}`);
+  render(<App api={api} readOnly={readOnly} />);
+  return screen.findByRole("link", { name: TITLE });
+}
+
+function delayed<T>() {
+  let complete!: (value: T) => void;
+  const promise = new Promise<T>((resolve) => {
+    complete = resolve;
+  });
+  return { promise, complete };
+}
+
+function checkboxes() {
+  return screen.getAllByRole("checkbox", { name: /^Select issue / });
+}
+
+async function setupPaginated() {
+  const base = createFixtureApi();
+  const response = await base.listIssues(
+    new URLSearchParams("project=intexuraos"),
+  );
+  const [first, second] = response.items;
+  if (!first || !second) throw new Error("Missing synthetic issues");
+  const extra = { ...second, id: 304, title: "Synthetic additional issue" };
+  return { base, response, first, second, extra };
+}
+
+describe("batch issue list", () => {
+  afterEach(cleanup);
+
+  it("makes selection explicit, skips resolved rows and never mutates in read-only mode", async () => {
+    const base = createFixtureApi();
+    const mutateIssue = vi.fn(base.mutateIssue);
+    await open({ ...base, mutateIssue });
+    const check = screen.getByRole("checkbox", {
+      name: /^Select displayed issues/,
+    });
+    await userEvent.click(checkboxes()[0]!);
+    expect((check as HTMLInputElement).indeterminate).toBe(true);
+    await userEvent.click(check);
+    const resolve = screen.getByRole("button", { name: /^Resolve [1-9]/ });
+    await userEvent.click(resolve);
+    await screen.findByText(/confirmed/i);
+    const resolved = (
+      await base.listIssues(new URLSearchParams("project=intexuraos"))
+    ).items;
+    expect(resolved.every((issue) => issue.status === "resolved")).toBe(true);
+    expect(mutateIssue.mock.calls.length).toBeLessThan(resolved.length);
+    cleanup();
+    await open({ ...base, mutateIssue }, "project=intexuraos&status=all", true);
+    expect(
+      screen.queryByRole("checkbox", { name: /^Select displayed issues/ }),
+    ).toBeNull();
+  });
+
+  it("does not select newly loaded rows or a foreign project supplied by a response", async () => {
+    const { base, response, first, extra } = await setupPaginated();
+    const alien = {
+      ...extra,
+      id: 999,
+      title: "Foreign issue",
+      project: { ...extra.project, slug: "billing-portal" },
+    };
+    const listIssues = vi.fn(async (filters: URLSearchParams) =>
+      filters.has("cursor")
+        ? { ...response, items: [extra, alien], nextCursor: null }
+        : { ...response, items: [first], nextCursor: "cursor1" },
+    );
+    const mutateIssue = vi.fn(
+      async (): Promise<IssueMutationResult> => "confirmed",
+    );
+    await open(
+      { ...base, listIssues, mutateIssue },
+      "project=intexuraos&project=billing-portal&status=all",
+    );
+    expect(listIssues.mock.calls[0]?.[0].getAll("project")).toEqual([
+      "intexuraos",
+    ]);
+    await userEvent.click(
+      screen.getByRole("checkbox", { name: /^Select displayed issues/ }),
+    );
+    await userEvent.click(screen.getByRole("button", { name: "Load more" }));
+    await screen.findByRole("link", { name: extra.title });
+    expect(
+      screen.queryByRole("checkbox", { name: /Select issue .*Foreign issue/ }),
+    ).toBeNull();
+    expect((checkboxes()[1] as HTMLInputElement).checked).toBe(false);
+    await userEvent.click(
+      screen.getByRole("button", { name: "Delete 1 issue" }),
+    );
+    const dialog = screen.getByRole("dialog");
+    expect(within(dialog).getByRole("button", { name: "Cancel" })).toBe(
+      document.activeElement,
+    );
+    await userEvent.keyboard("{Escape}");
+    expect(screen.getByRole("button", { name: "Delete 1 issue" })).toBe(
+      document.activeElement,
+    );
+    expect(mutateIssue).not.toHaveBeenCalled();
+    await userEvent.click(
+      screen.getByRole("button", { name: "Delete 1 issue" }),
+    );
+    await userEvent.click(
+      within(screen.getByRole("dialog")).getByRole("button", {
+        name: "Delete 1 issue permanently",
+      }),
+    );
+    await waitFor(() =>
+      expect(mutateIssue.mock.calls).toEqual([["delete", first.id]]),
+    );
+  });
+
+  it("invalidates old pagination after delete and leaves failed reads separate from unconfirmed writes", async () => {
+    const { base, response, first, second, extra } = await setupPaginated();
+    const oldPage = delayed<typeof response>();
+    let refreshed = false;
+    let rejectRefresh = true;
+    const mutateIssue = vi.fn(
+      async (_action: string, id: number): Promise<IssueMutationResult> => {
+        refreshed = true;
+        if (id === first.id) return "confirmed";
+        return "unknown";
+      },
+    );
+    const listIssues = vi.fn(async (filters: URLSearchParams) => {
+      if (filters.has("cursor")) return oldPage.promise;
+      if (!refreshed)
+        return { ...response, items: [first, second], nextCursor: "old" };
+      if (rejectRefresh) throw new Error("unavailable");
+      return {
+        ...response,
+        items: [{ ...second, generation: second.generation + 1 }],
+        nextCursor: null,
+      };
+    });
+    await open({ ...base, listIssues, mutateIssue });
+    await userEvent.click(
+      screen.getByRole("checkbox", { name: /^Select displayed issues/ }),
+    );
+    await userEvent.click(screen.getByRole("button", { name: "Load more" }));
+    await userEvent.click(
+      screen.getByRole("button", { name: "Delete 2 issues" }),
+    );
+    await userEvent.click(
+      within(screen.getByRole("dialog")).getByRole("button", {
+        name: "Delete 2 issues permanently",
+      }),
+    );
+    await screen.findByText(/1 unconfirmed/i);
+    expect(document.activeElement).not.toBe(document.body);
+    expect((checkboxes()[0] as HTMLInputElement).disabled).toBe(true);
+    rejectRefresh = false;
+    await userEvent.click(
+      screen.getByRole("button", { name: "Retry refresh" }),
+    );
+    await waitFor(() =>
+      expect((checkboxes()[0] as HTMLInputElement).disabled).toBe(false),
+    );
+    await act(async () =>
+      oldPage.complete({
+        ...response,
+        items: [first, extra],
+        nextCursor: "stale",
+      }),
+    );
+    expect(screen.queryByRole("link", { name: TITLE })).toBeNull();
+    expect(screen.queryByRole("link", { name: extra.title })).toBeNull();
+    expect((checkboxes()[0] as HTMLInputElement).checked).toBe(false);
+    expect(mutateIssue.mock.calls).toEqual([
+      ["delete", first.id],
+      ["delete", second.id],
+    ]);
+  });
+
+  it("does not dispatch abandoned writes and revalidates the new route before making stale rows actionable", async () => {
+    const { base, response, first, second } = await setupPaginated();
+    const pending = delayed<IssueMutationResult>();
+    const extra = (n: number): IssueListItem => ({
+      ...first,
+      id: 299 + n,
+      title: `Extra ${String(n)}`,
+    });
+    let oldBatchDrained = false;
+    let rejectRefresh = true;
+    const mutateIssue = vi.fn(async () => pending.promise);
+    const listIssues = vi.fn(async (filters: URLSearchParams) => {
+      if (filters.get("status") === "unresolved") {
+        if (oldBatchDrained && rejectRefresh) throw new Error("unavailable");
+        return {
+          ...response,
+          items: oldBatchDrained ? [second] : [first, second],
+          nextCursor: null,
+        };
+      }
+      return {
+        ...response,
+        items: [first, extra(1), extra(2), extra(3)],
+        nextCursor: null,
+      };
+    });
+    await open({ ...base, listIssues, mutateIssue });
+    await userEvent.click(
+      screen.getByRole("checkbox", { name: /^Select displayed issues/ }),
+    );
+    await userEvent.click(
+      screen.getByRole("button", { name: "Delete 4 issues" }),
+    );
+    await userEvent.click(
+      screen.getByRole("button", { name: "Delete 4 issues permanently" }),
+    );
+    expect(mutateIssue).toHaveBeenCalledTimes(3);
+    await act(async () => {
+      window.history.pushState(
+        {},
+        "",
+        "/?project=intexuraos&status=unresolved",
+      );
+      window.dispatchEvent(new PopStateEvent("popstate"));
+    });
+    await screen.findByRole("link", { name: second.title });
+    expect((checkboxes()[0] as HTMLInputElement).disabled).toBe(true);
+    oldBatchDrained = true;
+    await act(async () => pending.complete("confirmed"));
+    await screen.findByRole("button", { name: "Retry refresh" });
+    expect((checkboxes()[0] as HTMLInputElement).disabled).toBe(true);
+    rejectRefresh = false;
+    await userEvent.click(
+      screen.getByRole("button", { name: "Retry refresh" }),
+    );
+    await waitFor(() =>
+      expect((checkboxes()[0] as HTMLInputElement).disabled).toBe(false),
+    );
+    expect(screen.queryByRole("link", { name: first.title })).toBeNull();
+    expect(mutateIssue).toHaveBeenCalledTimes(3);
+    expect(screen.queryByText(/Delete:.* confirmed/i)).toBeNull();
+  });
+
+  it("refreshes the loaded extent using unique in-project IDs and retains visible rejected selections", async () => {
+    const { base, response, first, second, extra } = await setupPaginated();
+    const newlyArrived = { ...extra, id: 777, title: "Synthetic arrival" };
+    const foreign = {
+      ...newlyArrived,
+      id: 999,
+      project: { ...newlyArrived.project, slug: "billing-portal" },
+    };
+    let mutated = false;
+    const listIssues = vi.fn(async (filters: URLSearchParams) => {
+      const cursor = filters.get("cursor");
+      if (!mutated)
+        return cursor === null
+          ? { ...response, items: [first, second], nextCursor: "initial-more" }
+          : { ...response, items: [extra], nextCursor: null };
+      if (cursor === "refresh-final")
+        return { ...response, items: [second], nextCursor: null };
+      if (cursor === "refresh-more")
+        return {
+          ...response,
+          items: [extra, foreign],
+          nextCursor: "refresh-final",
+        };
+      return {
+        ...response,
+        items: [extra, newlyArrived],
+        nextCursor: "refresh-more",
+      };
+    });
+    const mutateIssue = vi.fn(
+      async (_action: string, id: number): Promise<IssueMutationResult> => {
+        mutated = true;
+        return id === first.id ? "confirmed" : "rejected";
+      },
+    );
+    await open({ ...base, listIssues, mutateIssue });
+    await userEvent.click(screen.getByRole("button", { name: "Load more" }));
+    await screen.findByRole("link", { name: extra.title });
+    await userEvent.click(
+      screen.getByRole("checkbox", {
+        name: new RegExp(`^Select issue ${String(first.id)}:`),
+      }),
+    );
+    await userEvent.click(
+      screen.getByRole("checkbox", {
+        name: new RegExp(`^Select issue ${String(second.id)}:`),
+      }),
+    );
+    await userEvent.click(
+      screen.getByRole("button", { name: "Delete 2 issues" }),
+    );
+    await userEvent.click(
+      screen.getByRole("button", { name: "Delete 2 issues permanently" }),
+    );
+    await screen.findByText(/1 rejected/);
+    const rejected = screen.getByRole("checkbox", {
+      name: new RegExp(`^Select issue ${String(second.id)}:`),
+    }) as HTMLInputElement;
+    expect(rejected.checked).toBe(true);
+    expect(document.activeElement).toBe(rejected);
+    expect(
+      listIssues.mock.calls.some(
+        ([params]) => params.get("cursor") === "refresh-final",
+      ),
+    ).toBe(true);
+  });
+
+  it("does not leave the replacement scope blocked when catalog arrives with the abandoned drain", async () => {
+    const { base, response, first, second } = await setupPaginated();
+    const originalCatalog = await base.getFacets(new URLSearchParams());
+    const newCatalog = delayed<typeof originalCatalog>();
+    const mutation = delayed<IssueMutationResult>();
+    const mutateIssue = vi.fn(async () => mutation.promise);
+    let replacement = false;
+    const getFacets = vi.fn(async (filters: URLSearchParams) =>
+      replacement && !filters.has("project")
+        ? newCatalog.promise
+        : base.getFacets(filters),
+    );
+    const listIssues = vi.fn(async (filters: URLSearchParams) => ({
+      ...response,
+      items: filters.get("status") === "resolved" ? [second] : [first],
+      nextCursor: null,
+    }));
+    await open({ ...base, getFacets, listIssues, mutateIssue });
+    await userEvent.click(
+      screen.getByRole("checkbox", { name: /^Select displayed issues/ }),
+    );
+    await userEvent.click(
+      screen.getByRole("button", { name: "Resolve 1 issue" }),
+    );
+    expect(mutateIssue).toHaveBeenCalledTimes(1);
+
+    replacement = true;
+    await act(async () => {
+      window.history.pushState({}, "", "/?project=intexuraos&status=resolved");
+      window.dispatchEvent(new PopStateEvent("popstate"));
+    });
+    await screen.findByText("Loading projects…");
+    await waitFor(() =>
+      expect(
+        getFacets.mock.calls.filter(([f]) => !f.has("project")).length,
+      ).toBe(2),
+    );
+
+    await act(async () => {
+      newCatalog.complete(originalCatalog);
+      mutation.complete("confirmed");
+    });
+    await screen.findByRole("link", { name: second.title });
+    expect(
+      listIssues.mock.calls.filter(
+        ([filters]) => filters.get("status") === "resolved",
+      ),
+    ).toHaveLength(1);
+    await waitFor(() => {
+      expect((checkboxes()[0] as HTMLInputElement).disabled).toBe(false);
+    });
+  });
+});

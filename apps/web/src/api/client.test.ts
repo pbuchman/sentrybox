@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { createApiClient } from "./client.js";
+import { createApiClient, createReadOnlyApi } from "./client.js";
 
 describe("private API client", () => {
   afterEach(() => {
@@ -122,5 +122,102 @@ describe("private API client", () => {
       "/api/issues/41/events?cursor=opaque%2B%2Fcursor",
       expect.objectContaining({ headers: { Accept: "application/json" } }),
     );
+  });
+});
+
+describe("batch write acknowledgements", () => {
+  const resolved = {
+    id: 41,
+    status: "resolved",
+    generation: 1,
+    resolvedAt: "2026-07-29T11:58:00.000Z",
+  };
+  it("requires non-redirected exact contract responses", async () => {
+    const fetcher = vi
+      .fn()
+      .mockResolvedValueOnce(new Response(null, { status: 204 }))
+      .mockResolvedValueOnce(new Response(null, { status: 202 }))
+      .mockResolvedValueOnce(Response.json(resolved))
+      .mockResolvedValueOnce(Response.json({ ...resolved, id: 42 }))
+      .mockResolvedValueOnce(Response.json({ id: 41, status: "resolved" }))
+      .mockResolvedValueOnce(new Response("<html>sign in</html>"))
+      .mockResolvedValueOnce(new Response(null, { status: 302 }))
+      .mockResolvedValueOnce(
+        Object.defineProperty(
+          new Response(null, { status: 204 }),
+          "redirected",
+          {
+            value: true,
+          },
+        ),
+      );
+    const api = createApiClient(fetcher);
+    await expect(api.mutateIssue("delete", 41)).resolves.toBe("confirmed");
+    await expect(api.mutateIssue("delete", 41)).resolves.toBe("unknown");
+    await expect(api.mutateIssue("resolve", 41)).resolves.toBe("confirmed");
+    for (let index = 0; index < 4; index += 1) {
+      await expect(api.mutateIssue("resolve", 41)).resolves.toBe("unknown");
+    }
+    await expect(api.mutateIssue("delete", 41)).resolves.toBe("unknown");
+    expect(fetcher).toHaveBeenNthCalledWith(
+      1,
+      "/api/issues/41",
+      expect.objectContaining({
+        method: "DELETE",
+        redirect: "error",
+        body: "{}",
+      }),
+    );
+    expect(fetcher).toHaveBeenNthCalledWith(
+      3,
+      "/api/issues/41/resolve",
+      expect.objectContaining({
+        method: "POST",
+        redirect: "error",
+        body: "{}",
+      }),
+    );
+  });
+
+  it("distinguishes issue-not-found from proxy and transport failures", async () => {
+    const fetcher = vi
+      .fn()
+      .mockResolvedValueOnce(
+        Response.json(
+          { error: { code: "not_found", message: "Issue not found" } },
+          { status: 404 },
+        ),
+      )
+      .mockResolvedValueOnce(
+        Response.json(
+          { error: { code: "not_found", message: "Route not found" } },
+          { status: 404 },
+        ),
+      )
+      .mockResolvedValueOnce(new Response("proxy", { status: 404 }))
+      .mockResolvedValueOnce(new Response(null, { status: 403 }))
+      .mockResolvedValueOnce(new Response(null, { status: 503 }))
+      .mockRejectedValueOnce(new TypeError("disconnected"));
+    const api = createApiClient(fetcher);
+    for (const outcome of [
+      "missing",
+      "unknown",
+      "unknown",
+      "rejected",
+      "unknown",
+      "unknown",
+    ]) {
+      await expect(api.mutateIssue("delete", 41)).resolves.toBe(outcome);
+    }
+    expect(fetcher).toHaveBeenCalledTimes(6);
+  });
+
+  it("does not allow batch mutations through a read-only transport", async () => {
+    const fetcher = vi.fn();
+    const api = createReadOnlyApi(createApiClient(fetcher));
+    await expect(api.mutateIssue("resolve", 41)).rejects.toThrow(
+      "Mutations are disabled",
+    );
+    expect(fetcher).not.toHaveBeenCalled();
   });
 });
