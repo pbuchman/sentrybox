@@ -23,6 +23,7 @@ import { setTimeout } from "node:timers/promises";
 import test from "node:test";
 import { chromium } from "@playwright/test";
 import { build } from "vite";
+import { waitForNetworkQuiescence } from "./standalone-topology.mjs";
 
 const root = resolve(import.meta.dirname, "../../..");
 const starter = join(root, "deploy/standalone");
@@ -126,6 +127,33 @@ async function browserPages() {
     denied: `http://localhost:${port}`,
   };
 }
+
+test("the browser fixture waits for a new quiet window after a link change", async () => {
+  let time = 0;
+  await waitForNetworkQuiescence({
+    snapshot: () => (time < 500 ? "before" : "after"),
+    now: () => time,
+    sleep: async (ms) => {
+      time += ms;
+    },
+  });
+  assert.equal(time, 2800);
+});
+
+test("persistent topology changes stop browser setup at its deadline", async () => {
+  let time = 0;
+  await assert.rejects(
+    waitForNetworkQuiescence({
+      snapshot: () => String(time),
+      now: () => time,
+      sleep: async (ms) => {
+        time += ms;
+      },
+    }),
+    /topology did not settle/u,
+  );
+  assert.equal(time, 12000);
+});
 
 test(
   "standalone HTTPS deployment stores default SDK events and survives recreation",
@@ -278,6 +306,7 @@ test(
     const addition = manage(["add", "--key", "storefront-staging"]);
     manage(["apply"], addition);
     const browserDsn = JSON.parse(addition).dsn;
+    if (process.platform === "linux") await waitForNetworkQuiescence();
     const browser = await chromium.launch();
     t.after(() => browser.close());
     // Trust is scoped to this synthetic Chromium context. Node verifies the local CA.
@@ -285,6 +314,25 @@ test(
     for (const link of [issueLink, eventLink]) {
       assert.ok(link.startsWith(operator + "/organizations/trial-shop/"));
       const page = await context.newPage();
+      const failedResources = [];
+      page.on("requestfailed", (request) => {
+        const url = new URL(request.url());
+        if (url.origin === operator && failedResources.length < 8) {
+          failedResources.push(
+            `${request.resourceType()} ${url.pathname}: ${request.failure()?.errorText}`,
+          );
+        }
+      });
+      page.on("response", (response) => {
+        const url = new URL(response.url());
+        if (
+          url.origin === operator &&
+          response.status() >= 400 &&
+          failedResources.length < 8
+        ) {
+          failedResources.push(`${url.pathname}: HTTP ${response.status()}`);
+        }
+      });
       let evidenceRequests = 0;
       if (link === issueLink) {
         // Linux network changes can interrupt the first occurrence GET
@@ -300,12 +348,22 @@ test(
           }
         });
       }
-      const response = await page.goto(link);
-      assert.equal(response.status(), 200);
-      await page.getByRole("heading", { name: "Error", exact: true }).waitFor();
-      await page
-        .getByRole("heading", { name: issue.title, exact: true, level: 1 })
-        .waitFor();
+      try {
+        const response = await page.goto(link);
+        assert.equal(response.status(), 200);
+        await page
+          .getByRole("heading", { name: "Error", exact: true })
+          .waitFor();
+        await page
+          .getByRole("heading", { name: issue.title, exact: true, level: 1 })
+          .waitFor();
+      } catch (cause) {
+        const label = link === issueLink ? "issue" : "occurrence";
+        throw new Error(
+          `Packaged ${label} link did not render. Failed resources: ${failedResources.join("; ") || "none observed"}`,
+          { cause },
+        );
+      }
       if (link === issueLink) assert.equal(evidenceRequests, 2);
       if (link === eventLink) {
         const selected = page
