@@ -1548,14 +1548,26 @@ EOF
   [ "${status}" -ne 0 ]
 }
 
-enable_optional_provision_fixture() {
-  printf 'enabled\n' >"${fixture_root}/var/lib/sentrybox-deploy/runtime-project-provision-enabled"
-  chmod 0600 "${fixture_root}/var/lib/sentrybox-deploy/runtime-project-provision-enabled"
+write_optional_provision_fixture_files() {
   printf 'synthetic-only\n' >"${fixture_root}/var/lib/sentrybox/project-provision"
   chown 1000:1000 "${fixture_root}/var/lib/sentrybox/project-provision"
   chmod 0600 "${fixture_root}/var/lib/sentrybox/project-provision"
   cp "${repository_root}/deploy/home-dev/compose.provision.yaml" \
     "${fixture_root}/opt/sentrybox-control/current/deploy/home-dev/compose.provision.yaml"
+}
+
+enable_optional_provision_fixture() {
+  local control="${fixture_root}/opt/sentrybox-control"
+  local committed_sha='aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa'
+  local committed_index='sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa'
+  mkdir -p "${control}/releases"
+  mv "${control}/current" "${control}/releases/${committed_sha}"
+  ln -s "releases/${committed_sha}" "${control}/current"
+  cp "${repository_root}/deploy/home-dev/rollout-pin.sh" "${control}/current/deploy/home-dev/rollout-pin.sh"
+  printf 'enabled-v9 %s %s\n' "${committed_sha}" "${committed_index}" \
+    >"${fixture_root}/var/lib/sentrybox-deploy/runtime-project-provision-enabled"
+  chmod 0600 "${fixture_root}/var/lib/sentrybox-deploy/runtime-project-provision-enabled"
+  write_optional_provision_fixture_files
 }
 
 setup_fenced_previous() {
@@ -3285,4 +3297,84 @@ STUB
   run "$target_install" --control-only-v9 "$previous_sha" "$target_sha" "$target_digest" "$hold_nonce"
   [ "$status" -ne 0 ]
   [ ! -e "${state_path}/provision-v9-rollout.pin" ]
+}
+
+select_bootstrap_image_gate_fixture() {
+  set_v9_held_fixture
+  : >"${ERROR_HUB_COMMAND_LOG}"
+  ln -sfn "releases/${target_sha}" "${control_path}/current"
+  rm "${state_path}/provision-v9-rollout.hold"
+  write_optional_provision_fixture_files
+  printf 'enabled\n' >"${state_path}/runtime-project-provision-enabled"
+  chmod 0600 "${state_path}/runtime-project-provision-enabled"
+  write_v9_rollout_pin "${target_sha}" "${target_digest}"
+}
+
+try_bootstrap_compose_up() {
+  run env ERROR_HUB_IMAGE="$1" bash -c '
+    set -euo pipefail
+    source "$1"
+    ERROR_HUB_RUNTIME_ENV_FILE="${error_hub_runtime_environment_file}" error_hub_docker_compose up -d sentrybox
+  ' _ "${repository_root}/deploy/home-dev/common.sh"
+  [ "$status" -eq 0 ]
+}
+
+@test "ordinary reboot of the old committed image cannot inherit the optional mount via a generic enabled marker" {
+  select_bootstrap_image_gate_fixture
+  run "${repository_root}/deploy/home-dev/runtime.sh" start
+  [ "$status" -eq 0 ]
+  grep -F ' up -d' "${ERROR_HUB_COMMAND_LOG}"
+  ! grep -F 'compose.provision.yaml' "${ERROR_HUB_COMMAND_LOG}"
+}
+
+@test "only the exact approved first image and selected guarded controller get the bootstrap mount" {
+  select_bootstrap_image_gate_fixture
+  flag="${state_path}/runtime-project-provision-enabled"
+  printf 'enabled-v9 %s %s\n' "${target_sha}" "${target_digest}" >"$flag"
+  candidate="ghcr.io/pbuchman/sentrybox@${target_digest}"
+  old="ghcr.io/pbuchman/sentrybox@sha256:$(printf 'a%.0s' {1..64})"
+
+  run "${repository_root}/deploy/home-dev/runtime.sh" start
+  [ "$status" -eq 0 ]
+  ! grep -F 'compose.provision.yaml' "${ERROR_HUB_COMMAND_LOG}"
+
+  : >"${ERROR_HUB_COMMAND_LOG}"
+  try_bootstrap_compose_up "$candidate"
+  grep -F 'compose.provision.yaml' "${ERROR_HUB_COMMAND_LOG}"
+
+  : >"${ERROR_HUB_COMMAND_LOG}"
+  printf '%s\n' "${hold_nonce}" >"${state_path}/provision-v9-rollout.hold"
+  try_bootstrap_compose_up "$candidate"
+  ! grep -F 'compose.provision.yaml' "${ERROR_HUB_COMMAND_LOG}"
+  rm "${state_path}/provision-v9-rollout.hold"
+
+  : >"${ERROR_HUB_COMMAND_LOG}"
+  ln -sfn "releases/${previous_sha}" "${control_path}/current"
+  try_bootstrap_compose_up "$candidate"
+  ! grep -F 'compose.provision.yaml' "${ERROR_HUB_COMMAND_LOG}"
+
+  ln -sfn "releases/${target_sha}" "${control_path}/current"
+  chmod 0644 "$flag"
+  : >"${ERROR_HUB_COMMAND_LOG}"
+  try_bootstrap_compose_up "$candidate"
+  ! grep -F 'compose.provision.yaml' "${ERROR_HUB_COMMAND_LOG}"
+  chmod 0600 "$flag"
+
+  : >"${ERROR_HUB_COMMAND_LOG}"
+  rm "${state_path}/provision-v9-rollout.pin"
+  try_bootstrap_compose_up "$candidate"
+  ! grep -F 'compose.provision.yaml' "${ERROR_HUB_COMMAND_LOG}"
+
+  : >"${ERROR_HUB_COMMAND_LOG}"
+  write_runtime_state "$candidate" "${target_sha}"
+  try_bootstrap_compose_up "$candidate"
+  grep -F 'compose.provision.yaml' "${ERROR_HUB_COMMAND_LOG}"
+  : >"${ERROR_HUB_COMMAND_LOG}"
+  write_v9_rollout_pin "${target_sha}" "sha256:$(printf 'a%.0s' {1..64})"
+  try_bootstrap_compose_up "$candidate"
+  ! grep -F 'compose.provision.yaml' "${ERROR_HUB_COMMAND_LOG}"
+  rm "${state_path}/provision-v9-rollout.pin"
+  : >"${ERROR_HUB_COMMAND_LOG}"
+  try_bootstrap_compose_up "$old"
+  ! grep -F 'compose.provision.yaml' "${ERROR_HUB_COMMAND_LOG}"
 }

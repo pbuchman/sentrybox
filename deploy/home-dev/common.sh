@@ -153,7 +153,7 @@ error_hub_verify_and_reopen_project_provision() {
   # Only optional I/O can degrade to a healthy base with creation paused.
   # Verify the compatible app/manifest first. Also require the actual running
   # container's mount; good host metadata might return after a fallback start.
-  if ! error_hub_provision_override ||
+  if ! error_hub_provision_override "${eh_image}" ||
     ! ERROR_HUB_IMAGE="${eh_image}" ERROR_HUB_PRIVATE_ORIGIN="${eh_origin}" \
       ERROR_HUB_PROJECT_CONFIG_FILE="${error_hub_project_config}" \
       error_hub_docker_compose exec -T sentrybox test -r /run/secrets/sentrybox-project-provision >/dev/null 2>&1; then
@@ -456,15 +456,48 @@ error_hub_canonical_main() (
   fi
 )
 
+# Provision material is never mounted into a predecessor merely because
+# the protected selector has changed. A halted or malformed rollout admits
+# only the ordinary base service, not optional credentials.
+error_hub_provision_image_admitted() (
+  local eh_image="$1" eh_control="$2" eh_index="$3" eh_assets
+  [[ "${eh_image}" == "${error_hub_image_repository}@${eh_index}" ]] || return 1
+  [[ "$(readlink -- "${error_hub_control_root}/current")" == "releases/${eh_control}" ]] || return 1
+  eh_assets="$(readlink -f -- "${error_hub_control_assets}")" || return 1
+  [[ "${eh_assets}" == "${error_hub_control_root}/releases/${eh_control}/deploy/home-dev" ]] || return 1
+  if ! declare -F error_hub_v9_pin_read >/dev/null; then
+    [[ -f "${eh_assets}/rollout-pin.sh" && ! -L "${eh_assets}/rollout-pin.sh" ]] || return 1
+    # shellcheck source=deploy/home-dev/rollout-pin.sh
+    source "${eh_assets}/rollout-pin.sh" || return 1
+  fi
+  [[ ! -e "${error_hub_v9_hold}" && ! -L "${error_hub_v9_hold}" ]] || return 1
+  error_hub_v9_pin_read || return 1
+  if [[ -n "${error_hub_v9_pinned_sha}" ]]; then
+    error_hub_v9_pin_expect "${eh_control}" "${eh_index}"
+    return
+  fi
+  # The pin can be retired after the deployment has verified health and
+  # committed the same exact release. No generic "enabled" promotion.
+  error_hub_read_state "${error_hub_current_state}" || return 1
+  [[ "${ERROR_HUB_STATE_SHA}" == "${eh_control}" && "${ERROR_HUB_STATE_IMAGE}" == "${eh_image}" ]]
+)
+
 # 0 = usable opt-in, 1 = absent opt-in, 2 = invalid optional metadata.
 # No runtime secret contents are read by this host-side decision.
 error_hub_provision_override() {
   local eh_flag="${error_hub_state_directory}/runtime-project-provision-enabled"
   local eh_source="${error_hub_service_root}/project-provision"
   local eh_uid="${ERROR_HUB_RUNTIME_UID:-1000}" eh_gid="${ERROR_HUB_RUNTIME_GID:-1000}"
+  local eh_image="$1" eh_line eh_control eh_index
   [[ -e "${eh_flag}" || -L "${eh_flag}" ]] || return 1
   error_hub_require_root_private_file "${eh_flag}" "Runtime project provisioning flag" 2>/dev/null || return 2
-  cmp -s -- "${eh_flag}" <(printf 'enabled\n') || return 2
+  [[ "$(stat -c '%s' "${eh_flag}")" == 124 ]] || return 2
+  IFS= read -r eh_line <"${eh_flag}" || return 2
+  [[ "${eh_line}" =~ ^enabled-v9\ ([a-f0-9]{40})\ (sha256:[a-f0-9]{64})$ ]] || return 2
+  eh_control="${BASH_REMATCH[1]}"
+  eh_index="${BASH_REMATCH[2]}"
+  cmp -s -- "${eh_flag}" <(printf 'enabled-v9 %s %s\n' "${eh_control}" "${eh_index}") || return 2
+  error_hub_provision_image_admitted "${eh_image}" "${eh_control}" "${eh_index}" 2>/dev/null || return 2
   [[ "${eh_uid}" =~ ^[1-9][0-9]*$ && "${eh_gid}" =~ ^[1-9][0-9]*$ ]] || return 2
   [[ -f "${eh_source}" && ! -L "${eh_source}" && ! -L "${error_hub_service_root}" ]] || return 2
   [[ "$(stat -c '%a:%u:%g:%h' "${eh_source}")" == "600:${eh_uid}:${eh_gid}:1" ]] || return 2
@@ -475,7 +508,7 @@ error_hub_docker_compose() {
   local -a eh_extra=()
   local eh_source="" eh_result
   if [[ "${1:-}" == "up" ]]; then
-    if error_hub_provision_override; then
+    if error_hub_provision_override "${ERROR_HUB_IMAGE:-}"; then
       eh_source="${error_hub_service_root}/project-provision"
       eh_extra=(--file "${error_hub_control_assets}/compose.provision.yaml")
     else

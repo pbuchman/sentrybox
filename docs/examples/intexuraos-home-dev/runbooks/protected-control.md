@@ -232,6 +232,35 @@ admission have been separately set up and verified. Use compatible forward
 repair when the previous image cannot open schema 9. Do not restore an older
 image, control or backup to make project creation available.
 
+### Mount optional provisioning only into an approved image
+
+Leave the file and mount absent unless the owner explicitly approved startup
+provisioning. Use the independent, owner-only credential file and the protected
+source flags, not the existing webhook credentials. The separate Home Dev
+opt-in flag contains one protected line:
+
+```text
+enabled-v9 <exact-selected-control-sha> <exact-approved-image-index>
+```
+
+The flag is root-owned, singly linked and mode `0600`. After the control-first
+checks, an operator may create it while deployment intake is still held
+alongside the verified version-9 credential file. The held state itself
+does not permit a mount. Only the exact approved image from the live rollout
+pin, or the same exact committed healthy release after pin retirement, receives
+the optional read-only mount under that selected controller. An old restart,
+unmatched future image or simple `enabled` flag starts only the base runtime.
+Do not reset or reuse another release's opt-in to patch a failed activation.
+
+Once the exact newly deployed container is healthy and its actual mounted
+manifest and optional credential target are verified, run the packaged
+`project-provision-control.mjs init` explicitly under the protected deployment
+lock. Verify the catalogue's `canCreate:true`. This can use the single planned
+release startup; no separate app recreate is needed for initialization. Do
+not treat an available catalogue with `canCreate:false` as enabled. Issue
+reads and working existing DSNs do not depend on the optional mount and
+preserve their normal purpose across image changes.
+
 ### Recover a paused project-creation fence
 
 A failed transition can leave existing ingest available but creation paused.
