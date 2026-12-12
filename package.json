@@ -40,8 +40,14 @@
   "pnpm": {
     "overrides": {
       "@eslint/eslintrc@3>js-yaml": "4.3.2",
-      "@hono/node-server": "2.1.9",
+      "@hono/node-server": "2.1.11",
       "@sentry/mcp-server@0.38.0>@modelcontextprotocol/sdk": "1.32.2",
+      "@sentry/node@8.55.0>@opentelemetry/instrumentation-knex": "0.65.0",
+      "@sentry/node@8.55.0>@opentelemetry/instrumentation-mongoose": "0.67.0",
+      "@sentry/node@8.55.0>@opentelemetry/instrumentation-mysql": "0.67.0",
+      "@sentry/node@8.55.0>@opentelemetry/instrumentation-mysql2": "0.67.0",
+      "@sentry/node@8.55.0>@opentelemetry/instrumentation-pg": "0.73.0",
+      "@sentry/node@8.55.0>@opentelemetry/instrumentation-tedious": "0.40.0",
       "express@5>body-parser": "2.4.0",
       "express@5>proxy-addr": "2.0.8",
       "fast-uri@3": "3.1.9",
