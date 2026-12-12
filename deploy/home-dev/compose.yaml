@@ -43,7 +43,7 @@ services:
         bind:
           create_host_path: false
       - type: bind
-        source: ./config.example.json
+        source: ${ERROR_HUB_PROJECT_CONFIG_FILE:-./config.example.json}
         target: /run/config/sentrybox-projects.json
         read_only: true
         bind:

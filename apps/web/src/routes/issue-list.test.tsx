@@ -253,10 +253,10 @@ describe("project-first issue list", () => {
 
   it("names a project-catalog failure and recovers without reloading the page", async () => {
     const base = createFixtureApi();
-    const getFacets = vi
-      .fn(base.getFacets)
+    const listProjects = vi
+      .fn(base.listProjects)
       .mockRejectedValueOnce(new Error("offline"));
-    render(<App api={{ ...base, getFacets }} />);
+    render(<App api={{ ...base, listProjects }} />);
 
     expect(
       await screen.findByRole("heading", {
@@ -268,6 +268,6 @@ describe("project-first issue list", () => {
     expect(
       await screen.findByRole("heading", { name: "Choose a project" }),
     ).not.toBeNull();
-    expect(getFacets).toHaveBeenCalledTimes(2);
+    expect(listProjects).toHaveBeenCalledTimes(2);
   });
 });

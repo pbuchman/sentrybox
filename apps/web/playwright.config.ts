@@ -17,8 +17,9 @@ export default defineConfig({
       reuseExistingServer: false,
     },
     {
+      // Vite 8.4 keys its process lock by mode, not by port.
       command:
-        "SENTRYBOX_DEV_API_TARGET=http://127.0.0.1:1 VITE_SENTRYBOX_FIXTURES=1 pnpm dev --port 4174",
+        "SENTRYBOX_DEV_API_TARGET=http://127.0.0.1:1 VITE_SENTRYBOX_FIXTURES=1 pnpm dev --mode e2e-fixtures --port 4174",
       url: "http://127.0.0.1:4174",
       reuseExistingServer: false,
     },
