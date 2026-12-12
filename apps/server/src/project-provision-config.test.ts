@@ -14,6 +14,8 @@ import { loadProjectProvisionAuthority as load } from "./secrets.js";
 
 const token = "1".repeat(64);
 const seed = "2".repeat(64);
+const prodToken = "3".repeat(64);
+const prodSeed = "4".repeat(64);
 const host = "receiver.example.test:8443";
 const origin = `https://${host}`;
 const manifest =
@@ -23,6 +25,8 @@ const manifest =
     projects: [{ id: 7, slug: "reserved" }],
   }) + "\n";
 const refs = `SENTRYBOX_PROJECT_PROVISION_TOKEN=${token}\nSENTRYBOX_PROJECT_RECEIPT_SEED_V1=${seed}\n`;
+const prodTokenRef = "SENTRYBOX_PROJECT_PROVISION_PROD_TOKEN";
+const prodSeedRef = "SENTRYBOX_PROJECT_PROD_RECEIPT_SEED";
 const dirs: string[] = [];
 afterEach(() => {
   for (const dir of dirs.splice(0))
@@ -61,12 +65,55 @@ it("projects exact immutable manifest bytes and hides credentials behind narrow 
     publicOrigin: origin,
     reservations: [{ id: 7, slug: "reserved" }],
   });
-  expect(authority?.authorize(token)).toBe(true);
-  expect(authority?.authorize(seed)).toBe(false);
-  expect(authority?.derive("fixture")).toMatch(/^[a-f0-9]{32}$/u);
-  expect(authority?.derive("other")).not.toBe(authority?.derive("fixture"));
+  expect(authority?.staging.authorize(token)).toBe(true);
+  expect(authority?.staging.authorize(seed)).toBe(false);
+  expect(authority?.staging.derive("fixture")).toMatch(/^[a-f0-9]{32}$/u);
+  expect(authority?.staging.derive("other")).not.toBe(
+    authority?.staging.derive("fixture"),
+  );
+  expect(authority?.prod).toBeUndefined();
   expect(JSON.stringify(authority)).not.toContain(seed);
 });
+
+it("loads independent staging and production authorities from exactly four entries", () => {
+  const { env, credentials } = files();
+  writeFileSync(
+    credentials,
+    refs + `${prodTokenRef}=${prodToken}\n${prodSeedRef}=${prodSeed}\n`,
+  );
+  const authority = load(env, [host]);
+  expect(authority?.staging.authorize(token)).toBe(true);
+  expect(authority?.staging.authorize(prodToken)).toBe(false);
+  expect(authority?.prod?.authorize(prodToken)).toBe(true);
+  expect(authority?.prod?.authorize(token)).toBe(false);
+  expect(authority?.prod?.authorize(prodSeed)).toBe(false);
+  expect(authority?.prod?.derive("fixture")).toMatch(/^[a-f0-9]{32}$/u);
+  expect(authority?.prod?.derive("fixture")).not.toBe(
+    authority?.staging.derive("fixture"),
+  );
+  expect(JSON.stringify(authority)).not.toContain(prodSeed);
+});
+
+it.each([
+  `${prodTokenRef}=${prodToken}\n`,
+  `${prodSeedRef}=${prodSeed}\n`,
+  `${prodTokenRef}=${prodToken}\nUNRELATED=${prodSeed}\n`,
+  `${prodTokenRef}=${token}\n${prodSeedRef}=${prodSeed}\n`,
+  `${prodTokenRef}=${prodToken}\n${prodSeedRef}=${seed}\n`,
+  `${prodTokenRef}=${prodToken}\n${prodSeedRef}=${prodToken}\n`,
+  `${prodTokenRef}=${seed}\n${prodSeedRef}=${prodSeed}\n`,
+  `${prodTokenRef}=${prodToken}\n${prodSeedRef}=${token}\n`,
+  `${prodTokenRef}=${prodToken}\n${prodSeedRef}=invalid\n`,
+])(
+  "rejects an invalid or incomplete production credential pair %#",
+  (production) => {
+    const { env, credentials } = files();
+    writeFileSync(credentials, refs + production);
+    expect(() => load(env, [host])).toThrow(
+      "Invalid project provision credentials",
+    );
+  },
+);
 
 it("refuses a credential symlink, unsafe mode, unexpected secret or unapproved public receiver", () => {
   const { env, dir, credentials } = files();

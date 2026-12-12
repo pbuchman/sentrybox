@@ -51,21 +51,27 @@ export function verifyRuntimeProjectPartition(database, configuration) {
       row.name !== row.name.trim().normalize("NFC") ||
       [...row.name].length < 1 ||
       [...row.name].length > 100 ||
-      /\p{Cc}/u.test(row.name) ||
+      /[\p{Cc}\p{Cs}]/u.test(row.name) ||
       ![0, 1].includes(row.enabled) ||
       !uuid4.test(row.operation_id ?? "") ||
       row.derivation_version !== 1 ||
       !hex.test(row.receiver_origin_hash ?? "") ||
+      (row.environment !== "staging" && row.environment !== "prod") ||
       row.request_fingerprint !==
         createHash("sha256")
-          .update(JSON.stringify([row.slug, row.name]))
+          .update(
+            JSON.stringify(
+              row.environment === "prod"
+                ? [row.slug, row.name, "prod"]
+                : [row.slug, row.name],
+            ),
+          )
           .digest("hex") ||
       !canonicalTime(row.created_at) ||
       row.created_at !== row.project_created_at ||
       row.created_at !== row.key_created_at ||
       row.key_count !== 1 ||
       row.key_project_id !== row.project_id ||
-      row.environment !== "staging" ||
       row.cors_origins_json !== "[]" ||
       row.forwarding_mode !== "disabled" ||
       row.forwarding_secret_ref !== null ||

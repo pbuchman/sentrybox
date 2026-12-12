@@ -34,7 +34,47 @@ If **New project** is absent, provisioning may be disabled or temporarily
 unavailable. The initial software and credential rollout is an operator task,
 not part of project creation. Do not bypass it by seeding a populated database.
 
-### Recover or revoke a runtime staging key
+### Two environments through the private API
+
+Use the CLI from a release with production API support. It sends
+`POST /api/projects` to the private operator origin. The dashboard still
+creates staging projects. Check the existing catalogue for slug collisions.
+Enable the [two grants](protected-control.md#production-api-grant) before use.
+Store each token in its own mode-`0600` file. Use a private, canonical
+mode-`0700` directory for new receipts. Save two different lowercase UUIDv4
+operation IDs before making either request.
+
+```bash
+node scripts/admin/manage-ingest-key.mjs create-project \
+  --origin "$private_origin" --environment staging \
+  --slug example-dev --name "Example DEV" \
+  --token-file "$staging_token_file" --request-id "$dev_operation_id" \
+  --out "$receipt_dir/dev.json"
+node scripts/admin/manage-ingest-key.mjs create-project \
+  --origin "$private_origin" --environment prod \
+  --slug example-prod --name "Example PROD" \
+  --token-file "$prod_token_file" --request-id "$prod_operation_id" \
+  --out "$receipt_dir/prod.json"
+```
+
+Each receipt holds `project` and `ingest`. Pass only `ingest.dsn` and
+`ingest.environment` to that application's protected configuration. The
+project ID, key and event environment must agree. For an uncertain result,
+retry with the same name, slug, environment and operation ID and a fresh output
+path. A token for one environment cannot create projects in the other.
+
+To verify both routes, run this Python 3 example from the repository root with
+the trusted HTTPS CA available. Each invocation sends one synthetic error
+and prints its event ID. Confirm each ID in the corresponding project's
+occurrence list and check the environment. An HTTP acknowledgement alone
+does not establish storage.
+
+```bash
+python3 docs/examples/standalone/send-error.py "$receipt_dir/dev.json"
+python3 docs/examples/standalone/send-error.py "$receipt_dir/prod.json"
+```
+
+### Recover or revoke a runtime key
 
 If the original creation attempt cannot safely return its DSN, an approved
 operator can use the installed management CLI against the exact runtime
@@ -56,7 +96,7 @@ node scripts/admin/manage-ingest-key.mjs apply-runtime-key \
 Preparation does not write SQLite. For rotation, only read the replacement DSN
 inside the protected client-configuration mechanism and coordinate the client
 switch. For revocation, use `--action revoke` in preparation. Apply checks the
-current project, staging key, and key revision before changing anything.
+current project, key environment and key revision before changing anything.
 Existing history and the catalogue remain; the revoked or rotated key is no
 longer accepted and the original create receipt cannot resurrect it. No restart
 or manifest change is needed for either operation. The manifest-only key
@@ -247,8 +287,9 @@ with a checkpoint. Do not select older protected control to bypass these guards.
 
 ## Provision one explicitly approved production backend
 
-This is a privileged local operation, not a feature of the dashboard, public
-provision token, or worker API. Roll out the compatible image and schema via
+This separate local procedure reserves a specific operator-managed ID and
+slug. It does not use either API grant. For an API-managed production project
+use [the private API](#two-environments-through-the-private-api) instead. Roll out the compatible image and schema via
 the normal deployment gate. Before the first migration, independently verify
 the previous immutable image refuses the updated synthetic database and the
 forward-compatible immutable image can disable only the target while preserving

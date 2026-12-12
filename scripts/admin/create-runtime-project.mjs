@@ -52,6 +52,7 @@ async function tokenFromFile(path) {
 function normalize(input) {
   const site = new URL(input.origin);
   const name = input.name?.trim().normalize("NFC");
+  const { environment = "staging" } = input;
   if (
     site.protocol !== "https:" ||
     site.origin !== input.origin ||
@@ -61,12 +62,13 @@ function normalize(input) {
     !UUID4.test(input.requestId ?? "") ||
     !name ||
     [...name].length > 100 ||
-    /\p{Cc}/u.test(name) ||
+    /[\p{Cc}\p{Cs}]/u.test(name) ||
+    (environment !== "staging" && environment !== "prod") ||
     !input.tokenFile ||
     !input.out
   )
     throw denied();
-  return { origin: site.origin, slug: input.slug, name };
+  return { origin: site.origin, slug: input.slug, name, environment };
 }
 
 async function reserveOutput(path) {
@@ -105,7 +107,7 @@ async function reserveOutput(path) {
   }
 }
 
-async function parseResponse(response, { slug, name }) {
+async function parseResponse(response, { slug, name, environment }) {
   if (
     ![200, 201].includes(response.status) ||
     !/^application\/json(?:\s*;|$)/iu.test(
@@ -140,7 +142,7 @@ async function parseResponse(response, { slug, name }) {
     value.project.slug !== slug ||
     value.project.name !== name ||
     value.project.enabled !== true ||
-    ingest.environment !== "staging" ||
+    ingest.environment !== environment ||
     typeof ingest.url !== "string" ||
     typeof ingest.dsn !== "string"
   )
@@ -187,7 +189,13 @@ export async function createRuntimeProject(input, fetcher = globalThis.fetch) {
         "idempotency-key": input.requestId,
         "content-type": "application/json",
       },
-      body: JSON.stringify({ slug: data.slug, name: data.name }),
+      body: JSON.stringify({
+        slug: data.slug,
+        name: data.name,
+        ...(input.environment === undefined
+          ? {}
+          : { environment: data.environment }),
+      }),
     });
     const result = await parseResponse(response, data);
     await artifact.descriptor.writeFile(JSON.stringify(result) + "\n");
@@ -212,6 +220,7 @@ export async function runCreateRuntimeProject(argv) {
         origin: { type: "string" },
         slug: { type: "string" },
         name: { type: "string" },
+        environment: { type: "string" },
         "token-file": { type: "string" },
         "request-id": { type: "string" },
         out: { type: "string" },

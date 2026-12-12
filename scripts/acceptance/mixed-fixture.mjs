@@ -1,6 +1,6 @@
 import { spawnSync } from "node:child_process";
 import { once } from "node:events";
-import { readFile, writeFile, mkdtemp, rm } from "node:fs/promises";
+import { readFile, writeFile, mkdtemp, realpath, rm } from "node:fs/promises";
 import { request as bridgeRequest } from "node:http";
 import { createServer } from "node:https";
 import { tmpdir } from "node:os";
@@ -42,7 +42,9 @@ export async function startMixedFixture({
   runtimeProjects = null,
 } = {}) {
   const webhookAttempts = [];
-  const directory = await mkdtemp(join(tmpdir(), "sentrybox-mixed-"));
+  const directory = await mkdtemp(
+    join(await realpath(tmpdir()), "sentrybox-mixed-"),
+  );
   const database = join(directory, "events.sqlite");
   const key = join(directory, "tls.key");
   const ca = join(directory, "tls.crt");
@@ -134,6 +136,15 @@ export async function startMixedFixture({
     const operator = await gateway("private");
     const worker = runtimeProjects === null ? null : await gateway("worker");
     let provision;
+    const provisionSecrets = join(directory, "project-provision.env");
+    const loadGrants = () =>
+      loadProjectProvisionAuthority(
+        {
+          ERROR_HUB_PROJECT_PROVISION_SECRETS_FILE: provisionSecrets,
+          ERROR_HUB_PROJECT_CONFIG_FILE: baseline,
+        },
+        [ingest.host],
+      );
     const createRuntime = () => {
       runtimeStarts += 1;
       return startRuntime({
@@ -232,19 +243,15 @@ export async function startMixedFixture({
         }
         const seed = admin({ database }, "generate-project-config", baseline);
         runtimeProjects.onReference(seed);
-        const provisionSecrets = join(directory, "project-provision.env");
         await writeFile(
           provisionSecrets,
-          `SENTRYBOX_PROJECT_PROVISION_TOKEN=${runtimeProjects.token}\nSENTRYBOX_PROJECT_RECEIPT_SEED_V1=${runtimeProjects.seed}\n`,
+          `SENTRYBOX_PROJECT_PROVISION_TOKEN=${runtimeProjects.token}\nSENTRYBOX_PROJECT_RECEIPT_SEED_V1=${runtimeProjects.seed}\n` +
+            (runtimeProjects.prodToken
+              ? `SENTRYBOX_PROJECT_PROVISION_PROD_TOKEN=${runtimeProjects.prodToken}\nSENTRYBOX_PROJECT_PROD_RECEIPT_SEED=${runtimeProjects.prodSeed}\n`
+              : ""),
           { mode: 0o600 },
         );
-        provision = loadProjectProvisionAuthority(
-          {
-            ERROR_HUB_PROJECT_PROVISION_SECRETS_FILE: provisionSecrets,
-            ERROR_HUB_PROJECT_CONFIG_FILE: baseline,
-          },
-          [ingest.host],
-        );
+        provision = loadGrants();
         const admission = spawnSync(
           process.execPath,
           [
@@ -289,6 +296,7 @@ export async function startMixedFixture({
       close,
       async recreate() {
         await runtime.close();
+        if (runtimeProjects !== null) provision = loadGrants();
         runtime = await createRuntime();
       },
       async recreateWithInvalidProvisionCredentials() {

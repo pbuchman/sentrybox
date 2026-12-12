@@ -12,6 +12,7 @@ import {
 } from "./generate-project-config.mjs";
 import { productionProject } from "./operator-production-project.mjs";
 import { verifyRuntimeProjectPartition } from "./runtime-project-bindings.mjs";
+import { prepareRuntimeKeyChange } from "./runtime-project-key-change.mjs";
 
 const configPath = new URL(
   "../../deploy/home-dev/config.example.json",
@@ -105,6 +106,9 @@ test("production remains unowned without reservation; exact scope owns only one 
   assert.deepEqual(
     [...verifyRuntimeProjectPartition(db, config).runtimeProjects],
     [scope.id],
+  );
+  assert.throws(() =>
+    prepareRuntimeKeyChange(db, config, String(scope.id), "rotate"),
   );
   assert.deepEqual(act(db, "disable", operation), { state: "disabled" });
   assert.deepEqual(act(db, "disable", operation), { state: "disabled" });

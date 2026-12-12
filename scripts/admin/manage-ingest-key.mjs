@@ -304,7 +304,7 @@ async function runRuntimeKeyCommand(command, args) {
       database.close();
     }
   } catch {
-    throw new Error("Runtime staging key authority or receipt does not match.");
+    throw new Error("Runtime project key authority or receipt does not match.");
   }
-  process.stdout.write("Protected runtime staging key operation completed.\n");
+  process.stdout.write("Protected runtime project key operation completed.\n");
 }

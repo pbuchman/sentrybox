@@ -9,13 +9,25 @@ import {
   readProjectCatalogue,
   receiptSeedMatches,
   type ProjectProvisionConfiguration,
+  type ProjectProvisionEnvironment,
   type ReceiptDeriver,
 } from "../storage/project-provisioning.js";
 
-export interface ProjectProvisionAuthority {
+interface ProjectProvisionGrant {
   readonly authorize: (token: string) => boolean;
-  readonly configuration: ProjectProvisionConfiguration;
   readonly derive: ReceiptDeriver;
+}
+
+export interface ProjectProvisionAuthority {
+  readonly configuration: ProjectProvisionConfiguration;
+  readonly staging: ProjectProvisionGrant;
+  readonly prod?: ProjectProvisionGrant;
+}
+
+interface ProvisionBody {
+  readonly slug: string;
+  readonly name: string;
+  readonly environment: ProjectProvisionEnvironment;
 }
 
 interface Options {
@@ -30,8 +42,10 @@ const PATH = "/api/projects";
 const BODY_LIMIT = 4_096;
 const utf8 = new TextDecoder("utf-8", { fatal: true, ignoreBOM: true });
 const jsonString = String.raw`("(?:[^"\\]|\\[\s\S])*")`;
+const space = String.raw`[ \t\r\n]*`;
+const member = `${jsonString}${space}:${space}${jsonString}`;
 const fields = new RegExp(
-  String.raw`^[ \t\r\n]*\{[ \t\r\n]*${jsonString}[ \t\r\n]*:[ \t\r\n]*${jsonString}[ \t\r\n]*,[ \t\r\n]*${jsonString}[ \t\r\n]*:[ \t\r\n]*${jsonString}[ \t\r\n]*\}[ \t\r\n]*$`,
+  String.raw`^${space}\{${space}${member}${space},${space}${member}(?:${space},${space}${member})?${space}\}${space}$`,
   "u",
 );
 
@@ -59,13 +73,17 @@ export function registerProjectRoutes(
           authority.configuration.manifestSha256,
         ) &&
         storageMayAccept() &&
-        receiptSeedMatches(database, authority.derive),
+        receiptSeedMatches(database, authority.staging.derive, "staging"),
     }))();
   });
   if (authority === undefined) return;
 
   // Encapsulation keeps the exact-keys parser and errors local to this mutation.
   void app.register((scope, _opts, done) => {
+    const grantedEnvironment = new WeakMap<
+      FastifyRequest,
+      ProjectProvisionEnvironment
+    >();
     scope.removeContentTypeParser("application/json");
     scope.addContentTypeParser(
       "application/json",
@@ -80,7 +98,7 @@ export function registerProjectRoutes(
         }
       },
     );
-    scope.post<{ Body: { slug: string; name: string } }>(
+    scope.post<{ Body: ProvisionBody }>(
       PATH,
       {
         bodyLimit: BODY_LIMIT,
@@ -90,10 +108,15 @@ export function registerProjectRoutes(
             oneHeader(request, "host") !== options.privateOrigin.host ||
             oneHeader(request, "origin") !== options.privateOrigin.origin ||
             bearer === undefined ||
-            !/^Bearer [0-9a-f]{64}$/u.test(bearer) ||
-            !authority.authorize(bearer.slice(7))
+            !/^Bearer [0-9a-f]{64}$/u.test(bearer)
           )
             return failure(reply, 403);
+          const token = bearer.slice(7);
+          if (authority.staging.authorize(token))
+            grantedEnvironment.set(request, "staging");
+          else if (authority.prod?.authorize(token))
+            grantedEnvironment.set(request, "prod");
+          else return failure(reply, 403);
           if (request.raw.url !== PATH) return failure(reply, 400);
           const media = oneHeader(request, "content-type");
           if (
@@ -141,16 +164,24 @@ export function registerProjectRoutes(
         if (operationId === undefined || request.body === undefined) {
           return failure(reply, 400);
         }
+        const { environment } = request.body;
+        const grant = authority[environment];
+        if (
+          grant === undefined ||
+          grantedEnvironment.get(request) !== environment
+        ) {
+          return failure(reply, 403);
+        }
         const { created, ...response } = provisionProject(
           database,
           { operationId, ...request.body },
           authority.configuration,
-          authority.derive,
+          grant.derive,
           options.now,
           storageMayAccept,
           () => {
             const bearer = oneHeader(request, "authorization");
-            return bearer !== undefined && authority.authorize(bearer.slice(7));
+            return bearer !== undefined && grant.authorize(bearer.slice(7));
           },
         );
         return reply.code(created ? 201 : 200).send(response);
@@ -177,23 +208,33 @@ function headerPresent(request: FastifyRequest, name: string): boolean {
   );
 }
 
-// This route accepts precisely two string members. JSON.parse only receives
-// string tokens, so aliased/escaped duplicate names cannot disappear in a map.
-function closedBody(body: Buffer): { slug: string; name: string } {
+// Only string tokens reach JSON.parse, keeping escaped duplicate names visible.
+function closedBody(body: Buffer): ProvisionBody {
   const text = utf8.decode(body);
   const match = fields.exec(text);
   if (match === null || match[0] !== text)
     throw new ProjectProvisionError("invalid");
-  const parts: unknown[] = match
-    .slice(1)
-    .map((token) => JSON.parse(token) as unknown);
-  const [first, a, second, b] = parts;
-  if (typeof a !== "string" || typeof b !== "string") {
+  const members = new Map<string, string>();
+  for (let index = 1; index < match.length; index += 2) {
+    const keyToken = match[index];
+    const valueToken = match[index + 1];
+    if (keyToken === undefined || valueToken === undefined) break;
+    const key = JSON.parse(keyToken) as string;
+    if (members.has(key) || !["slug", "name", "environment"].includes(key))
+      throw new ProjectProvisionError("invalid");
+    members.set(key, JSON.parse(valueToken) as string);
+  }
+  const slug = members.get("slug");
+  const name = members.get("name");
+  const environment = members.get("environment") ?? "staging";
+  if (
+    slug === undefined ||
+    name === undefined ||
+    (environment !== "staging" && environment !== "prod")
+  ) {
     throw new ProjectProvisionError("invalid");
   }
-  if (first === "slug" && second === "name") return { slug: a, name: b };
-  if (first === "name" && second === "slug") return { slug: b, name: a };
-  throw new ProjectProvisionError("invalid");
+  return { slug, name, environment };
 }
 
 function failure(reply: FastifyReply, status: number): FastifyReply {

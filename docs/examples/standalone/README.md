@@ -94,7 +94,9 @@ Open the printed permalink in a browser that trusts the starter CA. The issue li
 
 If the operator explicitly enabled runtime project creation on this installation,
 use **New project** or the [private API / CLI](../intexuraos-home-dev/runbooks/onboard-application.md#add-a-backend-project-without-restarting)
-for a backend project with one staging key. This does not restart the service.
+for a backend project with one staging key. The API and CLI also support
+[separate production projects](../intexuraos-home-dev/runbooks/onboard-application.md#two-environments-through-the-private-api).
+Individual project creation does not restart the service.
 The separate manifest path below remains available for authorized changes such
 as adding a browser origin, and the starter never enables project creation
 implicitly.
@@ -109,9 +111,11 @@ events or try to start an image that cannot read the current SQLite schema.
 
 Prepare one private credential file outside the repository in a protected
 directory. It must be a regular, non-symlink file owned by the container's
-runtime UID (1000 in the standard starter) with mode `0600`. It has exactly
-two entries: `SENTRYBOX_PROJECT_PROVISION_TOKEN` and
-`SENTRYBOX_PROJECT_RECEIPT_SEED_V1`. Independently generate each as 64 lowercase
+runtime UID (1000 in the standard starter) with mode `0600`. For staging use
+`SENTRYBOX_PROJECT_PROVISION_TOKEN` and `SENTRYBOX_PROJECT_RECEIPT_SEED_V1`.
+To also enable production add both `SENTRYBOX_PROJECT_PROVISION_PROD_TOKEN`
+and `SENTRYBOX_PROJECT_PROD_RECEIPT_SEED`. Use distinct values for all
+entries. Independently generate each as 64 lowercase
 hexadecimal characters with a cryptographic random generator. Preserve the seed
 securely while issued receipts exist. Give the authorized operator only the
 token through a protected channel, never the seed. Do not put credentials in
@@ -119,7 +123,10 @@ Compose environment values, terminal output, Git, or chat.
 
 Set `SENTRYBOX_PROJECT_PROVISION_FILE` to the approved absolute path of that
 file. Use the optional override and verify the actual immutable mounted
-manifest before initializing the admission row:
+manifest before initializing the admission row. When adding the production
+pair to an existing staging setup, preserve both staging values, recreate
+the app with the updated protected file and skip the `init` command below.
+Keep the existing ready row and verify `canCreate` again.
 
 ```bash
 provision_box() {

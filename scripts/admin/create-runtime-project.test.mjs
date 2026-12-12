@@ -5,6 +5,7 @@ import {
   mkdtemp,
   readFile,
   readdir,
+  realpath,
   rm,
   stat,
   symlink,
@@ -33,7 +34,7 @@ function response(body = result, status = 201, headers = {}) {
   });
 }
 async function fixture(t) {
-  const box = await mkdtemp(join(tmpdir(), "sentrybox-cli-"));
+  const box = await mkdtemp(join(await realpath(tmpdir()), "sentrybox-cli-"));
   t.after(() => rm(box, { recursive: true, force: true }));
   const tokenFile = join(box, "token"),
     out = join(box, "result");
@@ -70,6 +71,53 @@ test("create-project calls exact private POST and returns secret only in a new p
   assert.deepEqual(JSON.parse(await readFile(input.out, "utf8")), result);
   assert.equal((await stat(input.out)).mode & 0o777, 0o600);
   assert.deepEqual((await readdir(input.box)).sort(), ["result", "token"]);
+});
+test("create-project sends the chosen environment and accepts only its receipt", async (t) => {
+  const input = await fixture(t);
+  const production = {
+    ...result,
+    ingest: { ...result.ingest, environment: "prod" },
+  };
+  const stagedRequest = { ...input, environment: "staging" };
+  const productionRequest = { ...input, environment: "prod" };
+  let invalidRequests = 0;
+  await assert.rejects(
+    createRuntimeProject(productionRequest, async () => response()),
+  );
+  await assert.rejects(
+    createRuntimeProject(stagedRequest, async () => response(production)),
+  );
+  await assert.rejects(
+    createRuntimeProject({ ...input, environment: "dev" }, async () => {
+      invalidRequests++;
+      return response();
+    }),
+  );
+  assert.equal(invalidRequests, 0);
+  assert.deepEqual(await readdir(input.box), ["token"]);
+  await createRuntimeProject(productionRequest, async (_target, options) => {
+    assert.deepEqual(JSON.parse(options.body), {
+      slug: "fixture",
+      name: "Fixture",
+      environment: "prod",
+    });
+    return response(production, 200);
+  });
+  assert.deepEqual(JSON.parse(await readFile(input.out, "utf8")), production);
+  assert.equal((await stat(input.out)).mode & 0o777, 0o600);
+  const stagingOut = join(input.box, "staging-result");
+  await createRuntimeProject(
+    { ...stagedRequest, out: stagingOut },
+    async (_target, options) => {
+      assert.deepEqual(JSON.parse(options.body), {
+        slug: "fixture",
+        name: "Fixture",
+        environment: "staging",
+      });
+      return response();
+    },
+  );
+  assert.deepEqual(JSON.parse(await readFile(stagingOut, "utf8")), result);
 });
 test("fails before POST on links, insecure token, existing output or unprotected result directory", async (t) => {
   const input = await fixture(t);

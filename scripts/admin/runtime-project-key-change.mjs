@@ -4,9 +4,8 @@ import { validateProjectConfiguration } from "./validate-project-config.mjs";
 import { verifyRuntimeProjectPartition } from "./runtime-project-bindings.mjs";
 
 const hex = /^[a-f0-9]{64}$/u;
-const AUTHORITY = "runtime-staging-v1";
 const conflict = () =>
-  new Error("Runtime staging key authority or receipt does not match.");
+  new Error("Runtime project key authority or receipt does not match.");
 function select(database, configuration, id) {
   if (
     typeof id !== "string" ||
@@ -23,11 +22,20 @@ function select(database, configuration, id) {
     throw conflict();
   const row = database
     .prepare(
-      "SELECT key_id,key_revision,key_state,current_key_hash,issued_key_hash FROM runtime_project_provisions WHERE project_id=?",
+      `SELECT r.key_id, r.key_revision, r.key_state, r.current_key_hash,
+              r.issued_key_hash, k.environment
+       FROM runtime_project_provisions r JOIN project_ingest_keys k ON k.id=r.key_id
+       WHERE r.project_id=?`,
     )
     .get(Number(id));
-  if (!row) throw conflict();
-  return { row, publicBaseUrl: config.publicBaseUrl };
+  if (!row || (row.environment !== "staging" && row.environment !== "prod"))
+    throw conflict();
+  return {
+    row,
+    publicBaseUrl: config.publicBaseUrl,
+    authority:
+      row.environment === "prod" ? "runtime-prod-v1" : "runtime-staging-v1",
+  };
 }
 export function prepareRuntimeKeyChange(
   database,
@@ -35,7 +43,11 @@ export function prepareRuntimeKeyChange(
   projectId,
   action,
 ) {
-  const { row, publicBaseUrl } = select(database, configuration, projectId);
+  const { row, publicBaseUrl, authority } = select(
+    database,
+    configuration,
+    projectId,
+  );
   if (
     !["rotate", "revoke"].includes(action) ||
     (action === "revoke" && row.key_state !== "active") ||
@@ -43,7 +55,7 @@ export function prepareRuntimeKeyChange(
   )
     throw conflict();
   return {
-    authority: AUTHORITY,
+    authority,
     projectId,
     keyId: row.key_id,
     keyRevision: row.key_revision,
@@ -65,18 +77,18 @@ export function applyRuntimeKeyChange(database, configuration, receipt) {
   database
     .transaction(() => {
       if (
-        receipt?.authority !== AUTHORITY ||
-        !["rotate", "revoke"].includes(receipt.action) ||
+        !["rotate", "revoke"].includes(receipt?.action) ||
         Object.keys(receipt).length !== (receipt.action === "revoke" ? 6 : 7) ||
         !hex.test(receipt.priorHash ?? "")
       )
         throw conflict();
-      const { row, publicBaseUrl } = select(
+      const { row, publicBaseUrl, authority } = select(
         database,
         configuration,
         receipt.projectId,
       );
       if (
+        receipt.authority !== authority ||
         row.key_id !== receipt.keyId ||
         row.key_revision !== receipt.keyRevision ||
         row.key_revision >= Number.MAX_SAFE_INTEGER ||
@@ -112,13 +124,14 @@ export function applyRuntimeKeyChange(database, configuration, receipt) {
       if (
         database
           .prepare(
-            "UPDATE project_ingest_keys SET public_key_hash=?,updated_at=? WHERE id=? AND project_id=? AND environment='staging' AND public_key_hash=?",
+            "UPDATE project_ingest_keys SET public_key_hash=?,updated_at=? WHERE id=? AND project_id=? AND environment=? AND public_key_hash=?",
           )
           .run(
             next,
             stamp,
             row.key_id,
             Number(receipt.projectId),
+            row.environment,
             row.current_key_hash,
           ).changes !== 1
       )

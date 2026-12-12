@@ -15,8 +15,12 @@ const HOST = new URL(ORIGIN).host;
 const RECEIVER = "https://receiver.example.test";
 const SHA = "9".repeat(64);
 const TOKEN = "1".repeat(64);
+const PROD_TOKEN = "3".repeat(64);
 const OP = "08888888-0000-4000-8000-000000000004";
+const OTHER_OP = "08888888-0000-4000-8000-000000000005";
 const PAYLOAD = '{"slug":"fixture-app","name":"Fixture App"}';
+const PROD_PAYLOAD =
+  '{"environment":"prod","slug":"fixture-app","name":"Fixture App"}';
 const names = { slug: "fixture-app", name: "Fixture App" };
 const apps: FastifyInstance[] = [];
 const databases: ErrorHubDatabase[] = [];
@@ -27,18 +31,24 @@ const headers = {
   authorization: `Bearer ${TOKEN}`,
   "idempotency-key": OP,
 };
+const prodHeaders = { ...headers, authorization: `Bearer ${PROD_TOKEN}` };
 
 afterEach(async () => {
   for (const app of apps.splice(0)) await app.close();
   for (const db of databases.splice(0)) db.close();
 });
 
-function fixture(
+function fixture({
   enabled = true,
   worker = false,
-  authorize: (token: string, db: ErrorHubDatabase) => boolean = (token) =>
-    token === TOKEN,
-) {
+  authorizeStaging = (token: string) => token === TOKEN,
+  authorizeProd,
+}: {
+  enabled?: boolean;
+  worker?: boolean;
+  authorizeStaging?: (token: string, db: ErrorHubDatabase) => boolean;
+  authorizeProd?: (token: string, db: ErrorHubDatabase) => boolean;
+} = {}) {
   const database = openDatabase(":memory:");
   databases.push(database);
   migrateDatabase(database);
@@ -73,8 +83,19 @@ function fixture(
     ...(enabled
       ? {
           projectProvisioning: {
-            authorize: (token: string) => authorize(token, database),
-            derive: makeReceiptDeriver(Buffer.alloc(32, 2)),
+            staging: {
+              authorize: (token: string) => authorizeStaging(token, database),
+              derive: makeReceiptDeriver(Buffer.alloc(32, 2)),
+            },
+            ...(authorizeProd === undefined
+              ? {}
+              : {
+                  prod: {
+                    authorize: (token: string) =>
+                      authorizeProd(token, database),
+                    derive: makeReceiptDeriver(Buffer.alloc(32, 4)),
+                  },
+                }),
             configuration: {
               manifestSha256: SHA,
               publicOrigin: RECEIVER,
@@ -127,7 +148,7 @@ it("returns a secret-free catalogue for empty and newly created projects, and ex
     method: "POST",
     url: "/api/projects",
     headers,
-    payload: PAYLOAD,
+    payload: { ...names, environment: "staging" },
   });
   expect(again.statusCode).toBe(200);
   expect(again.json()).toEqual(first.json());
@@ -147,6 +168,88 @@ it("returns a secret-free catalogue for empty and newly created projects, and ex
   expect(after.body).not.toContain(OP);
   expect(after.headers["cache-control"]).toBe("no-store");
   expect(database.prepare("SELECT count(*) FROM events").pluck().get()).toBe(0);
+});
+
+it("issues a production receipt only through the production grant and preserves its scope on retry", async () => {
+  const { app, database } = fixture({
+    authorizeProd: (token) => token === PROD_TOKEN,
+  });
+  const post = (
+    payload: string | Record<string, string>,
+    selected = prodHeaders,
+  ) =>
+    app.inject({
+      method: "POST",
+      url: "/api/projects",
+      headers: selected,
+      payload,
+    });
+  for (const [payload, selected] of [
+    [PROD_PAYLOAD, headers],
+    [PAYLOAD, prodHeaders],
+    [{ ...names, environment: "staging" }, prodHeaders],
+  ] as const) {
+    const denied = await post(payload, selected);
+    expect(denied.statusCode).toBe(403);
+    expect(denied.headers["cache-control"]).toBe("no-store");
+  }
+  expect(database.prepare("SELECT count(*) FROM projects").pluck().get()).toBe(
+    0,
+  );
+
+  const first = await post(PROD_PAYLOAD);
+  expect(first.statusCode).toBe(201);
+  expect(first.headers["cache-control"]).toBe("no-store");
+  expect(first.json()).toEqual({
+    project: { id: "1", ...names, enabled: true },
+    ingest: {
+      environment: "prod",
+      dsn: expect.stringMatching(
+        /^https:\/\/[0-9a-f]{32}@receiver\.example\.test\/1$/u,
+      ),
+      url: `${RECEIVER}/api/1/envelope/`,
+    },
+  });
+  const retry = await post({ ...names, environment: "prod" });
+  expect(retry.statusCode).toBe(200);
+  expect(retry.json()).toEqual(first.json());
+  expect((await post(PROD_PAYLOAD, headers)).statusCode).toBe(403);
+  for (const key of [OP, OTHER_OP]) {
+    const conflicting = await post(PAYLOAD, {
+      ...headers,
+      "idempotency-key": key,
+    });
+    expect(conflicting.statusCode).toBe(409);
+    expect(conflicting.body).not.toContain("dsn");
+  }
+  expect(database.prepare("SELECT count(*) FROM projects").pluck().get()).toBe(
+    1,
+  );
+  expect(
+    database
+      .prepare("SELECT count(*) FROM operator_production_projects")
+      .pluck()
+      .get(),
+  ).toBe(0);
+});
+
+it("rejects production when only staging credentials are configured", async () => {
+  const { app, database } = fixture();
+  for (const selected of [headers, prodHeaders]) {
+    expect(
+      (
+        await app.inject({
+          method: "POST",
+          url: "/api/projects",
+          headers: selected,
+          payload: PROD_PAYLOAD,
+        })
+      ).statusCode,
+    ).toBe(403);
+  }
+  expect(database.prepare("SELECT count(*) FROM projects").pluck().get()).toBe(
+    0,
+  );
 });
 
 it.each([
@@ -176,6 +279,24 @@ it.each([
     "duplicate JSON member",
     {},
     '{"slug":"first-fixture","sl\\u0075g":"fixture-app","name":"Fixture App"}',
+    400,
+  ],
+  [
+    "duplicate escaped environment",
+    {},
+    '{"slug":"fixture-app","environment":"prod","environm\\u0065nt":"staging"}',
+    400,
+  ],
+  [
+    "non-string environment",
+    {},
+    '{"slug":"fixture-app","name":"Fixture App","environment":null}',
+    400,
+  ],
+  [
+    "unknown environment",
+    {},
+    '{"slug":"fixture-app","name":"Fixture App","environment":"production"}',
     400,
   ],
   ["oversized body", {}, "x".repeat(4097), 413],
@@ -251,8 +372,8 @@ it("checks duplicate singleton headers on a real HTTP connection", async () => {
 });
 
 it("only mounts POST on admitted private scope and rejects stale fence without changing the existing catalogue", async () => {
-  const { app: disabled } = fixture(false);
-  const { app: worker, options } = fixture(true, true);
+  const { app: disabled } = fixture({ enabled: false });
+  const { app: worker, options } = fixture({ worker: true });
   const { app: stale, database } = fixture();
   const publicApp = createPublicApp({
     database: options.database,
@@ -324,21 +445,32 @@ it("only mounts POST on admitted private scope and rejects stale fence without c
   ).toEqual({ items: [], canCreate: false });
 });
 
-it("rechecks the exact decoded authority under the same immediate transaction", async () => {
-  const calls: boolean[] = [];
-  const { app, database } = fixture(true, false, (token, db) => {
-    calls.push(db.inTransaction);
-    return token === TOKEN && !db.inTransaction;
-  });
-  const reply = await app.inject({
-    method: "POST",
-    url: "/api/projects",
-    headers,
-    payload: PAYLOAD,
-  });
-  expect(reply.statusCode).toBe(403);
-  expect(calls).toEqual([false, true]);
-  expect(database.prepare("SELECT count(*) FROM projects").pluck().get()).toBe(
-    0,
-  );
-});
+it.each(["staging", "prod"] as const)(
+  "rechecks the %s authority under the same immediate transaction",
+  async (environment) => {
+    const calls: boolean[] = [];
+    const check = (token: string, db: ErrorHubDatabase) => {
+      calls.push(db.inTransaction);
+      return (
+        token === (environment === "staging" ? TOKEN : PROD_TOKEN) &&
+        !db.inTransaction
+      );
+    };
+    const { app, database } = fixture({
+      ...(environment === "staging"
+        ? { authorizeStaging: check }
+        : { authorizeProd: check }),
+    });
+    const reply = await app.inject({
+      method: "POST",
+      url: "/api/projects",
+      headers: environment === "staging" ? headers : prodHeaders,
+      payload: { ...names, environment },
+    });
+    expect(reply.statusCode).toBe(403);
+    expect(calls).toEqual([false, true]);
+    expect(
+      database.prepare("SELECT count(*) FROM projects").pluck().get(),
+    ).toBe(0);
+  },
+);
