@@ -329,6 +329,43 @@ communicate severity without color alone, expose exact textual timestamps, and
 require labelled confirmation for permanent deletion. Mobile operation must not
 require horizontal page scrolling.
 
+### Runtime project creation
+
+The ordinary private operator listener exposes a read-only
+`GET /api/projects` catalogue. It lists projects even before their first
+event and includes a `canCreate` capability flag. It never contains DSNs,
+provision credentials, or issue facet counts. The public receiver and the
+scoped worker facade do not expose this endpoint.
+
+Where explicitly enabled, `POST /api/projects` accepts a JSON object with
+required strings `slug` and `name` and an optional `environment` string.
+Only `staging` (the default) and `prod` are accepted. Unknown and duplicate
+fields return `400`. Each environment requires its own provision token.
+A wrong-scope token returns `403`. Requests require a single exact private
+`Origin` and `Host`, a
+separate `Authorization: Bearer …` provision grant, and a client-generated
+lowercase UUIDv4 `Idempotency-Key`. A successful response contains
+`{project:{id,slug,name,enabled},ingest:{environment,url,dsn}}`. The caller
+must protect the response; the endpoint does not cache it. The provision
+grant authorizes project creation, not ingestion or worker access. The DSN
+accepts events only for the selected project and environment. Each call creates
+one project with one key, no forwarding, no webhooks and no browser origins.
+Use distinct slugs and operation IDs for separate environments. The dashboard
+and catalogue flag `canCreate` cover staging. Production creation requires the
+API or its CLI client and a separately enabled production grant.
+See [two-project setup](examples/intexuraos-home-dev/runbooks/onboard-application.md#two-environments-through-the-private-api).
+
+The database commits the new project, key and immutable creation receipt
+together. The existing public receiver uses that committed binding on its
+next request without reload. A same-request eligible retry may recover the
+original DSN (`200` on replay, `201` on creation). Explicit and omitted `staging`
+are equivalent. A change of environment with the same operation ID returns
+`409` when authorized for that environment. A conflicting slug, changed
+request or receiver, or a rotated
+or revoked key cannot yield another DSN via that request. An operator update
+to protected manifest settings can fence creation without fencing existing
+ingest. Disabling creation leaves existing project bindings intact.
+
 ## 10. Operations and reliability
 
 - `/health/live` reports process liveness only.

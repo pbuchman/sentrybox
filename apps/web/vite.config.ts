@@ -35,6 +35,9 @@ export default defineConfig(({ mode }) => {
       ? undefined
       : env.SENTRYBOX_DEV_API_TARGET;
   return {
+    define: {
+      __SENTRYBOX_READ_ONLY_PROXY__: JSON.stringify(Boolean(apiTarget)),
+    },
     plugins: apiTarget ? [readOnlyApiProxy(), react()] : [react()],
     server: {
       host: "127.0.0.1",
