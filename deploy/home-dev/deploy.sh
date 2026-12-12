@@ -5,6 +5,8 @@ script_directory="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd -P)"
 readonly script_directory
 # shellcheck source=deploy/home-dev/common.sh
 source "${script_directory}/common.sh"
+# shellcheck source=deploy/home-dev/rollout-pin.sh
+source "${script_directory}/rollout-pin.sh"
 readonly database_operations="${script_directory}/database-operations.mjs"
 
 for executable in caddy chmod curl df docker find flock git jq mktemp systemctl; do
@@ -29,6 +31,15 @@ if [[ "${1:-}" == --reconcile-route ]]; then
   fi
   exit 0
 fi
+
+if [[ -e "${error_hub_v9_hold}" || -L "${error_hub_v9_hold}" ]]; then
+  printf 'SentryBox release intake is held.\n' >&2
+  exit 1
+fi
+error_hub_v9_pin_read || {
+  printf 'SentryBox approved rollout pin is invalid.\n' >&2
+  exit 1
+}
 
 claimed_request="${error_hub_state_directory}/deploy-request.processing.$$"
 maintenance_active=0
@@ -77,7 +88,9 @@ cleanup() {
     error_hub_apply_caddy_fragment "${error_hub_caddy_maintenance_source}" || route_status=$?
     if (( had_previous == 1 )); then
       for _ in 1 2; do
-        if "${script_directory}/rollback.sh" --automatic "${generation}"; then
+        if "${script_directory}/rollback.sh" --automatic "${generation}" \
+          "${previous_image}" "${private_origin}" \
+          "${error_hub_provision_previous:-}" "${error_hub_provision_transition:-}"; then
           rollback_reconciled=1
           runtime_restore_status=0
           break
@@ -175,6 +188,7 @@ request_sha="$(
 )"
 readonly request_sha
 error_hub_require_sha "${request_sha}"
+error_hub_v9_pin_expect "${request_sha}"
 error_hub_require_free_space "${error_hub_service_root}"
 
 remote_main="$(error_hub_canonical_main)"
@@ -186,6 +200,7 @@ fi
 readonly release_tag="${error_hub_image_repository}:sha-${request_sha}"
 approved_digest="$("${script_directory}/approved-release.sh" "${request_sha}")"
 readonly approved_digest
+error_hub_v9_pin_expect "${request_sha}" "${approved_digest}"
 # The pull response identifies the exact registry manifest selected by the tag.
 # An image may have other RepoDigests from older tags with the same config.
 pull_result="$(docker pull "${release_tag}")"
@@ -237,6 +252,9 @@ else
 fi
 readonly had_previous previous_image private_origin
 
+error_hub_select_project_config
+if (( had_previous == 1 )); then error_hub_pause_project_provision "${previous_image}"; fi
+provision_manifest="$(sha256sum -- "${error_hub_project_config}")"
 ERROR_HUB_PRIVATE_ORIGIN="${private_origin}" \
   "${script_directory}/preflight.sh" "${resolved_image}"
 
@@ -347,6 +365,7 @@ error_hub_write_state \
   "${generation}"
 deployment_committed=1
 maintenance_active=0
+error_hub_verify_and_reopen_project_provision "${resolved_image}" "${private_origin}" "${provision_manifest%% *}"
 rm -f -- "${error_hub_routing_pending}"
 rm -rf -- "${error_hub_backup_directory}/failed-release"
 # A forced kill can leave an uncommitted generation behind. Once this

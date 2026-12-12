@@ -3,6 +3,8 @@ import type { KeyboardEvent as ReactKeyboardEvent } from "react";
 
 interface ConfirmDeleteDialogProps {
   readonly eventCount: number;
+  readonly batch?: { readonly count: number; readonly project: string };
+
   readonly pending: boolean;
   readonly onCancel: () => void;
   readonly onConfirm: () => void;
@@ -10,6 +12,7 @@ interface ConfirmDeleteDialogProps {
 
 export function ConfirmDeleteDialog({
   eventCount,
+  batch,
   pending,
   onCancel,
   onConfirm,
@@ -41,6 +44,11 @@ export function ConfirmDeleteDialog({
     };
   }, [onCancel, pending]);
 
+  const issueLabel =
+    batch === undefined
+      ? "issue"
+      : `${String(batch.count)} ${batch.count === 1 ? "issue" : "issues"}`;
+
   return (
     <div className="dialog-backdrop">
       <section
@@ -54,11 +62,22 @@ export function ConfirmDeleteDialog({
         onKeyDown={trapFocus}
       >
         <p className="eyebrow">Destructive action</p>
-        <h2 id={titleId}>Delete issue permanently?</h2>
+        <h2 id={titleId}>Delete {issueLabel} permanently?</h2>
         <p id={descriptionId}>
-          This removes {String(eventCount)}{" "}
-          {eventCount === 1 ? "event" : "events"}, every facet, and pending
-          delivery evidence. This operation has no undo.
+          {batch === undefined ? (
+            <>
+              This removes {String(eventCount)}{" "}
+              {eventCount === 1 ? "event" : "events"}, every facet, and pending
+              delivery evidence. This operation has no undo.
+            </>
+          ) : (
+            <>
+              This permanently removes the selected {issueLabel} in{" "}
+              {batch.project}, all their events (including events outside the
+              current filters), facets and pending delivery evidence. This
+              operation has no undo.
+            </>
+          )}
         </p>
         <div className="dialog-actions">
           <button
@@ -78,7 +97,9 @@ export function ConfirmDeleteDialog({
           >
             {pending
               ? "Deleting…"
-              : `Delete ${String(eventCount)} ${eventCount === 1 ? "event" : "events"} permanently`}
+              : batch !== undefined
+                ? `Delete ${issueLabel} permanently`
+                : `Delete ${String(eventCount)} ${eventCount === 1 ? "event" : "events"} permanently`}
           </button>
         </div>
       </section>

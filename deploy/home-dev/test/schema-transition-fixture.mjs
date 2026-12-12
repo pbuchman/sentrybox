@@ -149,6 +149,10 @@ try {
       }
       break;
     }
+    case "inspect-preserved":
+      verifyRows(3);
+      console.log(CURRENT_MIGRATION_VERSION);
+      break;
     case "inspect":
       verifyRows(2);
       assert.equal(events.getByProjectAndEventId(1, eventId(3)), null);

@@ -189,6 +189,28 @@ rate rule no looser than the SentryBox source budget and verify its response
 does not expose a project or key. Caddy and the application remain the final
 enforcement points even when an edge rule is absent or misconfigured.
 
+Configure the two rules once for all current and future projects. Use the same
+case-sensitive path condition in both rules on `errors.intexuraos.cloud`:
+
+```text
+(http.request.uri.path strict wildcard "/api/*/envelope/" and http.request.uri.path ne "/api//envelope/" and not (http.request.uri.path strict wildcard "/api/*/*/envelope/"))
+```
+
+[Cloudflare wildcards](https://developers.cloudflare.com/ruleset-engine/rules-language/operators/#wildcard-matching)
+can match empty strings and slashes. The two exclusions keep the project ID
+to a single nonempty segment. Caddy requires a numeric ID. SentryBox checks
+the project, key and environment before accepting an event.
+
+1. Apply **SentryBox ingest source budget** to `POST` on this path. Preserve
+   the per-IP budget and block duration.
+2. In **SentryBox public ingest boundary**, permit `POST` and `OPTIONS` on this
+   path and `GET /health/live`. Block other requests to this hostname.
+
+Read both rules back and [verify delivery](onboard-application.md#two-environments-through-the-private-api)
+with a synthetic event for each environment. A project created through the
+private API should receive events without a Cloudflare edit. If Cloudflare
+returns an HTML `403` on delivery, check for a stale list of individual paths.
+
 These layers intentionally have distinct denial responses. A request sent
 directly to the Caddy origin for an unlisted path or method receives the fixed
 `404` described above. From the public Internet, the live Cloudflare edge rule
