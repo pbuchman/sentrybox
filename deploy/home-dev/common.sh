@@ -42,7 +42,177 @@ readonly error_hub_restore_attempt_file="${error_hub_state_directory}/restore-te
 readonly error_hub_restore_success_file="${error_hub_state_directory}/restore-test.success"
 readonly error_hub_monitor_baseline_file="${error_hub_state_directory}/monitor-baseline"
 readonly error_hub_compose_file="${error_hub_control_assets}/compose.yaml"
-readonly error_hub_project_config="${error_hub_control_assets}/config.example.json"
+# Non-start operations interpolate the bundled path without inspecting host metadata.
+# Compose stop addresses the existing service and does not change its mounts.
+readonly error_hub_mixed_project_config="${error_hub_deploy_credentials_directory}/mixed-projects.json"
+readonly error_hub_legacy_project_config="${error_hub_control_assets}/config.example.json"
+export ERROR_HUB_PROJECT_CONFIG_FILE="${error_hub_legacy_project_config}"
+
+error_hub_select_project_config() {
+  local eh_project_parent eh_project_parent_attributes
+  if [[ -e "${error_hub_mixed_project_config}" || -L "${error_hub_mixed_project_config}" ]]; then
+    if [[ ! -f "${error_hub_mixed_project_config}" || -L "${error_hub_mixed_project_config}" \
+      || -L "${error_hub_deploy_credentials_directory}" || -L "${error_hub_prefix}/etc" ]]; then
+      printf 'Mixed project manifest and parent directories must not be symlinks.\n' >&2
+      return 1
+    fi
+    if [[ "$(stat -c '%a:%u:%g:%h' "${error_hub_mixed_project_config}")" != "644:0:0:1" ]]; then
+      printf 'Mixed project manifest must be root-owned, mode 0644 and singly linked.\n' >&2
+      return 1
+    fi
+    for eh_project_parent in "${error_hub_deploy_credentials_directory}" "${error_hub_prefix}/etc"; do
+      eh_project_parent_attributes="$(stat -c '%a:%u:%g' "${eh_project_parent}")"
+      if [[ ! "${eh_project_parent_attributes}" =~ ^[0-7][0145][0145]:0:0$ ]]; then
+        printf 'Mixed project manifest parents must be root-owned and not group/world writable.\n' >&2
+        return 1
+      fi
+    done
+    error_hub_project_config="${error_hub_mixed_project_config}"
+    error_hub_project_profile="home-dev-mixed"
+  else
+    error_hub_project_config="${error_hub_control_assets}/config.example.json"
+    error_hub_project_profile="home-dev"
+  fi
+}
+
+# Run only under the caller's existing root deployment/maintenance lock.
+error_hub_provision_state() {
+  local eh_image="$1" eh_uid="${ERROR_HUB_RUNTIME_UID:-1000}" eh_gid="${ERROR_HUB_RUNTIME_GID:-1000}"
+  if [[ ! -e "${error_hub_database}" && ! -L "${error_hub_database}" ]]; then
+    printf 'absent'
+    return 0
+  fi
+  [[ -f "${error_hub_database}" && ! -L "${error_hub_database}" ]] || return 1
+  [[ "${eh_uid}" =~ ^[1-9][0-9]*$ && "${eh_gid}" =~ ^[1-9][0-9]*$ ]] || return 1
+  docker run --rm --interactive --label sentrybox-check=provision-inspect \
+    --user "${eh_uid}:${eh_gid}" --network none --read-only --cap-drop ALL \
+    --security-opt no-new-privileges:true \
+    --mount "type=bind,src=${error_hub_data_directory},dst=/data" --entrypoint node "${eh_image}" \
+    --input-type=module - provision-inspect <"${error_hub_database_operations}"
+}
+
+error_hub_pause_project_provision() {
+  local eh_image="$1" eh_state eh_uid="${ERROR_HUB_RUNTIME_UID:-1000}" eh_gid="${ERROR_HUB_RUNTIME_GID:-1000}"
+  error_hub_provision_previous=""
+  error_hub_provision_transition=""
+  eh_state="$(error_hub_provision_state "${eh_image}")" || return 1
+  [[ "${eh_state}" != "absent" ]] || return 0
+  if [[ ! "${eh_state}" =~ ^ready\ ([a-f0-9]{64})$ ]]; then
+    printf 'Runtime project creation is already fenced or unverified. Use explicit protected recovery.\n' >&2
+    return 1
+  fi
+  error_hub_provision_previous="${BASH_REMATCH[1]}"
+  IFS= read -r error_hub_provision_transition </proc/sys/kernel/random/uuid || return 1
+  [[ "${error_hub_provision_transition}" =~ ^[a-f0-9-]{36}$ ]] || return 1
+  docker run --rm --label sentrybox-check=provision-pause \
+    --user "${eh_uid}:${eh_gid}" --network none --read-only --cap-drop ALL \
+    --security-opt no-new-privileges:true \
+    --mount "type=bind,src=${error_hub_data_directory},dst=/data" --entrypoint node "${eh_image}" \
+    scripts/admin/project-provision-control.mjs pause --database /data/error-hub.sqlite \
+    --previous-sha256 "${error_hub_provision_previous}" --transition-id "${error_hub_provision_transition}" >/dev/null
+}
+
+# Automatic recovery must inherit the same exclusive open description from
+# the still-running deploy parent, not acquire a new lock or trust ambient state.
+error_hub_require_inherited_deploy_lock() {
+  local eh_fd="/proc/$$/fd/9" eh_parent_fd="/proc/${PPID}/fd/9"
+  local eh_info="/proc/$$/fdinfo/9" eh_parent_info="/proc/${PPID}/fdinfo/9"
+  [[ -f "${error_hub_lock_file}" && ! -L "${error_hub_lock_file}" &&
+     "${eh_fd}" -ef "${error_hub_lock_file}" &&
+     "${eh_parent_fd}" -ef "${error_hub_lock_file}" ]] || return 1
+  grep -Eq '^lock:.*FLOCK[[:space:]]+ADVISORY[[:space:]]+WRITE[[:space:]]' "${eh_info}" &&
+    cmp -s "${eh_info}" "${eh_parent_info}"
+}
+
+error_hub_adopt_project_provision_pause() {
+  local eh_image="$1" eh_digest="$2" eh_nonce="$3" eh_state
+  eh_state="$(error_hub_provision_state "${eh_image}")" || return 1
+  error_hub_provision_previous=""
+  error_hub_provision_transition=""
+  if [[ -z "${eh_digest}" && -z "${eh_nonce}" ]]; then
+    [[ "${eh_state}" == absent ]]
+    return
+  fi
+  [[ "${eh_digest}" =~ ^[a-f0-9]{64}$ &&
+     "${eh_nonce}" =~ ^[a-f0-9]{8}-[a-f0-9]{4}-4[a-f0-9]{3}-[89ab][a-f0-9]{3}-[a-f0-9]{12}$ &&
+     "${eh_state}" == "paused ${eh_digest} ${eh_nonce}" ]] || return 1
+  error_hub_provision_previous="${eh_digest}"
+  error_hub_provision_transition="${eh_nonce}"
+}
+
+error_hub_verify_and_reopen_project_provision() {
+  local eh_image="$1" eh_origin="$2" eh_expected="$3" eh_mounted
+  [[ -n "${error_hub_provision_transition:-}" ]] || return 0
+  [[ "${eh_expected}" =~ ^[a-f0-9]{64}$ ]] || return 1
+  eh_mounted="$(ERROR_HUB_IMAGE="${eh_image}" ERROR_HUB_PRIVATE_ORIGIN="${eh_origin}" \
+    ERROR_HUB_PROJECT_CONFIG_FILE="${error_hub_project_config}" \
+    error_hub_docker_compose exec -T sentrybox sha256sum -- /run/config/sentrybox-projects.json)" || return 1
+  [[ "${eh_mounted%% *}" == "${eh_expected}" ]] || return 1
+  curl --silent --show-error --fail --max-time 10 --header "Host: ${eh_origin#https://}" \
+    http://127.0.0.1:8141/health/ready >/dev/null || return 1
+  # Only optional I/O can degrade to a healthy base with creation paused.
+  # Verify the compatible app/manifest first. Also require the actual running
+  # container's mount; good host metadata might return after a fallback start.
+  if ! error_hub_provision_override "${eh_image}" ||
+    ! ERROR_HUB_IMAGE="${eh_image}" ERROR_HUB_PRIVATE_ORIGIN="${eh_origin}" \
+      ERROR_HUB_PROJECT_CONFIG_FILE="${error_hub_project_config}" \
+      error_hub_docker_compose exec -T sentrybox test -r /run/secrets/sentrybox-project-provision >/dev/null 2>&1; then
+    printf 'Runtime project creation remains paused; optional provisioning was not restored.\n' >&2
+    return 0
+  fi
+  ERROR_HUB_IMAGE="${eh_image}" ERROR_HUB_PRIVATE_ORIGIN="${eh_origin}" \
+    ERROR_HUB_PROJECT_CONFIG_FILE="${error_hub_project_config}" \
+    error_hub_docker_compose exec -T sentrybox node scripts/admin/project-provision-control.mjs reopen \
+    --database /data/error-hub.sqlite --config /run/config/sentrybox-projects.json \
+    --previous-sha256 "${error_hub_provision_previous}" --transition-id "${error_hub_provision_transition}" \
+    --mounted-sha256 "${eh_expected}" >/dev/null
+}
+
+error_hub_validate_project_config() {
+  local eh_profile_image="$1"
+  error_hub_require_immutable_image "${eh_profile_image}" || return $?
+  error_hub_select_project_config || return $?
+  local -a eh_binding_mount=() eh_binding_argument=()
+  local eh_provision_state
+  eh_provision_state="$(error_hub_provision_state "${eh_profile_image}")" || return 1
+  if [[ "${error_hub_project_profile}" == "home-dev-mixed" || "${eh_provision_state}" != "absent" ]] &&
+    [[ -e "${error_hub_database}" || -L "${error_hub_database}" ]]; then
+    if [[ ! -f "${error_hub_database}" || -L "${error_hub_database}" ]]; then
+      printf 'Mixed project bindings require a regular database.\n' >&2
+      return 1
+    fi
+    local eh_uid="${ERROR_HUB_RUNTIME_UID:-1000}" eh_gid="${ERROR_HUB_RUNTIME_GID:-1000}"
+    if [[ ! "${eh_uid}" =~ ^[1-9][0-9]*$ || ! "${eh_gid}" =~ ^[1-9][0-9]*$ ]]; then
+      printf 'Mixed project bindings require a numeric non-root runtime UID and GID.\n' >&2
+      return 1
+    fi
+    # SQLite maintains WAL shared-memory bookkeeping even for SQL read-only connections.
+    eh_binding_mount=(--user "${eh_uid}:${eh_gid}" --mount "type=bind,src=${error_hub_data_directory},dst=/data")
+    eh_binding_argument=(--runtime-bindings /data/error-hub.sqlite)
+  fi
+  docker run --rm --network none --read-only --cap-drop ALL \
+    --security-opt no-new-privileges:true --tmpfs /tmp:size=16m,mode=1777 \
+    --env "SENTRYBOX_PROJECT_PROFILE=${error_hub_project_profile}" \
+    --mount "type=bind,src=${error_hub_project_config},dst=/run/config/projects.json,readonly" \
+    "${eh_binding_mount[@]}" --entrypoint node "${eh_profile_image}" \
+    scripts/admin/validate-project-config.mjs --config /run/config/projects.json "${eh_binding_argument[@]}" >/dev/null
+}
+error_hub_validate_database_profile() {
+  local eh_check_image="$1" eh_check_profile="$2" eh_check_label="$3"
+  local eh_check_uid="${ERROR_HUB_RUNTIME_UID:-1000}" eh_check_gid="${ERROR_HUB_RUNTIME_GID:-1000}"
+  if [[ ! "${eh_check_uid}" =~ ^[1-9][0-9]*$ || ! "${eh_check_gid}" =~ ^[1-9][0-9]*$ ]]; then
+    printf 'Database profile checks require a numeric non-root runtime UID and GID.\n' >&2
+    return 1
+  fi
+  docker run --rm --interactive --label "sentrybox-check=${eh_check_label}" \
+    --user "${eh_check_uid}:${eh_check_gid}" --network none --read-only \
+    --cap-drop ALL --security-opt no-new-privileges:true --tmpfs /tmp:size=16m,mode=1777 \
+    --mount "type=bind,src=${error_hub_data_directory},dst=/data" \
+    --entrypoint node "${eh_check_image}" \
+    --input-type=module - preflight "${eh_check_profile}" \
+    <"${error_hub_database_operations}" >/dev/null
+}
+
 readonly error_hub_database_operations="${error_hub_control_assets}/database-operations.mjs"
 readonly error_hub_caddy_directory="${error_hub_prefix}/etc/caddy/Caddyfile.d"
 readonly error_hub_caddy_fragment="${error_hub_caddy_directory}/sentrybox.caddy"
@@ -286,8 +456,71 @@ error_hub_canonical_main() (
   fi
 )
 
+# Provision material is never mounted into a predecessor merely because
+# the protected selector has changed. A halted or malformed rollout admits
+# only the ordinary base service, not optional credentials.
+error_hub_provision_image_admitted() (
+  local eh_image="$1" eh_control="$2" eh_index="$3" eh_assets
+  [[ "${eh_image}" == "${error_hub_image_repository}@${eh_index}" ]] || return 1
+  [[ "$(readlink -- "${error_hub_control_root}/current")" == "releases/${eh_control}" ]] || return 1
+  eh_assets="$(readlink -f -- "${error_hub_control_assets}")" || return 1
+  [[ "${eh_assets}" == "${error_hub_control_root}/releases/${eh_control}/deploy/home-dev" ]] || return 1
+  if ! declare -F error_hub_v9_pin_read >/dev/null; then
+    [[ -f "${eh_assets}/rollout-pin.sh" && ! -L "${eh_assets}/rollout-pin.sh" ]] || return 1
+    # shellcheck source=deploy/home-dev/rollout-pin.sh
+    source "${eh_assets}/rollout-pin.sh" || return 1
+  fi
+  [[ ! -e "${error_hub_v9_hold}" && ! -L "${error_hub_v9_hold}" ]] || return 1
+  error_hub_v9_pin_read || return 1
+  if [[ -n "${error_hub_v9_pinned_sha}" ]]; then
+    error_hub_v9_pin_expect "${eh_control}" "${eh_index}"
+    return
+  fi
+  # The pin can be retired after the deployment has verified health and
+  # committed the same exact release. No generic "enabled" promotion.
+  error_hub_read_state "${error_hub_current_state}" || return 1
+  [[ "${ERROR_HUB_STATE_SHA}" == "${eh_control}" && "${ERROR_HUB_STATE_IMAGE}" == "${eh_image}" ]]
+)
+
+# 0 = usable opt-in, 1 = absent opt-in, 2 = invalid optional metadata.
+# No runtime secret contents are read by this host-side decision.
+error_hub_provision_override() {
+  local eh_flag="${error_hub_state_directory}/runtime-project-provision-enabled"
+  local eh_source="${error_hub_service_root}/project-provision"
+  local eh_uid="${ERROR_HUB_RUNTIME_UID:-1000}" eh_gid="${ERROR_HUB_RUNTIME_GID:-1000}"
+  local eh_image="$1" eh_line eh_control eh_index
+  [[ -e "${eh_flag}" || -L "${eh_flag}" ]] || return 1
+  error_hub_require_root_private_file "${eh_flag}" "Runtime project provisioning flag" 2>/dev/null || return 2
+  [[ "$(stat -c '%s' "${eh_flag}")" == 124 ]] || return 2
+  IFS= read -r eh_line <"${eh_flag}" || return 2
+  [[ "${eh_line}" =~ ^enabled-v9\ ([a-f0-9]{40})\ (sha256:[a-f0-9]{64})$ ]] || return 2
+  eh_control="${BASH_REMATCH[1]}"
+  eh_index="${BASH_REMATCH[2]}"
+  cmp -s -- "${eh_flag}" <(printf 'enabled-v9 %s %s\n' "${eh_control}" "${eh_index}") || return 2
+  error_hub_provision_image_admitted "${eh_image}" "${eh_control}" "${eh_index}" 2>/dev/null || return 2
+  [[ "${eh_uid}" =~ ^[1-9][0-9]*$ && "${eh_gid}" =~ ^[1-9][0-9]*$ ]] || return 2
+  [[ -f "${eh_source}" && ! -L "${eh_source}" && ! -L "${error_hub_service_root}" ]] || return 2
+  [[ "$(stat -c '%a:%u:%g:%h' "${eh_source}")" == "600:${eh_uid}:${eh_gid}:1" ]] || return 2
+  [[ -f "${error_hub_control_assets}/compose.provision.yaml" && ! -L "${error_hub_control_assets}/compose.provision.yaml" ]] || return 2
+}
+
 error_hub_docker_compose() {
-  docker compose --env-file /dev/null --project-directory "${error_hub_control_assets}"     --file "${error_hub_compose_file}" "$@"
+  local -a eh_extra=()
+  local eh_source="" eh_result
+  if [[ "${1:-}" == "up" ]]; then
+    if error_hub_provision_override "${ERROR_HUB_IMAGE:-}"; then
+      eh_source="${error_hub_service_root}/project-provision"
+      eh_extra=(--file "${error_hub_control_assets}/compose.provision.yaml")
+    else
+      eh_result=$?
+      if (( eh_result == 2 )); then
+        printf 'Runtime project creation is disabled; the optional provisioning inputs are unavailable or invalid.\n' >&2
+      fi
+    fi
+  fi
+  ERROR_HUB_PROJECT_PROVISION_SOURCE_FILE="${eh_source}" \
+    docker compose --env-file /dev/null --project-directory "${error_hub_control_assets}" \
+    --file "${error_hub_compose_file}" "${eh_extra[@]}" "$@"
 }
 
 error_hub_require_system_node() {
@@ -457,16 +690,34 @@ error_hub_write_state() {
     "${eh_state_temporary}" "${eh_requested_state_file}" "Deployment state"
 }
 
-error_hub_compose_up() {
-  local eh_compose_image="$1"
-  local eh_compose_origin="$2"
+error_hub_prepare_compose_up() {
+  local eh_compose_image="$1" eh_compose_origin="$2"
   error_hub_require_immutable_image "${eh_compose_image}" || return $?
   error_hub_require_private_origin "${eh_compose_origin}" || return $?
   error_hub_require_runtime_environment || return $?
+  error_hub_validate_project_config "${eh_compose_image}" || return $?
+  if [[ "${3:-}" == "remount" ]] &&
+    [[ -e "${error_hub_database}" || -L "${error_hub_database}" ]]; then
+    error_hub_validate_database_profile "${eh_compose_image}" "${error_hub_project_profile}" reload-integrity || return $?
+  fi
+}
+
+error_hub_compose_up_prepared() {
+  local eh_compose_image="$1" eh_compose_origin="$2"
+  local -a eh_remount=()
+  if [[ "${3:-}" == "remount" ]]; then
+    eh_remount=(--force-recreate sentrybox)
+  fi
   ERROR_HUB_IMAGE="${eh_compose_image}" \
     ERROR_HUB_PRIVATE_ORIGIN="${eh_compose_origin}" \
+    ERROR_HUB_PROJECT_CONFIG_FILE="${error_hub_project_config}" \
     error_hub_docker_compose \
-      up -d --wait --remove-orphans
+      up -d --wait --remove-orphans "${eh_remount[@]}"
+}
+
+error_hub_compose_up() {
+  error_hub_prepare_compose_up "$@" || return $?
+  error_hub_compose_up_prepared "$@"
 }
 
 error_hub_synthetic_database_operation() {

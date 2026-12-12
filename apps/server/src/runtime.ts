@@ -2,6 +2,7 @@ import { randomUUID } from "node:crypto";
 import { lookup } from "node:dns/promises";
 import type { AddressInfo } from "node:net";
 import type { FastifyInstance } from "fastify";
+import type { ProjectProvisionAuthority } from "./api/projects.js";
 import type { SecretStore } from "./secrets.js";
 import { createShadowForwarder } from "./ingest/shadow-forwarder.js";
 import { createOperationsContext } from "./operations.js";
@@ -44,6 +45,7 @@ export interface RuntimeShadowOptions {
 
 export interface StartRuntimeOptions {
   readonly databasePath: string;
+  readonly projectProvisioning?: ProjectProvisionAuthority;
   readonly dataDirectory: string;
   readonly staticRoot: string;
   readonly publicListener?: ListenerOptions;
@@ -185,7 +187,12 @@ export async function startRuntime(
       grafanaExploreUrl: options.grafanaExploreUrl ?? null,
       secrets: options.secrets,
     };
-    privateApp = createPrivateApp(privateOptions);
+    privateApp = createPrivateApp({
+      ...privateOptions,
+      ...(options.projectProvisioning === undefined
+        ? {}
+        : { projectProvisioning: options.projectProvisioning }),
+    });
     if (workerListener !== null && options.worker !== undefined) {
       workerApp = createPrivateApp({
         ...privateOptions,

@@ -11,6 +11,10 @@ This runbook installs the bundled Home Dev sample: two IntexuraOS projects and
 their four environment-bound DSNs. It never stores a clear SentryBox public key
 in a repository file, SQLite column, container log, or validation output.
 
+If the reference database is already populated and you are adding an unrelated
+application, follow the [mixed-profile onboarding procedure](onboard-application.md)
+instead of seeding again.
+
 ## Bundled Home Dev sample configuration
 
 The non-secret manifest at
