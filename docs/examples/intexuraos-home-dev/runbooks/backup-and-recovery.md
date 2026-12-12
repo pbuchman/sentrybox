@@ -56,16 +56,22 @@ To roll back, run the installed control script as root:
 sudo /opt/sentrybox-control/current/deploy/home-dev/rollback.sh
 ```
 
-A compatible live database retains writes received after capture. Confirmed
-corruption or a schema newer than the target permits recovery from the
-checkpoint. Its copy must pass the target image's migrations, integrity and
-table reads before deployment stops the runtime and replaces live data.
-**Checkpoint recovery returns the data to its capture point.** Later changes,
-including events, issue updates and rotated key configuration, must be replayed
-or reapplied separately. An inconclusive probe aborts with live data intact.
-If automatic reconciliation fails, Caddy serves ingest requests with HTTP 503
-and `Retry-After: 120`. The systemd post-stop hook honors the pending route
-decision, including after forceful deployment termination.
+A compatible runtime rollback keeps the live database and its writes received
+after capture. A schema newer than the target, detected corruption, or an
+inconclusive probe blocks rollback before it changes routing, stops a healthy
+app, or restores a checkpoint. Preserve SQLite and use a compatible forward
+repair when the previous image cannot open it. This guard must be installed
+before the first runtime with schema 9 can migrate the live volume.
+
+A checkpoint is still useful for a separately authorized disaster recovery
+decision. Restoring it would discard changes after capture, including events,
+issue updates, and project/key or provision receipt changes. That loss is not a
+deployment rollback or a project-creation recovery option.
+
+If automatic reconciliation fails after deployment has already switched to
+maintenance, Caddy continues to return HTTP 503 and `Retry-After: 120`. The
+systemd post-stop hook honors the pending route decision, including after
+forceful deployment termination.
 
 ## Isolated restore validation
 
@@ -110,18 +116,20 @@ began. A scrub does not advance that capture time. Legacy checkpoints report
 With two local runtime images containing adjacent migrations, run the following
 from the repository root. The rehearsal creates temporary SQLite data, runs
 both runtimes without network access and checks issue, event and key rows
-through upgrade and rollback. For schema 6 and later it also resumes a partial
-retention reconciliation and verifies the compressed byte count.
+through upgrade. It checks that an older incompatible runtime cannot replace
+the newer live database with its checkpoint. For schema 6 and later it also
+resumes a partial retention reconciliation and verifies the compressed byte
+count.
 
 ```bash
 deploy/home-dev/test/verify-schema-rollback.sh "$PREVIOUS_IMAGE" "$CANDIDATE_IMAGE"
 ```
 
-For a release containing several migrations, specify the expected schema versions.
-Use the installed deployment scripts from #55 or later for this transition. Earlier
-scripts only opened the candidate database during preflight and selected a shared
-backup file during rollback. The checkpoint belongs to the previous image. A
-rollback to that checkpoint discards writes accepted after the capture.
+For a release containing several migrations, specify the expected schema
+versions. Use the reviewed compatible control with the no-rewind rollback
+guard; do not install an earlier control release that could replace SQLite
+with a checkpoint. The checkpoint belongs to the previous image and remains
+an isolated recovery artifact, not permission to discard later writes.
 
 ```bash
 deploy/home-dev/test/verify-schema-rollback.sh "$PREVIOUS_IMAGE" "$CANDIDATE_IMAGE" --expect-versions 6 8

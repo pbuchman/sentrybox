@@ -24,6 +24,7 @@ async function apiForEnvironment(): Promise<{
   const api = createApiClient();
   const readOnly =
     import.meta.env.DEV &&
-    import.meta.env.VITE_SENTRYBOX_ALLOW_MUTATIONS !== "1";
+    (__SENTRYBOX_READ_ONLY_PROXY__ ||
+      import.meta.env.VITE_SENTRYBOX_ALLOW_MUTATIONS !== "1");
   return { api: readOnly ? createReadOnlyApi(api) : api, readOnly };
 }

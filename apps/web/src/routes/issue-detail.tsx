@@ -8,7 +8,6 @@ import {
 import type {
   EventDetail,
   EventSummary,
-  FacetValue,
   IssueDetail as IssueDetailModel,
   OperatorApi,
   SystemStatus,
@@ -20,9 +19,11 @@ import { DownloadLink } from "../components/download-link.js";
 import { EventDetails } from "../components/event-details.js";
 import { Icon } from "../components/icons.js";
 import { TimeValue } from "../components/time-value.js";
+import type { ProjectNavigation } from "../use-project-catalogue.js";
 
 interface IssueDetailProps {
   readonly api: OperatorApi;
+  readonly projectNavigation: ProjectNavigation;
   readonly issueId: number;
   readonly requestedEventId: string | undefined;
   readonly returnPath: string | undefined;
@@ -37,12 +38,12 @@ interface DetailState {
   readonly event: EventDetail | null;
   readonly nextEventCursor: string | null;
   readonly requestedEventMissing: boolean;
-  readonly projects: readonly FacetValue[];
   readonly system: SystemStatus | null;
 }
 
 export function IssueDetail({
   api,
+  projectNavigation,
   issueId,
   requestedEventId,
   returnPath,
@@ -70,38 +71,32 @@ export function IssueDetail({
   }, [deleteOpen]);
 
   useEffect(() => {
-    let active = true;
+    const controller = new AbortController();
+    const { signal } = controller;
     selectionRequest.current += 1;
     setError(false);
     setState(null);
     void Promise.all([
-      api.getIssue(issueId),
-      api.listIssueEvents(issueId),
-      safeRead(() => api.getFacets(new URLSearchParams())),
+      api.getIssue(issueId, signal),
+      api.listIssueEvents(issueId, undefined, signal),
       safeRead(() => api.getSystemStatus()),
       requestedEventId === undefined
         ? null
-        : api.getIssueEvent(issueId, requestedEventId),
+        : api.getIssueEvent(issueId, requestedEventId, signal),
     ])
-      .then(async ([issue, firstPage, facets, system, requestedEvent]) => {
-        if (!active) return;
+      .then(async ([issue, firstPage, system, requestedEvent]) => {
+        if (signal.aborted) return;
         const latest = firstPage.items[0];
         const event =
           requestedEventId === undefined && latest !== undefined
-            ? await api.getEvent(latest.rowId)
+            ? await api.getEvent(latest.rowId, signal)
             : requestedEvent;
-        if (!active) return;
+        if (signal.aborted) return;
         const events =
           event !== null &&
           !firstPage.items.some((item) => item.rowId === event.id)
             ? [...firstPage.items, summaryFromDetail(event, issue.project.slug)]
             : firstPage.items;
-        const fallbackProject: FacetValue = {
-          value: issue.project.slug,
-          queryValue: issue.project.slug,
-          label: issue.project.name,
-          count: issue.occurrenceCount,
-        };
         setState({
           issue,
           events,
@@ -109,15 +104,14 @@ export function IssueDetail({
           nextEventCursor: firstPage.nextCursor,
           requestedEventMissing:
             requestedEventId !== undefined && event === null,
-          projects: facets?.project.length ? facets.project : [fallbackProject],
           system,
         });
       })
       .catch(() => {
-        if (active) setError(true);
+        if (!signal.aborted) setError(true);
       });
     return () => {
-      active = false;
+      controller.abort();
       selectionRequest.current += 1;
     };
   }, [api, issueId, requestedEventId, retry]);
@@ -285,7 +279,10 @@ export function IssueDetail({
     <>
       <AppShell
         inert={deleteOpen}
-        projects={state.projects}
+        projects={
+          projectNavigation.items ?? [{ ...state.issue.project, enabled: true }]
+        }
+        onNewProject={projectNavigation.onCreate}
         activeProjectSlug={state.issue.project.slug}
         system={state.system}
         onSelectProject={(slug) =>

@@ -20,6 +20,8 @@
     "test:acceptance": "node --test scripts/acceptance/*.test.mjs",
     "test:ops": "node --test deploy/home-dev/*.test.mjs test/container/*.test.mjs test/ci/*.test.mjs",
     "test:dependency-contracts": "node --test test/dependencies/*.test.mjs",
+    "test:mixed-starter": "node --test scripts/acceptance/mixed-starter.integration.mjs",
+    "test:runtime-projects": "node --test scripts/acceptance/runtime-projects.integration.mjs",
     "test:starter": "node --test apps/web/e2e/standalone.integration.mjs",
     "test:integration": "pnpm --filter @sentrybox/server test:integration",
     "build": "pnpm --filter @sentrybox/domain build && pnpm --filter @sentrybox/protocol build && pnpm --filter @sentrybox/web build && pnpm --filter @sentrybox/server build"
@@ -28,7 +30,7 @@
     "@eslint/js": "9.39.5",
     "@sentry/node": "10.69.0",
     "eslint": "9.39.1",
-    "node-gyp": "13.0.1",
+    "node-gyp": "13.2.0",
     "prettier": "3.9.6",
     "typescript": "5.9.3",
     "typescript-eslint": "8.65.0",
