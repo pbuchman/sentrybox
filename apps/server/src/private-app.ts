@@ -7,6 +7,11 @@ import { registerExportRoutes } from "./api/exports.js";
 import { registerFacetRoutes } from "./api/facets.js";
 import { registerIssueRoutes } from "./api/issues.js";
 import { installPrivateRequestGuard } from "./api/private-request-guard.js";
+import {
+  markProvisionResponse,
+  registerProjectRoutes,
+  type ProjectProvisionAuthority,
+} from "./api/projects.js";
 import { PrivateApiError } from "./api/query.js";
 import { registerSystemRoutes } from "./api/system.js";
 import { registerSentryEventRoutes } from "./sentry-api/events.js";
@@ -21,6 +26,7 @@ import type { OperationsContext } from "./operations.js";
 
 export interface PrivateAppOptions {
   readonly database: ErrorHubDatabase;
+  readonly projectProvisioning?: ProjectProvisionAuthority;
   readonly operations: OperationsContext;
   readonly privateOrigin: URL;
   readonly organizationSlug: string;
@@ -43,6 +49,10 @@ export function createPrivateApp(options: PrivateAppOptions): FastifyInstance {
     logger: false,
     logController: new LogController({ disableRequestLogging: true }),
     exposeHeadRoutes: false,
+  });
+  app.addHook("onRequest", (request, reply, done) => {
+    markProvisionResponse(request, reply);
+    done();
   });
   installPrivateRequestGuard(app, options);
   app.setErrorHandler((error: unknown, _request, reply) => {
@@ -99,6 +109,16 @@ export function createPrivateApp(options: PrivateAppOptions): FastifyInstance {
   registerIssueRoutes(app, { database: options.database, now });
   registerEventRoutes(app, options.database, options.grafanaExploreUrl ?? null);
   registerFacetRoutes(app, options.database);
+  registerProjectRoutes(app, {
+    database: options.database,
+    privateOrigin: options.privateOrigin,
+    ...(options.projectProvisioning === undefined
+      ? {}
+      : { authority: options.projectProvisioning }),
+    storageMayAccept: () =>
+      options.operations.storageSafety.snapshot().acceptingIngest,
+    now,
+  });
   registerExportRoutes(app, {
     database: options.database,
     ...(options.exportBatchSize === undefined
