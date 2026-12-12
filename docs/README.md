@@ -28,6 +28,7 @@ SentryBox deployment.
 
 - [Reference deployment overview](examples/intexuraos-home-dev/README.md)
 - [Project configuration](examples/intexuraos-home-dev/runbooks/project-configuration.md)
+- [Add an application to an existing installation](examples/intexuraos-home-dev/runbooks/onboard-application.md)
 - [Network exposure](examples/intexuraos-home-dev/runbooks/network-exposure.md)
 - [Operations and monitoring](examples/intexuraos-home-dev/runbooks/operations.md)
 - [Backup and recovery](examples/intexuraos-home-dev/runbooks/backup-and-recovery.md)

@@ -33,6 +33,15 @@ fi
 # shellcheck source=deploy/home-dev/common.sh
 source "${script_directory}/common.sh"
 
+if [[ "${1:-}" == --control-only-v9 ]]; then
+  shift
+  # shellcheck source=deploy/home-dev/control-only-v9.sh
+  source "${script_directory}/control-only-v9.sh"
+  error_hub_install_v9_control_only "$@"
+  exit 0
+fi
+
+
 for executable_asset in \
   backup.sh \
   monitor.sh \

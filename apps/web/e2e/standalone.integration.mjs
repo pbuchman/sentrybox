@@ -23,6 +23,10 @@ import { setTimeout } from "node:timers/promises";
 import test from "node:test";
 import { chromium } from "@playwright/test";
 import { build } from "vite";
+import {
+  linuxTopology,
+  waitForNetworkQuiescence,
+} from "./standalone-topology.mjs";
 
 const root = resolve(import.meta.dirname, "../../..");
 const starter = join(root, "deploy/standalone");
@@ -126,6 +130,90 @@ async function browserPages() {
     denied: `http://localhost:${port}`,
   };
 }
+
+test("the browser fixture waits for a new quiet window after a link change", async () => {
+  let time = 0;
+  await waitForNetworkQuiescence({
+    snapshot: () => (time < 500 ? "before" : "after"),
+    now: () => time,
+    sleep: async (ms) => {
+      time += ms;
+    },
+  });
+  assert.equal(time, 2800);
+});
+
+test("persistent topology changes stop browser setup at its deadline", async () => {
+  let time = 0;
+  await assert.rejects(
+    waitForNetworkQuiescence({
+      snapshot: () => String(time),
+      now: () => time,
+      sleep: async (ms) => {
+        time += ms;
+      },
+    }),
+    /topology did not settle/u,
+  );
+  assert.equal(time, 12000);
+});
+
+test("unavailable topology observations never start Chromium", async () => {
+  for (const unavailable of [undefined, null, "", " "]) {
+    let time = 0;
+    await assert.rejects(
+      waitForNetworkQuiescence({
+        snapshot: () => unavailable,
+        now: () => time,
+        sleep: async (ms) => {
+          time += ms;
+        },
+      }),
+      /topology did not settle/u,
+    );
+    assert.equal(time, 12000);
+  }
+});
+
+test("an unavailable sample restarts the full quiet window", async () => {
+  let time = 0;
+  await waitForNetworkQuiescence({
+    snapshot: () => (time >= 1000 && time < 3500 ? null : "steady"),
+    now: () => time,
+    sleep: async (ms) => {
+      time += ms;
+    },
+  });
+  assert.equal(time, 5800);
+});
+
+test("Linux topology samples require a present IPv4 loopback link and address", async () => {
+  const headers = "Inter-| Receive\n face |bytes\n";
+  const loopback = {
+    lo: [{ family: "IPv4", address: "127.0.0.1", internal: true }],
+  };
+  assert.equal(
+    await linuxTopology({
+      readLinks: async () => headers,
+      interfaces: () => loopback,
+    }),
+    null,
+  );
+  assert.equal(
+    await linuxTopology({
+      readLinks: async () => headers + " lo: 0\n",
+      interfaces: () => ({}),
+    }),
+    null,
+  );
+  assert.equal(
+    await linuxTopology({
+      readLinks: async () => headers + " lo: 0\n",
+      interfaces: () => loopback,
+    }),
+    '[["lo"],[["lo",[["IPv4","127.0.0.1",null]]]]]',
+  );
+});
 
 test(
   "standalone HTTPS deployment stores default SDK events and survives recreation",
@@ -254,6 +342,7 @@ test(
     const download = await json(`/api/events/${first.rowId}/download`);
     assert.equal(download.id, first.id);
     assert.equal(download.exception.value, "Checkout example for [REDACTED]");
+    const issue = await json(`/api/issues/${first.issueId}`);
     const issueUrl = `/api/0/organizations/trial-shop/issues/${first.issueId}/`;
     const issueLink = (await json(issueUrl)).permalink;
     const eventLink = (await json(issueUrl + "events/" + first.id + "/"))
@@ -277,6 +366,7 @@ test(
     const addition = manage(["add", "--key", "storefront-staging"]);
     manage(["apply"], addition);
     const browserDsn = JSON.parse(addition).dsn;
+    if (process.platform === "linux") await waitForNetworkQuiescence();
     const browser = await chromium.launch();
     t.after(() => browser.close());
     // Trust is scoped to this synthetic Chromium context. Node verifies the local CA.
@@ -284,9 +374,57 @@ test(
     for (const link of [issueLink, eventLink]) {
       assert.ok(link.startsWith(operator + "/organizations/trial-shop/"));
       const page = await context.newPage();
-      const response = await page.goto(link);
-      assert.equal(response.status(), 200);
-      await page.getByRole("heading", { name: "Error", exact: true }).waitFor();
+      const failedResources = [];
+      page.on("requestfailed", (request) => {
+        const url = new URL(request.url());
+        if (url.origin === operator && failedResources.length < 8) {
+          failedResources.push(
+            `${request.resourceType()} ${url.pathname}: ${request.failure()?.errorText}`,
+          );
+        }
+      });
+      page.on("response", (response) => {
+        const url = new URL(response.url());
+        if (
+          url.origin === operator &&
+          response.status() >= 400 &&
+          failedResources.length < 8
+        ) {
+          failedResources.push(`${url.pathname}: HTTP ${response.status()}`);
+        }
+      });
+      let evidenceRequests = 0;
+      if (link === issueLink) {
+        // Linux network changes can interrupt the first occurrence GET
+        // after successful HTML/assets and issue metadata. Drop exactly one
+        // read; the replay must reach the real packaged HTTPS backend.
+        await page.route(/\/api\/events\/[1-9]\d*$/u, async (route) => {
+          assert.equal(route.request().method(), "GET");
+          evidenceRequests += 1;
+          if (evidenceRequests === 1) {
+            await route.abort("internetdisconnected");
+          } else {
+            await route.continue();
+          }
+        });
+      }
+      try {
+        const response = await page.goto(link);
+        assert.equal(response.status(), 200);
+        await page
+          .getByRole("heading", { name: "Error", exact: true })
+          .waitFor();
+        await page
+          .getByRole("heading", { name: issue.title, exact: true, level: 1 })
+          .waitFor();
+      } catch (cause) {
+        const label = link === issueLink ? "issue" : "occurrence";
+        throw new Error(
+          `Packaged ${label} link did not render. Failed resources: ${failedResources.join("; ") || "none observed"}`,
+          { cause },
+        );
+      }
+      if (link === issueLink) assert.equal(evidenceRequests, 2);
       if (link === eventLink) {
         const selected = page
           .locator("li")

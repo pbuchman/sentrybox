@@ -96,7 +96,7 @@ test("compose keeps both listeners on host loopback and hardens the container", 
   );
   assert.match(
     compose,
-    /source: \.\/config\.example\.json\s+target: \/run\/config\/sentrybox-projects\.json\s+read_only: true/u,
+    /source: \$\{ERROR_HUB_PROJECT_CONFIG_FILE:-\.\/config\.example\.json\}\s+target: \/run\/config\/sentrybox-projects\.json\s+read_only: true/u,
   );
   assert.doesNotMatch(compose, /^volumes:\s*$/mu);
   assert.doesNotMatch(compose, /\bdown\s+-v\b/u);
@@ -269,13 +269,18 @@ test("disabled scheduled backup and restore checks are explicit and isolated fro
     /src=\$\{error_hub_state_directory\},dst=\/probe/u,
   );
 
-  const preflightIntegrity = preflight.split(
-    "--label sentrybox-check=preflight-integrity",
-  )[1];
+  assert.match(
+    preflight,
+    /error_hub_validate_database_profile.*preflight-integrity/u,
+  );
+  const common = await source("deploy/home-dev/common.sh");
+  const preflightIntegrity = common
+    .split("error_hub_validate_database_profile() {")[1]
+    ?.split("\n}")[0];
   assert.ok(preflightIntegrity !== undefined);
   assert.match(
     preflightIntegrity,
-    /--user "\$\{runtime_uid\}:\$\{runtime_gid\}"/u,
+    /--user "\$\{eh_check_uid\}:\$\{eh_check_gid\}"/u,
   );
   assert.match(preflightIntegrity, /--network none/u);
   assert.match(preflightIntegrity, /--cap-drop ALL/u);
