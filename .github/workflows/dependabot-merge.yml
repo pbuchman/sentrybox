@@ -1,0 +1,56 @@
+name: Merge verified Dependabot updates
+
+on:
+  workflow_run:
+    workflows: [CI]
+    types: [completed]
+
+permissions:
+  contents: read
+
+jobs:
+  merge:
+    if: >-
+      github.repository == 'pbuchman/sentrybox' &&
+      github.event.workflow_run.event == 'pull_request' &&
+      github.event.workflow_run.conclusion == 'success' &&
+      github.event.workflow_run.head_repository.full_name == github.repository &&
+      startsWith(github.event.workflow_run.head_branch, 'dependabot/')
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    concurrency:
+      group: sentrybox-dependabot-merge
+      queue: max
+    steps:
+      - name: Check out trusted policy from the default branch
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ github.sha }}
+          persist-credentials: false
+      - name: Set up pinned Node.js
+        uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: 22.23.2
+          package-manager-cache: false
+      - name: Limit workflow edits to Actions updates
+        id: scope
+        if: startsWith(github.event.workflow_run.head_branch, 'dependabot/github_actions/')
+        run: echo "workflows=write" >> "$GITHUB_OUTPUT"
+      - name: Mint a short-lived token for this repository only
+        id: app
+        uses: actions/create-github-app-token@f418cff399f7aef4c2f0ad47e25ca7a6abbdd6fc # v3.4.0
+        with:
+          client-id: ${{ vars.SENTRYBOX_DEPENDABOT_CLIENT_ID }}
+          private-key: ${{ secrets.SENTRYBOX_DEPENDABOT_PRIVATE_KEY }}
+          permission-actions: read
+          permission-checks: read
+          permission-contents: write
+          permission-pull-requests: write
+          permission-statuses: read
+          permission-vulnerability-alerts: read
+          permission-workflows: ${{ steps.scope.outputs.workflows }}
+      - name: Verify the tested head and apply the update policy
+        env:
+          GH_TOKEN: ${{ steps.app.outputs.token }}
+          APP_SLUG: ${{ steps.app.outputs.app-slug }}
+        run: node scripts/ci/dependabot-merge.mjs
