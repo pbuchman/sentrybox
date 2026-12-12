@@ -138,6 +138,8 @@ function compareCodePoints(left: string, right: string): number {
 
 const PROVISION_TOKEN = "SENTRYBOX_PROJECT_PROVISION_TOKEN";
 const RECEIPT_SEED = "SENTRYBOX_PROJECT_RECEIPT_SEED_V1";
+const PROD_PROVISION_TOKEN = "SENTRYBOX_PROJECT_PROVISION_PROD_TOKEN";
+const PROD_RECEIPT_SEED = "SENTRYBOX_PROJECT_PROD_RECEIPT_SEED";
 const secretPattern = /^[0-9a-f]{64}$/u;
 
 export function loadProjectProvisionAuthority(
@@ -146,25 +148,32 @@ export function loadProjectProvisionAuthority(
 ): ProjectProvisionAuthority | undefined {
   const secretPath = environment.ERROR_HUB_PROJECT_PROVISION_SECRETS_FILE;
   if (secretPath === undefined) return undefined;
-  let tokenDigest: Buffer;
-  let derive: ProjectProvisionAuthority["derive"];
+  let grants: Omit<ProjectProvisionAuthority, "configuration">;
   try {
     const values = parseCredentialFile(
       decodeUtf8(readBoundFile(secretPath, 4096, true)),
     );
     const token = values.get(PROVISION_TOKEN);
     const seed = values.get(RECEIPT_SEED);
+    const prodToken = values.get(PROD_PROVISION_TOKEN);
+    const prodSeed = values.get(PROD_RECEIPT_SEED);
     if (
-      values.size !== 2 ||
       token === undefined ||
       seed === undefined ||
-      token === seed ||
-      !secretPattern.test(token) ||
-      !secretPattern.test(seed)
+      (values.size !== 2 &&
+        (values.size !== 4 ||
+          prodToken === undefined ||
+          prodSeed === undefined)) ||
+      new Set(values.values()).size !== values.size ||
+      [...values.values()].some((value) => !secretPattern.test(value))
     )
       throw new Error();
-    tokenDigest = createHash("sha256").update(token, "utf8").digest();
-    derive = makeReceiptDeriver(Buffer.from(seed, "hex"));
+    grants = {
+      staging: makeProvisionGrant(token, seed),
+      ...(prodToken !== undefined && prodSeed !== undefined
+        ? { prod: makeProvisionGrant(prodToken, prodSeed) }
+        : {}),
+    };
   } catch {
     throw new Error("Invalid project provision credentials");
   }
@@ -178,15 +187,22 @@ export function loadProjectProvisionAuthority(
   } catch {
     throw new Error("Invalid admitted project configuration");
   }
+  return { configuration, ...grants };
+}
+
+function makeProvisionGrant(
+  token: string,
+  seed: string,
+): ProjectProvisionAuthority["staging"] {
+  const tokenDigest = createHash("sha256").update(token, "utf8").digest();
   return {
-    configuration,
     authorize: (token) =>
       secretPattern.test(token) &&
       timingSafeEqual(
         createHash("sha256").update(token, "utf8").digest(),
         tokenDigest,
       ),
-    derive,
+    derive: makeReceiptDeriver(Buffer.from(seed, "hex")),
   };
 }
 

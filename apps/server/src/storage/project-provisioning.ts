@@ -13,16 +13,19 @@ export interface ProvisionedProject {
   readonly created: boolean;
   readonly project: ProjectCatalogueItem;
   readonly ingest: {
-    readonly environment: "staging";
+    readonly environment: ProjectProvisionEnvironment;
     readonly dsn: string;
     readonly url: string;
   };
 }
 
+export type ProjectProvisionEnvironment = "staging" | "prod";
+
 export interface ProjectProvisionRequest {
   readonly operationId: string;
   readonly slug: string;
   readonly name: string;
+  readonly environment?: ProjectProvisionEnvironment;
 }
 
 export interface ProjectProvisionConfiguration {
@@ -72,19 +75,22 @@ export function projectProvisionReady(
   );
 }
 
-// A previously issued row pins version 1 without a separate seed setting in
-// SQLite. Use the original hash/origin even when its SDK key has been revoked.
+// The first receipt in each environment pins its seed using the original
+// hash and origin, even after rotation or revocation of that SDK key.
 export function receiptSeedMatches(
   database: ErrorHubDatabase,
   derive: ReceiptDeriver,
+  environment: ProjectProvisionEnvironment,
 ): boolean {
   const prior = database
     .prepare(
       `
-    SELECT operation_id, project_id, request_fingerprint, receiver_origin_hash,
-      issued_key_hash FROM runtime_project_provisions ORDER BY project_id LIMIT 1`,
+    SELECT r.operation_id, r.project_id, r.request_fingerprint, r.receiver_origin_hash,
+      r.issued_key_hash FROM runtime_project_provisions r
+    JOIN project_ingest_keys k ON k.id = r.key_id
+    WHERE k.environment = ? ORDER BY r.project_id LIMIT 1`,
     )
-    .get() as
+    .get(environment) as
     | {
         operation_id: string;
         project_id: number;
@@ -130,11 +136,12 @@ export function provisionProject(
   storageMayAccept: () => boolean = () => true,
   grantMayAuthorize: () => boolean = () => true,
 ): ProvisionedProject {
-  const { operationId, slug } = request;
+  const { operationId, slug, environment = "staging" } = request;
   const name = request.name.trim().normalize("NFC");
   if (
     !provisionOperationPattern.test(operationId) ||
     !slugPattern.test(slug) ||
+    (environment !== "staging" && environment !== "prod") ||
     name.length === 0 ||
     [...name].length > 100 ||
     /[\p{Cc}\p{Cs}]/u.test(name)
@@ -145,14 +152,18 @@ export function provisionProject(
     throw new ProjectProvisionError("unavailable");
   }
 
-  const fingerprint = digest(JSON.stringify([slug, name])).toString("hex");
+  const fingerprint = digest(
+    JSON.stringify(
+      environment === "staging" ? [slug, name] : [slug, name, environment],
+    ),
+  ).toString("hex");
   const originHash = digest(configuration.publicOrigin).toString("hex");
   const transaction = database.transaction((): ProvisionedProject => {
     if (!grantMayAuthorize()) throw new ProjectProvisionError("denied");
     if (
       !projectProvisionReady(database, configuration.manifestSha256) ||
       !storageMayAccept() ||
-      !receiptSeedMatches(database, derive)
+      !receiptSeedMatches(database, derive, environment)
     ) {
       throw new ProjectProvisionError("unavailable");
     }
@@ -169,7 +180,7 @@ export function provisionProject(
     );
     if (reservedSlugs.has(slug)) throw new ProjectProvisionError("conflict");
 
-    const saved = existingBinding(database, operationId);
+    const saved = existingBinding(database, operationId, environment);
     if (saved !== undefined) {
       if (
         saved.request_fingerprint !== fingerprint ||
@@ -181,6 +192,7 @@ export function provisionProject(
         saved.project_slug !== slug ||
         saved.project_name !== name ||
         configuration.reservations.some((p) => p.id === saved.project_id) ||
+        productionIds.has(saved.project_id) ||
         !saved.pristine
       ) {
         throw new ProjectProvisionError("conflict");
@@ -202,6 +214,7 @@ export function provisionProject(
         name,
         key,
         configuration.publicOrigin,
+        environment,
       );
     }
     const slugExists = database.prepare(
@@ -251,10 +264,16 @@ export function provisionProject(
     const insertKey = database.prepare(`INSERT INTO project_ingest_keys
       (project_id, environment, public_key_hash, cors_origins_json,
        forwarding_mode, webhook_mode, created_at, updated_at)
-      VALUES (?, 'staging', ?, '[]', 'disabled', 'disabled', ?, ?)`);
+      VALUES (?, ?, ?, '[]', 'disabled', 'disabled', ?, ?)`);
     const keyId = insertKey
       .safeIntegers()
-      .run(projectId, keyHash, createdAt, createdAt).lastInsertRowid;
+      .run(
+        projectId,
+        environment,
+        keyHash,
+        createdAt,
+        createdAt,
+      ).lastInsertRowid;
     database
       .prepare(
         `INSERT INTO runtime_project_provisions
@@ -272,7 +291,15 @@ export function provisionProject(
         createdAt,
         keyHash,
       );
-    return result(true, projectId, slug, name, key, configuration.publicOrigin);
+    return result(
+      true,
+      projectId,
+      slug,
+      name,
+      key,
+      configuration.publicOrigin,
+      environment,
+    );
   });
 
   // Provisioning is rare. Preserve the existing ingest setting, but require one
@@ -305,6 +332,7 @@ interface ExistingBinding {
 function existingBinding(
   database: ErrorHubDatabase,
   operationId: string,
+  environment: ProjectProvisionEnvironment,
 ): ExistingBinding | undefined {
   return database
     .prepare(
@@ -313,7 +341,7 @@ function existingBinding(
       p.enabled AS project_enabled, r.request_fingerprint, r.receiver_origin_hash,
       r.derivation_version, r.issued_key_hash, r.key_revision, r.key_state,
       (k.id IS NOT NULL AND k.project_id = r.project_id
-        AND k.environment = 'staging' AND k.public_key_hash = r.issued_key_hash
+        AND k.environment = ? AND k.public_key_hash = r.issued_key_hash
         AND r.current_key_hash = r.issued_key_hash AND k.cors_origins_json = '[]'
         AND k.forwarding_mode = 'disabled' AND k.forwarding_secret_ref IS NULL
         AND k.webhook_mode = 'disabled' AND k.webhook_target_url IS NULL
@@ -324,7 +352,7 @@ function existingBinding(
     LEFT JOIN projects p ON p.id = r.project_id
     LEFT JOIN project_ingest_keys k ON k.id = r.key_id WHERE r.operation_id = ?`,
     )
-    .get(operationId) as ExistingBinding | undefined;
+    .get(environment, operationId) as ExistingBinding | undefined;
 }
 
 function digest(value: string): Buffer {
@@ -353,6 +381,7 @@ function result(
   name: string,
   key: string,
   publicOrigin: string,
+  environment: ProjectProvisionEnvironment,
 ): ProvisionedProject {
   const id = String(projectId);
   const dsn = new URL(`/${id}`, publicOrigin);
@@ -361,7 +390,7 @@ function result(
     created,
     project: { id, slug, name, enabled: true },
     ingest: {
-      environment: "staging",
+      environment,
       dsn: dsn.href,
       url: new URL(`/api/${id}/envelope/`, publicOrigin).href,
     },

@@ -1059,7 +1059,7 @@ test("managed runtime verifies every stored mixed binding without provisioning c
   );
 });
 
-test("protected configure partitions verified runtime bindings without adopting or ignoring foreign rows", async () => {
+async function verifyProtectedConfigure(environment) {
   const database = fixtureDatabase();
   database.exec(
     readFileSync(
@@ -1093,9 +1093,18 @@ test("protected configure partitions verified runtime bindings without adopting 
       "INSERT INTO project_ingest_keys(project_id,environment,public_key_hash,cors_origins_json,forwarding_mode,webhook_mode,created_at,updated_at) VALUES(?,?,?,'[]','disabled','disabled',?,?)",
     );
     const hash = Buffer.alloc(32, 31);
+    const otherEnvironment = environment === "prod" ? "staging" : "prod";
     const key = Number(
-      addKey.run(id, "staging", hash, CREATED_AT, CREATED_AT).lastInsertRowid,
+      addKey.run(id, environment, hash, CREATED_AT, CREATED_AT).lastInsertRowid,
     );
+    const fingerprint = (targetEnvironment) =>
+      createHash("sha256")
+        .update(
+          JSON.stringify(
+            targetEnvironment === "prod" ? [slug, name, "prod"] : [slug, name],
+          ),
+        )
+        .digest("hex");
     assert.throws(check);
     database
       .prepare(
@@ -1105,22 +1114,32 @@ test("protected configure partitions verified runtime bindings without adopting 
         "11000000-0000-4000-8000-000000000001",
         id,
         key,
-        createHash("sha256")
-          .update(JSON.stringify([slug, name]))
-          .digest("hex"),
+        fingerprint(otherEnvironment),
         hash,
         "1".repeat(64),
         CREATED_AT,
         hash,
       );
+    assert.throws(check, /runtime project binding is invalid/u);
+    database
+      .prepare(
+        "UPDATE runtime_project_provisions SET request_fingerprint=? WHERE project_id=?",
+      )
+      .run(fingerprint(environment), id);
     assert.doesNotThrow(check);
-    addKey.run(id, "prod", Buffer.alloc(32, 32), CREATED_AT, CREATED_AT);
+    addKey.run(
+      id,
+      otherEnvironment,
+      Buffer.alloc(32, 32),
+      CREATED_AT,
+      CREATED_AT,
+    );
     assert.throws(check);
     database
       .prepare(
-        "DELETE FROM project_ingest_keys WHERE project_id=? AND environment='prod'",
+        "DELETE FROM project_ingest_keys WHERE project_id=? AND environment=?",
       )
-      .run(id);
+      .run(id, otherEnvironment);
     database
       .prepare("UPDATE project_ingest_keys SET public_key_hash=? WHERE id=?")
       .run(Buffer.alloc(32, 33), key);
@@ -1128,6 +1147,7 @@ test("protected configure partitions verified runtime bindings without adopting 
     database
       .prepare("UPDATE project_ingest_keys SET public_key_hash=? WHERE id=?")
       .run(hash, key);
+
     const { prepareRuntimeKeyChange, applyRuntimeKeyChange } =
       await import("./runtime-project-key-change.mjs");
     assert.throws(() =>
@@ -1144,11 +1164,28 @@ test("protected configure partitions verified runtime bindings without adopting 
       String(id),
       "rotate",
     );
+    assert.equal(rotate.authority, `runtime-${environment}-v1`);
+    assert.throws(() =>
+      applyRuntimeKeyChange(database, CONFIG, {
+        ...rotate,
+        authority: `runtime-${otherEnvironment}-v1`,
+      }),
+    );
     assert.throws(() =>
       applyRuntimeKeyChange(database, CONFIG, { ...rotate, keyId: key + 1 }),
     );
     applyRuntimeKeyChange(database, CONFIG, rotate);
     assert.throws(() => applyRuntimeKeyChange(database, CONFIG, rotate));
+    const readKey = database.prepare(
+      "SELECT environment, public_key_hash FROM project_ingest_keys WHERE id=?",
+    );
+    const rotatedHash = createHash("sha256")
+      .update(new URL(rotate.dsn).username)
+      .digest();
+    assert.deepEqual(readKey.get(key), {
+      environment,
+      public_key_hash: rotatedHash,
+    });
     assert.doesNotThrow(check);
     const revoke = prepareRuntimeKeyChange(
       database,
@@ -1187,12 +1224,7 @@ test("protected configure partitions verified runtime bindings without adopting 
       undefined,
     );
     assert.equal(digestMatchesIngress(hash), undefined);
-    assert.equal(
-      digestMatchesIngress(
-        createHash("sha256").update(new URL(rotate.dsn).username).digest(),
-      ),
-      undefined,
-    );
+    assert.equal(digestMatchesIngress(rotatedHash), undefined);
     database
       .prepare("UPDATE project_ingest_keys SET public_key_hash=? WHERE id=?")
       .run(hash, key);
@@ -1205,4 +1237,8 @@ test("protected configure partitions verified runtime bindings without adopting 
   } finally {
     database.close();
   }
-});
+}
+for (const environment of ["staging", "prod"]) {
+  test(`protected configure partitions verified ${environment} runtime bindings without adopting or ignoring foreign rows`, () =>
+    verifyProtectedConfigure(environment));
+}

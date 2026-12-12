@@ -1,3 +1,4 @@
+import { createHash } from "node:crypto";
 import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -65,43 +66,53 @@ it("adds empty provisioning state without auto-promotion", () => {
   ).toEqual([]);
 });
 
-it("separates protected production reservation from its ordinary staging id and slug allocator", () => {
-  const [db] = recordPair();
-  const scopedDeriver = makeReceiptDeriver(Buffer.alloc(32, 1));
-  const staging = provisionProject(db, request, config, scopedDeriver, date);
-  const id = Number(staging.project.id) + 1;
-  db.prepare(
-    "INSERT INTO operator_production_projects (project_id,slug,name,scope_hash,state) VALUES (?, 'reserved-prod', 'Synthetic Production', ?, 'reserved')",
-  ).run(id, "a".repeat(64));
-  expect(() =>
-    provisionProject(
+it.each(["staging", "prod"] as const)(
+  "keeps operator production reservations out of the %s ID and slug allocator",
+  (environment) => {
+    const [db] = recordPair();
+    const scopedDeriver = makeReceiptDeriver(Buffer.alloc(32, 1));
+    const scopedRequest = { ...request, environment };
+    const project = provisionProject(
+      db,
+      scopedRequest,
+      config,
+      scopedDeriver,
+      date,
+    );
+    const id = Number(project.project.id) + 1;
+    db.prepare(
+      "INSERT INTO operator_production_projects (project_id,slug,name,scope_hash,state) VALUES (?, 'reserved-prod', 'Synthetic Production', ?, 'reserved')",
+    ).run(id, "a".repeat(64));
+    expect(() =>
+      provisionProject(
+        db,
+        {
+          ...scopedRequest,
+          slug: "reserved-prod",
+          operationId: "00000000-0000-4000-8000-000000000081",
+        },
+        config,
+        scopedDeriver,
+        date,
+      ),
+    ).toThrow(expect.objectContaining({ kind: "conflict" }));
+    expect(
+      provisionProject(db, scopedRequest, config, scopedDeriver, date).ingest,
+    ).toEqual(project.ingest);
+    const next = provisionProject(
       db,
       {
-        ...request,
-        slug: "reserved-prod",
-        operationId: "00000000-0000-4000-8000-000000000081",
+        ...scopedRequest,
+        slug: "another-fixture",
+        operationId: "00000000-0000-4000-8000-000000000082",
       },
       config,
       scopedDeriver,
       date,
-    ),
-  ).toThrow();
-  expect(
-    provisionProject(db, request, config, scopedDeriver, date).ingest,
-  ).toEqual(staging.ingest);
-  const next = provisionProject(
-    db,
-    {
-      ...request,
-      slug: "allowed-staging",
-      operationId: "00000000-0000-4000-8000-000000000082",
-    },
-    config,
-    scopedDeriver,
-    date,
-  );
-  expect(Number(next.project.id)).toBe(id + 1);
-});
+    );
+    expect(Number(next.project.id)).toBe(id + 1);
+  },
+);
 
 it("commits one project/key/receipt and immediately admits its DSN on the already-open reader", () => {
   const add = provisionProject;
@@ -139,6 +150,115 @@ it("commits one project/key/receipt and immediately admits its DSN on the alread
     add(b, { ...request, name: "Fixture\u0301 App" }, config, makeKey, date),
   ).toEqual({ ...created, created: false });
   expect(counts(b)).toEqual([2, 1, 1]);
+});
+
+it("preserves the staging fingerprint and records a distinct production fingerprint with disabled integrations", () => {
+  const [a, b] = recordPair();
+  const stageDeriver = makeReceiptDeriver(Buffer.alloc(32, 1));
+  const prodDeriver = makeReceiptDeriver(Buffer.alloc(32, 3));
+  const stage = provisionProject(a, request, config, stageDeriver, date);
+  const production = {
+    ...request,
+    slug: "fixture-prod",
+    operationId: B,
+    environment: "prod",
+  } as const;
+  const prod = provisionProject(a, production, config, prodDeriver, date);
+  const receipt = b
+    .prepare(
+      "SELECT request_fingerprint FROM runtime_project_provisions WHERE operation_id = ?",
+    )
+    .pluck();
+  const fingerprint = (values: string[]) =>
+    createHash("sha256").update(JSON.stringify(values)).digest("hex");
+  expect(receipt.get(A)).toBe(fingerprint(["fixture-app", "Fixturé App"]));
+  expect(receipt.get(B)).toBe(
+    fingerprint(["fixture-prod", "Fixturé App", "prod"]),
+  );
+  expect(
+    new ProjectRepository(b).verifyIngestKey(
+      Number(prod.project.id),
+      new URL(prod.ingest.dsn).username,
+    ),
+  ).toMatchObject({
+    environment: "prod",
+    allowedOrigins: [],
+    forwardingMode: "disabled",
+    forwardingSecretRef: null,
+    webhookMode: "disabled",
+    webhookTargetUrl: null,
+    webhookSecretRef: null,
+  });
+  expect(provisionProject(b, production, config, prodDeriver, date)).toEqual({
+    ...prod,
+    created: false,
+  });
+  expect(
+    provisionProject(
+      b,
+      { ...request, environment: "staging" },
+      config,
+      stageDeriver,
+      date,
+    ),
+  ).toEqual({
+    ...stage,
+    created: false,
+  });
+  expect(() =>
+    provisionProject(
+      b,
+      { ...request, environment: "prod" },
+      config,
+      prodDeriver,
+      date,
+    ),
+  ).toThrow(expect.objectContaining({ kind: "conflict" }));
+  expect(counts(b)).toEqual([2, 2, 2]);
+});
+
+it("pins the production seed after revocation independently from the staging seed", () => {
+  const [a, b] = recordPair();
+  const stageDeriver = makeReceiptDeriver(Buffer.alloc(32, 1));
+  const prodDeriver = makeReceiptDeriver(Buffer.alloc(32, 3));
+  const prod = { ...request, environment: "prod" } as const;
+  provisionProject(a, prod, config, prodDeriver, date);
+  const revokedHash = Buffer.alloc(32, 9);
+  a.prepare("UPDATE project_ingest_keys SET public_key_hash = ?").run(
+    revokedHash,
+  );
+  a.prepare(
+    "UPDATE runtime_project_provisions SET current_key_hash = ?, key_revision = 1, key_state = 'revoked'",
+  ).run(revokedHash);
+  expect(() => provisionProject(b, prod, config, prodDeriver, date)).toThrow(
+    expect.objectContaining({ kind: "conflict" }),
+  );
+  const next = { ...prod, operationId: B, slug: "fixture-next" };
+  expect(() => provisionProject(b, next, config, stageDeriver, date)).toThrow(
+    expect.objectContaining({ kind: "unavailable" }),
+  );
+  expect(
+    provisionProject(
+      b,
+      { ...next, environment: "staging" },
+      config,
+      stageDeriver,
+      date,
+    ).created,
+  ).toBe(true);
+  expect(counts(b)).toEqual([2, 2, 2]);
+});
+
+it("rejects a production replay if the recorded key is in the other environment", () => {
+  const [a, b] = recordPair();
+  const prod = { ...request, environment: "prod" } as const;
+  const prodDeriver = makeReceiptDeriver(Buffer.alloc(32, 3));
+  provisionProject(a, prod, config, prodDeriver, date);
+  a.exec("UPDATE project_ingest_keys SET environment = 'staging'");
+  expect(() => provisionProject(b, prod, config, prodDeriver, date)).toThrow(
+    expect.objectContaining({ kind: "conflict" }),
+  );
+  expect(counts(b)).toEqual([1, 1, 1]);
 });
 
 it.each(["projects", "project_ingest_keys", "runtime_project_provisions"])(

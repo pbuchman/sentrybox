@@ -261,7 +261,7 @@ the optional read-only mount under that selected controller. An old restart,
 unmatched future image or simple `enabled` flag starts only the base runtime.
 Do not reset or reuse another release's opt-in to patch a failed activation.
 
-Once the exact newly deployed container is healthy and its actual mounted
+On first activation only, once the new container is healthy and its mounted
 manifest and optional credential target are verified, run the packaged
 `project-provision-control.mjs init` explicitly under the protected deployment
 lock. Verify the catalogue's `canCreate:true`. This can use the single planned
@@ -269,6 +269,30 @@ release startup; no separate app recreate is needed for initialization. Do
 not treat an available catalogue with `canCreate:false` as enabled. Issue
 reads and working existing DSNs do not depend on the optional mount and
 preserve their normal purpose across image changes.
+
+### Production API grant
+
+The optional `/var/lib/sentrybox/project-provision` file is owned by the
+runtime UID and GID, mode `0600`, with one link. Preserve the existing
+`SENTRYBOX_PROJECT_PROVISION_TOKEN` and `SENTRYBOX_PROJECT_RECEIPT_SEED_V1`
+entries. These two entries alone enable staging. For production API creation
+add both `SENTRYBOX_PROJECT_PROVISION_PROD_TOKEN` and
+`SENTRYBOX_PROJECT_PROD_RECEIPT_SEED` to that file. Use one `NAME=value`
+per line and four distinct, independently generated 32-byte secrets encoded
+as lowercase hex. Keep the seeds stable for receipt replay. Share only the
+respective token with an authorized project creator. The production grant
+can create production projects and recover their eligible creation receipts.
+Keep the local production operator's credentials separate.
+
+Use the protected rollout above to mount the file at startup with the
+approved image. When adding the production pair to an enabled staging
+installation, keep the existing ready control row. Skip `init` and preserve
+the staging values. The admission flag is specific to the release. A malformed
+file disables optional project creation. Check staging through `canCreate`
+and verify production with the [intended API request](onboard-application.md#two-environments-through-the-private-api).
+Once a production API project exists, use a compatible release for future
+validation and recovery. Older validators only accept staging runtime rows.
+Preserve existing receipts and database history.
 
 ### Recover a paused project-creation fence
 

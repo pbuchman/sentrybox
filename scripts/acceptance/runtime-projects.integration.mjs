@@ -321,6 +321,93 @@ for (const profile of ["standalone", "mixed"]) {
   );
 }
 
+test("separate API grants issue staging and production DSNs for Python Envelopes", async (t) => {
+  const token = randomBytes(32).toString("hex");
+  const prodToken = randomBytes(32).toString("hex");
+  const fixture = await startMixedFixture({
+    runtimeProjects: {
+      profile: "mixed",
+      token,
+      prodToken,
+      seed: randomBytes(32).toString("hex"),
+      prodSeed: randomBytes(32).toString("hex"),
+      onReference: () => {},
+    },
+  });
+  t.after(() => fixture.close());
+  const projects = [];
+  for (const environment of ["staging", "prod"]) {
+    const path = join(fixture.directory, environment + ".json");
+    const tokenPath = path + ".token";
+    await writeFile(tokenPath, environment === "prod" ? prodToken : token, {
+      mode: 0o600,
+      flag: "wx",
+    });
+    const operationId = randomUUID();
+    const create = (output) =>
+      promisify(execFile)(
+        process.execPath,
+        [
+          fileURLToPath(
+            new URL("../admin/manage-ingest-key.mjs", import.meta.url),
+          ),
+          "create-project",
+          "--origin",
+          fixture.operator.origin,
+          "--slug",
+          "example-" + environment,
+          "--name",
+          "Example " + environment,
+          "--environment",
+          environment,
+          "--token-file",
+          tokenPath,
+          "--request-id",
+          operationId,
+          "--out",
+          output,
+        ],
+        { env: { NODE_EXTRA_CA_CERTS: fixture.ca } },
+      );
+    await create(path);
+    const { project, ingest } = JSON.parse(await readFile(path, "utf8"));
+    assert.equal(ingest.environment, environment);
+    projects.push({ path, environment, id: Number(project.id), create });
+  }
+  assert.notEqual(projects[0].id, projects[1].id);
+  const send = async ({ path, environment, id }) => {
+    const { stdout } = await promisify(execFile)(
+      "python3",
+      [
+        fileURLToPath(
+          new URL(
+            "../../docs/examples/standalone/send-error.py",
+            import.meta.url,
+          ),
+        ),
+        path,
+      ],
+      { env: { PATH: process.env.PATH, SSL_CERT_FILE: fixture.ca } },
+    );
+    const eventId = stdout.trim();
+    assert.match(eventId, /^[0-9a-f]{32}$/u);
+    assert.deepEqual(issueRows(fixture, eventId), [
+      { project_id: id, environment },
+    ]);
+  };
+  for (const project of projects) await send(project);
+  await fixture.recreate();
+  for (const project of projects) {
+    const replay = project.path + ".replay";
+    await project.create(replay);
+    assert.ok(
+      (await readFile(replay)).equals(await readFile(project.path)),
+      "receipt changed",
+    );
+    await send(project);
+  }
+});
+
 const webRequire = createRequire(
   new URL("../../apps/web/package.json", import.meta.url),
 );
