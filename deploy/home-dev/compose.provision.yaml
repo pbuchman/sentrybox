@@ -1,0 +1,12 @@
+services:
+  sentrybox:
+    environment:
+      ERROR_HUB_PROJECT_CONFIG_FILE: /run/config/sentrybox-projects.json
+      ERROR_HUB_PROJECT_PROVISION_SECRETS_FILE: /run/secrets/sentrybox-project-provision
+    volumes:
+      - type: bind
+        source: ${ERROR_HUB_PROJECT_PROVISION_SOURCE_FILE:?approved protected provision file required}
+        target: /run/secrets/sentrybox-project-provision
+        read_only: true
+        bind:
+          create_host_path: false

@@ -8,7 +8,7 @@ interface Migration {
   readonly url: URL;
 }
 
-export const CURRENT_MIGRATION_VERSION = 8;
+export const CURRENT_MIGRATION_VERSION = 10;
 
 const MIGRATIONS: readonly Migration[] = [
   {
@@ -50,10 +50,26 @@ const MIGRATIONS: readonly Migration[] = [
     ),
   },
   {
-    version: CURRENT_MIGRATION_VERSION,
+    version: 8,
     name: "008_event_search_projection",
     url: new URL(
       "./migrations/008_event_search_projection.sql",
+      import.meta.url,
+    ),
+  },
+  {
+    version: 9,
+    name: "009_runtime_project_provisions",
+    url: new URL(
+      "./migrations/009_runtime_project_provisions.sql",
+      import.meta.url,
+    ),
+  },
+  {
+    version: CURRENT_MIGRATION_VERSION,
+    name: "010_operator_production_projects",
+    url: new URL(
+      "./migrations/010_operator_production_projects.sql",
       import.meta.url,
     ),
   },

@@ -258,6 +258,12 @@ async function installPrivateApi(
           outbox: { deadLetter: 1 },
         });
       }
+      if (path === "/api/projects") {
+        return json(route, {
+          items: [{ ...listIssue.project, enabled: true }],
+          canCreate: false,
+        });
+      }
       if (path === "/api/facets") return json(route, facets);
       if (path === "/api/issues" && request.method() === "GET") {
         return json(route, {
@@ -380,7 +386,7 @@ test("desktop operator scopes by project, filters, sorts, and inspects evidence"
 }) => {
   await page.setViewportSize({ width: 1440, height: 1000 });
   await installPrivateApi(page);
-  await page.goto("/");
+  await page.goto("/?project=intexuraos-backend&status=unresolved");
 
   await expect(page.getByRole("table", { name: "Issues" })).toBeVisible();
   await expect(page.getByText("1 issue")).toBeVisible();
@@ -460,7 +466,7 @@ test("390px mobile uses an accessible filter sheet and article cards without pag
   await page.setViewportSize({ width: 390, height: 844 });
   await page.emulateMedia({ reducedMotion: "reduce" });
   await installPrivateApi(page);
-  await page.goto("/");
+  await page.goto("/?project=intexuraos-backend&status=unresolved");
 
   await expect(page.getByRole("table", { name: "Issues" })).toBeHidden();
   await expect(
@@ -520,6 +526,16 @@ for (const staleStatus of [200, 503]) {
     };
     const cursors: string[] = [];
     await installPrivateApi(page, async (route, url) => {
+      if (url.pathname === "/api/projects") {
+        await json(route, {
+          items: [
+            { ...listIssue.project, enabled: true },
+            { ...billing.project, enabled: true },
+          ],
+          canCreate: false,
+        });
+        return true;
+      }
       if (url.pathname === "/api/facets") {
         await json(route, catalog);
         return true;
@@ -623,7 +639,7 @@ for (const width of [1440, 390]) {
           await json(route, { error: { message: "Deletion failed" } }, status);
         return true;
       });
-      await page.goto("/");
+      await page.goto("/?project=intexuraos-backend&status=unresolved");
       const row = page.getByRole("link", { name: listIssue.title });
       await row.focus();
       await page.keyboard.press("Enter");
@@ -679,3 +695,126 @@ for (const width of [1440, 390]) {
     });
   }
 }
+
+test("reports only acknowledged deletes when one issue is missing and a response is lost", async ({
+  page,
+}) => {
+  const issues = [41, 42, 43, 44].map((id) => ({
+    ...listIssue,
+    id,
+    title: `Synthetic batch issue ${String(id)}`,
+  }));
+  const committed = new Set<number>();
+  const writes: number[] = [];
+  let readCount = 0;
+  let refreshUnavailable = true;
+  await installPrivateApi(page, async (route, url) => {
+    if (route.request().method() === "DELETE") {
+      const match = /^\/api\/issues\/(\d+)$/.exec(url.pathname);
+      if (match === null) return false;
+      const id = Number(match[1]);
+      writes.push(id);
+      await expectJsonMutation(route.request());
+      committed.add(id);
+      if (id === 41) await route.fulfill({ status: 204 });
+      else if (id === 42)
+        await json(
+          route,
+          { error: { code: "not_found", message: "Issue not found" } },
+          404,
+        );
+      else await route.abort("connectionreset");
+      return true;
+    }
+    if (url.pathname !== "/api/issues") return false;
+    readCount += 1;
+    if (committed.size > 0 && refreshUnavailable) {
+      await json(route, { error: { code: "temporarily_unavailable" } }, 503);
+    } else {
+      await json(route, {
+        items: issues.filter(({ id }) => !committed.has(id)),
+        nextCursor: null,
+        facets,
+      });
+    }
+    return true;
+  });
+
+  await page.goto("/?project=intexuraos-backend&status=all");
+  for (const id of [41, 42, 43])
+    await page
+      .getByRole("checkbox", {
+        name: new RegExp(`^Select issue ${String(id)}:`),
+      })
+      .check();
+  await page.getByRole("button", { name: "Delete 3 issues" }).click();
+  await page
+    .getByRole("button", { name: "Delete 3 issues permanently" })
+    .click();
+  await expect(
+    page
+      .getByRole("status")
+      .filter({ hasText: "Delete: 1 confirmed, 1 not found, 1 unconfirmed." }),
+  ).toBeFocused();
+  await page.getByText("Issues needing attention (2)").click();
+  await expect(
+    page.getByText(/Synthetic batch issue 42 #42: Issue no longer available/),
+  ).toBeVisible();
+  await expect(
+    page.getByText(/Synthetic batch issue 43 #43: Outcome not confirmed/),
+  ).toBeVisible();
+  await expect(
+    page.getByRole("checkbox", { name: /^Select issue 43:/ }),
+  ).toBeDisabled();
+  refreshUnavailable = false;
+  await page.getByRole("button", { name: "Retry refresh" }).click();
+  await expect(
+    page.getByRole("link", { name: "Synthetic batch issue 43" }),
+  ).toHaveCount(0);
+  await expect(
+    page.getByRole("link", { name: "Synthetic batch issue 44" }),
+  ).toBeVisible();
+  expect(writes.toSorted()).toEqual([41, 42, 43]);
+  expect(readCount).toBe(3);
+});
+
+test("keeps batch controls reachable when selecting a distant mobile row and returns keyboard focus on Clear", async ({
+  page,
+}) => {
+  await page.setViewportSize({ width: 390, height: 844 });
+  const issues = Array.from({ length: 30 }, (_, index) => {
+    const id = index + 100;
+    return { ...listIssue, id, title: `Synthetic mobile issue ${String(id)}` };
+  });
+  await installPrivateApi(page, async (route, url) => {
+    if (url.pathname !== "/api/issues") return false;
+    const secondPage = url.searchParams.has("cursor");
+    await json(route, {
+      items: secondPage ? issues.slice(25) : issues.slice(0, 25),
+      nextCursor: secondPage ? null : "synthetic-next",
+      facets,
+    });
+    return true;
+  });
+  await page.goto("/?project=intexuraos-backend&status=all");
+  await page.getByRole("button", { name: "Load more" }).click();
+  const last = page.getByRole("checkbox", { name: /^Select issue 129:/ });
+  await last.check();
+  await expect(page.getByText("1 issue selected")).toBeInViewport();
+  await expect(
+    page.getByRole("button", { name: "Resolve 1 issue" }),
+  ).toBeInViewport();
+  await expect(
+    page.getByRole("button", { name: "Delete 1 issue" }),
+  ).toBeInViewport();
+  const clear = page.getByRole("button", { name: "Clear selection" });
+  await clear.focus();
+  await page.keyboard.press("Enter");
+  const master = page.getByRole("checkbox", {
+    name: "Select displayed issues (30)",
+  });
+  await expect(master).toBeFocused();
+  await expect(master).not.toBeChecked();
+  await expect(last).not.toBeChecked();
+  await expectNoDocumentOverflow(page);
+});

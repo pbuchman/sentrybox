@@ -1,3 +1,11 @@
+import {
+  projectCatalogue,
+  projectReceipt,
+  type ProjectCatalogue,
+  type ProjectCreation,
+  type ProjectForm,
+} from "./project-contract.js";
+
 export type ErrorLevel = "warn" | "error" | "fatal";
 export type IssueStatus = "unresolved" | "resolved";
 
@@ -213,17 +221,37 @@ export type DownloadSource =
   | { readonly href: string }
   | { readonly filename: string; readonly createBlob: () => Promise<Blob> };
 
+export type IssueMutation = "resolve" | "delete";
+export type IssueMutationResult =
+  "confirmed" | "missing" | "rejected" | "unknown";
+
 export interface OperatorApi {
+  listProjects(signal: AbortSignal): Promise<ProjectCatalogue>;
+  createProject(
+    form: ProjectForm,
+    token: string,
+    operationId: string,
+    signal: AbortSignal,
+  ): Promise<ProjectCreation>;
   listIssues(filters: URLSearchParams): Promise<IssueListResponse>;
   getFacets(filters: URLSearchParams): Promise<Facets>;
   getSystemStatus(): Promise<SystemStatus>;
-  getIssue(id: number): Promise<IssueDetail>;
-  listIssueEvents(id: number, cursor?: string): Promise<EventListResponse>;
-  getIssueEvent(id: number, eventId: string): Promise<EventDetail | null>;
-  getEvent(rowId: number): Promise<EventDetail>;
+  getIssue(id: number, signal?: AbortSignal): Promise<IssueDetail>;
+  listIssueEvents(
+    id: number,
+    cursor?: string,
+    signal?: AbortSignal,
+  ): Promise<EventListResponse>;
+  getIssueEvent(
+    id: number,
+    eventId: string,
+    signal?: AbortSignal,
+  ): Promise<EventDetail | null>;
+  getEvent(rowId: number, signal?: AbortSignal): Promise<EventDetail>;
   resolveIssue(id: number): Promise<IssueDetail>;
   reopenIssue(id: number): Promise<IssueDetail>;
   deleteIssue(id: number): Promise<void>;
+  mutateIssue(action: IssueMutation, id: number): Promise<IssueMutationResult>;
   retryDelivery(id: number): Promise<WebhookRedrive>;
   eventDownload(rowId: number): DownloadSource;
   issueDownload(id: number): DownloadSource;
@@ -237,9 +265,17 @@ export function createReadOnlyApi(api: OperatorApi): OperatorApi {
   };
   return {
     ...api,
+    async listProjects(signal) {
+      const catalogue = await api.listProjects(signal);
+      return { ...catalogue, canCreate: false };
+    },
+    async createProject() {
+      return { kind: "denied" };
+    },
     resolveIssue: disabled,
     reopenIssue: disabled,
     deleteIssue: disabled,
+    mutateIssue: disabled,
     retryDelivery: disabled,
   };
 }
@@ -265,6 +301,52 @@ export function createApiClient(
   fetcher: Fetcher = globalThis.fetch.bind(globalThis),
 ): OperatorApi {
   return {
+    async listProjects(signal) {
+      const response = await fetcher("/api/projects", {
+        ...READ_OPTIONS,
+        cache: "no-store",
+        redirect: "error",
+        credentials: "same-origin",
+        mode: "same-origin",
+        signal,
+      });
+      if (response.status !== 200 || response.redirected)
+        throw new Error("Project catalogue is unavailable.");
+      return projectCatalogue(await response.json());
+    },
+    async createProject(form, token, operationId, signal) {
+      try {
+        const response = await fetcher("/api/projects", {
+          method: "POST",
+          cache: "no-store",
+          redirect: "error",
+          credentials: "same-origin",
+          mode: "same-origin",
+          signal,
+          headers: {
+            Accept: "application/json",
+            "Content-Type": "application/json",
+            Authorization: `Bearer ${token}`,
+            "Idempotency-Key": operationId,
+          },
+          body: JSON.stringify({ slug: form.slug, name: form.name }),
+        });
+        if (response.redirected) return { kind: "uncertain" };
+        if (response.status === 200 || response.status === 201) {
+          const receipt = projectReceipt(await response.json(), form);
+          return receipt === null
+            ? { kind: "uncertain" }
+            : { kind: "created", receipt };
+        }
+        if (response.status === 400) return { kind: "invalid" };
+        if (response.status === 409) return { kind: "conflict" };
+        if ([401, 403, 404, 405].includes(response.status))
+          return { kind: "denied" };
+        return { kind: "uncertain" };
+      } catch {
+        return { kind: "uncertain" };
+      }
+    },
     async listIssues(filters) {
       const query = filters.toString();
       return requestJson<IssueListResponse>(
@@ -288,36 +370,36 @@ export function createApiClient(
         READ_OPTIONS,
       );
     },
-    async getIssue(id) {
-      return requestJson<IssueDetail>(
+    async getIssue(id, signal) {
+      return readIssueEvidence<IssueDetail>(
         fetcher,
         `/api/issues/${String(id)}`,
-        READ_OPTIONS,
+        signal,
       );
     },
-    async listIssueEvents(id, cursor) {
+    async listIssueEvents(id, cursor, signal) {
       const query =
         cursor === undefined
           ? ""
           : `?${new URLSearchParams({ cursor }).toString()}`;
-      return requestJson<EventListResponse>(
+      return readIssueEvidence<EventListResponse>(
         fetcher,
         `/api/issues/${String(id)}/events${query}`,
-        READ_OPTIONS,
+        signal,
       );
     },
-    async getEvent(rowId) {
-      return requestJson<EventDetail>(
+    async getEvent(rowId, signal) {
+      return readIssueEvidence<EventDetail>(
         fetcher,
         `/api/events/${String(rowId)}`,
-        READ_OPTIONS,
+        signal,
       );
     },
-    async getIssueEvent(id, eventId) {
+    async getIssueEvent(id, eventId, signal) {
       const query = new URLSearchParams({ eventId });
       const path = `/api/issues/${String(id)}/events/by-id?${query.toString()}`;
       try {
-        return await requestJson<EventDetail>(fetcher, path, READ_OPTIONS);
+        return await readIssueEvidence<EventDetail>(fetcher, path, signal);
       } catch (error) {
         if (error instanceof ApiRequestError && error.status === 404)
           return null;
@@ -348,6 +430,9 @@ export function createApiClient(
         body: "{}",
       });
     },
+    async mutateIssue(action, id) {
+      return confirmIssueMutation(fetcher, action, id);
+    },
     async retryDelivery(id) {
       return requestJson<WebhookRedrive>(
         fetcher,
@@ -364,6 +449,65 @@ export function createApiClient(
   };
 }
 
+async function confirmIssueMutation(
+  fetcher: Fetcher,
+  action: IssueMutation,
+  id: number,
+): Promise<IssueMutationResult> {
+  const issue = `/api/issues/${String(id)}`;
+  try {
+    const response = await fetcher(
+      action === "resolve" ? `${issue}/resolve` : issue,
+      {
+        ...JSON_MUTATION_OPTIONS,
+        redirect: "error",
+        method: action === "resolve" ? "POST" : "DELETE",
+      },
+    );
+    if (
+      response.redirected ||
+      response.type === "opaqueredirect" ||
+      response.status === 0
+    )
+      return "unknown";
+    if (response.status === 404) {
+      const body: unknown = await response.json();
+      return isRecord(body) &&
+        isRecord(body.error) &&
+        body.error.code === "not_found" &&
+        body.error.message === "Issue not found"
+        ? "missing"
+        : "unknown";
+    }
+    if (!response.ok)
+      return response.status >= 500 ||
+        (response.status >= 300 && response.status < 400)
+        ? "unknown"
+        : "rejected";
+    if (action === "delete")
+      return response.status === 204 ? "confirmed" : "unknown";
+    if (response.status !== 200) return "unknown";
+    const body: unknown = await response.json();
+    return isRecord(body) &&
+      body.id === id &&
+      body.status === "resolved" &&
+      typeof body.generation === "number" &&
+      Number.isSafeInteger(body.generation) &&
+      body.generation >= 1 &&
+      typeof body.resolvedAt === "string" &&
+      Number.isFinite(Date.parse(body.resolvedAt))
+      ? "confirmed"
+      : "unknown";
+  } catch {
+    // A response can be lost after the server has already applied the write.
+    return "unknown";
+  }
+}
+
+function isRecord(value: unknown): value is Record<string, unknown> {
+  return typeof value === "object" && value !== null;
+}
+
 class ApiRequestError extends Error {
   constructor(
     public readonly status: number,
@@ -371,6 +515,33 @@ class ApiRequestError extends Error {
   ) {
     super(message);
   }
+}
+
+async function readIssueEvidence<Result>(
+  fetcher: Fetcher,
+  path: string,
+  signal: AbortSignal | undefined,
+): Promise<Result> {
+  const recoverNetworkRead: Fetcher = async (input, options) => {
+    signal?.throwIfAborted();
+    try {
+      return await fetcher(input, options);
+    } catch (error) {
+      signal?.throwIfAborted();
+      // Browser fetch rejects with TypeError when a connection changes. Retry
+      // this idempotent read once, before HTTP handling or body parsing.
+      if (!(error instanceof TypeError)) throw error;
+    }
+    await new Promise<void>((ready) => setTimeout(ready, 100));
+    signal?.throwIfAborted();
+    return fetcher(input, options);
+  };
+
+  return requestJson<Result>(recoverNetworkRead, path, {
+    ...READ_OPTIONS,
+    method: "GET",
+    signal: signal ?? null,
+  });
 }
 
 async function requestJson<Result>(
