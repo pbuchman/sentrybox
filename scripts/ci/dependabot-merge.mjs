@@ -288,6 +288,22 @@ export async function processRun(event, app, api) {
     job.conclusion !== "success"
   )
     return "Missing verified quality check";
+  // The merge endpoint pins only the head. Strict server-side checks close
+  // the race with a concurrent push to main; the App has no bypass rights.
+  const rules = await api(root + "/rules/branches/main");
+  if (
+    !Array.isArray(rules) ||
+    !rules.some(
+      (rule) =>
+        rule.type === "required_status_checks" &&
+        rule.parameters?.strict_required_status_checks_policy === true &&
+        rule.parameters.required_status_checks?.some(
+          (check) =>
+            check.context === "quality" && check.integration_id === 15368,
+        ),
+    )
+  )
+    return "A strict GitHub Actions quality rule on main is required";
   const final = await read();
   if (!final || final.main !== candidate.main || !hash.test(final.base))
     return "PR or main changed during verification";

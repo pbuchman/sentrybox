@@ -89,6 +89,17 @@ function fixture(...dependencies) {
     commit,
     alerts: [],
     writes: [],
+    rules: [
+      {
+        type: "required_status_checks",
+        parameters: {
+          strict_required_status_checks_policy: true,
+          required_status_checks: [
+            { context: "quality", integration_id: 15368 },
+          ],
+        },
+      },
+    ],
     job: {
       name: "quality",
       head_sha: head,
@@ -117,6 +128,7 @@ function fixture(...dependencies) {
         state.writes.push({ path, body });
         return { merged: true, sha };
       }
+      if (path.endsWith("/rules/branches/main")) return state.rules;
       if (path.endsWith("/jobs?per_page=100"))
         return { total_count: 1, jobs: [state.job] };
       if (path.endsWith("/actions/runs/1001")) return run;
@@ -341,4 +353,35 @@ test("alert lookup failure cannot degrade into a merge", async () => {
   };
   await assert.rejects(s.execute(), /Missing alerts permission/u);
   assert.equal(s.writes.length, 0);
+});
+
+test("no PR link means no lookup or mutation, even when the head has passing CI", async () => {
+  const s = fixture(["lib", "minor"]);
+  s.run.pull_requests = [];
+  s.api = async () => assert.fail("no candidate should be inferred");
+  assert.match(await s.execute(), /Not a successful/u);
+});
+test("no mutation without a strict GitHub Actions quality rule on current main", async () => {
+  for (const change of [
+    (s) => (s.rules = []),
+    (s) => (s.rules[0].parameters.strict_required_status_checks_policy = false),
+    (s) =>
+      (s.rules[0].parameters.required_status_checks[0].context =
+        "quality-copy"),
+    (s) =>
+      (s.rules[0].parameters.required_status_checks[0].integration_id = 999),
+  ]) {
+    const s = fixture(["lib", "minor"]);
+    change(s);
+    await s.execute();
+    assert.deepEqual(s.writes, []);
+  }
+  const yaml = await readFile(
+    new URL("../../.github/workflows/dependabot-merge.yml", import.meta.url),
+    "utf8",
+  );
+  assert.match(
+    yaml,
+    /vars\.SENTRYBOX_DEPENDABOT_POLICY == 'strict-quality-no-bypass'/u,
+  );
 });

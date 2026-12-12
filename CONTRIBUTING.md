@@ -29,7 +29,8 @@ runs from the default branch after a successful pull-request CI run. It accepts
 signed Dependabot patch/minor updates and Docker digest-only changes. Each major
 in a group must be linked to an open GitHub Dependabot alert for **that PR,
 package and ecosystem**. Titles and labels never authorize a merge. Unclassified
-updates and unrelated edits require manual review.
+updates and unrelated edits require manual review. Docker majors remain manual:
+GitHub's advisory ecosystem has no Docker category to verify the exception.
 
 Configure a dedicated GitHub App installed only on this repository. Grant
 **Contents** and **Pull requests** write for normal SHA-guarded merges and branch
@@ -44,11 +45,19 @@ would suppress those runs.
 
 The workflow never checks out PR code. Stale eligible branches request a GitHub
 refresh and wait for fresh CI. Conflicts, human edits and failed checks remain for
-manual resolution. The merge API pins the head, not the base: requiring the
-`quality` check with an up-to-date branch in repository rules additionally guards
-against a simultaneous unrelated push to main. No repository rules are changed
-by this workflow.
+manual resolution. Missing or ambiguous CI-to-PR links cause no action.
+
+Before enabling, require an active ruleset on `main` with strict **Require
+branches to be up to date** and `quality` from GitHub Actions (integration
+`15368`). The merge API pins only the head. The workflow rechecks this rule
+before writing. Verify that the App cannot bypass it: GitHub hides bypass
+actors from read-only ruleset clients. Only after that verification set the
+Actions variable `SENTRYBOX_DEPENDABOT_POLICY` to `strict-quality-no-bypass`.
+Unset the variable before changing the rules or installation. This workflow
+does not edit repository settings.
 
 Run `node --test test/ci/dependabot-merge.test.mjs` locally. After activation,
 check the workflow log and the resulting `CI` and `Release SentryBox Image` runs
-on the merge SHA. An ordinary major must stay open.
+on the merge SHA. Confirm that a real branch refresh is signed by GitHub as
+the dedicated App and starts fresh CI before merge. An ordinary major must
+stay open.
