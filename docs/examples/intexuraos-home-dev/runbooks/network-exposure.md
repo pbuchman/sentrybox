@@ -189,10 +189,11 @@ rate rule no looser than the SentryBox source budget and verify its response
 does not expose a project or key. Caddy and the application remain the final
 enforcement points even when an edge rule is absent or misconfigured.
 
-When the rules list individual project paths, use the numeric `project.id`
-from each creation receipt to form `/api/<id>/envelope/`, including the
-trailing slash. For each new project on Home Dev, have an authorized operator
-update both rules on `errors.intexuraos.cloud` in this order.
+When the rules list individual project paths, copy only the path from the
+dashboard's Ingestion URL or use the numeric `project.id` from the private
+API or CLI receipt to form `/api/<id>/envelope/`. Include the trailing slash.
+For each new project on Home Dev, have an authorized operator update both
+rules on `errors.intexuraos.cloud` in this order.
 
 1. Add the exact path to **SentryBox ingest source budget** for `POST`.
    Preserve the source grouping, threshold and mitigation period.

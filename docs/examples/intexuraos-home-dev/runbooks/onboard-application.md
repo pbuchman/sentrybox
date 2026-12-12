@@ -67,7 +67,7 @@ project ID, key and event environment must agree. For an uncertain result,
 retry with the same name, slug, environment and operation ID and a fresh output
 path. A token for one environment cannot create projects in the other.
 
-Check both returned project IDs against the [public ingest rules](network-exposure.md#configure-cloudflare-tunnel).
+On Home Dev, check both returned project IDs against the [public ingest rules](network-exposure.md#configure-cloudflare-tunnel).
 A successful creation receipt and a healthy liveness endpoint can coexist
 with an HTTP 403 from Cloudflare for a new envelope path.
 
