@@ -10,6 +10,10 @@ before its first event. Configure the client with the returned DSN and
 `environment: "staging"`. No restart, reload, manifest change, or dashboard
 refresh is needed for routine creation.
 
+On Home Dev, check the [Cloudflare ingest rules](network-exposure.md#configure-cloudflare-tunnel)
+for each new project before testing delivery. The private API registers the
+project in SentryBox. It does not update Cloudflare's project path lists.
+
 The same operation is available to an approved CLI or API client:
 
 ```bash
@@ -62,6 +66,10 @@ Each receipt holds `project` and `ingest`. Pass only `ingest.dsn` and
 project ID, key and event environment must agree. For an uncertain result,
 retry with the same name, slug, environment and operation ID and a fresh output
 path. A token for one environment cannot create projects in the other.
+
+Check both returned project IDs against the [public ingest rules](network-exposure.md#configure-cloudflare-tunnel).
+A successful creation receipt and a healthy liveness endpoint can coexist
+with an HTTP 403 from Cloudflare for a new envelope path.
 
 To verify both routes, run this Python 3 example from the repository root with
 the trusted HTTPS CA available. Each invocation sends one synthetic error
