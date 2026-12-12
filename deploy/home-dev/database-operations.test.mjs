@@ -92,6 +92,39 @@ test("preflight accepts exactly two projects and four unique environment credent
   }
 });
 
+test("mixed preflight preserves the reference matrix with additional project bindings", (t) => {
+  const current = fixture();
+  t.after(() => {
+    current.database.close();
+    rmSync(current.directory, { recursive: true, force: true });
+  });
+  current.database.exec(`
+    INSERT INTO projects(id, slug, name, enabled, created_at, updated_at)
+    VALUES (73, 'example-app-api', 'Example', 1, 'fixture', 'fixture');
+    INSERT INTO project_ingest_keys(
+      project_id, environment, public_key_hash, cors_origins_json,
+      forwarding_mode, webhook_mode, created_at, updated_at
+    ) VALUES (73, 'dev', X'0505050505050505050505050505050505050505050505050505050505050505',
+              '[]', 'disabled', 'disabled', 'fixture', 'fixture');
+  `);
+  assert.doesNotThrow(() =>
+    validatePreflightDatabase(current.databasePath, "home-dev-mixed"),
+  );
+  assert.throws(
+    () => validatePreflightDatabase(current.databasePath),
+    /credentials are not the required unique matrix/u,
+  );
+  current.database
+    .prepare(
+      "DELETE FROM project_ingest_keys WHERE project_id = 1 AND environment = 'prod'",
+    )
+    .run();
+  assert.throws(
+    () => validatePreflightDatabase(current.databasePath, "home-dev-mixed"),
+    /credentials are not the required unique matrix/u,
+  );
+});
+
 test("preflight reads an active WAL database while the writer remains open", () => {
   const current = fixture();
   try {

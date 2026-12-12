@@ -15,6 +15,13 @@ The state labels mean:
 
 ## Compatibility matrix
 
+The [Python 3 example](../examples/standalone/send-error.py) uses the standard
+library to send a single error Envelope over HTTPS. The
+[runtime project rehearsal](../../scripts/acceptance/runtime-projects.integration.mjs)
+checks its stored event IDs and project/environment pairs for `staging` and
+`prod` after server recreation. This covers direct Envelope delivery only.
+The Python Sentry SDK remains unverified.
+
 | Area                 | State             | Normative boundary                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                              |
 | -------------------- | ----------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | SDK and DSN | **Supported** | Real `@sentry/node@8.55.0` and `@sentry/node@10.69.0` each capture and flush an exception using their default HTTPS transport with a generated DSN and matching environment. Node verifies Caddy's local CA. Chromium executes `@sentry/react@8.55.0`, raises an uncaught exception and sends it with the default browser transport. Playwright checks the exact allowed-origin event ID and the absence of the denied-origin event after flush. The synthetic browser context accepts the local certificate. Standard DSN project/key, query-string and `X-Sentry-Auth` authentication are accepted. |
@@ -152,3 +159,9 @@ repeatable test.
 - [Sentry JavaScript SDK 8.55.0](https://github.com/getsentry/sentry-javascript/tree/8.55.0)
 - [Sentry JavaScript SDK 10.69.0](https://github.com/getsentry/sentry-javascript/tree/10.69.0)
 - [External Sentry MCP server](https://github.com/getsentry/sentry-mcp)
+
+
+The private SentryBox-native `/api/projects` catalogue and optional
+project creation endpoint are not Hosted Sentry project management APIs.
+A freshly provisioned backend DSN follows the same tested Envelope routing
+and explicit environment rules above; creation adds no new SDK surface.
