@@ -146,7 +146,7 @@ test("shows a zero-event creation immediately and ignores a pre-commit catalogue
         result.ingest.dsn,
     ).toBe(true);
     await expect(
-      page.locator(".project-navigation").getByText(created.name),
+      page.locator(".project-navigation .project-link").getByText(created.name),
     ).toBeAttached();
     release();
     await dialog.getByRole("button", { name: "Done" }).click();
@@ -201,7 +201,9 @@ test("an already-open tab observes a separately committed empty project within t
     new RegExp(`/\\?project=current&status=resolved$`, "u"),
   );
   await expect(other).toHaveURL(otherUrlBeforeCommit);
-  expect(new URL(other.url()).searchParams.has("project")).toBe(false);
+  expect(new URL(other.url()).searchParams.getAll("project")).toEqual([
+    original.slug,
+  ]);
   expect(state.posts).toHaveLength(1);
 });
 
@@ -355,4 +357,106 @@ test("returns keyboard focus to the dialog after a denied create", async ({
   await page.keyboard.press("Shift+Tab");
   await expect(token).toBeFocused();
   expect(state.posts).toHaveLength(0);
+});
+test("shows Unicode and slug limits before submission and focuses the first problem through rotation", async ({
+  context,
+  page,
+}) => {
+  const state = await installApi(context);
+  await page.setViewportSize({ width: 390, height: 844 });
+  await page.goto(existingQuery);
+  await page.getByRole("button", { name: "New project" }).click();
+  const form = page.getByRole("dialog", { name: "New project" });
+  const name = form.getByLabel("Project name"),
+    slug = form.getByLabel("Project slug");
+  await name.fill(" " + "𐐀".repeat(101) + " ");
+  await slug.fill("Bad_slug");
+  await expect(name).toHaveAttribute("aria-invalid", "true");
+  await expect(form.getByText(/101 of 100/)).toBeVisible();
+  await expect(slug).toHaveAttribute("aria-invalid", "true");
+  await form.getByRole("button", { name: "Create project" }).click();
+  await expect(name).toBeFocused();
+  await page.setViewportSize({ width: 844, height: 390 });
+  await expect(name).toBeFocused();
+  await expect(name).toBeInViewport();
+  await name.fill("  " + "Z\u0307".repeat(100) + " ");
+  await expect(form.getByText(/100 of 100/)).toBeVisible();
+  await expect(name).toHaveAttribute("aria-invalid", "false");
+  await form.getByRole("button", { name: "Create project" }).click();
+  await expect(slug).toBeFocused();
+  await slug.fill("a".repeat(64));
+  await expect(slug).toHaveAttribute("aria-invalid", "true");
+  await slug.fill("shop-api");
+  await form.getByRole("button", { name: "Create project" }).click();
+  await expect(form.getByLabel("Provisioning token")).toBeFocused();
+  await form.getByRole("button", { name: "Cancel" }).click();
+  expect(state.posts).toHaveLength(0);
+});
+test("keeps the public fields on conflict and does not send a second request while pending", async ({
+  context,
+  page,
+}) => {
+  const state = await installApi(context);
+  const release = Promise.withResolvers<void>();
+  let attempts = 0;
+  await page.route("**/api/projects", async (route) => {
+    if (route.request().method() !== "POST") {
+      await route.fallback();
+      return;
+    }
+    attempts++;
+    await release.promise;
+    await route.fulfill({ status: 409, json: {} });
+  });
+  await page.goto(existingQuery);
+  await page.getByRole("button", { name: "New project" }).click();
+  const form = page.getByRole("dialog", { name: "New project" });
+  const name = form.getByLabel("Project name"),
+    slug = form.getByLabel("Project slug"),
+    token = form.getByLabel("Provisioning token");
+  await name.fill(created.name);
+  await slug.fill(created.slug);
+  await token.fill(syntheticBearer);
+  const button = form.getByRole("button", { name: "Create project" });
+  try {
+    await button.click();
+    await expect(button).toBeDisabled();
+    await page.keyboard.press("Enter");
+    await expect.poll(() => attempts).toBe(1);
+  } finally {
+    release.resolve();
+  }
+  await expect(form.getByRole("alert")).toContainText("already in use");
+  await expect(name).toHaveValue(created.name);
+  await expect(slug).toHaveValue(created.slug);
+  expect((await token.inputValue()) === "").toBe(true);
+  expect(attempts).toBe(1);
+  expect(state.posts).toHaveLength(0);
+});
+test("separates the URL and DSN and opens only the verified empty project", async ({
+  context,
+  page,
+}) => {
+  const state = await installApi(context);
+  await page.goto(existingQuery);
+  await page.getByRole("button", { name: "New project" }).click();
+  const form = page.getByRole("dialog", { name: "New project" });
+  await form.getByLabel("Project name").fill(created.name);
+  await form.getByLabel("Project slug").fill(created.slug);
+  await form.getByLabel("Provisioning token").fill(syntheticBearer);
+  await form.getByRole("button", { name: "Create project" }).click();
+  await expect(form.getByRole("button", { name: "Copy URL" })).toBeVisible();
+  await expect(form.getByRole("button", { name: "Copy DSN" })).toBeVisible();
+  expect(
+    await form
+      .locator("code")
+      .evaluateAll(
+        (nodes) =>
+          nodes.length === 2 && nodes[0]?.textContent !== nodes[1]?.textContent,
+      ),
+  ).toBe(true);
+  await form.getByRole("button", { name: "Open project" }).click();
+  await expect(form).toHaveCount(0);
+  await expect(page).toHaveURL(/project=empty-project&status=unresolved/);
+  expect(state.posts).toHaveLength(1);
 });

@@ -2372,3 +2372,41 @@ kbd {
     display: inline;
   }
 }
+.project-create-form,
+.project-create-result {
+  grid-template-columns: minmax(0, 1fr);
+  gap: 12px;
+}
+.project-create-form .project-hint {
+  color: var(--muted);
+  font-size: 12px;
+  margin-block-start: -8px;
+}
+.project-create-form .invalid {
+  color: var(--error-deep);
+  font-weight: 550;
+}
+.project-create-form input {
+  min-width: 0;
+  border-radius: var(--radius);
+  scroll-margin-block: 12px;
+}
+.project-create-form input[aria-invalid="true"] {
+  border-color: var(--error);
+}
+.project-dialog .icon-button {
+  display: inline-grid;
+  place-items: center;
+}
+@media (max-width: 760px), (max-height: 480px) {
+  .project-dialog {
+    padding-bottom: max(14px, env(safe-area-inset-bottom));
+  }
+  .project-dialog :is(input, button) {
+    min-height: 44px;
+    min-width: 44px;
+  }
+  .project-dialog input {
+    font-size: 16px;
+  }
+}

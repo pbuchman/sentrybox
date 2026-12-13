@@ -119,17 +119,31 @@ export function projectReceipt(
   };
 }
 
+export function projectName(raw: string): string {
+  return raw.trim().normalize("NFC");
+}
+
+export function projectFormErrors(
+  slug: string,
+  rawName: string,
+): Partial<Record<"slug" | "name", string>> {
+  const name = projectName(rawName);
+  const errors: Partial<Record<"slug" | "name", string>> = {};
+  if (!name.length) errors.name = "Enter a project name.";
+  else if (/[\p{Cc}\p{Cs}]/u.test(name))
+    errors.name = "Remove control characters or invalid Unicode from the name.";
+  else if ([...name].length > 100)
+    errors.name = "Shorten the project name to 100 characters.";
+  if (!/^[a-z][a-z0-9-]{0,62}$/u.test(slug))
+    errors.slug =
+      "Use 1–63 lowercase letters, digits or hyphens. Start with a letter.";
+  return errors;
+}
+
 export function canonicalProjectForm(
   slug: string,
   rawName: string,
 ): ProjectForm | null {
-  const name = rawName.trim().normalize("NFC");
-  if (
-    !/^[a-z][a-z0-9-]{0,62}$/u.test(slug) ||
-    name.length === 0 ||
-    [...name].length > 100 ||
-    /[\p{Cc}\p{Cs}]/u.test(name)
-  )
-    return null;
-  return { slug, name };
+  if (Object.keys(projectFormErrors(slug, rawName)).length) return null;
+  return { slug, name: projectName(rawName) };
 }
