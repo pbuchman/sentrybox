@@ -31,3 +31,26 @@ it("keeps markers specific to project, group, creation and generation, including
   ).not.toBe(archiveKey(row));
   expect(pruneArchive([...hidden], [], [row])).toEqual([]);
 });
+it("keeps later generations and creation times when an older row arrives", async () => {
+  const api = createFixtureApi();
+  const page = await api.operatorIssues(
+    new URLSearchParams("project=intexuraos"),
+    new AbortController().signal,
+  );
+  const first = page.items.find((row) => row.id === 41)!;
+  const old = { ...first, generation: 9 };
+  const next = { ...first, generation: 10 };
+  const replacement = { ...first, createdAt: first.lastSeen };
+  const keys = [
+    archiveKey(first),
+    archiveKey(old),
+    archiveKey(next),
+    archiveKey(replacement),
+  ];
+  expect(pruneArchive(keys, [old])).toEqual(keys.slice(1));
+  expect(pruneArchive(keys, [{ ...old, status: "resolved" }])).toEqual(
+    keys.slice(2),
+  );
+  expect(pruneArchive(keys, [next])).toEqual(keys.slice(2));
+  expect(pruneArchive(keys, [replacement])).toEqual(keys.slice(3));
+});

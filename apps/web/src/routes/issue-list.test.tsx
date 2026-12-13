@@ -20,20 +20,22 @@ import {
 } from "../preferences.js";
 
 function updateArchive(archive: readonly string[]) {
+  storeArchive(archive)();
+}
+
+function storeArchive(archive: readonly string[]) {
   const key = preferenceKey("live");
   const oldValue = localStorage.getItem(key);
   expect(savePreferences("live", { ...readPreferences("live"), archive })).toBe(
     true,
   );
-  fireEvent(
-    window,
-    new StorageEvent("storage", {
-      key,
-      oldValue,
-      newValue: localStorage.getItem(key),
-      storageArea: localStorage,
-    }),
-  );
+  const event = new StorageEvent("storage", {
+    key,
+    oldValue,
+    newValue: localStorage.getItem(key),
+    storageArea: localStorage,
+  });
+  return () => fireEvent(window, event);
 }
 
 describe("project-first issue list", () => {
@@ -689,6 +691,117 @@ describe("bounded queue", () => {
       await screen.findByRole("link", { name: /Item 100/ }),
     ).not.toBeNull();
     expect(operatorIssues).toHaveBeenCalledTimes(3);
+  });
+  it.each(["list", "detail"] as const)(
+    "a late resolved %s cannot expire a newly added or replaced marker",
+    async (route) => {
+      const api = createFixtureApi();
+      const read = () =>
+        api.operatorIssues(
+          new URLSearchParams("project=intexuraos"),
+          new AbortController().signal,
+        );
+      const initial = (await read()).items.find((row) => row.id === 41)!;
+      expect(await api.mutateIssue("resolve", 41, initial.validator)).toBe(
+        "confirmed",
+      );
+      const page = await read();
+      const resolved = page.items.find((row) => row.id === 41)!;
+      const detail = await api.getIssue(41, new AbortController().signal);
+      const marker = archiveKey(resolved);
+      const unrelated = archiveKey(page.items.find((row) => row.id === 45)!);
+      const held = Promise.withResolvers<void>();
+      const operatorIssues = vi.fn(async () => {
+        await held.promise;
+        return page;
+      });
+      const getIssue = vi.fn(async () => {
+        await held.promise;
+        return detail;
+      });
+      const path =
+        "/?project=intexuraos&" +
+        (route === "list" ? "status=all" : "issue=41");
+      window.history.replaceState({}, "", path);
+      if (route === "detail") updateArchive([marker]);
+      const view = render(<App api={{ ...api, operatorIssues, getIssue }} />);
+      await waitFor(() =>
+        expect(
+          route === "list" ? operatorIssues : getIssue,
+        ).toHaveBeenCalledTimes(1),
+      );
+      if (route === "detail") updateArchive([]);
+      expect(await api.mutateIssue("reopen", 41, resolved.validator)).toBe(
+        "confirmed",
+      );
+      const reopened = (await read()).items.find((row) => row.id === 41)!;
+      expect(archiveKey(reopened)).toBe(marker);
+      updateArchive([marker, unrelated]);
+      await act(async () => held.resolve());
+      if (route === "list") await typeErrorLink(41);
+      else await screen.findByLabelText("Selected occurrence metadata");
+      expect(readPreferences("live").archive).toEqual([marker, unrelated]);
+      view.unmount();
+
+      // A new read after a real resolution still expires its exact marker.
+      expect(await api.mutateIssue("resolve", 41, reopened.validator)).toBe(
+        "confirmed",
+      );
+      window.history.replaceState({}, "", path);
+      render(<App api={api} />);
+      await waitFor(() =>
+        expect(readPreferences("live").archive).toEqual([unrelated]),
+      );
+    },
+  );
+
+  it("distinguishes a re-added marker from an unchanged one across queued storage events", async () => {
+    const { api, page } = await synthetic();
+    const items = page.items
+      .slice(0, 2)
+      .map((row) => ({ ...row, status: "resolved" as const }));
+    const markers = items.map(archiveKey);
+    const pending = Promise.withResolvers<void>();
+    const operatorIssues = vi.fn(async () => {
+      await pending.promise;
+      return { ...page, items };
+    });
+    window.history.replaceState({}, "", "/?project=intexuraos&status=all");
+    updateArchive(markers);
+    render(<App api={{ ...api, operatorIssues }} />);
+    await waitFor(() => expect(operatorIssues).toHaveBeenCalledTimes(1));
+    const unarchived = storeArchive(markers.slice(1));
+    const archived = storeArchive(markers);
+    // Both notifications arrive after the second edit has reached storage.
+    unarchived();
+    archived();
+    await act(async () => pending.resolve());
+    await screen.findAllByRole("checkbox", { name: /^Select issue / });
+    expect(readPreferences("live").archive).toEqual([markers[0]]);
+  });
+
+  it("does not apply an old resolved row again when appending a different page", async () => {
+    const { api, page } = await synthetic();
+    const resolved = page.items.find((row) => row.status === "resolved")!;
+    const marker = archiveKey(resolved);
+    const operatorIssues = vi.fn(async (params: URLSearchParams) =>
+      params.has("cursor")
+        ? {
+            ...page,
+            items: page.items.filter((row) => row !== resolved),
+            facets: null,
+          }
+        : { ...page, items: [resolved], nextCursor: "next" },
+    );
+    window.history.replaceState({}, "", "/?project=intexuraos&status=all");
+    render(<App api={{ ...api, operatorIssues }} />);
+    const more = await screen.findByRole("button", { name: "Load more" });
+    updateArchive([marker]);
+    expect(readPreferences("live").archive).toEqual([marker]);
+    fireEvent.click(more);
+    await typeErrorLink(41);
+    expect(readPreferences("live").archive).toEqual([marker]);
+    expect(operatorIssues).toHaveBeenCalledTimes(2);
   });
   it("keeps an in-flight target but drops its selection after it was hidden and restored", async () => {
     const { api, page } = await synthetic();

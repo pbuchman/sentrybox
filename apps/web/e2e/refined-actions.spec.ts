@@ -113,7 +113,7 @@ async function isolated(
   page.on("close", () => {
     void app.close().then(() => database.close());
   });
-  await page.route(
+  await page.context().route(
     (url) => url.pathname.startsWith("/api/"),
     async (route) => {
       const req = route.request();
@@ -608,3 +608,49 @@ test("demo retry persists across a review with no network request", async ({
   await expect(button(page, "Retry delivery")).toHaveCount(0);
   expect(writes).toEqual([]);
 });
+for (const route of ["list", "detail"]) {
+  test(
+    "a stale resolved " + route + " keeps a second tab's post-reopen archive",
+    async ({ page, context }) => {
+      const { writes } = await isolated(page);
+      const base = privateTest + "/?project=shop-api";
+      const other = await context.newPage();
+      await page.goto(base + "&issue=1");
+      await button(page, "Resolve").click();
+      await expect(page.getByText("Issue resolved.")).toBeVisible();
+      await other.goto(base + (route === "list" ? "&status=all" : "&issue=1"));
+      if (route === "list")
+        await expect(other.locator('[data-issue-row="1"]')).toContainText(
+          "Resolved",
+        );
+      else await expect(metadata(other)).toBeVisible();
+      await more(page).click();
+      await button(page, "Reopen").click();
+      await expect(button(page, "Resolve")).toBeEnabled();
+      await other.evaluate(() => {
+        window.addEventListener(
+          "storage",
+          () => {
+            document.body.dataset.received = "true";
+          },
+          { once: true },
+        );
+      });
+      await more(page).click();
+      await button(page, "Archive here").click();
+      await expect(other.locator("body")).toHaveAttribute(
+        "data-received",
+        "true",
+      );
+      await page.goto(base + "&status=archived");
+      await expect(page.locator('[data-issue-row="1"]')).toBeVisible();
+      await button(page, "Open").click();
+      await expect(page.locator(".archive-note")).toBeVisible();
+      await expect(page.locator('[data-issue-row="1"]')).toHaveCount(0);
+      expect(writes.map((write) => write.url)).toEqual([
+        "/api/issues/1/resolve",
+        "/api/issues/1/reopen",
+      ]);
+    },
+  );
+}

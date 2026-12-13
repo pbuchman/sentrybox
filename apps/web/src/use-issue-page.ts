@@ -1,12 +1,18 @@
 import { useCallback, useLayoutEffect, useRef, useState } from "react";
 import { ApiRequestError, type OperatorApi } from "./api/client.js";
 import type { IssuePage } from "./api/operator-contract.js";
+import type { ObserveArchive } from "./local-archive.js";
+import { usePreferences } from "./preferences.js";
 import { operatorParams } from "./issue-query.js";
 
 import type { ReturnPoint } from "./return-point.js";
 type Empty = "retention" | "resolved" | "filtered";
 interface Snapshot extends IssuePage {
   readonly first: IssuePage;
+  readonly archiveRead: {
+    readonly from: number;
+    readonly observe: ObserveArchive;
+  };
   readonly depth: number;
   readonly seen: ReadonlySet<string>;
   readonly updates: boolean;
@@ -52,6 +58,7 @@ export function useIssuePage(
   restore?: ReturnPoint,
 ) {
   const key = applied.toString();
+  const { beginArchiveRead } = usePreferences();
   const [page, setPage] = useState<Snapshot | null>(null);
   const [busy, setBusy] = useState<Operation | null>(null);
   const [failure, setFailure] = useState<Failure | null>(null);
@@ -90,6 +97,7 @@ export function useIssuePage(
       const rows = new Map(
         (more ? previous?.items : [])?.map((item) => [item.id, item]),
       );
+      const archiveRead = { from: rows.size, observe: beginArchiveRead() };
       let header = more ? previous : null;
       let serverTime: string;
       let cursor = header?.nextCursor ?? null;
@@ -123,6 +131,7 @@ export function useIssuePage(
           header ??= {
             ...incoming,
             first: incoming,
+            archiveRead,
             seen,
             updates,
             empty: null,
@@ -139,6 +148,7 @@ export function useIssuePage(
         if (signal.aborted) return null;
         const snapshot = {
           ...header,
+          archiveRead,
           serverTime,
           items: [...rows.values()],
           nextCursor: cursor,
@@ -164,7 +174,7 @@ export function useIssuePage(
         }
       }
     },
-    [api, key, publish],
+    [api, key, publish, beginArchiveRead],
   );
   useLayoutEffect(() => {
     publish(null);

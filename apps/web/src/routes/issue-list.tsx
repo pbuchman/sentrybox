@@ -274,13 +274,13 @@ export function IssueList({
     (row) => row.status === "unresolved" && archive.has(archiveKey(row)),
   ).length;
   useEffect(() => {
-    const keys = pruneArchive(prefs.archive, loaded);
-    if (
-      keys.length !== prefs.archive.length &&
-      !change(({ archive }) => ({ archive: pruneArchive(archive, loaded) }))
-    )
-      setArchiveFailed(true);
-  }, [loaded, prefs.archive, change]);
+    if (!state) return;
+    const { from, observe } = state.archiveRead;
+    const incoming = state.items
+      .slice(from)
+      .filter((row) => scopeIncludes(context, row.project));
+    if (!observe(incoming)) setArchiveFailed(true);
+  }, [state, context]);
   const eligible = visible.filter(
     (item) =>
       !unknown.has(item.id) &&

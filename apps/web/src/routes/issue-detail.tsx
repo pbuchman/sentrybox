@@ -3,6 +3,7 @@ import {
   eligibleDelivery,
   unchangedDelivery,
 } from "../components/retry-delivery-dialog.js";
+import { archiveKey, type ObserveArchive } from "../local-archive.js";
 import { usePreferences } from "../preferences.js";
 import {
   currentOwner,
@@ -66,6 +67,7 @@ interface IssueDetailProps {
 }
 
 interface DetailState {
+  readonly observeArchive: ObserveArchive;
   readonly issue: IssueDetailModel;
   readonly system: SystemStatus | null;
 }
@@ -81,6 +83,7 @@ export function IssueDetail(props: IssueDetailProps) {
   } = props;
   const [notice, setNotice] = useState<DetailNotice | null>(null);
   const [state, setState] = useState<DetailState | null>(null);
+  const { beginArchiveRead } = usePreferences();
   const [error, setError] = useState<"missing" | "unavailable" | null>(null);
   const [retry, setRetry] = useState(0);
   const [attempted, setAttempted] = useState(false);
@@ -122,12 +125,13 @@ export function IssueDetail(props: IssueDetailProps) {
     if (linkProblem) return;
     const controller = new AbortController();
     const { signal } = controller;
+    const observeArchive = beginArchiveRead();
     void Promise.all([
       api.getIssue(issueId, signal),
       safeRead(() => api.getSystemStatus()),
     ])
       .then(([issue, system]) => {
-        if (!signal.aborted) setState({ issue, system });
+        if (!signal.aborted) setState({ issue, system, observeArchive });
       })
       .catch((reason: unknown) => {
         if (!signal.aborted)
@@ -138,7 +142,7 @@ export function IssueDetail(props: IssueDetailProps) {
           );
       });
     return () => controller.abort();
-  }, [api, issueId, retry, linkProblem]);
+  }, [api, issueId, retry, linkProblem, beginArchiveRead]);
   if (linkProblem) {
     return (
       <main id="main-content" className="standalone-state" role="alert">
@@ -270,9 +274,7 @@ function VerifiedIssue({
     batchGate.busy;
   const { prefs, change } = usePreferences();
   const { issue } = state;
-  const markerPrefix = issue.project.slug + "#" + String(issue.id) + "@";
-  const marker =
-    markerPrefix + issue.createdAt + "/" + String(issue.generation);
+  const marker = archiveKey(issue);
   const archived = prefs.archive.includes(marker);
   const livePreferences = useRef(prefs);
   livePreferences.current = prefs;
@@ -331,15 +333,9 @@ function VerifiedIssue({
     };
   }, []);
   useEffect(() => {
-    const retain = (key: string) =>
-      !key.startsWith(markerPrefix) ||
-      (issue.status === "unresolved" && key === marker);
-    if (
-      prefs.archive.some((key) => !retain(key)) &&
-      !change(({ archive }) => ({ archive: archive.filter(retain) }))
-    )
+    if (!state.observeArchive([state.issue]))
       setActionError("Archive not saved. Check browser storage and try again.");
-  }, [prefs.archive, markerPrefix, marker, issue.status, change]);
+  }, [state]);
 
   const closeMenu = () => {
     if (menu.current) menu.current.open = false;
