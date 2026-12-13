@@ -1,5 +1,6 @@
 import assert from "node:assert/strict";
 import { mkdtemp, mkdir, readFile, rm, writeFile } from "node:fs/promises";
+import { createRequire } from "node:module";
 import { tmpdir } from "node:os";
 import { dirname, join, resolve } from "node:path";
 import test from "node:test";
@@ -451,6 +452,129 @@ test("permits a clause-scoped maintainer-intent replacement disclaimer", async (
 });
 
 const repositoryRoot = resolve(import.meta.dirname, "../..");
+
+test("the README identifies the matching occurrence, application frames and query", async () => {
+  const text = (await readFile(resolve(repositoryRoot, "README.md"), "utf8")).replace(/\s+/gu, " ");
+  for (const value of [
+    "intexuraos#41", "whatsapp-service", "intexuraos#45", "checkout-worker",
+    "fixture-41-0", "11:56 UTC", "production", "2026.07.30-a",
+    "processRequest", "src/workflows/process-request.ts:42:17",
+    "handleWebhook", "src/routes/webhook.ts:119:9",
+    "Matching logs", "Copy query", '{environment="production",service="whatsapp-service"} |= "req-41-0"',
+    "staging", "Show issues", "48 of 143", "fixture-41-1", "11:31 UTC", "worker-service", "2026.07.29-b",
+    "pnpm dev:web:fixtures",
+  ]) {
+    assert.ok(text.includes(value), `Missing walkthrough evidence: ${value}`);
+  }
+  assert.doesNotMatch(text, /View LogQL query/iu);
+});
+
+test("the README shows the product mark and labels each capture at its actual viewport", async () => {
+  const readme = await readFile(resolve(repositoryRoot, "README.md"), "utf8");
+  const images = new Map(
+    [...readme.matchAll(/!\[([^\]\n]+)\]\(docs\/images\/([^()]+)\)/gu)]
+      .map(([, alt, file]) => [file, alt]),
+  );
+  const mark = "sentrybox-mark.svg";
+  assert.match(images.get(mark) ?? "", /cube/iu);
+  const svg = await readFile(resolve(repositoryRoot, "docs/images", mark), "utf8");
+  const html = await readFile(resolve(repositoryRoot, "apps/web/index.html"), "utf8");
+  const [, favicon] = html.match(/href="data:image\/svg\+xml,([^"]+)"/u);
+  const normalize = (xml) => xml.replaceAll("'", '"').replace(/>\s+</gu, "><").trim();
+  assert.equal(
+    normalize(svg),
+    normalize(decodeURIComponent(favicon)).replace("viewBox=", 'width="32" height="32" viewBox='),
+  );
+
+  for (const [file, width, height, description] of [
+    ["fixture-issues.png", 1440, 900, /#41.*whatsapp-service.*#45.*checkout-worker/iu],
+    ["fixture-occurrence.png", 1440, 900, /fixture-41-0.*processRequest.*handleWebhook/u],
+    ["fixture-dark.png", 1440, 900, /staging.*48 of 143/iu],
+    ["fixture-mobile.png", 390, 844, /fixture-41-1.*worker-service/u],
+  ]) {
+    assert.match(images.get(file) ?? "", description, file);
+    const png = await readFile(resolve(repositoryRoot, "docs/images", file));
+    assert.equal(png.toString("hex", 0, 8), "89504e470d0a1a0a", file);
+    assert.equal(png.toString("ascii", 12, 16), "IHDR", file);
+    assert.equal(png.readUInt32BE(16), width, file);
+    assert.equal(png.readUInt32BE(20), height, file);
+    const caption = readme.split(`(docs/images/${file})`)[1].trimStart().split("\n")[0];
+    assert.ok(caption.includes(`${width} × ${height}`), file);
+  }
+});
+
+// Run with SENTRYBOX_VERIFY_DEMO=1 and pnpm dev:web:fixtures in a second terminal.
+// The standard documentation check also runs in CI before browsers are installed.
+if (process.env.SENTRYBOX_VERIFY_DEMO === "1") {
+  test("repeats the README investigation in the browser fixture", async (t) => {
+    const requireWeb = createRequire(resolve(repositoryRoot, "apps/web/package.json"));
+    const { chromium, expect } = requireWeb("@playwright/test");
+    const browser = await chromium.launch();
+    t.after(() => browser.close());
+
+    const origin = "http://127.0.0.1:4173";
+    const page = await browser.newPage({
+      viewport: { width: 1440, height: 900 },
+      serviceWorkers: "block",
+    });
+    const unexpected = [];
+    await page.route("**/*", (route) => {
+      const request = route.request();
+      const url = new URL(request.url());
+      if (url.origin !== origin || url.pathname.startsWith("/api/") || request.method() !== "GET") {
+        unexpected.push(url.pathname);
+        return route.abort();
+      }
+      return route.continue();
+    });
+    const button = (name) => page.getByRole("button", { name, exact: true });
+    const issue = (id, service) =>
+      page.getByRole("link", {
+        name: `intexuraos#${id} · ${service} · TypeError: Cannot read properties of undefined`,
+        exact: true,
+      });
+    const selected = page.getByRole("group", { name: "Selected occurrence metadata" });
+    await page.goto(origin);
+    await expect(page.getByText(/Demo · Synthetic data/u)).toBeVisible();
+    await page.getByRole("main").getByRole("button", { name: "IntexuraOS" }).click();
+    await expect(issue(45, "checkout-worker")).toBeVisible();
+    await expect(page.getByRole("cell", { name: "21 retained events", exact: true })).toBeVisible();
+    await expect(page.getByRole("cell", { name: "143 retained events", exact: true })).toBeVisible();
+    await issue(41, "whatsapp-service").click();
+    await expect(selected).toBeVisible();
+    await expect(selected).toContainText(/fixture-41-0.*11:56:00 UTC.*whatsapp-service.*production.*2026\.07\.30-a/su);
+
+    const frames = page.getByRole("list", { name: "Application stack frames" }).getByRole("listitem");
+    await expect(frames).toHaveCount(2);
+    await expect(frames.nth(0)).toBeInViewport();
+    await expect(frames.nth(1)).toBeInViewport();
+    await expect(frames.nth(0)).toContainText(/processRequest.*src\/workflows\/\s*process-request\.ts:42:17/su);
+    await expect(frames.nth(1)).toContainText(/handleWebhook.*src\/routes\/\s*webhook\.ts:119:9/su);
+    const logs = page.getByRole("region", { name: "Matching logs" });
+    await expect(logs.getByRole("button", { name: "Copy query" })).toBeVisible();
+    await expect(logs.locator("code")).toBeVisible();
+    await expect(logs.locator("code")).toHaveText('{environment="production",service="whatsapp-service"} |= "req-41-0"');
+
+    await button("Issues").click();
+    await button("Filters").click();
+    await page.getByRole("group", { name: "Environment" }).getByRole("checkbox", { name: "staging 48" }).check();
+    await button("Show issues").click();
+    await issue(41, "worker-service").click();
+    await expect(page.getByText("48 of 143 retained events match")).toBeVisible();
+    await expect(selected).toContainText(/fixture-41-1.*11:31:00 UTC.*worker-service.*staging.*2026\.07\.29-b/su);
+    await button("All events").click();
+    await button("Latest").click();
+    await expect(selected).toContainText("fixture-41-0");
+    await expect(page.getByText("Outside the current filters")).toBeVisible();
+    await button("Return to matches").click();
+    await expect(selected).toContainText("fixture-41-1");
+    await page.setViewportSize({ width: 390, height: 844 });
+    await button("Jump to stack").click();
+    await expect(selected).toBeInViewport();
+    await expect(frames.nth(1)).toBeInViewport({ ratio: 1 });
+    assert.deepEqual(unexpected, []);
+  });
+}
 
 test("the matrix distinguishes the default HTTPS trial, the controlled emitter, and fixture evidence", async () => {
   const compatibility = await readFile(resolve(repositoryRoot, "docs/reference/sentry-compatibility.md"), "utf8");

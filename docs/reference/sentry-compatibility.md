@@ -47,6 +47,22 @@ The Python Sentry SDK remains unverified.
 | Storage              | **Partial**       | The 5 GiB value is a safety budget for the live data directory—database, WAL/SHM, temporary files, and other live-data contents—not a total installation limit. Logical payload cleanup starts above 4 GiB and targets 3.6 GiB; physical usage becomes critical at 4.75 GiB, and ingest also fails closed when free space is below 256 MiB. External backup storage is outside this budget.                                                                                                                                                                                                                                                                                                     |
 | Storage              | **Not supported** | Sentry-compatible storage backends, multi-node clustering, and unbounded local history are not provided.                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                        |
 
+## Native console and interoperability
+
+The [private operator routes](../specification.md#investigating-a-matching-event)
+add scoped search, matching occurrence history and project counts to the
+SentryBox console. The five-route compatibility facade, tested MCP tools
+and supported SDK transports keep their existing scope. Browser archives
+and saved views never change Sentry-shaped responses.
+
+The [local walkthrough](../../README.md#investigate-a-failing-webhook)
+uses a fixed clock and synthetic records. Its service change within a
+single issue demonstrates how a filter changes the selected event. The
+[server fingerprint](../specification.md#6-grouping-and-issue-lifecycle)
+includes service. Use server ingest tests for grouping and transport
+claims. A query shown under **Matching logs** is a correlation aid.
+SentryBox neither searches an external log store nor verifies a match.
+
 ## Webhook event-alert contract
 
 The configured webhook target receives a `POST` whose UTF-8 JSON body has this

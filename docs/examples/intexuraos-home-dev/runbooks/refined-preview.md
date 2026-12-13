@@ -182,6 +182,24 @@ Never replace, adopt, relabel or prune resources. A failed launch cleans up
 only objects whose ownership can still be proved. If cleanup cannot be
 verified, keep the record and escalate.
 
+## Reconcile documentation with the reviewed build
+
+Repeat the [browser demo](../../../../README.md#try-the-local-demo) from
+a clean checkout. It uses a different dataset from a seeded server preview.
+Verify the issue numbers, services, selected event, frame order, counts
+and **Matching logs** → **Copy query** against the rendered demo. Keep all
+preview addresses, records, credentials and incident data out of captures.
+
+For a documentation-only successor, record both commits and trees. Inspect
+the [Dockerfile](../../../../Dockerfile), [.dockerignore](../../../../.dockerignore)
+and actual source context. Compare the content and modes of every input
+used by the build, including copied directories, dependency files and
+build scripts. Compare the packaged application, UI assets, launcher,
+proxy recipe and acceptance harness. If equivalence cannot be proved,
+build a new reviewed preview and repeat affected checks. Keep the original
+image tied to the revision that produced it. Require independent review
+of the final diff, walkthrough and evidence before any release decision.
+
 ## Stop and reset
 
 Use separate new runs for destructive QA, UX and the receiver. A repeated
@@ -192,8 +210,10 @@ node deploy/preview/preview.mjs stop --record "$PREVIEW_RECORD"
 ```
 
 Check that the run's containers, networks, volume and disposable key have
-gone. Preserve the private ownership marker and sanitized results. Retire
-temporary build artifacts only after verification. Repeat the original
+gone. Close the run's own browser sessions and temporary access tunnels.
+Confirm the reserved listeners have been released before returning the
+allocation. Preserve the private ownership marker and sanitized results.
+Retire temporary build artifacts only after verification. Repeat the original
 read-only shared checks and compare service identity, assets and health.
 Unexpected changes block acceptance. Never invoke a shared rollback to
 clean a preview. A changed base or candidate requires fresh reconciliation
