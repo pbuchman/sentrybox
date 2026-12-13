@@ -40,7 +40,7 @@ export interface IssueListRow {
   updated_at: string;
 }
 
-interface EventSummaryRow {
+export interface EventSummaryRow {
   id: number;
   event_id: string;
   issue_id: number;
@@ -182,6 +182,12 @@ export function getIssueDetail(database: ErrorHubDatabase, issueId: number) {
   };
 }
 
+export const eventSummaryColumns = `e.id, e.event_id, e.issue_id, e.project_id, p.slug AS project_slug,
+              e.issue_generation, e.environment, e.release, e.service, e.level,
+              e.platform, e.title, e.message, e.exception_type, e.culprit,
+              e.occurred_at, e.received_at, e.request_id, e.trace_id, e.task_id,
+              e.truncated`;
+
 export function listIssueEvents(
   database: ErrorHubDatabase,
   issueId: number,
@@ -203,11 +209,7 @@ export function listIssueEvents(
   parameters.push(limit + 1);
   const rows = database
     .prepare(
-      `SELECT e.id, e.event_id, e.issue_id, e.project_id, p.slug AS project_slug,
-              e.issue_generation, e.environment, e.release, e.service, e.level,
-              e.platform, e.title, e.message, e.exception_type, e.culprit,
-              e.occurred_at, e.received_at, e.request_id, e.trace_id, e.task_id,
-              e.truncated
+      `SELECT ${eventSummaryColumns}
        FROM events AS e
        INNER JOIN projects AS p ON p.id = e.project_id
        WHERE e.issue_id = ? ${cursorSql}
@@ -433,7 +435,7 @@ function mapStoredIssue(issue: StoredIssue) {
   };
 }
 
-function mapEventSummary(row: EventSummaryRow) {
+export function mapEventSummary(row: EventSummaryRow) {
   return {
     id: row.event_id,
     rowId: row.id,
