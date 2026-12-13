@@ -2,6 +2,7 @@ import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import Fastify from "fastify";
+import { issueValidator, withIssueMatch } from "./issue-validator.js";
 import { registerExportRoutes } from "./exports.js";
 import { gunzipSync } from "node:zlib";
 import type { NormalizedEvent } from "@sentrybox/protocol";
@@ -96,6 +97,109 @@ describe("private operator API", () => {
     database.close();
   });
 
+  it("rolls back a nested lifecycle write if preparing its response fails", () => {
+    const repo = new IssueRepository(database);
+    const original = issueValidator(database, firstIssueId)!;
+    expect(() =>
+      withIssueMatch(database, firstIssueId, original, () => {
+        expect(database.inTransaction).toBe(true);
+        repo.delete(firstIssueId);
+        throw new Error("before commit");
+      }),
+    ).toThrow("before commit");
+    expect(issueValidator(database, firstIssueId)).toBe(original);
+    expect(repo.getById(firstIssueId)?.occurrenceCount).toBe(3);
+  });
+  it("requires a fresh condition after resolve or reopen and reports a missing delete separately", async () => {
+    const change = (action: string, tag: string) =>
+      app.inject({
+        method: action ? "POST" : "DELETE",
+        url: "/api/issues/" + firstIssueId + (action ? "/" + action : ""),
+        headers: {
+          host: PRIVATE_HOST,
+          origin: PRIVATE_ORIGIN,
+          "content-type": "application/json",
+          "if-match": tag,
+        },
+        payload: {},
+      });
+    for (const action of ["resolve", "reopen", ""]) {
+      const tag = issueValidator(database, firstIssueId)!;
+      expect((await change(action, tag)).statusCode).toBe(action ? 200 : 204);
+      const replay = await change(action, tag);
+      expect(replay.statusCode).toBe(action ? 412 : 404);
+      expect(replay.json().error.code).toBe(
+        action ? "stale_issue" : "not_found",
+      );
+    }
+  });
+  it.each(["resolve", "reopen", "delete"])(
+    "rejects stale %s after a backdated arrival on a second connection",
+    async (action) => {
+      const dir = mkdtempSync(join(tmpdir(), "conditional-group-"));
+      const filename = join(dir, "case.sqlite");
+      const first = openDatabase(filename);
+      migrateDatabase(first, NOW);
+      const { firstIssueId: id } = seedDatabase(first);
+      const second = openDatabase(filename);
+      const server = createPrivateApp({
+        database: first,
+        privateOrigin: new URL(PRIVATE_ORIGIN),
+        organizationSlug: "test",
+        allowedHosts: [PRIVATE_HOST],
+        allowedOrigins: [PRIVATE_ORIGIN],
+        publicIngestHosts: [PUBLIC_HOST],
+        operations: createOperationsContext(),
+        now: () => clock,
+      });
+      try {
+        const repo = new IssueRepository(first);
+        if (action === "reopen") repo.resolve(id, NOW);
+        const tag = issueValidator(first, id)!;
+        const arrival = normalizedEvent(
+          5,
+          "2026-07-28T07:00:00.000Z",
+          null,
+          "prod",
+        );
+        new IssueRepository(second).recordOccurrence({
+          ...occurrenceInput({ ...arrival, receivedAt: NOW }, "a"),
+          buildOutbox: disabledOutbox("66666666-6666-4666-8666-666666666666"),
+        });
+        const before = first
+          .prepare("SELECT id,state FROM webhook_outbox ORDER BY id")
+          .all();
+        const result = await server.inject({
+          method: action === "delete" ? "DELETE" : "POST",
+          url: "/api/issues/" + id + (action === "delete" ? "" : "/" + action),
+          headers: {
+            host: PRIVATE_HOST,
+            origin: PRIVATE_ORIGIN,
+            "content-type": "application/json",
+            "if-match": tag,
+          },
+          payload: {},
+        });
+        expect(result.statusCode).toBe(412);
+        expect(result.json().error.code).toBe("stale_issue");
+        expect(repo.getById(id)).toMatchObject({
+          occurrenceCount: 4,
+          status: "unresolved",
+          lastSeen: "2026-07-28T11:00:00.000Z",
+        });
+        expect(
+          first
+            .prepare("SELECT id,state FROM webhook_outbox ORDER BY id")
+            .all(),
+        ).toEqual(before);
+      } finally {
+        await server.close();
+        second.close();
+        first.close();
+        rmSync(dir, { recursive: true });
+      }
+    },
+  );
   it("requires an allowed private Host on every request without treating bearer syntax as authentication", async () => {
     const missing = await app.inject({ method: "GET", url: "/health/live" });
     expect(missing.statusCode).toBe(403);
