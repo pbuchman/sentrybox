@@ -300,6 +300,17 @@ async function installPrivateApi(
   handle?: (route: Route, url: URL) => boolean | Promise<boolean>,
 ): Promise<void> {
   let status = "unresolved";
+  let queued = false;
+  const receipt = {
+    id: 88,
+    deliveryId: "22222222-2222-4222-8222-222222222222",
+    originalOutboxId: 77,
+    state: "pending",
+    attempts: 0,
+    requestedAt: "2026-07-29T12:00:00.000Z",
+    attemptedAt: null,
+    lastError: null,
+  };
   await page.route(
     (url) => url.pathname.startsWith("/api/"),
     async (route) => {
@@ -362,20 +373,10 @@ async function installPrivateApi(
       }
       if (path === "/api/webhook-deliveries/77/retry") {
         await expectJsonMutation(request);
-        return json(
-          route,
-          {
-            id: 88,
-            deliveryId: "22222222-2222-4222-8222-222222222222",
-            originalOutboxId: 77,
-            state: "pending",
-            attempts: 0,
-            requestedAt: "2026-07-29T12:00:00.000Z",
-            attemptedAt: null,
-            lastError: null,
-          },
-          202,
-        );
+        expect(request.headers()["if-match"]).toBeUndefined();
+        expect(queued).toBe(false);
+        queued = true;
+        return json(route, receipt, 202);
       }
       if (path === "/api/issues/41" && request.method() === "DELETE") {
         await expectPrivateRequest(request);
@@ -386,6 +387,10 @@ async function installPrivateApi(
       if (path === "/api/issues/41") {
         return json(route, {
           ...issueDetail,
+          deliveries: issueDetail.deliveries.map((item) => ({
+            ...item,
+            redrives: queued ? [receipt] : [],
+          })),
           status,
           resolvedAt: status === "resolved" ? occurredAt : null,
         });
@@ -498,7 +503,16 @@ test("desktop operator scopes by project, filters, sorts, and inspects evidence"
   await page.getByText("Delivery", { exact: true }).click();
   await expect(page.getByText("Code Agent returned 403")).toBeVisible();
   await page.getByRole("button", { name: "Retry delivery" }).click();
+  const retry = page.getByRole("dialog", { name: "Retry delivery?" });
+  await expect(retry.getByRole("button", { name: "Cancel" })).toBeFocused();
+  await expect(page.getByText("Delivery retry queued.")).toHaveCount(0);
+  await retry.getByRole("button", { name: "Queue retry" }).click();
   await expect(page.getByText("Delivery retry queued.")).toBeVisible();
+  await page.getByText("Delivery", { exact: true }).click();
+  await expect(page.getByText("Retry pending", { exact: true })).toBeVisible();
+  await expect(
+    page.getByRole("button", { name: "Retry delivery" }),
+  ).toHaveCount(0);
   await page.getByRole("button", { name: "Resolve" }).click();
   await expect(page.getByText("Issue resolved.")).toBeVisible();
   await page.getByLabel("More issue actions").click();
