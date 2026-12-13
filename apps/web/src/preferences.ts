@@ -161,21 +161,49 @@ export function clearPreferences(source: Source): boolean {
   }
 }
 
+type Change = Partial<Omit<Preferences, "v">>;
+type Update = Change | ((latest: Preferences) => Change | null);
+
 export function usePreferenceState(source: Source) {
   const [{ prefs, failed }, setState] = useState(() => load(source));
   const current = useRef(prefs);
+  useLayoutEffect(() => {
+    function synchronize(event: StorageEvent) {
+      if (event.key !== null && event.key !== preferenceKey(source)) return;
+      try {
+        if (event.storageArea && event.storageArea !== localStorage) return;
+      } catch {
+        setState({ prefs: current.current, failed: true });
+        return;
+      }
+      // A queued event may predate a later clear. Read the current value.
+      const latest = load(source);
+      current.current = latest.prefs;
+      setState(latest);
+    }
+    window.addEventListener("storage", synchronize);
+    return () => window.removeEventListener("storage", synchronize);
+  }, [source]);
   const change = useCallback(
-    (patch: Partial<Omit<Preferences, "v">>) => {
-      const next = { ...current.current, ...patch };
-      const saved = savePreferences(source, next);
-      // Allow transient display choices. A failed save must never hide issues or invent a saved view.
-      if (
-        saved ||
-        (valid(next) &&
-          patch.views === undefined &&
-          patch.archive === undefined)
-      )
-        current.current = next;
+    (update: Update) => {
+      // Changes can arrive before the corresponding cross-tab storage event.
+      const latest = load(source);
+      const base = latest.failed ? current.current : latest.prefs;
+      const patch = typeof update === "function" ? update(base) : update;
+      if (patch === null) {
+        current.current = base;
+        setState({ prefs: base, failed: latest.failed });
+        return false;
+      }
+      const next = { ...base, ...patch };
+      const saved = !latest.failed && savePreferences(source, next);
+      if (saved) current.current = next;
+      else if (patch.views === undefined && patch.archive === undefined) {
+        // Display choices can be transient. Never hide issues or invent a
+        // saved view on a failed write.
+        const transient = { ...current.current, ...patch };
+        if (valid(transient)) current.current = transient;
+      }
       setState({ prefs: current.current, failed: !saved });
       return saved;
     },

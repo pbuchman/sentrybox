@@ -188,11 +188,11 @@ function Chooser({
                   aria-label={"Favourite " + p.name}
                   aria-pressed={favourite}
                   onClick={() =>
-                    change({
+                    change(({ favourites }) => ({
                       favourites: favourite
-                        ? prefs.favourites.filter((s) => s !== p.slug)
-                        : [...prefs.favourites, p.slug],
-                    })
+                        ? favourites.filter((s) => s !== p.slug)
+                        : [...new Set([...favourites, p.slug])],
+                    }))
                   }
                 >
                   <svg

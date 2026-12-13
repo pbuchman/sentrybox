@@ -34,27 +34,35 @@ export function SavedViews({ applied, open }: ViewsProps): ReactElement {
       setMessage("Use a view name of 1–80 characters.");
       return;
     }
-    if (prefs.views.some((v) => v.name === title && v.name !== editing)) {
-      setMessage("Choose a unique view name.");
-      return;
-    }
-    const views =
-      editing === null
-        ? [
-            ...prefs.views,
-            {
-              name: title,
-              params: viewParams(applied, including).toString(),
-              includeText: including,
-            },
-          ]
-        : prefs.views.map((view) =>
-            view.name === editing ? { ...view, name: title } : view,
-          );
-    if (!change({ views })) {
-      setMessage(
-        "View not saved. Check browser storage and the project selection.",
-      );
+    let problem =
+      "View not saved. Check browser storage and the project selection.";
+    const saved = change(({ views }) => {
+      if (views.some((v) => v.name === title && v.name !== editing)) {
+        problem = "Choose a unique view name.";
+        return null;
+      }
+      if (editing !== null && !views.some((v) => v.name === editing)) {
+        problem = "This view was removed. Choose another view.";
+        return null;
+      }
+      return {
+        views:
+          editing === null
+            ? [
+                ...views,
+                {
+                  name: title,
+                  params: viewParams(applied, including).toString(),
+                  includeText: including,
+                },
+              ]
+            : views.map((view) =>
+                view.name === editing ? { ...view, name: title } : view,
+              ),
+      };
+    });
+    if (!saved) {
+      setMessage(problem);
       return;
     }
     reset();
@@ -170,9 +178,9 @@ export function SavedViews({ applied, open }: ViewsProps): ReactElement {
                   aria-label={"Remove " + view.name}
                   onClick={() => {
                     if (
-                      !change({
-                        views: prefs.views.filter((v) => v.name !== view.name),
-                      })
+                      !change(({ views }) => ({
+                        views: views.filter((v) => v.name !== view.name),
+                      }))
                     ) {
                       setMessage("View not removed. Check browser storage.");
                       return;

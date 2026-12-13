@@ -331,12 +331,13 @@ function VerifiedIssue({
     };
   }, []);
   useEffect(() => {
-    const keep = prefs.archive.filter(
-      (key) =>
-        !key.startsWith(markerPrefix) ||
-        (issue.status === "unresolved" && key === marker),
-    );
-    if (keep.length !== prefs.archive.length && !change({ archive: keep }))
+    const retain = (key: string) =>
+      !key.startsWith(markerPrefix) ||
+      (issue.status === "unresolved" && key === marker);
+    if (
+      prefs.archive.some((key) => !retain(key)) &&
+      !change(({ archive }) => ({ archive: archive.filter(retain) }))
+    )
       setActionError("Archive not saved. Check browser storage and try again.");
   }, [prefs.archive, markerPrefix, marker, issue.status, change]);
 
@@ -346,10 +347,13 @@ function VerifiedIssue({
   const archiveHere = () => {
     if (blocked || issue.status !== "unresolved") return;
     closeMenu();
-    const next = archived
-      ? prefs.archive.filter((k) => k !== marker)
-      : [...prefs.archive, marker];
-    if (change({ archive: next }))
+    if (
+      change(({ archive }) => ({
+        archive: archived
+          ? archive.filter((k) => k !== marker)
+          : [...new Set([...archive, marker])],
+      }))
+    )
       setFeedback(
         archived
           ? "Restored to Open on this browser."
@@ -413,7 +417,9 @@ function VerifiedIssue({
           const archive = livePreferences.current.archive;
           if (
             archive.includes(marker) &&
-            !change({ archive: archive.filter((item) => item !== marker) })
+            !change(({ archive }) => ({
+              archive: archive.filter((item) => item !== marker),
+            }))
           )
             message += " Local archive cleanup failed.";
         }

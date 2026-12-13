@@ -272,7 +272,10 @@ export function IssueList({
   ).length;
   useEffect(() => {
     const keys = pruneArchive(prefs.archive, loaded);
-    if (keys.length !== prefs.archive.length && !change({ archive: keys }))
+    if (
+      keys.length !== prefs.archive.length &&
+      !change(({ archive }) => ({ archive: pruneArchive(archive, loaded) }))
+    )
       setArchiveFailed(true);
   }, [loaded, prefs.archive, change]);
   const eligible = visible.filter(
@@ -315,17 +318,19 @@ export function IssueList({
 
   function setArchive(hide: boolean) {
     if (readOnly || interactionDisabled) return;
-    const next = new Set(prefs.archive);
-    for (const row of targets) {
-      if (
-        row.status !== "unresolved" ||
-        !canAct(context, row.project, !editing, preview)
-      )
-        continue;
-      if (hide) next.add(archiveKey(row));
-      else next.delete(archiveKey(row));
-    }
-    const saved = change({ archive: [...next] });
+    const saved = change(({ archive }) => {
+      const next = new Set(archive);
+      for (const row of targets) {
+        if (
+          row.status !== "unresolved" ||
+          !canAct(context, row.project, !editing, preview)
+        )
+          continue;
+        if (hide) next.add(archiveKey(row));
+        else next.delete(archiveKey(row));
+      }
+      return { archive: [...next] };
+    });
     setArchiveFailed(!saved);
     if (saved) setSelected(new Set());
   }
@@ -426,7 +431,12 @@ export function IssueList({
         (row) => hidden.has(row.id) || resolved.has(row.id),
       );
       const keys = pruneArchive(prefs.archive, [], removed);
-      if (keys.length !== prefs.archive.length && !change({ archive: keys }))
+      if (
+        keys.length !== prefs.archive.length &&
+        !change(({ archive }) => ({
+          archive: pruneArchive(archive, [], removed),
+        }))
+      )
         setArchiveFailed(true);
       setFeedback({ action, outcomes });
       focusRequest.current =

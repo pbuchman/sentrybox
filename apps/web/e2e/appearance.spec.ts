@@ -72,3 +72,58 @@ test("keeps the current display and warns when saving fails", async ({
   await expect(page.getByText(/not saved/i).first()).toBeVisible();
   await expect(page.locator("html")).toHaveCSS("color-scheme", "dark");
 });
+test("another open tab keeps independent changes and respects removal and clear", async ({
+  page,
+  context,
+}) => {
+  const other = await context.newPage();
+  await Promise.all([page.goto(path), other.goto(path)]);
+  const first = page.getByRole("checkbox", { name: /^Select issue 41:/ });
+  const second = other.getByRole("checkbox", { name: /^Select issue 41:/ });
+  await expect(second).toBeVisible();
+  await first.check();
+  await page.getByRole("button", { name: "Archive here" }).click();
+  await expect(second).toHaveCount(0);
+  await page.getByRole("button", { name: "Saved views" }).click();
+  const saved = page.getByRole("dialog", { name: "Saved views" });
+  await saved.getByLabel("View name").fill("Shared view");
+  await saved.getByRole("button", { name: "Save view" }).click();
+  await expect(
+    saved.getByRole("button", { name: "Remove Shared view" }),
+  ).toBeVisible();
+  await other.getByRole("button", { name: "Appearance" }).click();
+  await other.getByRole("radio", { name: "Dark" }).check();
+  await expect(page.locator("html")).toHaveAttribute("data-theme", "dark");
+  await expect(first).toHaveCount(0);
+  await saved.getByRole("button", { name: "Remove Shared view" }).click();
+  await other.keyboard.press("Escape");
+  await other.getByRole("button", { name: "Saved views" }).click();
+  await expect(
+    other.getByText("No saved views in this browser."),
+  ).toBeVisible();
+  await saved.getByLabel("View name").fill("Second view");
+  await saved.getByRole("button", { name: "Save view" }).click();
+  await expect(
+    other.getByRole("button", { name: "Remove Second view" }),
+  ).toBeVisible();
+  await page.keyboard.press("Escape");
+  await page.getByRole("button", { name: "Appearance" }).click();
+  await page.getByRole("button", { name: "Clear local preferences" }).click();
+  await expect(
+    other.getByText("No saved views in this browser."),
+  ).toBeVisible();
+  await expect(other.locator("html")).toHaveAttribute("data-theme", "system");
+  await other.keyboard.press("Escape");
+  await expect(second).toBeVisible();
+  await other
+    .getByRole("combobox", { name: "Automatic refresh" })
+    .selectOption("60");
+  await page.keyboard.press("Escape");
+  await expect(
+    page.getByRole("combobox", { name: "Automatic refresh" }),
+  ).toHaveValue("60");
+  await page.reload();
+  await expect(first).toBeVisible();
+  await page.getByRole("button", { name: "Saved views" }).click();
+  await expect(page.getByText("No saved views in this browser.")).toBeVisible();
+});

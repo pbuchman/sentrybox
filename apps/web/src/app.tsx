@@ -66,13 +66,10 @@ function Application({
   function applyScope(scope: Scope) {
     const next = scopeParams(scope);
     const slugs = scopeSlugs(scope);
-    preferences.change({
+    preferences.change(({ recent }) => ({
       lastScope: next.toString(),
-      recent: [...new Set([...slugs, ...preferences.prefs.recent])].slice(
-        0,
-        12,
-      ),
-    });
+      recent: [...new Set([...slugs, ...recent])].slice(0, 12),
+    }));
     next.set("status", "unresolved");
     navigate("/?" + next.toString());
   }

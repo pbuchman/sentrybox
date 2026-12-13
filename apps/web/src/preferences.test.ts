@@ -1,10 +1,14 @@
+import { act, cleanup, renderHook } from "@testing-library/react";
 import { afterEach, it, expect, vi } from "vitest";
 import {
   readPreferences,
+  preferenceKey,
+  usePreferenceState,
   savePreferences,
   clearPreferences,
 } from "./preferences.js";
 afterEach(() => {
+  cleanup();
   vi.restoreAllMocks();
   localStorage.clear();
 });
@@ -66,4 +70,140 @@ it("reports every failed persistence operation and still loads safe defaults", (
   expect(readPreferences("live")).toEqual(prefs);
   expect(savePreferences("live", prefs)).toBe(false);
   expect(clearPreferences("live")).toBe(false);
+});
+const shared = {
+  archive: ["intexuraos#41@2026-07-29T08:00:01.000Z/1"],
+  views: [
+    {
+      name: "Sample",
+      params: "project=intexuraos&query=synthetic",
+      includeText: true,
+    },
+  ],
+};
+
+it("merges unrelated writes before the next storage event is delivered", () => {
+  const first = renderHook(() => usePreferenceState("fixture"));
+  const second = renderHook(() => usePreferenceState("fixture"));
+  act(() => {
+    expect(first.result.current.change(shared)).toBe(true);
+  });
+  act(() => {
+    expect(second.result.current.change({ theme: "dark" })).toBe(true);
+  });
+  expect(readPreferences("fixture")).toMatchObject({
+    ...shared,
+    theme: "dark",
+  });
+  expect(second.result.current.prefs).toMatchObject(shared);
+  act(() => {
+    expect(first.result.current.change({ views: [] })).toBe(true);
+  });
+  act(() => {
+    expect(second.result.current.change({ refresh: 60 })).toBe(true);
+  });
+  expect(readPreferences("fixture")).toMatchObject({
+    ...shared,
+    theme: "dark",
+    views: [],
+    refresh: 60,
+  });
+});
+it("never restores a cleared view or marker from a stale tab", () => {
+  const first = renderHook(() => usePreferenceState("fixture"));
+  act(() => {
+    first.result.current.change(shared);
+  });
+  const second = renderHook(() => usePreferenceState("fixture"));
+  act(() => {
+    expect(first.result.current.clear()).toBe(true);
+  });
+  act(() => {
+    expect(second.result.current.change({ refresh: 60 })).toBe(true);
+  });
+  expect(readPreferences("fixture")).toEqual({
+    ...readPreferences("live"),
+    refresh: 60,
+  });
+});
+it("reloads the latest source on storage events and discards queued old values", () => {
+  const fixture = renderHook(() => usePreferenceState("fixture"));
+  const live = renderHook(() => usePreferenceState("live"));
+  const defaults = readPreferences("fixture");
+  function announce(key: string | null, storageArea = localStorage) {
+    act(() => {
+      window.dispatchEvent(
+        new StorageEvent("storage", {
+          key,
+          storageArea,
+          newValue: JSON.stringify({ ...defaults, theme: "dark", ...shared }),
+        }),
+      );
+    });
+  }
+  savePreferences("fixture", { ...defaults, theme: "light", ...shared });
+  announce(preferenceKey("live"));
+  announce(preferenceKey("fixture"), sessionStorage);
+  expect(fixture.result.current.prefs).toEqual(defaults);
+  announce(preferenceKey("fixture"));
+  expect(fixture.result.current.prefs).toMatchObject({
+    theme: "light",
+    ...shared,
+  });
+  expect(live.result.current.prefs).toEqual(defaults);
+  localStorage.clear();
+  announce(null);
+  announce(preferenceKey("fixture"));
+  expect(fixture.result.current.prefs).toEqual(defaults);
+  expect(live.result.current.prefs).toEqual(defaults);
+});
+it("avoids a blind write when storage cannot be read and keeps a display fallback", () => {
+  const tab = renderHook(() => usePreferenceState("fixture"));
+  savePreferences("fixture", { ...readPreferences("fixture"), ...shared });
+  const get = vi.spyOn(Storage.prototype, "getItem").mockImplementation(() => {
+    throw Error("unavailable");
+  });
+  act(() => {
+    expect(tab.result.current.change({ theme: "dark" })).toBe(false);
+  });
+  expect(tab.result.current.failed).toBe(true);
+  expect(tab.result.current.prefs.theme).toBe("dark");
+  get.mockRestore();
+  expect(readPreferences("fixture")).toMatchObject({
+    theme: "system",
+    ...shared,
+  });
+});
+it("builds collection changes from the latest stored values even before synchronization", () => {
+  const first = renderHook(() => usePreferenceState("live"));
+  const second = renderHook(() => usePreferenceState("live"));
+  act(() => {
+    first.result.current.change(shared);
+  });
+  act(() => {
+    second.result.current.change(({ views }) => ({
+      views: [
+        ...views,
+        { name: "Also saved", params: "scope=all", includeText: false },
+      ],
+    }));
+  });
+  expect(readPreferences("live").views.map((v) => v.name)).toEqual([
+    "Sample",
+    "Also saved",
+  ]);
+  act(() => {
+    first.result.current.clear();
+  });
+  const marker = "intexuraos#42@2026-07-29T08:00:01.000Z/1";
+  act(() => {
+    second.result.current.change(({ archive }) => ({
+      archive: [...archive, marker],
+    }));
+  });
+  expect(readPreferences("live")).toMatchObject({
+    archive: [marker],
+    views: [],
+  });
+  expect(readPreferences("fixture")).toMatchObject({ archive: [], views: [] });
 });
