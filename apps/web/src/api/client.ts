@@ -1,4 +1,11 @@
 import {
+  historyPage,
+  issuePage,
+  projectCounts,
+  type IssuePage,
+  type HistoryPage,
+} from "./operator-contract.js";
+import {
   projectCatalogue,
   projectReceipt,
   type ProjectCatalogue,
@@ -226,6 +233,16 @@ export type IssueMutationResult =
   "confirmed" | "missing" | "rejected" | "unknown";
 
 export interface OperatorApi {
+  operatorIssues(
+    params: URLSearchParams,
+    signal: AbortSignal,
+  ): Promise<IssuePage>;
+  operatorHistory(
+    id: number,
+    params: URLSearchParams,
+    signal: AbortSignal,
+  ): Promise<HistoryPage>;
+  projectCounts(signal: AbortSignal): Promise<Record<string, number>>;
   listProjects(signal: AbortSignal): Promise<ProjectCatalogue>;
   createProject(
     form: ProjectForm,
@@ -300,7 +317,57 @@ const JSON_MUTATION_OPTIONS: RequestInit = {
 export function createApiClient(
   fetcher: Fetcher = globalThis.fetch.bind(globalThis),
 ): OperatorApi {
+  async function readOperator(
+    path: string,
+    signal: AbortSignal,
+  ): Promise<unknown> {
+    signal.throwIfAborted();
+    const response = await fetcher("/api/operator/" + path, {
+      ...READ_OPTIONS,
+      cache: "no-store",
+      redirect: "error",
+      credentials: "same-origin",
+      mode: "same-origin",
+      signal,
+    });
+    if (response.status !== 200 || response.redirected)
+      throw new ApiRequestError(
+        response.status,
+        "The operator API is unavailable. Try again.",
+      );
+    if (
+      !response.headers
+        .get("Content-Type")
+        ?.toLowerCase()
+        .startsWith("application/json")
+    )
+      throw new Error("Incompatible operator response. Refresh to try again.");
+    const value: unknown = await response.json();
+    signal.throwIfAborted();
+    return value;
+  }
   return {
+    async operatorIssues(params, signal) {
+      const query = new URLSearchParams(params);
+      return issuePage(
+        await readOperator("issues?" + query.toString(), signal),
+        query,
+      );
+    },
+    async operatorHistory(id, params, signal) {
+      const query = new URLSearchParams(params);
+      return historyPage(
+        await readOperator(
+          "issues/" + String(id) + "/history?" + query.toString(),
+          signal,
+        ),
+        id,
+        query,
+      );
+    },
+    async projectCounts(signal) {
+      return projectCounts(await readOperator("project-counts", signal));
+    },
     async listProjects(signal) {
       const response = await fetcher("/api/projects", {
         ...READ_OPTIONS,
@@ -508,7 +575,7 @@ function isRecord(value: unknown): value is Record<string, unknown> {
   return typeof value === "object" && value !== null;
 }
 
-class ApiRequestError extends Error {
+export class ApiRequestError extends Error {
   constructor(
     public readonly status: number,
     message: string,

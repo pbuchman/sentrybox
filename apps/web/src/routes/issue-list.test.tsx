@@ -37,11 +37,7 @@ describe("project-first issue list", () => {
     expect(
       await screen.findByRole("heading", { name: "Issues" }),
     ).not.toBeNull();
-    expect(
-      screen.getByRole("link", {
-        name: "TypeError: Cannot read properties of undefined",
-      }),
-    ).not.toBeNull();
+    expect(await typeErrorLink(41)).not.toBeNull();
     expect(window.location.search).toBe(
       "?project=intexuraos&status=unresolved",
     );
@@ -84,9 +80,7 @@ describe("project-first issue list", () => {
     const base = createFixtureApi();
     const listIssues = vi.fn(base.listIssues);
     render(<App api={{ ...base, listIssues }} />);
-    await screen.findByRole("link", {
-      name: "TypeError: Cannot read properties of undefined",
-    });
+    await typeErrorLink(41);
 
     await userEvent.click(screen.getByRole("button", { name: "Filters" }));
     await userEvent.click(screen.getByRole("checkbox", { name: /warn/i }));
@@ -114,9 +108,7 @@ describe("project-first issue list", () => {
       "/?project=intexuraos&status=unresolved",
     );
     render(<App api={createFixtureApi()} />);
-    await screen.findByRole("link", {
-      name: "TypeError: Cannot read properties of undefined",
-    });
+    await typeErrorLink(41);
 
     await userEvent.selectOptions(
       screen.getByRole("combobox", { name: "Sort issues" }),
@@ -129,7 +121,9 @@ describe("project-first issue list", () => {
       expect(links[0]?.textContent).toContain(
         "Message delivery returned an invalid response",
       );
-      expect(links[2]?.textContent).toContain(
+      expect(links[1]?.href).toContain("issue=45");
+      expect(links[3]?.href).toContain("issue=41");
+      expect(links[3]?.textContent).toContain(
         "TypeError: Cannot read properties of undefined",
       );
     });
@@ -145,9 +139,7 @@ describe("project-first issue list", () => {
     const base = createFixtureApi();
     const listIssues = vi.fn(base.listIssues);
     const view = render(<App api={{ ...base, listIssues }} />);
-    await screen.findByRole("link", {
-      name: "TypeError: Cannot read properties of undefined",
-    });
+    await typeErrorLink(41);
 
     await userEvent.click(screen.getByRole("button", { name: "All" }));
 
@@ -160,9 +152,7 @@ describe("project-first issue list", () => {
     const reloaded = createFixtureApi();
     const reloadedListIssues = vi.fn(reloaded.listIssues);
     render(<App api={{ ...reloaded, listIssues: reloadedListIssues }} />);
-    await screen.findByRole("link", {
-      name: "TypeError: Cannot read properties of undefined",
-    });
+    await typeErrorLink(41);
     expect(
       screen.getByRole("button", { name: "All" }).getAttribute("aria-pressed"),
     ).toBe("true");
@@ -179,9 +169,7 @@ describe("project-first issue list", () => {
     const listIssues = vi.fn(base.listIssues);
     render(<App api={{ ...base, listIssues }} />);
 
-    await screen.findByRole("link", {
-      name: "TypeError: Cannot read properties of undefined",
-    });
+    await typeErrorLink(41);
 
     expect(window.location.search).toBe(
       "?project=intexuraos&status=unresolved",
@@ -203,9 +191,7 @@ describe("project-first issue list", () => {
     const base = createFixtureApi();
     const listIssues = vi.fn(base.listIssues);
     render(<App api={{ ...base, listIssues }} />);
-    await screen.findByRole("link", {
-      name: "TypeError: Cannot read properties of undefined",
-    });
+    await typeErrorLink(41);
 
     await userEvent.type(
       screen.getByRole("searchbox", { name: "Search issues" }),
@@ -241,11 +227,7 @@ describe("project-first issue list", () => {
       screen.getByRole("button", { name: "Clear filters" }),
     );
 
-    expect(
-      await screen.findByRole("link", {
-        name: "TypeError: Cannot read properties of undefined",
-      }),
-    ).not.toBeNull();
+    expect(await typeErrorLink(41)).not.toBeNull();
     expect(window.location.search).toBe(
       "?project=intexuraos&status=unresolved",
     );
@@ -271,3 +253,16 @@ describe("project-first issue list", () => {
     expect(listProjects).toHaveBeenCalledTimes(2);
   });
 });
+
+async function typeErrorLink(id: number) {
+  const links = await screen.findAllByRole("link", {
+    name: "TypeError: Cannot read properties of undefined",
+  });
+  const link = links.find(
+    (el) =>
+      new URL((el as HTMLAnchorElement).href).searchParams.get("issue") ===
+      String(id),
+  );
+  if (!link) throw new Error("Expected stable TypeError identity");
+  return link;
+}

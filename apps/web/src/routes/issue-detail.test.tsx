@@ -101,6 +101,9 @@ function makeApi(overrides: Partial<OperatorApi> = {}): OperatorApi {
       canCreate: false,
     }),
     createProject: async () => ({ kind: "denied" }),
+    operatorIssues: vi.fn(),
+    operatorHistory: vi.fn(),
+    projectCounts: vi.fn(),
     listIssues: vi.fn(),
     getFacets: vi.fn(async () => facets),
     getSystemStatus: vi.fn(async () => ({

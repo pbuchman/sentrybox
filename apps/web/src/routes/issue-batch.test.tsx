@@ -18,14 +18,19 @@ import { App } from "../app.js";
 
 const TITLE = "TypeError: Cannot read properties of undefined";
 
-function open(
+async function open(
   api: OperatorApi = createFixtureApi(),
   search = "project=intexuraos&status=all",
   readOnly = false,
 ) {
   window.history.replaceState({}, "", `/?${search}`);
   render(<App api={api} readOnly={readOnly} />);
-  return screen.findByRole("link", { name: TITLE });
+  const links = await screen.findAllByRole("link", { name: TITLE });
+  const link = links.find((el) =>
+    el.getAttribute("href")?.includes("issue=41"),
+  );
+  if (!link) throw new Error("Expected issue 41");
+  return link;
 }
 
 function delayed<T>() {
@@ -45,7 +50,8 @@ async function setupPaginated() {
   const response = await base.listIssues(
     new URLSearchParams("project=intexuraos"),
   );
-  const [first, second] = response.items;
+  const first = response.items.find((i) => i.id === 41),
+    second = response.items.find((i) => i.id === 42);
   if (!first || !second) throw new Error("Missing synthetic issues");
   const extra = { ...second, id: 304, title: "Synthetic additional issue" };
   return { base, response, first, second, extra };

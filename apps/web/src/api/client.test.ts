@@ -433,3 +433,258 @@ describe("project provisioning transport", () => {
     expect(new Headers(init.headers).get("Idempotency-Key")).toBe(operation);
   });
 });
+
+// Captured from A6 via the private Fastify application with the synthetic SQLite seed.
+describe("operator responses from the private app", () => {
+  const signal = new AbortController().signal;
+  const list = {
+    v: 1,
+    items: [
+      {
+        id: 1,
+        project: {
+          id: "1",
+          slug: "shop-api",
+          name: "PPPPPPPPPPPPPPPPPPPPPPPPPPPPPP",
+        },
+        title: "TypeError: Webhook response missing",
+        status: "unresolved",
+        generation: 1,
+        count: 143,
+        occurrenceCount: 143,
+        matchingCount: 48,
+        matchingEventId: "00000000000000000000000000000002",
+        firstSeen: "2026-07-30T11:57:38.000Z",
+        lastSeen: "2026-07-30T12:00:00.000Z",
+        lastReceivedAt: "2026-07-30T12:00:00.000Z",
+        highestLevel: "fatal",
+        resolvedAt: null,
+        createdAt: "2026-07-30T12:00:00.000Z",
+        updatedAt: "2026-07-30T12:00:00.000Z",
+        firstMatchingAt: "2026-07-30T11:57:38.000Z",
+        lastMatchingAt: "2026-07-30T11:59:59.000Z",
+        matchingLevel: "error",
+        validator: '"iYTJxP5OaPdIO_3HPHfABjTaZjsOO8jDe7Sb-zaobGE"',
+        source: {
+          service: "whatsapp-service",
+          environment: "staging",
+          release: "rev-0",
+          exceptionType: "TypeError",
+          title: "TypeError: Webhook response missing",
+          culprit: "handleWebhook",
+        },
+        bins: [
+          0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
+          48,
+        ],
+      },
+    ],
+    facets: {
+      project: [
+        {
+          value: "shop-api",
+          label: "PPPPPPPPPPPPPPPPPPPPPPPPPPPPPP",
+          count: 48,
+          queryValue: "shop-api",
+        },
+      ],
+      release: [
+        {
+          value: "rev-0",
+          queryValue: "~v1:s:cmV2LTA",
+          label: "rev-0",
+          count: 48,
+        },
+      ],
+      environment: [
+        {
+          value: "production",
+          queryValue: "production",
+          label: "production",
+          count: 95,
+        },
+        {
+          value: "staging",
+          queryValue: "staging",
+          label: "staging",
+          count: 48,
+        },
+      ],
+      service: [
+        {
+          value: "whatsapp-service",
+          queryValue: "~v1:s:d2hhdHNhcHAtc2VydmljZQ",
+          label: "whatsapp-service",
+          count: 48,
+        },
+      ],
+      level: [
+        { value: "error", queryValue: "error", label: "error", count: 48 },
+      ],
+      status: [
+        {
+          value: "unresolved",
+          queryValue: "unresolved",
+          label: "unresolved",
+          count: 48,
+        },
+      ],
+    },
+    revision: "LBhE-bIOssum9UQC-FNaIev4IqZsi1UgOCdgPFQGuQU",
+    serverTime: "2026-07-30T12:00:00.000Z",
+    asOf: "2026-07-30T12:00:00.000Z",
+    chartFrom: "2026-06-30T12:00:00.000Z",
+    chartTo: "2026-07-30T12:00:00.000Z",
+    from: null,
+    to: null,
+    nextCursor: null,
+  };
+  const history = {
+    v: 1,
+    mode: "matching",
+    asOf: "2026-07-30T12:00:00.000Z",
+    validator: '"iYTJxP5OaPdIO_3HPHfABjTaZjsOO8jDe7Sb-zaobGE"',
+    retainedCount: 143,
+    matchingCount: 48,
+    firstId: "0000000000000000000000000000008f",
+    latestId: "00000000000000000000000000000002",
+    membership: "matching",
+    selectedId: "00000000000000000000000000000002",
+    olderId: "00000000000000000000000000000005",
+    newerId: null,
+    items: [
+      {
+        id: "00000000000000000000000000000002",
+        rowId: 2,
+        issueId: 1,
+        projectId: 1,
+        projectSlug: "shop-api",
+        issueGeneration: 1,
+        environment: "staging",
+        release: "rev-0",
+        service: "whatsapp-service",
+        level: "error",
+        platform: "node",
+        title: "TypeError: Webhook response missing",
+        message: "Webhook response missing",
+        exceptionType: "TypeError",
+        culprit: "handleWebhook",
+        occurredAt: "2026-07-30T11:59:59.000Z",
+        receivedAt: "2026-07-30T12:00:00.000Z",
+        requestId: null,
+        traceId: null,
+        taskId: null,
+        truncated: false,
+      },
+      {
+        id: "00000000000000000000000000000005",
+        rowId: 5,
+        issueId: 1,
+        projectId: 1,
+        projectSlug: "shop-api",
+        issueGeneration: 1,
+        environment: "staging",
+        release: "rev-0",
+        service: "whatsapp-service",
+        level: "error",
+        platform: "node",
+        title: "TypeError: Webhook response missing",
+        message: "Webhook response missing",
+        exceptionType: "TypeError",
+        culprit: "handleWebhook",
+        occurredAt: "2026-07-30T11:59:56.000Z",
+        receivedAt: "2026-07-30T12:00:00.000Z",
+        requestId: null,
+        traceId: null,
+        taskId: null,
+        truncated: false,
+      },
+    ],
+    olderCursor:
+      "WzEsIkw4a0lvRHd5OG5WVWhjZHVUUFJneGNXVFZqbF9YMHVxUDQwYVdZeWpaV0kiLFsiMjAyNi0wNy0zMFQxMTo1OTo1Ni4wMDBaIiwiMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDUiXV0",
+    newerCursor: null,
+  };
+  const counts = {
+    v: 1,
+    counts: { "shop-api": 13, billing: 1, done: 0, disabled: 1, empty: 0 },
+  };
+  const params = new URLSearchParams(
+    "project=shop-api&environment=staging&issueId=1",
+  );
+  const historyParams = new URLSearchParams(
+    "project=shop-api&environment=staging&limit=2",
+  );
+  it("accepts the exact versioned samples, bypasses caches and refuses redirects", async () => {
+    const fetcher = vi
+      .fn()
+      .mockResolvedValueOnce(Response.json(list))
+      .mockResolvedValueOnce(Response.json(history))
+      .mockResolvedValueOnce(Response.json(counts));
+    const api = createApiClient(fetcher);
+    expect(await api.operatorIssues(params, signal)).toEqual(list);
+    expect(await api.operatorHistory(1, historyParams, signal)).toEqual(
+      history,
+    );
+    expect(await api.projectCounts(signal)).toEqual(counts.counts);
+    const opts = expect.objectContaining({
+      signal,
+      credentials: "same-origin",
+      mode: "same-origin",
+      redirect: "error",
+      cache: "no-store",
+    });
+    expect(fetcher.mock.calls).toEqual([
+      ["/api/operator/issues?" + params.toString(), opts],
+      ["/api/operator/issues/1/history?" + historyParams.toString(), opts],
+      ["/api/operator/project-counts", opts],
+    ]);
+    fetcher.mockResolvedValueOnce(
+      Object.defineProperty(Response.json(list), "redirected", { value: true }),
+    );
+    await expect(api.operatorIssues(params, signal)).rejects.toThrow();
+    expect(fetcher).toHaveBeenCalledTimes(4);
+  });
+  const row = list.items[0]!;
+  const event = history.items[0]!;
+  it.each([
+    { v: 2 },
+    { items: [{ ...row, validator: "stale" }] },
+    { items: [{ ...row, matchingEventId: "" }] },
+    { items: [{ ...row, bins: [0] }] },
+    { items: [{ ...row, project: { ...row.project, slug: "billing" } }] },
+    { items: [row, row] },
+    { facets: null },
+  ])("rejects incompatible issue pages without a fallback", async (patch) => {
+    const fetcher = vi.fn(async () => Response.json({ ...list, ...patch }));
+    await expect(
+      createApiClient(fetcher).operatorIssues(params, signal),
+    ).rejects.toThrow(/incompatible/i);
+    expect(fetcher).toHaveBeenCalledTimes(1);
+  });
+  it.each([
+    { v: 2 },
+    { validator: "" },
+    { items: [{ ...event, issueId: 2 }] },
+    { items: [{ ...event, projectSlug: "other" }] },
+    { items: [{ ...event, id: "" }] },
+    { selectedId: "different" },
+  ])("rejects invalid history identity", async (patch) => {
+    await expect(
+      createApiClient(async () =>
+        Response.json({ ...history, ...patch }),
+      ).operatorHistory(1, historyParams, signal),
+    ).rejects.toThrow(/incompatible/i);
+  });
+  it.each([
+    { v: 2 },
+    { counts: { a: -1 } },
+    { counts: { a: 1.2 } },
+    { counts: [] },
+  ])("rejects malformed counts", async (patch) => {
+    await expect(
+      createApiClient(async () =>
+        Response.json({ ...counts, ...patch }),
+      ).projectCounts(signal),
+    ).rejects.toThrow(/incompatible/i);
+  });
+});

@@ -1,3 +1,4 @@
+import { demoClock, fixtureReads } from "./fixture-operator.js";
 import type {
   ProjectEntry,
   ProjectForm,
@@ -28,6 +29,14 @@ const seedIssues: readonly IssueListItem[] = [
     "TypeError: Cannot read properties of undefined",
     "error",
     143,
+  ),
+  makeIssue(
+    45,
+    0,
+    "TypeError: Cannot read properties of undefined",
+    "error",
+    21,
+    8,
   ),
   makeIssue(
     42,
@@ -70,7 +79,7 @@ const seedOccurrences = new Map(
   seedIssues.map((issue) => [issue.id, makeOccurrences(issue)]),
 );
 
-export function createFixtureApi(): OperatorApi {
+export function createFixtureApi(clock = demoClock): OperatorApi {
   let issues = [...seedIssues];
   const catalogue: ProjectEntry[] = [
     ...projects.map((project) => ({ ...project, enabled: true })),
@@ -121,6 +130,14 @@ export function createFixtureApi(): OperatorApi {
   };
 
   return {
+    ...fixtureReads({
+      projects: catalogue,
+      issues: () => issues,
+      events: occurrencesFor,
+      filter: filterOccurrences,
+      facets: facetsFor,
+      clock,
+    }),
     async listProjects(signal) {
       signal.throwIfAborted();
       return {
@@ -242,7 +259,7 @@ export function createFixtureApi(): OperatorApi {
         originalOutboxId: id,
         state: "pending",
         attempts: 0,
-        requestedAt: new Date().toISOString(),
+        requestedAt: demoClock().toISOString(),
         attemptedAt: null,
         lastError: null,
       };
@@ -333,6 +350,7 @@ function filterOccurrences(
   const query = filters.get("query")?.trim().toLowerCase() ?? "";
   return issues.flatMap((issue) => {
     if (
+      (filters.has("issueId") && String(issue.id) !== filters.get("issueId")) ||
       (projects.length > 0 &&
         !projects.includes(issue.project.slug) &&
         !projects.includes(issue.project.id)) ||
@@ -459,6 +477,7 @@ function paginate<T>(
 function serviceFor(issue: Pick<IssueListItem, "project" | "id">): string {
   if (issue.project.slug === "billing-portal") return "billing-api";
   if (issue.project.slug === "website") return "web-app";
+  if (issue.id === 45) return "checkout-worker";
   return issue.id === 42 ? "gateway-service" : "whatsapp-service";
 }
 
@@ -498,7 +517,7 @@ function makeOccurrences(issue: IssueListItem): readonly EventSummary[] {
       title: issue.title,
       message: "The operation did not complete successfully.",
       exceptionType: issue.title.split(":")[0] ?? "Error",
-      culprit: "processRequest",
+      culprit: issue.id === 45 ? "settleInvoice" : "processRequest",
       occurredAt,
       receivedAt: new Date(Date.parse(occurredAt) + 1_000).toISOString(),
       requestId: `req-${String(issue.id)}-${String(offset)}`,
@@ -556,8 +575,11 @@ function eventFor(issue: IssueListItem, occurrence: EventSummary): EventDetail {
             in_app: true,
           },
           {
-            filename: "src/routes/webhook.ts",
-            function: "handleWebhook",
+            filename:
+              issue.id === 45
+                ? "src/checkout/settle.ts"
+                : "src/routes/webhook.ts",
+            function: issue.id === 45 ? "settleInvoice" : "handleWebhook",
             lineno: 119,
             colno: 9,
             in_app: true,
@@ -602,7 +624,10 @@ function updateStatus(
       ? {
           ...issue,
           status,
-          resolvedAt: status === "resolved" ? new Date().toISOString() : null,
+          updatedAt: new Date(
+            Math.max(demoClock().getTime(), Date.parse(issue.updatedAt) + 1),
+          ).toISOString(),
+          resolvedAt: status === "resolved" ? demoClock().toISOString() : null,
         }
       : issue,
   );

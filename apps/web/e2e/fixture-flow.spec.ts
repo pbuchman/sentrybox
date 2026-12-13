@@ -114,7 +114,11 @@ test("ordinary issue links open newest evidence and deep links select a retained
   page,
 }) => {
   await page.goto("/?project=intexuraos&status=unresolved");
-  await page.getByRole("link", { name: title }).click();
+  await expect(page.getByRole("link", { name: title })).toHaveCount(2);
+  await page
+    .getByRole("link", { name: title })
+    .and(page.locator('a[href*="issue=41"]'))
+    .click();
   const rail = page.getByRole("complementary", { name: "Occurrences" });
   await expect(rail.getByRole("button", { pressed: true })).toContainText(
     "11:56:00 UTC",
@@ -161,16 +165,16 @@ test("keyboard and mobile batch actions stay on the fixture project", async ({
   await master.focus();
   await page.keyboard.press("Space");
   await expect(page.getByText("1 issue already resolved")).toBeVisible();
-  const resolve = page.getByRole("button", { name: "Resolve 3 issues" });
+  const resolve = page.getByRole("button", { name: "Resolve 4 issues" });
   await resolve.focus();
   await page.keyboard.press("Enter");
   await expect(
     page
       .getByRole("status")
-      .filter({ hasText: "Resolve: 3 confirmed, 1 already resolved." }),
+      .filter({ hasText: "Resolve: 4 confirmed, 1 already resolved." }),
   ).toBeFocused();
   await expect(
-    page.getByRole("button", { name: "Delete 4 issues" }),
+    page.getByRole("button", { name: "Delete 5 issues" }),
   ).toHaveCount(0);
 
   await page.setViewportSize({ width: 390, height: 844 });
