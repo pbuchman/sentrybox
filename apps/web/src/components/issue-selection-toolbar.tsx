@@ -116,7 +116,6 @@ export function IssueSelectionToolbar({
   }
   const heading = mobile ? undefined : "columnheader";
   const compactCounts = selected > 9;
-  const formatCount = compactCounts ? String : issueCount;
   const splitCounts = !compactCounts && selected !== resolvable;
   return (
     <div
@@ -168,10 +167,16 @@ export function IssueSelectionToolbar({
             }
           >
             <span>
-              <span>{formatCount(selected)} selected</span>
+              <span>
+                {compactCounts ? String(selected) : issueCount(selected)}{" "}
+                selected
+              </span>
               {selected !== resolvable ? (
                 <small>
-                  {formatCount(selected - resolvable)} already resolved
+                  {compactCounts
+                    ? String(selected - resolvable)
+                    : issueCount(selected - resolvable)}{" "}
+                  already resolved
                 </small>
               ) : null}
             </span>
