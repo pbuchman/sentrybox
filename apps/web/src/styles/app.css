@@ -282,6 +282,10 @@ h3 {
   z-index: 3;
   margin-bottom: 10px;
 }
+/* Suggestions must receive taps above the sticky queue header. */
+.issue-controls:has(.query-suggestions) {
+  z-index: 6;
+}
 .control-toolbar,
 .issue-search,
 .status-tabs,
@@ -704,6 +708,10 @@ h3 {
   }
 }
 @media (max-width: 760px), (any-pointer: coarse) {
+  .button,
+  .icon-button,
+  .batch-feedback summary,
+  .action-menu-panel :is(button, a),
   .issue-controls
     :is(
       button,
@@ -716,6 +724,10 @@ h3 {
   .saved-views :is(button, input:not([type="checkbox"])) {
     min-height: 44px;
     min-width: 44px;
+  }
+  .batch-feedback summary {
+    padding-block: 12px;
+    cursor: pointer;
   }
   .issue-controls .filter-group label {
     width: 100%;
@@ -1838,9 +1850,6 @@ h3 {
     max-height: calc(100dvh - 172px);
     overflow: auto;
   }
-  .action-menu-panel :is(button, a) {
-    min-height: 44px;
-  }
 }
 
 .section-count {
@@ -2287,7 +2296,7 @@ h3 {
   }
 }
 
-@media (max-width: 760px), (pointer: coarse) {
+@media (max-width: 760px), (any-pointer: coarse) {
   .detail-page
     :is(
       .button,
@@ -2912,7 +2921,7 @@ kbd {
   display: inline-grid;
   place-items: center;
 }
-@media (max-width: 760px), (max-height: 480px) {
+@media (max-width: 760px), (max-height: 480px), (any-pointer: coarse) {
   .project-dialog {
     padding-bottom: max(14px, env(safe-area-inset-bottom));
   }
@@ -3173,7 +3182,7 @@ kbd {
 .history-dialog code {
   color: var(--muted);
 }
-@media (max-width: 760px), (pointer: coarse) {
+@media (max-width: 760px), (any-pointer: coarse) {
   .event-selector :is(.button, .icon-button) {
     min-height: 44px;
     min-width: 44px;
@@ -3195,6 +3204,8 @@ kbd {
   .selected-event {
     padding: 5px 4px;
   }
+}
+@media (max-width: 760px), (pointer: coarse) {
   .history-dialog {
     width: 100vw;
     height: 100dvh;
@@ -3205,7 +3216,7 @@ kbd {
     padding-bottom: max(8px, env(safe-area-inset-bottom));
   }
 }
-@media (min-width: 761px) and (pointer: coarse) {
+@media (min-width: 761px) and (any-pointer: coarse) {
   .detail-page {
     padding-top: 6px;
   }
@@ -3264,9 +3275,4 @@ kbd {
 }
 .retry-dialog code {
   font-size: 13px;
-}
-@media (max-width: 760px), (pointer: coarse) {
-  .retry-dialog .button {
-    min-height: 44px;
-  }
 }

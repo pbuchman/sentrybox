@@ -574,6 +574,107 @@ test.describe("phone gestures", () => {
     expect(small).toEqual([]);
   }
 
+  async function tapNearEdge(page: Page, target: Locator, dy: number) {
+    await expect(target).toBeVisible();
+    const point = await target.evaluate((el, offset) => {
+      el.scrollIntoView({ block: "center", behavior: "instant" });
+      const { x, y, width, height } = el.getBoundingClientRect();
+      const cx = Math.round(x + width / 2);
+      const cy = Math.round(y + height / 2) + offset;
+      return {
+        x: cx,
+        y: cy,
+        width,
+        height,
+        hit: el.contains(document.elementFromPoint(cx, cy)),
+      };
+    }, dy);
+    expect.soft(point.width).toBeGreaterThanOrEqual(44);
+    expect.soft(point.height).toBeGreaterThanOrEqual(44);
+    expect.soft(point.hit).toBe(true);
+    await page.touchscreen.tap(point.x, point.y);
+  }
+
+  test("touch opens uncertain outcomes at both edges and retries only the list read", async ({
+    page,
+  }) => {
+    await installSeed(page);
+    await ready(page);
+    let commands = 0;
+    await page.route("**/api/issues/1/resolve", async (route) => {
+      commands++;
+      await route.fulfill({ status: 503, json: { error: "Unavailable" } });
+    });
+    await page.route(
+      (url) => url.pathname === "/api/operator/issues",
+      (route) => route.fulfill({ status: 503, json: { error: "Unavailable" } }),
+      { times: 1 },
+    );
+    await forIssue(page, 1).check();
+    await page.getByRole("button", { name: "Resolve 1 issue" }).tap();
+    const retry = page.getByRole("button", { name: "Retry refresh" });
+    await expect(retry).toBeVisible();
+    const summary = page.getByText("Issues needing attention (1)", {
+      exact: true,
+    });
+    const outcome = page.locator(".batch-feedback li");
+    for (const [width, height, offset] of [
+      [320, 640, -20],
+      [844, 390, 20],
+      [390, 844, -20],
+    ] as const) {
+      await page.setViewportSize({ width, height });
+      await tapNearEdge(page, summary, offset);
+      await expect(outcome).toBeVisible();
+      await expect(outcome).toContainText("#1: Outcome not confirmed");
+      await tapNearEdge(page, summary, -offset);
+      await expect(outcome).toBeHidden();
+    }
+    await tapNearEdge(page, retry, 20);
+    await expect(retry).toHaveCount(0);
+    await expect(issueLinks(page)).toHaveCount(13);
+    expect(commands).toBe(1);
+  });
+
+  test("touch suggestions stay above the sticky queue header", async ({
+    page,
+  }) => {
+    await installSeed(page);
+    await page.setViewportSize({ width: 1280, height: 800 });
+    await ready(page);
+    await page.getByRole("searchbox", { name: "Search issues" }).fill("is:");
+    const suggestion = page.getByRole("button", {
+      name: "is:resolved",
+      exact: true,
+    });
+    await tapNearEdge(page, suggestion, 20);
+    await expect(page).toHaveURL(/[?&]status=resolved(?:&|$)/);
+    await expect(suggestion).toHaveCount(0);
+  });
+
+  test("touch recovery, pagination and confirmation keep separate targets", async ({
+    page,
+  }) => {
+    await installSeed(page, "large");
+    await ready(page);
+    const action = (name: string) =>
+      page.getByRole("button", { name, exact: true });
+    await action("Archived here").tap();
+    await tapNearEdge(page, action("Show open issues"), -20);
+    await expect(issueLinks(page)).toHaveCount(50);
+    await page.setViewportSize({ width: 844, height: 390 });
+    await tapNearEdge(page, action("Load more"), 20);
+    await expect(issueLinks(page)).toHaveCount(100);
+    await master(page).tap();
+    await page.locator(".issue-selection-actions .button-danger").tap();
+    const dialog = page.getByRole("dialog");
+    await expect(action("Cancel")).toBeFocused();
+    await checkTouchTargets(dialog);
+    await tapNearEdge(page, action("Cancel"), -20);
+    await expect(dialog).toHaveCount(0);
+    await expect(issueLinks(page)).toHaveCount(100);
+  });
+
   test("rotation keeps taps near the shared edge of Quick look and Copy ID on the intended action", async ({
     page,
   }) => {

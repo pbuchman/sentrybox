@@ -296,6 +296,45 @@ test("mobile create is discoverable, restores keyboard focus, and disappears whe
   expect(state.posts).toHaveLength(0);
 });
 
+test.describe("touch project form", () => {
+  test.use({ hasTouch: true, viewport: { width: 896, height: 510 } });
+  test("validation, fields and cancellation stay reachable above the phone breakpoint", async ({
+    context,
+    page,
+  }) => {
+    const state = await installApi(context);
+    await page.goto(existingQuery);
+    const trigger = page.getByRole("button", { name: "New project" });
+    await trigger.tap();
+    const dialog = page.getByRole("dialog", { name: "New project" });
+    await dialog.getByRole("button", { name: "Create project" }).tap();
+    const name = dialog.getByLabel("Project name");
+    await expect(name).toBeFocused();
+    await expect(name).toHaveAttribute("aria-invalid", "true");
+    const fields = dialog.locator("button, input");
+    await expect(fields).toHaveCount(6);
+    for (const target of await fields.all()) {
+      const reachable = await target.evaluate((el) => {
+        el.scrollIntoView({ block: "center", behavior: "instant" });
+        const { x, y, width, height } = el.getBoundingClientRect();
+        return (
+          width >= 44 &&
+          height >= 44 &&
+          [-20, 0, 20].every((dy) =>
+            el.contains(
+              document.elementFromPoint(x + width / 2, y + height / 2 + dy),
+            ),
+          )
+        );
+      });
+      expect(reachable).toBe(true);
+    }
+    await dialog.getByRole("button", { name: "Cancel" }).tap();
+    await expect(trigger).toBeFocused();
+    expect(state.posts).toHaveLength(0);
+  });
+});
+
 test("does not dispatch if the local retry receipt cannot be stored", async ({
   context,
   page,
