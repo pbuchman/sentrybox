@@ -84,3 +84,139 @@ test("failed storage does not create a saved view", async ({ page }) => {
     0,
   );
 });
+import {
+  eightFilters,
+  installSeed,
+  issueOrder,
+  queueQuery,
+  rowIds,
+} from "./refined-seed.js";
+test("each server order returns exactly three stable pages without loading ahead", async ({
+  page,
+}) => {
+  const { facts, reads } = await installSeed(page, "large");
+  await page.goto("/?" + queueQuery);
+  const sort = page.getByRole("combobox", { name: "Sort issues" });
+  const more = page.getByRole("button", { name: "Load more" });
+  for (const name of [
+    "last-desc",
+    "first-asc",
+    "first-desc",
+    "severity-desc",
+    "events-desc",
+    "events-asc",
+    "last-asc",
+  ]) {
+    const expected = issueOrder(facts.groups, name);
+    if (name !== "last-desc") await sort.selectOption(name);
+    await expect.poll(() => rowIds(page)).toEqual(expected.slice(0, 50));
+    expect(reads.at(-1)?.has("cursor")).toBe(false);
+    const start = reads.length;
+    await more.click();
+    await expect.poll(() => rowIds(page)).toEqual(expected.slice(0, 100));
+    expect(reads.length).toBe(start + 1);
+    await more.click();
+    await expect.poll(() => rowIds(page)).toEqual(expected);
+    await expect(more).toHaveCount(0);
+    expect(reads.length).toBe(start + 2);
+    expect(reads.at(-1)?.get("asOf")).toEqual(reads.at(-2)?.get("asOf"));
+  }
+  expect(reads.length).toBe(21);
+});
+test("distinguishes retention, resolution, filters and browser-only hiding", async ({
+  page,
+}) => {
+  const { reads, requests } = await installSeed(page);
+  await page.goto("/?project=empty");
+  await expect(
+    page.getByRole("heading", { name: "No retained events" }),
+  ).toBeVisible();
+  expect(reads.at(-1)?.get("limit")).toBe("1");
+  await page.goto("/?project=done");
+  await expect(
+    page.getByRole("heading", { name: "Only resolved issues" }),
+  ).toBeVisible();
+  await page.getByRole("button", { name: "Show all", exact: true }).click();
+  await expect.poll(() => rowIds(page)).toHaveLength(1);
+  await page.goto("/?" + queueQuery + "&query=no-such-event");
+  await expect(
+    page.getByRole("heading", { name: "No issues match these filters" }),
+  ).toBeVisible();
+  await page.goto("/?" + eightFilters);
+  await expect.poll(() => rowIds(page)).toHaveLength(8);
+  await page.getByRole("checkbox", { name: /Select displayed/ }).check();
+  await page.getByRole("button", { name: "Archive here" }).click();
+  await expect(page.getByText("Loaded issues are archived here")).toBeVisible();
+  await page.reload();
+  await expect(page.getByText("Loaded issues are archived here")).toBeVisible();
+  await page
+    .getByRole("button", { name: "Archived here", exact: true })
+    .click();
+  await expect.poll(() => rowIds(page)).toHaveLength(8);
+  await page.getByRole("checkbox", { name: /Select displayed/ }).check();
+  await page.getByRole("button", { name: "Unarchive", exact: true }).click();
+  await page.getByRole("button", { name: "Open", exact: true }).click();
+  await expect.poll(() => rowIds(page)).toHaveLength(8);
+  expect(requests.every((url) => !url.pathname.endsWith("/resolve"))).toBe(
+    true,
+  );
+});
+test("F02 preserves pending and committed search across the 350 ms threshold", async ({
+  page,
+}) => {
+  await installSeed(page);
+  await page.clock.install({ time: new Date("2026-07-30T11:59:00Z") });
+  await page.clock.pauseAt(new Date("2026-07-30T12:00:00Z"));
+  for (const delay of [0, 300, 349, 351, 600]) {
+    for (const term of ["absent-needle", "TimeoutError"]) {
+      const empty = term === "absent-needle";
+      await page.goto(empty ? "/?" + queueQuery : demo);
+      await expect.poll(() => rowIds(page)).toHaveLength(empty ? 13 : 4);
+      const search = page.getByRole("searchbox", { name: "Search issues" });
+      await search.fill(term);
+      await page.clock.runFor(delay);
+      await page.getByRole("button", { name: "Filters", exact: true }).click();
+      const panel = page.getByRole("dialog", { name: "Filters" });
+      await panel
+        .getByRole("combobox", { name: "Time range" })
+        .selectOption("30d");
+      await panel.getByRole("button", { name: "Show issues" }).click();
+      await page.clock.runFor(700);
+      const applied = new URL(page.url()).searchParams;
+      expect(applied.get("query")).toBe(term);
+      expect(applied.get("window")).toBe("30d");
+      await expect(search).toHaveValue(term);
+      await expect(
+        page.getByText(empty ? /0 loaded · 0 visible/ : /1 loaded · 1 visible/),
+      ).toBeVisible();
+      expect(await rowIds(page)).toEqual(empty ? [] : [42]);
+    }
+  }
+});
+test("F03 switching projects drops only uncommitted text and Back restores the previous commitment", async ({
+  page,
+}) => {
+  const { reads } = await installSeed(page);
+  await page.clock.install({ time: new Date("2026-07-30T11:59:00Z") });
+  await page.clock.pauseAt(new Date("2026-07-30T12:00:00Z"));
+  for (const delay of [70, 400]) {
+    await page.goto("/?" + queueQuery);
+    await expect.poll(() => rowIds(page)).toHaveLength(13);
+    const search = page.getByRole("searchbox", { name: "Search issues" });
+    await search.fill("absent-needle");
+    await page.clock.runFor(delay);
+    await page
+      .getByRole("button", { name: "P".repeat(95), exact: true })
+      .click();
+    await page.clock.runFor(750);
+    await expect.poll(() => rowIds(page)).toEqual([14]);
+    expect(new URL(page.url()).searchParams.has("query")).toBe(false);
+    await expect(search).toHaveValue("");
+    await page.goBack();
+    await expect(search).toHaveValue(delay > 350 ? "absent-needle" : "");
+    await expect.poll(() => rowIds(page)).toHaveLength(delay > 350 ? 0 : 13);
+  }
+  const billing = reads.filter((q) => q.get("project") === "billing");
+  expect(billing.length).toBe(2);
+  expect(billing.every((query) => !query.has("query"))).toBe(true);
+});

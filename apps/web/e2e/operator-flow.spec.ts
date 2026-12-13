@@ -228,6 +228,45 @@ const eventDetail = {
 };
 
 async function json(route: Route, body: unknown, status = 200): Promise<void> {
+  const url = new URL(route.request().url());
+  if (status === 200 && url.pathname === "/api/operator/issues") {
+    const response = body as {
+      items: (typeof listIssue)[];
+      nextCursor: string | null;
+      facets: typeof facets;
+    };
+    const { service, environment, release, exceptionType, culprit } =
+      eventSummary;
+    const asOf = url.searchParams.get("asOf") ?? occurredAt;
+    body = {
+      ...response,
+      v: 1,
+      serverTime: occurredAt,
+      asOf,
+      chartFrom: listIssue.firstSeen,
+      chartTo: asOf,
+      from: null,
+      to: null,
+      revision: "actors-v1",
+      facets: url.searchParams.has("cursor") ? null : response.facets,
+      items: response.items.map((row) => ({
+        ...row,
+        validator: '"' + "a".repeat(43) + '"',
+        matchingLevel: row.highestLevel,
+        firstMatchingAt: row.firstSeen,
+        lastMatchingAt: row.lastSeen,
+        source: {
+          service,
+          environment,
+          release,
+          exceptionType,
+          culprit,
+          title: row.title,
+        },
+        bins: [...Array<number>(23).fill(0), row.matchingCount],
+      })),
+    };
+  }
   await route.fulfill({
     status,
     contentType: "application/json",
@@ -265,7 +304,7 @@ async function installPrivateApi(
         });
       }
       if (path === "/api/facets") return json(route, facets);
-      if (path === "/api/issues" && request.method() === "GET") {
+      if (path === "/api/operator/issues" && request.method() === "GET") {
         return json(route, {
           items: [{ ...listIssue, status }],
           nextCursor: null,
@@ -389,7 +428,7 @@ test("desktop operator scopes by project, filters, sorts, and inspects evidence"
   await page.goto("/?project=intexuraos-backend&status=unresolved");
 
   await expect(page.getByRole("table", { name: "Issues" })).toBeVisible();
-  await expect(page.getByText("1 issue")).toBeVisible();
+  await expect(page.getByText(/1 loaded · 1 visible/)).toBeVisible();
   await expect(page.getByText("1 failed deliveries")).toBeVisible();
   await expect(
     page.getByRole("button", { name: "IntexuraOS backend" }),
@@ -510,6 +549,7 @@ for (const staleStatus of [200, 503]) {
   }) => {
     const oldPage = Promise.withResolvers<void>();
     const currentPage = Promise.withResolvers<void>();
+    const staleHandled = Promise.withResolvers<void>();
     const billing = {
       ...listIssue,
       id: 51,
@@ -546,7 +586,7 @@ for (const staleStatus of [200, 503]) {
         await json(route, catalog);
         return true;
       }
-      if (url.pathname !== "/api/issues") return false;
+      if (url.pathname !== "/api/operator/issues") return false;
       const cursor = url.searchParams.get("cursor");
       if (cursor !== null) cursors.push(cursor);
       if (url.searchParams.get("project") === "billing") {
@@ -567,6 +607,7 @@ for (const staleStatus of [200, 503]) {
           },
           cursor === null ? 200 : staleStatus,
         );
+        if (cursor === "old-next") staleHandled.resolve();
       }
       return true;
     });
@@ -578,17 +619,15 @@ for (const staleStatus of [200, 503]) {
     await oldRequest;
     await page.getByRole("button", { name: "Billing Portal" }).click();
     await expect(page.getByRole("link", { name: billing.title })).toBeVisible();
-    await expect(page.getByText("1 issue+")).toBeVisible();
+    await expect(page.getByText(/1 loaded · 1 visible/)).toBeVisible();
     const currentRequest = page.waitForRequest((request) =>
       request.url().includes("cursor=billing-next"),
     );
     await page.getByRole("button", { name: "Load more" }).click();
     await currentRequest;
-    const staleResponse = page.waitForResponse((response) =>
-      response.url().includes("cursor=old-next"),
-    );
+    // A cancelled fetch need not emit a response event in the browser.
     oldPage.resolve();
-    await (await staleResponse).finished();
+    await staleHandled.promise;
     await page.evaluate(
       () =>
         new Promise<void>((resolve) =>
@@ -596,7 +635,7 @@ for (const staleStatus of [200, 503]) {
         ),
     );
     await expect(page.getByRole("button", { name: "Loading…" })).toBeDisabled();
-    await expect(page.getByText("1 issue+")).toBeVisible();
+    await expect(page.getByText(/1 loaded · 1 visible/)).toBeVisible();
     await expect(page.getByRole("link", { name: oldEntry.title })).toHaveCount(
       0,
     );
@@ -605,7 +644,7 @@ for (const staleStatus of [200, 503]) {
     await expect(
       page.getByRole("link", { name: billingNext.title }),
     ).toBeVisible();
-    await expect(page.getByText("2 issues", { exact: true })).toBeVisible();
+    await expect(page.getByText(/2 loaded · 2 visible/)).toBeVisible();
     await expect(page.getByRole("button", { name: "Load more" })).toHaveCount(
       0,
     );
@@ -732,7 +771,7 @@ test("reports only acknowledged deletes when one issue is missing and a response
       else await route.abort("connectionreset");
       return true;
     }
-    if (url.pathname !== "/api/issues") return false;
+    if (url.pathname !== "/api/operator/issues") return false;
     readCount += 1;
     if (committed.size > 0 && refreshUnavailable) {
       await json(route, { error: { code: "temporarily_unavailable" } }, 503);
@@ -793,7 +832,7 @@ test("keeps batch controls reachable when selecting a distant mobile row and ret
     return { ...listIssue, id, title: `Synthetic mobile issue ${String(id)}` };
   });
   await installPrivateApi(page, async (route, url) => {
-    if (url.pathname !== "/api/issues") return false;
+    if (url.pathname !== "/api/operator/issues") return false;
     const secondPage = url.searchParams.has("cursor");
     await json(route, {
       items: secondPage ? issues.slice(25) : issues.slice(0, 25),

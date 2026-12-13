@@ -1,3 +1,4 @@
+import { ApiRequestError } from "../api/client.js";
 import {
   act,
   fireEvent,
@@ -81,8 +82,8 @@ describe("project-first issue list", () => {
       "/?project=intexuraos&status=unresolved",
     );
     const base = createFixtureApi();
-    const listIssues = vi.fn(base.listIssues);
-    render(<App api={{ ...base, listIssues }} />);
+    const operatorIssues = vi.fn(base.operatorIssues);
+    render(<App api={{ ...base, operatorIssues }} />);
     await typeErrorLink(41);
 
     await userEvent.click(screen.getByRole("button", { name: "Filters" }));
@@ -91,7 +92,7 @@ describe("project-first issue list", () => {
     await userEvent.click(screen.getByRole("button", { name: "Show issues" }));
 
     await waitFor(() => {
-      const query = listIssues.mock.calls.at(-1)?.[0];
+      const query = operatorIssues.mock.calls.at(-1)?.[0];
       expect(query?.get("project")).toBe("intexuraos");
       expect(query?.get("level")).toBe("warn");
     });
@@ -140,8 +141,8 @@ describe("project-first issue list", () => {
       "/?project=intexuraos&status=unresolved",
     );
     const base = createFixtureApi();
-    const listIssues = vi.fn(base.listIssues);
-    const view = render(<App api={{ ...base, listIssues }} />);
+    const operatorIssues = vi.fn(base.operatorIssues);
+    const view = render(<App api={{ ...base, operatorIssues }} />);
     await typeErrorLink(41);
 
     await userEvent.click(screen.getByRole("button", { name: "All" }));
@@ -149,12 +150,12 @@ describe("project-first issue list", () => {
     await waitFor(() =>
       expect(window.location.search).toBe("?project=intexuraos&status=all"),
     );
-    expect(listIssues.mock.calls.at(-1)?.[0].has("status")).toBe(false);
+    expect(operatorIssues.mock.calls.at(-1)?.[0].has("status")).toBe(false);
 
     view.unmount();
     const reloaded = createFixtureApi();
-    const reloadedListIssues = vi.fn(reloaded.listIssues);
-    render(<App api={{ ...reloaded, listIssues: reloadedListIssues }} />);
+    const reloadedListIssues = vi.fn(reloaded.operatorIssues);
+    render(<App api={{ ...reloaded, operatorIssues: reloadedListIssues }} />);
     await typeErrorLink(41);
     expect(
       screen.getByRole("button", { name: "All" }).getAttribute("aria-pressed"),
@@ -169,8 +170,8 @@ describe("project-first issue list", () => {
       "/?project=intexuraos&status=broken&sort=unknown&cursor=stale",
     );
     const base = createFixtureApi();
-    const listIssues = vi.fn(base.listIssues);
-    render(<App api={{ ...base, listIssues }} />);
+    const operatorIssues = vi.fn(base.operatorIssues);
+    render(<App api={{ ...base, operatorIssues }} />);
 
     await typeErrorLink(41);
 
@@ -182,7 +183,7 @@ describe("project-first issue list", () => {
         name: "Sort issues",
       }).value,
     ).toBe("last-desc");
-    expect(listIssues.mock.calls.at(-1)?.[0].has("limit")).toBe(false);
+    expect(operatorIssues.mock.calls.at(-1)?.[0].has("limit")).toBe(false);
   });
 
   it("debounces search and keeps the project constraint", async () => {
@@ -192,8 +193,8 @@ describe("project-first issue list", () => {
       "/?project=intexuraos&status=unresolved",
     );
     const base = createFixtureApi();
-    const listIssues = vi.fn(base.listIssues);
-    render(<App api={{ ...base, listIssues }} />);
+    const operatorIssues = vi.fn(base.operatorIssues);
+    render(<App api={{ ...base, operatorIssues }} />);
     await typeErrorLink(41);
 
     await userEvent.type(
@@ -209,7 +210,7 @@ describe("project-first issue list", () => {
         name: "TimeoutError: upstream request exceeded 10s",
       }),
     ).not.toBeNull();
-    const query = listIssues.mock.calls.at(-1)?.[0];
+    const query = operatorIssues.mock.calls.at(-1)?.[0];
     expect(query?.get("project")).toBe("intexuraos");
   });
 
@@ -469,5 +470,157 @@ describe("pending text and applied filters", () => {
     expect(window.location.search).toBe(
       "?project=intexuraos&status=unresolved",
     );
+  });
+});
+describe("bounded queue", () => {
+  afterEach(() => {
+    cleanup();
+    localStorage.clear();
+    vi.restoreAllMocks();
+  });
+  async function synthetic() {
+    const api = createFixtureApi();
+    const page = await api.operatorIssues(
+      new URLSearchParams("project=intexuraos"),
+      new AbortController().signal,
+    );
+    const rows = Array.from({ length: 101 }, (_, i) => ({
+      ...page.items[0]!,
+      id: 1000 + i,
+      title: "Item " + String(i),
+    }));
+    window.history.replaceState(
+      {},
+      "",
+      "/?project=intexuraos&status=unresolved&sort=events-asc",
+    );
+    return { api, page, rows };
+  }
+  it("distinguishes no projects from unavailable results and permits an explicit restart after an invalid cursor", async () => {
+    const { api, page, rows } = await synthetic();
+    window.history.replaceState({}, "", "/");
+    const view = render(
+      <App
+        api={{
+          ...api,
+          listProjects: async () => ({ items: [], canCreate: false }),
+        }}
+      />,
+    );
+    await screen.findByRole("heading", { name: "No projects yet" });
+    view.unmount();
+    window.history.replaceState({}, "", "/?project=intexuraos");
+    const operatorIssues = vi
+      .fn(async (params: URLSearchParams) => {
+        if (params.has("cursor"))
+          throw new ApiRequestError(400, "Invalid cursor");
+        return { ...page, items: rows.slice(0, 1), nextCursor: "old" };
+      })
+      .mockRejectedValueOnce(Error("offline"));
+    render(<App api={{ ...api, operatorIssues }} />);
+    await screen.findByRole("heading", { name: "Issues could not be loaded" });
+    await userEvent.click(screen.getByRole("button", { name: "Try again" }));
+    await userEvent.click(
+      await screen.findByRole("button", { name: "Load more" }),
+    );
+    await userEvent.click(
+      await screen.findByRole("button", { name: "Restart" }),
+    );
+    await screen.findByRole("link", { name: /Item 0/ });
+    expect(operatorIssues.mock.calls.at(-1)?.[0].has("cursor")).toBe(false);
+    expect(operatorIssues).toHaveBeenCalledTimes(4);
+  });
+  it("requests one page per action, pins asOf and handles duplicate arrivals without substituting a selected row", async () => {
+    const { api, page, rows } = await synthetic();
+    const operatorIssues = vi.fn(async (params: URLSearchParams) => {
+      const cursor = params.get("cursor");
+      if (!cursor)
+        return { ...page, items: rows.slice(0, 50), nextCursor: "one" };
+      if (cursor === "one")
+        return {
+          ...page,
+          items: [{ ...rows[0]!, title: "Changed" }, ...rows.slice(50, 99)],
+          nextCursor: "two",
+          facets: null,
+        };
+      return { ...page, items: rows.slice(99), nextCursor: null, facets: null };
+    });
+    render(<App api={{ ...api, operatorIssues }} />);
+    const master = await screen.findByRole("checkbox", {
+      name: /Select displayed/,
+    });
+    await userEvent.click(master);
+    expect(operatorIssues).toHaveBeenCalledTimes(1);
+    expect(operatorIssues.mock.calls[0]![0].get("sort")).toBe("events-asc");
+    await userEvent.click(screen.getByRole("button", { name: "Load more" }));
+    await screen.findByText(/Updates available/i);
+    expect(operatorIssues.mock.calls[1]![0].get("asOf")).toBe(page.asOf);
+    expect(screen.queryByText("Changed")).toBeNull();
+    expect(
+      screen.getAllByRole("checkbox", { name: /Select issue / }),
+    ).toHaveLength(99);
+    expect(
+      screen.getByRole<HTMLInputElement>("checkbox", {
+        name: /Select issue 1050/,
+      }).checked,
+    ).toBe(false);
+    await userEvent.click(screen.getByRole("button", { name: "Load more" }));
+    expect(
+      await screen.findByRole("link", { name: /Item 100/ }),
+    ).not.toBeNull();
+    expect(operatorIssues).toHaveBeenCalledTimes(3);
+  });
+  it("keeps paging available after archiving an entire page without lifecycle mutations", async () => {
+    const { api, page, rows } = await synthetic();
+    const mutateIssue = vi.fn(api.mutateIssue);
+    const operatorIssues = vi.fn(async (params: URLSearchParams) =>
+      params.has("cursor")
+        ? { ...page, items: rows.slice(2, 3), nextCursor: null, facets: null }
+        : { ...page, items: rows.slice(0, 2), nextCursor: "next" },
+    );
+    render(<App api={{ ...api, operatorIssues, mutateIssue }} />);
+    await userEvent.click(
+      await screen.findByRole("checkbox", { name: /Select displayed/ }),
+    );
+    await userEvent.click(screen.getByRole("button", { name: "Archive here" }));
+    await screen.findByText(
+      /Hidden on this browser. Events and notifications continue/,
+    );
+    expect(screen.queryByRole("link", { name: /Item 0/ })).toBeNull();
+    await userEvent.click(screen.getByRole("button", { name: "Load more" }));
+    await screen.findByRole("link", { name: /Item 2/ });
+    await userEvent.click(
+      screen.getByRole("button", { name: "Archived here" }),
+    );
+    await screen.findByRole("link", { name: /Item 0/ });
+    await userEvent.click(
+      screen.getByRole("checkbox", { name: /Select displayed/ }),
+    );
+    await userEvent.click(screen.getByRole("button", { name: "Unarchive" }));
+    expect(screen.queryByRole("link", { name: /Item 0/ })).toBeNull();
+    expect(mutateIssue).not.toHaveBeenCalled();
+  });
+  it("explains a failed archive and repeated cursor without losing loaded results", async () => {
+    const { api, page, rows } = await synthetic();
+    const operatorIssues = vi.fn(async (params: URLSearchParams) => ({
+      ...page,
+      items: params.has("cursor") ? rows.slice(1, 2) : rows.slice(0, 1),
+      nextCursor: "loop",
+    }));
+    render(<App api={{ ...api, operatorIssues }} />);
+    await userEvent.click(
+      await screen.findByRole("checkbox", { name: /Select displayed/ }),
+    );
+    vi.spyOn(Storage.prototype, "setItem").mockImplementation(() => {
+      throw Error("denied");
+    });
+    await userEvent.click(screen.getByRole("button", { name: "Archive here" }));
+    expect(screen.getByText(/Archive not saved/i)).not.toBeNull();
+    expect(screen.getByRole("link", { name: /Item 0/ })).not.toBeNull();
+    await userEvent.click(screen.getByRole("button", { name: "Load more" }));
+    expect(
+      await screen.findByRole("button", { name: /Restart/ }),
+    ).not.toBeNull();
+    expect(operatorIssues).toHaveBeenCalledTimes(2);
   });
 });

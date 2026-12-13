@@ -31,6 +31,7 @@ const statusOptions = [
   ["unresolved", "Open"],
   ["resolved", "Resolved"],
   ["all", "All"],
+  ["archived", "Archived here"],
 ] as const;
 const dateKeys = ["window", "from", "to"];
 function timeLabel(params: URLSearchParams) {

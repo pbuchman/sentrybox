@@ -7,6 +7,9 @@ interface IssueSelectionToolbarProps {
   readonly disabled: boolean;
   readonly onToggleAll: () => void;
   readonly onClear: () => void;
+  readonly archivable: number;
+  readonly restorable: number;
+  readonly onArchive: (hide: boolean) => void;
   readonly onResolve: () => void;
   readonly onDelete: () => void;
 }
@@ -22,6 +25,9 @@ export function IssueSelectionToolbar({
   disabled,
   onToggleAll,
   onClear,
+  archivable,
+  restorable,
+  onArchive,
   onResolve,
   onDelete,
 }: IssueSelectionToolbarProps) {
@@ -66,6 +72,26 @@ export function IssueSelectionToolbar({
           >
             Clear selection
           </button>
+          {archivable > 0 ? (
+            <button
+              type="button"
+              className="button"
+              disabled={disabled}
+              onClick={() => onArchive(true)}
+            >
+              Archive here
+            </button>
+          ) : null}
+          {restorable > 0 ? (
+            <button
+              type="button"
+              className="button"
+              disabled={disabled}
+              onClick={() => onArchive(false)}
+            >
+              Unarchive
+            </button>
+          ) : null}
           <button
             type="button"
             className="button button-primary"
