@@ -1,3 +1,4 @@
+import { ShortcutHelp } from "./shortcut-help.js";
 import { useRef, type ReactNode } from "react";
 import type { SystemStatus } from "../api/client.js";
 import type { ProjectNavigation } from "../use-project-catalogue.js";
@@ -125,6 +126,7 @@ export function AppShell({
             })}
           </ul>
         </nav>
+        <ShortcutHelp />
         <Appearance />
         <div
           title={label}

@@ -2820,3 +2820,121 @@ kbd {
     font-size: 16px;
   }
 }
+.queue-refresh {
+  display: flex;
+  align-items: stretch;
+  flex: none;
+}
+.queue-refresh .button {
+  padding: 0 9px;
+  border-radius: var(--radius) 0 0 var(--radius);
+  border-inline-end: 0;
+}
+.queue-refresh select {
+  min-width: 70px;
+  padding: 2px 5px;
+  border: 1px solid var(--border-strong);
+  background: var(--surface);
+  border-radius: 0 var(--radius) var(--radius) 0;
+  font-size: 13px;
+}
+.queue-refresh .button[aria-busy="true"] svg {
+  animation: refresh-turn 1s linear infinite;
+}
+@keyframes refresh-turn {
+  to {
+    transform: rotate(1turn);
+  }
+}
+.queue-signal {
+  position: sticky;
+  bottom: 10px;
+  width: fit-content;
+  max-width: 100%;
+  z-index: 5;
+  background: var(--surface);
+  border-radius: var(--radius);
+  box-shadow: var(--shadow-small);
+  padding: 4px 6px;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin: 8px 0 0 auto;
+  color: var(--muted);
+}
+.queue-signal .button {
+  min-height: 32px;
+  padding: 4px 8px;
+  font-size: 13px;
+  border-radius: var(--radius);
+  color: var(--blue-deep);
+}
+.shortcuts-trigger kbd {
+  display: grid;
+  place-items: center;
+  width: 18px;
+  height: 18px;
+  border: 1.5px solid currentColor;
+  border-radius: 50%;
+  font: 600 12px var(--font-interface);
+}
+.shortcut-dialog dl {
+  margin: 12px 0;
+}
+.shortcut-dialog dl div {
+  display: grid;
+  grid-template-columns: 114px 1fr;
+  gap: 8px;
+  border-bottom: 1px solid var(--border);
+  padding: 8px 0;
+  font-size: 13px;
+}
+.shortcut-dialog dd {
+  margin: 0;
+}
+.shortcut-dialog label {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+@media (max-width: 760px) {
+  .product-shell .project-rail {
+    grid-template-columns: minmax(0, 1fr) auto auto auto;
+    gap: 0 2px;
+  }
+  .project-rail > .rail-tool:not(.shortcuts-trigger) {
+    grid-area: 1/4;
+  }
+  .project-rail > .shortcuts-trigger {
+    grid-area: 1/3;
+  }
+  .queue-refresh :is(select, .button),
+  .queue-signal .button {
+    min-width: 44px;
+    min-height: 44px;
+  }
+  .queue-refresh select {
+    max-width: 72px;
+  }
+  .issues-heading {
+    gap: 6px;
+  }
+}
+@media (max-width: 365px) {
+  .project-rail .brand span {
+    position: absolute;
+    clip-path: inset(50%);
+    height: 1px;
+    width: 1px;
+  }
+  .issues-heading .project-context {
+    order: 2;
+    min-width: 40%;
+  }
+  .issues-heading .result-count {
+    width: auto;
+  }
+  .issues-heading .views-trigger {
+    margin-inline-start: auto;
+  }
+}

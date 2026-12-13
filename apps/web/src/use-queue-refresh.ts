@@ -1,0 +1,114 @@
+import {
+  useCallback,
+  useEffect,
+  useLayoutEffect,
+  useRef,
+  useState,
+} from "react";
+import type { OperatorApi } from "./api/client.js";
+import type { IssuePage } from "./api/operator-contract.js";
+import { operatorParams } from "./issue-query.js";
+import type { Refresh } from "./preferences.js";
+import type { Queue } from "./use-issue-page.js";
+
+interface SignalState {
+  readonly first: IssuePage;
+  readonly updates: boolean;
+  readonly stale: boolean;
+}
+export interface RefreshState {
+  readonly updates: boolean;
+  readonly stale: boolean;
+  readonly offline: boolean;
+  check(): Promise<void>;
+}
+
+export function useQueueRefresh(
+  api: OperatorApi,
+  queue: Queue,
+  paused: boolean,
+  seconds: Refresh,
+): RefreshState {
+  const [hidden, setHidden] = useState(
+    () => document.visibilityState === "hidden",
+  );
+  const [offline, setOffline] = useState(() => navigator.onLine === false);
+  const [status, setStatus] = useState<SignalState | null>(null);
+  const flight = useRef<AbortController | null>(null);
+  const first = queue.page?.first;
+  const key = queue.applied.toString();
+  const suspended = paused || hidden || offline;
+  const idle = queue.busy === null && queue.failure === null;
+  const previous = useRef({ first, suspended });
+
+  useEffect(() => {
+    const visibility = () => setHidden(document.visibilityState === "hidden");
+    const unavailable = () => setOffline(true);
+    const available = () => setOffline(false);
+    document.addEventListener("visibilitychange", visibility);
+    window.addEventListener("offline", unavailable);
+    window.addEventListener("online", available);
+    return () => {
+      document.removeEventListener("visibilitychange", visibility);
+      window.removeEventListener("offline", unavailable);
+      window.removeEventListener("online", available);
+    };
+  }, []);
+
+  const check = useCallback(async () => {
+    if (!first || flight.current || suspended || !idle) return;
+    const controller = new AbortController();
+    flight.current = controller;
+    try {
+      // Preserve absolute endpoints. Rolling periods are evaluated at the new
+      // server time, independently of the immutable displayed bounds.
+      const incoming = await api.operatorIssues(
+        operatorParams(new URLSearchParams(key)),
+        controller.signal,
+      );
+      if (!controller.signal.aborted)
+        setStatus({
+          first,
+          updates: incoming.revision !== first.revision,
+          stale: false,
+        });
+    } catch {
+      if (!controller.signal.aborted)
+        setStatus((old) => ({
+          first,
+          updates: old?.first === first && old.updates,
+          stale: true,
+        }));
+    } finally {
+      if (flight.current === controller) flight.current = null;
+    }
+  }, [api, first, idle, key, suspended]);
+
+  useLayoutEffect(() => {
+    const resumed =
+      previous.current.first === first &&
+      previous.current.suspended &&
+      !suspended;
+    previous.current = { first, suspended };
+    let timer: number | undefined;
+    if (first && !suspended && idle && seconds) {
+      if (resumed) void check();
+      timer = window.setInterval(() => void check(), seconds * 1000);
+    }
+    return () => {
+      window.clearInterval(timer);
+      flight.current?.abort();
+      flight.current = null;
+    };
+  }, [check, seconds, first, idle, suspended]);
+
+  return {
+    updates: Boolean(
+      queue.page?.updates ||
+      (status && status.first === first && status.updates),
+    ),
+    stale: Boolean(status && status.first === first && status.stale),
+    offline,
+    check,
+  };
+}

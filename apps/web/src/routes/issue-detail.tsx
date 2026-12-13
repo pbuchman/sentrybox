@@ -1,3 +1,4 @@
+import { returnToIssueList } from "../return-point.js";
 import {
   canAct,
   scopeIncludes,
@@ -327,14 +328,15 @@ export function IssueDetail({
         <button
           type="button"
           className="button"
-          onClick={() => onNavigate(returnPath ?? "/")}
+          onClick={() => returnToIssueList(() => onNavigate(returnPath ?? "/"))}
         >
           Back to issues
         </button>
       </main>
     );
   const listPath = issueListPath(state.issue.project.slug, returnPath);
-  const navigateList = (): void => onNavigate(listPath);
+  const navigateList = (): void =>
+    returnToIssueList(() => onNavigate(listPath));
   const latestOccurrence = state.events[0];
 
   return (

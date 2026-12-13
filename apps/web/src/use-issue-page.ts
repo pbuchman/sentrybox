@@ -3,15 +3,10 @@ import { ApiRequestError, type OperatorApi } from "./api/client.js";
 import type { IssuePage } from "./api/operator-contract.js";
 import { operatorParams } from "./issue-query.js";
 
-export interface ReturnPoint {
-  readonly asOf: string;
-  readonly depth: number;
-  readonly id: number;
-  readonly index: number;
-  readonly offset: number;
-}
+import type { ReturnPoint } from "./return-point.js";
 type Empty = "retention" | "resolved" | "filtered";
 interface Snapshot extends IssuePage {
+  readonly first: IssuePage;
   readonly depth: number;
   readonly seen: ReadonlySet<string>;
   readonly updates: boolean;
@@ -124,7 +119,14 @@ export function useIssuePage(
             if (rows.has(item.id)) updates = true;
             else rows.set(item.id, item);
           }
-          header ??= { ...incoming, seen, updates, empty: null, depth: 0 };
+          header ??= {
+            ...incoming,
+            first: incoming,
+            seen,
+            updates,
+            empty: null,
+            depth: 0,
+          };
           cursor = incoming.nextCursor;
           // A user-initiated append reads exactly one page. Recovery accounts for overlaps.
         } while (!more && cursor && rows.size < depth);

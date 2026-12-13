@@ -1,3 +1,4 @@
+import { readReturnPoint } from "./return-point.js";
 import { scopeParams, scopeSlugs, type Scope } from "./project-scope.js";
 import {
   PreferencesContext,
@@ -107,9 +108,12 @@ function Application({
       // A cached document can otherwise restore the still-mounted dialog.
       flushSync(() => setProjectTrigger(null));
     };
+    const scrollMode = window.history.scrollRestoration;
+    window.history.scrollRestoration = "manual";
     window.addEventListener("popstate", navigate);
     window.addEventListener("pagehide", clearBeforePageCache);
     return () => {
+      window.history.scrollRestoration = scrollMode;
       window.removeEventListener("popstate", navigate);
       window.removeEventListener("pagehide", clearBeforePageCache);
     };
@@ -118,7 +122,31 @@ function Application({
   const navigate = (next: string, returnTo?: string): void => {
     setProjectTrigger(null);
     invalidate();
-    window.history.pushState(returnTo ? { returnTo } : {}, "", next);
+    const point = readReturnPoint();
+    const target = new URL(next, window.location.href);
+    const issue = target.searchParams.get("issue");
+    if (issue && point && issue === String(point.id) && !returnTo) {
+      window.history.pushState(
+        {
+          fromQueue: true,
+          asOf: point.asOf,
+          returnTo: window.location.pathname + window.location.search,
+        },
+        "",
+        next,
+      );
+    } else if (
+      issue &&
+      returnTo &&
+      window.history.state?.fromQueue === true &&
+      issue === new URLSearchParams(window.location.search).get("issue")
+    ) {
+      window.history.replaceState(
+        { ...window.history.state, returnTo },
+        "",
+        next,
+      );
+    } else window.history.pushState(returnTo ? { returnTo } : {}, "", next);
     focusOnRoute.current = true;
     setLocation(readLocation());
     setNavigationId((id) => id + 1);
@@ -192,6 +220,7 @@ function issueRoute(location: LocationState): IssueRoute | null {
   query.delete("issue");
   query.delete("event");
   query.delete("cursor");
+  query.delete("asOf");
   const stored: unknown = window.history.state?.returnTo;
   const returnPath =
     typeof stored === "string" && stored.startsWith("/?")

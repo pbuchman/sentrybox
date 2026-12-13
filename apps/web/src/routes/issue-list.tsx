@@ -1,3 +1,11 @@
+import { useQueueRefresh } from "../use-queue-refresh.js";
+import {
+  readReturnPoint,
+  saveReturnPoint,
+  type ReturnPoint,
+} from "../return-point.js";
+import { ignoresShortcut } from "../components/shortcut-help.js";
+import type { Refresh } from "../preferences.js";
 import { SavedViews } from "../components/saved-views.js";
 import { useIssuePage } from "../use-issue-page.js";
 import {
@@ -77,6 +85,10 @@ export function IssueList({
   onNavigate,
 }: IssueListProps) {
   const mobile = useMedia("(max-width: 760px)");
+  const [restore, setRestore] = useState(() => readReturnPoint() ?? undefined);
+  const pendingPoint = useRef<{ point: ReturnPoint; focus: boolean } | null>(
+    restore ? { point: restore, focus: true } : null,
+  );
   const [filters, setFilters] = useState(defaultFilters);
   const [editing, setEditing] = useState(false);
   const [system, setSystem] = useState<SystemStatus | null>(null);
@@ -125,6 +137,7 @@ export function IssueList({
   const queue = useIssuePage(
     api,
     hasActiveProject ? query : new URLSearchParams(),
+    restore,
   );
   const { page: state, refresh, loadMore, cancel } = queue;
   const error = queue.failure === "initial";
@@ -189,6 +202,8 @@ export function IssueList({
       setProgress(null);
       setFeedback(null);
       setScopeNeedsRefresh(false);
+      pendingPoint.current = null;
+      setRestore(undefined);
       updateQuery(next);
       setFilters(new URLSearchParams(next));
     },
@@ -429,6 +444,171 @@ export function IssueList({
     setPeek(null);
     return holdPreview;
   }, [holdPreview, filters, progress, confirmIds, editing, state?.asOf]);
+  const paused =
+    editing ||
+    selected.size > 0 ||
+    !!confirmIds ||
+    progress !== null ||
+    batchGate.busy ||
+    abandonedDrain ||
+    scopeNeedsRefresh ||
+    projectNavigation.unavailable;
+  const signal = useQueueRefresh(api, queue, paused, prefs.refresh);
+  const detailFilters = useMemo(() => {
+    const next = new URLSearchParams(filters);
+    const period = next.get("window");
+    if (period && period !== "all" && period !== "custom" && state)
+      next.set("asOf", state.asOf);
+    return next;
+  }, [filters, state]);
+  function anchorFor(id?: number): ReturnPoint | null {
+    if (!state) return null;
+    const rows = Array.from(
+      mainRef.current?.querySelectorAll<HTMLElement>("[data-issue-row]") ?? [],
+    );
+    const index =
+      id !== undefined
+        ? rows.findIndex((item) => Number(item.dataset.issueRow) === id)
+        : rows.findIndex((item) => item.getBoundingClientRect().top >= 44);
+    const target = rows[index];
+    return target
+      ? {
+          id: Number(target.dataset.issueRow),
+          index,
+          depth: state.depth,
+          offset: target.getBoundingClientRect().top,
+          asOf: state.asOf,
+        }
+      : null;
+  }
+  function visit(path: string, id: number) {
+    const anchor = anchorFor(id);
+    if (anchor) saveReturnPoint(anchor);
+    onNavigate(path);
+  }
+
+  function manualRefresh() {
+    if (!state || queue.busy || batchGate.busy || editing) return;
+    const anchor = anchorFor();
+    // Preserve a reading position on a scrolled page, without moving focus
+    // from the keyboard user's chosen refresh control.
+    if (anchor && window.scrollY > 0)
+      pendingPoint.current = { point: anchor, focus: false };
+    setSelected(new Set());
+    setConfirmIds(null);
+    dismissPreview();
+    void refreshResults();
+  }
+
+  useLayoutEffect(() => {
+    const pending = pendingPoint.current;
+    if (!pending || !state || queue.busy || queue.failure || !mainRef.current)
+      return;
+    pendingPoint.current = null;
+    const { point, focus } = pending;
+    const rows = Array.from(
+      mainRef.current.querySelectorAll<HTMLElement>("[data-issue-row]"),
+    );
+    const row =
+      rows.find((el) => Number(el.dataset.issueRow) === point.id) ??
+      rows[Math.min(point.index, rows.length - 1)];
+    if (focus) {
+      const link = row?.querySelector<HTMLAnchorElement>("a");
+      (link ?? mainRef.current.querySelector("h1"))?.focus({
+        preventScroll: true,
+      });
+    }
+    if (!navigator.userAgent.includes("jsdom")) {
+      const offset = Math.max(
+        44,
+        Math.min(point.offset, innerHeight - (row?.offsetHeight ?? 0) - 4),
+      );
+      window.scrollTo({
+        top: row
+          ? window.scrollY + row.getBoundingClientRect().top - offset
+          : 0,
+        behavior: "instant",
+      });
+    }
+  }, [state, queue.busy, queue.failure]);
+
+  useEffect(() => {
+    function shortcuts(e: KeyboardEvent) {
+      if (e.key === "Escape") holdPreview();
+      if (
+        !prefs.shortcuts ||
+        ignoresShortcut(e) ||
+        e.shiftKey ||
+        (e.repeat && e.key === " ")
+      )
+        return;
+      const main = mainRef.current;
+      if (!main) return;
+      const target = e.target;
+      if (
+        target instanceof HTMLElement &&
+        target !== document.body &&
+        (!main.contains(target) ||
+          target.closest("button,summary,[contenteditable]"))
+      )
+        return;
+      if (e.key === "/") {
+        const input = main.querySelector<HTMLInputElement>(
+          'input[type="search"]',
+        );
+        if (input) {
+          e.preventDefault();
+          input.focus();
+        }
+        return;
+      }
+      const links = Array.from(
+        main.querySelectorAll<HTMLAnchorElement>("[data-issue-row] a"),
+      );
+      const index = links.indexOf(document.activeElement as HTMLAnchorElement);
+      if (e.key === " " && index >= 0) {
+        const box = links[index]
+          ?.closest("[data-issue-row]")
+          ?.querySelector<HTMLInputElement>("[data-issue-checkbox]");
+        if (box && !box.disabled) {
+          e.preventDefault();
+          box.click();
+        }
+      }
+      if ((e.key === "j" || e.key === "k") && links.length) {
+        e.preventDefault();
+        const next =
+          index < 0
+            ? e.key === "j"
+              ? 0
+              : links.length - 1
+            : Math.min(
+                links.length - 1,
+                Math.max(0, index + (e.key === "j" ? 1 : -1)),
+              );
+        const link = links[next]!;
+        link.focus({ preventScroll: true });
+        link
+          .closest("[data-issue-row]")
+          ?.scrollIntoView?.({ block: "nearest", behavior: "instant" });
+      }
+    }
+    function keepFocusedRow() {
+      const target = document.activeElement;
+      if (target instanceof HTMLElement && mainRef.current?.contains(target)) {
+        target
+          .closest("[data-issue-row]")
+          ?.scrollIntoView?.({ block: "nearest", behavior: "instant" });
+      }
+    }
+    window.addEventListener("keydown", shortcuts);
+    window.addEventListener("resize", keepFocusedRow);
+    return () => {
+      window.removeEventListener("keydown", shortcuts);
+      window.removeEventListener("resize", keepFocusedRow);
+    };
+  }, [prefs.shortcuts, holdPreview]);
+
   const projectName = scopeLabel(context);
   const resultLabel =
     String(loaded.length) +
@@ -496,6 +676,43 @@ export function IssueList({
                   {resultLabel}
                 </p>
               ) : null}
+              <div className="queue-refresh">
+                <button
+                  className="button"
+                  title="Refresh issues"
+                  type="button"
+                  disabled={!state || !!queue.busy || batchGate.busy || editing}
+                  aria-label="Refresh issues"
+                  aria-busy={refreshing}
+                  onClick={manualRefresh}
+                >
+                  <svg
+                    width="16"
+                    height="16"
+                    viewBox="0 0 24 24"
+                    fill="none"
+                    stroke="currentColor"
+                    strokeWidth="1.8"
+                    aria-hidden="true"
+                  >
+                    <path d="M20 4v6h-6M4 20v-6h6M20 10a8.5 8.5 0 0 0-15-3M4 14a8.5 8.5 0 0 0 15 3" />
+                  </svg>
+                </button>
+                <select
+                  aria-label="Automatic refresh"
+                  title="Automatic refresh"
+                  value={prefs.refresh}
+                  onChange={(e) =>
+                    change({ refresh: Number(e.target.value) as Refresh })
+                  }
+                >
+                  {[0, 15, 30, 60, 300].map((n) => (
+                    <option key={n} value={n}>
+                      {n ? String(n) + " s" : "Off"}
+                    </option>
+                  ))}
+                </select>
+              </div>
               <SavedViews
                 applied={filters}
                 open={(next) => onNavigate("/?" + next.toString())}
@@ -566,19 +783,6 @@ export function IssueList({
               <p role="alert">
                 Archive not saved. Check browser storage and try again.
               </p>
-            ) : null}
-            {state?.updates ? (
-              <button
-                className="button"
-                type="button"
-                disabled={interactionDisabled}
-                onClick={() => {
-                  setSelected(new Set());
-                  void refreshResults();
-                }}
-              >
-                Updates available
-              </button>
             ) : null}
             {hiddenCount > 0 ? (
               <p className="archive-note">
@@ -699,8 +903,8 @@ export function IssueList({
                     issue={issue}
                     variant={mobile ? "card" : "table"}
                     selection={selectionFor(issue)}
-                    filters={filters}
-                    onNavigate={onNavigate}
+                    filters={detailFilters}
+                    onNavigate={(path) => visit(path, issue.id)}
                     onPreview={openPreview}
                     onLeave={leavePreview}
                     archived={archive.has(archiveKey(issue))}
@@ -767,6 +971,33 @@ export function IssueList({
                 </button>
               </div>
             )}
+            {signal.stale || signal.offline ? (
+              <p role="status" className="queue-signal">
+                {signal.offline
+                  ? "Offline. Results may be stale."
+                  : "Refresh unavailable. Results may be stale."}{" "}
+                <button
+                  type="button"
+                  className="button"
+                  disabled={signal.offline || paused}
+                  onClick={() => void signal.check()}
+                >
+                  Retry
+                </button>
+              </p>
+            ) : null}
+            {signal.updates && !signal.offline && !signal.stale ? (
+              <div role="status" className="queue-signal">
+                <button
+                  className="button"
+                  type="button"
+                  disabled={interactionDisabled || editing}
+                  onClick={manualRefresh}
+                >
+                  Updates available
+                </button>
+              </div>
+            ) : null}
           </>
         )}
       </main>
@@ -897,7 +1128,7 @@ function defaultFilters(): URLSearchParams {
   filters.delete("cursor");
   filters.delete("issue");
   filters.delete("event");
-  updateQuery(filters);
+  updateQuery(filters, true);
   return filters;
 }
 
@@ -910,10 +1141,10 @@ function isIssueStatus(value: string | null): boolean {
   );
 }
 
-function updateQuery(filters: URLSearchParams): void {
+function updateQuery(filters: URLSearchParams, preserve = false): void {
   const query = filters.toString();
   window.history.replaceState(
-    {},
+    preserve ? window.history.state : {},
     "",
     `${window.location.pathname}${query.length === 0 ? "" : `?${query}`}`,
   );

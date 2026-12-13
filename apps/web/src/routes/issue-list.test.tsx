@@ -675,3 +675,192 @@ describe("bounded queue", () => {
     expect(operatorIssues).toHaveBeenCalledTimes(2);
   });
 });
+describe("polling and keyboard navigation", () => {
+  afterEach(() => {
+    cleanup();
+    localStorage.clear();
+    vi.useRealTimers();
+    vi.restoreAllMocks();
+  });
+  async function queue(
+    seconds: number,
+    query = "project=intexuraos&status=unresolved&window=30d&sort=events-desc",
+  ) {
+    const api = createFixtureApi();
+    const page = await api.operatorIssues(
+      new URLSearchParams("project=intexuraos&status=unresolved"),
+      new AbortController().signal,
+    );
+    const operatorIssues = vi.fn<typeof api.operatorIssues>(async () => page);
+    window.history.replaceState({}, "", "/?" + query);
+    render(<App api={{ ...api, operatorIssues }} />);
+    await typeErrorLink(41);
+    const interval = screen.getByRole<HTMLSelectElement>("combobox", {
+      name: "Automatic refresh",
+    });
+    expect(interval.value).toBe("30");
+    fireEvent.change(interval, { target: { value: "0" } });
+    vi.useFakeTimers();
+    if (seconds)
+      fireEvent.change(interval, { target: { value: String(seconds) } });
+    const advance = (ms: number) =>
+      act(async () => {
+        await vi.advanceTimersByTimeAsync(ms);
+      });
+    return { operatorIssues, advance, page };
+  }
+  it.each(["15m", "custom"])(
+    "compares actual occurrence bounds for %s when one expires and another arrives",
+    async (windowKey) => {
+      let now = "2026-07-30T11:54:00.000Z";
+      const api = createFixtureApi(() => new Date(now));
+      const params = new URLSearchParams(
+        "project=intexuraos&status=unresolved&window=" + windowKey,
+      );
+      if (windowKey === "custom") {
+        params.set("from", "2026-07-30T11:39:00.000Z");
+        params.set("to", now);
+      }
+      const initial = await api.operatorIssues(
+        params,
+        new AbortController().signal,
+      );
+      now = "2026-07-30T12:06:00.000Z";
+      const later = await api.operatorIssues(
+        params,
+        new AbortController().signal,
+      );
+      expect(initial.items.map((row) => row.id)).toEqual([45]);
+      expect(later.items.map((row) => row.id)).toEqual([
+        windowKey === "custom" ? 45 : 41,
+      ]);
+      const operatorIssues = vi
+        .fn<typeof api.operatorIssues>()
+        .mockResolvedValueOnce(initial)
+        .mockResolvedValue(later);
+      window.history.replaceState({}, "", "/?" + params.toString());
+      render(<App api={{ ...api, operatorIssues }} />);
+      const link = await typeErrorLink(45);
+      const href = link.getAttribute("href");
+      const interval = screen.getByRole("combobox", {
+        name: "Automatic refresh",
+      });
+      fireEvent.change(interval, { target: { value: "0" } });
+      vi.useFakeTimers();
+      fireEvent.change(interval, { target: { value: "15" } });
+      await act(() => vi.advanceTimersByTimeAsync(15000));
+      expect(operatorIssues).toHaveBeenCalledTimes(2);
+      expect(link.getAttribute("href")).toBe(href);
+      expect(link.isConnected).toBe(true);
+      expect(!!screen.queryByText("Updates available")).toBe(
+        windowKey !== "custom",
+      );
+      expect(operatorIssues.mock.calls.at(-1)?.[0].toString()).toBe(
+        params.toString(),
+      );
+    },
+  );
+  it.each([0, 15, 30, 60, 300])(
+    "checks at %i seconds without pinning the previous window or moving rows",
+    async (seconds) => {
+      const { operatorIssues, advance, page } = await queue(seconds);
+      operatorIssues
+        .mockResolvedValueOnce({
+          ...page,
+          nextCursor: "new-token",
+          chartTo: "2026-07-30T12:00:30.000Z",
+        })
+        .mockResolvedValueOnce({
+          ...page,
+          revision: "arrival-and-expiry",
+          items: page.items.slice().reverse(),
+        });
+      const ids = () =>
+        Array.from(document.querySelectorAll("[data-issue-row]"), (el) =>
+          el.getAttribute("data-issue-row"),
+        );
+      const initial = ids();
+      const step = (seconds || 600) * 1000;
+      await advance(step - 1);
+      expect(operatorIssues).toHaveBeenCalledTimes(1);
+      await advance(1);
+      expect(operatorIssues).toHaveBeenCalledTimes(seconds ? 2 : 1);
+      expect(screen.queryByText("Updates available")).toBeNull();
+      if (!seconds) return;
+      const query = operatorIssues.mock.calls[1]![0];
+      expect(query.has("asOf") || query.has("cursor")).toBe(false);
+      expect(query.get("window")).toBe("30d");
+      expect(query.get("sort")).toBe("events-desc");
+      await advance(step);
+      expect(screen.getByText("Updates available")).not.toBeNull();
+      expect(ids()).toEqual(initial);
+      operatorIssues.mockResolvedValueOnce({
+        ...page,
+        revision: "arrival-and-expiry",
+        items: page.items.slice().reverse(),
+      });
+      fireEvent.click(screen.getByText("Updates available"));
+      await advance(0);
+      expect(ids()).toEqual(initial.reverse());
+      expect(screen.queryByText("Updates available")).toBeNull();
+    },
+  );
+  it("pauses for selection, a hidden page and offline, resumes once and prevents overlap", async () => {
+    const { operatorIssues, advance, page } = await queue(15);
+    const pending = Promise.withResolvers<typeof page>();
+    operatorIssues.mockReturnValueOnce(pending.promise);
+    await advance(60000);
+    expect(operatorIssues).toHaveBeenCalledTimes(2);
+    const checkbox = screen.getByRole("checkbox", { name: /Select issue 41:/ });
+    fireEvent.click(checkbox);
+    expect(operatorIssues.mock.calls[1]![1].aborted).toBe(true);
+    pending.resolve({ ...page, revision: "late" });
+    await advance(30000);
+    expect(operatorIssues).toHaveBeenCalledTimes(2);
+    expect(screen.queryByText("Updates available")).toBeNull();
+    fireEvent.click(checkbox);
+    await advance(0);
+    expect(operatorIssues).toHaveBeenCalledTimes(3);
+    const state = vi
+      .spyOn(document, "visibilityState", "get")
+      .mockReturnValue("hidden");
+    fireEvent(document, new Event("visibilitychange"));
+    await advance(30000);
+    expect(operatorIssues).toHaveBeenCalledTimes(3);
+    state.mockReturnValue("visible");
+    fireEvent(document, new Event("visibilitychange"));
+    fireEvent(document, new Event("visibilitychange"));
+    await advance(0);
+    expect(operatorIssues).toHaveBeenCalledTimes(4);
+    fireEvent(window, new Event("offline"));
+    await advance(30000);
+    expect(operatorIssues).toHaveBeenCalledTimes(4);
+    expect(screen.getByText(/Offline/)).not.toBeNull();
+    operatorIssues.mockRejectedValueOnce(new Error("offline"));
+    fireEvent(window, new Event("online"));
+    await advance(0);
+    expect(screen.getByText(/results may be stale/i)).not.toBeNull();
+    fireEvent.click(screen.getByRole("button", { name: "Retry" }));
+    await advance(0);
+    expect(operatorIssues).toHaveBeenCalledTimes(6);
+    expect(screen.queryByText(/results may be stale/i)).toBeNull();
+  });
+  it("preserves custom endpoints and clears selection on deliberate refresh", async () => {
+    const query =
+      "project=intexuraos&status=unresolved&window=custom&from=2026-07-28T00:00:00.000Z&to=2026-07-30T12:00:00.000Z";
+    const { operatorIssues, advance } = await queue(15, query);
+    await advance(15000);
+    const params = operatorIssues.mock.calls[1]![0];
+    expect(params.get("from")).toBe("2026-07-28T00:00:00.000Z");
+    expect(params.get("to")).toBe("2026-07-30T12:00:00.000Z");
+    fireEvent.click(screen.getByRole("checkbox", { name: /Select issue 41:/ }));
+    fireEvent.click(screen.getByRole("button", { name: "Refresh issues" }));
+    await advance(0);
+    expect(operatorIssues).toHaveBeenCalledTimes(3);
+    expect(
+      screen.getByRole<HTMLInputElement>("checkbox", {
+        name: /Select issue 41:/,
+      }).checked,
+    ).toBe(false);
+  });
+});
