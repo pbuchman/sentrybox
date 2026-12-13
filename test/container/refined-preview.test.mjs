@@ -1,4 +1,5 @@
 import test from "node:test";
+import process from "node:process";
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
 import {
@@ -12,6 +13,7 @@ import {
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import {
+  syntheticProjects as configuredProjects,
   validatePreview,
   runPreview,
   previewTarget,
@@ -67,10 +69,10 @@ function record() {
         owner,
         context: "preview-test",
         engineId,
-        target: structuredClone(target),
+        target: globalThis.structuredClone(target),
       },
     },
-    target: structuredClone(target),
+    target: globalThis.structuredClone(target),
   };
 }
 const complete = () =>
@@ -85,6 +87,26 @@ const complete = () =>
     imageId: kind === "app" ? imageId : kind === "proxy" ? proxyImageId : null,
     running: true,
   }));
+function profileCase(profile) {
+  const spec = record();
+  spec.target = previewTarget({ ...target, profile });
+  spec.expected.approval.target = globalThis.structuredClone(spec.target);
+  return spec;
+}
+
+function initialCatalogue(profile) {
+  const entries = configuredProjects(profileCase(profile).target).projects.map(
+    (p) => ({ ...p, id: String(p.id) }),
+  );
+  return {
+    canCreate: true,
+    items: [
+      ...entries,
+      { id: "6", slug: "disabled", name: "Disabled project", enabled: false },
+    ],
+  };
+}
+
 function recordingRuntime(overrides = {}) {
   const effects = [];
   let resources = [];
@@ -108,7 +130,7 @@ function recordingRuntime(overrides = {}) {
       };
     },
     async inspect() {
-      return structuredClone(resources);
+      return globalThis.structuredClone(resources);
     },
     async checkPorts() {
       if (overrides.occupied) throw new Error("Port collision");
@@ -118,10 +140,17 @@ function recordingRuntime(overrides = {}) {
       resources = complete();
       if (overrides.lost) throw new Error("Lost acknowledgement");
     },
+    async delivery() {
+      const expected = overrides.profile === "receiver" ? 1 : 0;
+      return overrides.delivery ?? { active: expected, internal: expected };
+    },
     async probe() {
       if (overrides.failed) throw new Error("Readiness failed");
       return {
         ready: true,
+        catalogue:
+          overrides.catalogue ??
+          initialCatalogue(overrides.profile ?? "standard"),
         privateUi: 200,
         operator: 200,
         publicOperator: 404,
@@ -264,7 +293,7 @@ test("does not adopt a different origin, profile or alias even when both record 
   ]) {
     const r = record();
     Object.assign(r.target, mutation);
-    r.expected.approval.target = structuredClone(r.target);
+    r.expected.approval.target = globalThis.structuredClone(r.target);
     const rt = recordingRuntime();
     await assert.rejects(runPreview("start", r, rt));
     assert.deepEqual(rt.effects, []);
@@ -287,6 +316,80 @@ test("a local rehearsal cannot authorize a remote runtime and is never represent
   );
   assert.equal(state.mode, "local-rehearsal");
 });
+for (const profile of ["standard", "receiver"]) {
+  test(
+    profile + " cannot recover a failed final catalogue step as a lost start",
+    async () => {
+      const r = profileCase(profile);
+      const catalogue = initialCatalogue(profile);
+      catalogue.items.pop();
+      const rt = recordingRuntime({ profile, catalogue, lost: true });
+      await assert.rejects(runPreview("start", r, rt), /lost acknowledgement/i);
+      assert.equal((await runPreview("status", r, rt)).ready, false);
+      assert.deepEqual(await rt.inspect(), []);
+      assert.equal(rt.effects.filter((v) => v === "launch").length, 1);
+
+      const resumed = recordingRuntime({ profile, catalogue });
+      resumed.replace(complete());
+      for (const command of ["status", "start", "verify"]) {
+        await assert.rejects(runPreview(command, r, resumed), /catalogue/iu);
+      }
+      assert.deepEqual(resumed.effects, []);
+    },
+  );
+  test(
+    profile + " confirms a lost reply only after the full profile persists",
+    async () => {
+      const r = profileCase(profile);
+      const rt = recordingRuntime({ profile, lost: true });
+      const started = await runPreview("start", r, rt);
+      assert.equal(started.ready, true);
+      assert.deepEqual(await runPreview("start", r, rt), started);
+      assert.deepEqual(rt.effects, ["launch"]);
+      const catalogue = initialCatalogue(profile);
+      catalogue.items.push({
+        id: "7",
+        slug: "created",
+        name: "Created project",
+        enabled: true,
+      });
+      const resumed = recordingRuntime({ profile, catalogue });
+      resumed.replace(await rt.inspect());
+      assert.deepEqual(await runPreview("status", r, resumed), started);
+      assert.deepEqual(resumed.effects, []);
+    },
+  );
+}
+
+test("readiness requires the disabled entry and the exact delivery state for each profile", async () => {
+  for (const [profile, delivery] of [
+    ["receiver", { active: 0, internal: 0 }],
+    ["receiver", { active: 1, internal: 0 }],
+    ["receiver", { active: 2, internal: 1 }],
+    ["standard", { active: 1, internal: 1 }],
+  ]) {
+    const interrupted = recordingRuntime({ profile, delivery, lost: true });
+    await assert.rejects(
+      runPreview("start", profileCase(profile), interrupted),
+      /lost acknowledgement/iu,
+    );
+    assert.deepEqual(await interrupted.inspect(), []);
+    const rt = recordingRuntime({ profile, delivery });
+    rt.replace(complete());
+    await assert.rejects(
+      runPreview("status", profileCase(profile), rt),
+      /delivery/iu,
+    );
+    assert.deepEqual(rt.effects, []);
+  }
+  const catalogue = initialCatalogue("standard");
+  catalogue.items.at(-1).enabled = true;
+  const rt = recordingRuntime({ catalogue });
+  rt.replace(complete());
+  await assert.rejects(runPreview("status", record(), rt), /catalogue/iu);
+  assert.deepEqual(rt.effects, []);
+});
+
 test("reconciles lost acknowledgments and process restarts without another launch", async () => {
   const rt = recordingRuntime({ lost: true });
   assert.equal((await runPreview("verify", record(), rt)).ready, false);

@@ -1,3 +1,4 @@
+import { Buffer } from "node:buffer";
 import { spawnSync } from "node:child_process";
 import { createHash, X509Certificate, createPrivateKey } from "node:crypto";
 import { constants, createReadStream } from "node:fs";
@@ -15,7 +16,7 @@ import { createServer } from "node:net";
 import { dirname, join, resolve } from "node:path";
 import process from "node:process";
 import { setTimeout as sleep } from "node:timers/promises";
-import { pathToFileURL } from "node:url";
+import { URL, pathToFileURL } from "node:url";
 import { isDeepStrictEqual as equal } from "node:util";
 
 const root = import.meta.dirname;
@@ -363,8 +364,33 @@ async function ready(record, runtime, items) {
     items.every((item) => item.running),
     "Preview is not ready",
   );
-  const probe = await runtime.probe();
+  const { catalogue, ...probe } = await runtime.probe();
   check(equal(probe, routes), "Readiness or route isolation failed");
+  // A running service can still be between provisioning and the final fixture transaction.
+  const required = [
+    ...syntheticProjects(record.target).projects,
+    { id: 6, slug: "disabled", name: "Disabled project", enabled: false },
+  ];
+  check(
+    catalogue?.canCreate === true &&
+      Array.isArray(catalogue.items) &&
+      required.every((project) =>
+        catalogue.items.some(
+          (row) =>
+            row.id === String(project.id) &&
+            row.slug === project.slug &&
+            row.name === project.name &&
+            row.enabled === project.enabled,
+        ),
+      ),
+    "Synthetic catalogue or provisioning unavailable",
+  );
+  const delivery = await runtime.delivery(items);
+  const expected = record.target.profile === "receiver" ? 1 : 0;
+  check(
+    delivery.active === expected && delivery.internal === expected,
+    "Synthetic delivery profile is incomplete",
+  );
   const current = await owned(record, runtime);
   check(
     current.length === items.length &&
@@ -1242,18 +1268,43 @@ function dockerRuntime(record, dir) {
       "const db=openDatabase(process.env.ERROR_HUB_DATABASE_PATH);",
       "const projects=new ProjectRepository(db);",
       "const now=new Date().toISOString();",
+      "db.transaction(()=>{",
       'projects.create({id:6,slug:"disabled",name:"Disabled project",enabled:false,createdAt:now});',
       ...(t.profile === "receiver"
         ? [
             'projects.enableWebhookDestination({projectId:5,environment:"staging",targetUrl:"https://receiver.invalid:9443/api/code/webhooks/sentry",secretRef:"SYNTHETIC_RECEIVER",enabledAt:now,secrets:{references:()=>["SYNTHETIC_RECEIVER"]}});',
           ]
         : []),
+      "}).immediate();",
       "db.close();",
     ].join("\n");
     docker(["exec", "-i", app, "node", "--input-type=module"], {
       input: initFixture,
       reason: "Synthetic catalogue initialization failed",
     });
+  }
+
+  function delivery(items) {
+    // Inspect only aggregate state inside the owned app, without sending a delivery.
+    const query = `SELECT COUNT(*) AS active,
+        COUNT(CASE WHEN project_id = 5 AND environment = 'staging'
+          AND webhook_mode = 'live' AND enabled_at IS NOT NULL
+          AND webhook_target_url = 'https://receiver.invalid:9443/api/code/webhooks/sentry'
+          AND webhook_secret_ref = 'SYNTHETIC_RECEIVER' THEN 1 END) AS internal
+      FROM project_ingest_keys WHERE webhook_mode <> 'disabled'`;
+    const input = [
+      'import Database from "better-sqlite3";',
+      "const db=new Database(process.env.ERROR_HUB_DATABASE_PATH,{readonly:true,fileMustExist:true});",
+      `const counts=db.prepare(${JSON.stringify(query)}).get();`,
+      "db.close();",
+      "process.stdout.write(JSON.stringify(counts));",
+    ].join("\n");
+    return JSON.parse(
+      docker(["exec", "-i", appId(items), "node", "--input-type=module"], {
+        input,
+        reason: "Synthetic delivery state unavailable",
+      }),
+    );
   }
   async function probe() {
     const items = await owned(record, rt);
@@ -1283,22 +1334,14 @@ function dockerRuntime(record, dir) {
         JSON.parse(operator.body).v === 1,
       "Private UI or operator route failed",
     );
-    const catalogue = JSON.parse(projects.body);
-    check(
-      catalogue.canCreate === true &&
-        syntheticProjects(t).projects.every((p) =>
-          catalogue.items.some(
-            (row) => row.id === String(p.id) && row.slug === p.slug,
-          ),
-        ),
-      "Synthetic catalogue or provisioning unavailable",
-    );
+    check(projects.status === 200, "Synthetic catalogue unavailable");
     check(
       preflight.status === 204,
       "Unexpected ingestion preflight status " + preflight.status,
     );
     return {
       ready: true,
+      catalogue: JSON.parse(projects.body),
       privateUi: ui.status,
       operator: operator.status,
       publicOperator: publicOperator.status,
@@ -1406,6 +1449,7 @@ function dockerRuntime(record, dir) {
     inspect: inspectResources,
     launch,
     probe,
+    delivery,
     remove,
     async checkPorts() {
       for (const port of [t.privatePort, t.ingestPort]) await checkPort(port);

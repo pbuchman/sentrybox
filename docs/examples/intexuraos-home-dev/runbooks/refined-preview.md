@@ -154,7 +154,12 @@ node deploy/preview/preview.mjs status --record "$PREVIEW_RECORD"
 ```
 
 Expect `ready: false` on an unused verified target and `ready: true` after a
-successful start. Match the returned mode, run, revision, tree, image and all
+successful start. Each start, recovery and status check verifies the full
+synthetic project catalogue, including the disabled project, and reads the
+delivery configuration inside the owned app. The standard profile requires
+zero active destinations. The receiver profile requires only its isolated
+staging destination. The check sends no delivery and returns no credentials.
+Match the returned mode, run, revision, tree, image and all
 five resource names. Check private readiness, UI and operator API, public 404
 for both UI and operator reads, and public ingest preflight 204. Connect only
 to the approved per-run loopback TLS origins. Trust the temporary certificate
