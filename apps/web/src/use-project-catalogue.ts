@@ -9,6 +9,8 @@ const READ_DEADLINE_MS = 4_000;
 
 export interface ProjectNavigation {
   readonly countsFor: OperatorApi["projectCounts"];
+  readonly countRevision: number;
+  readonly invalidateCounts: () => void;
   readonly apply: (scope: Scope) => void;
   readonly items: readonly ProjectEntry[] | null;
   readonly unavailable: boolean;

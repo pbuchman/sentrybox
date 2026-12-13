@@ -408,6 +408,7 @@ function VerifiedIssue({
       )
         result = "missing";
     } finally {
+      projectNavigation.invalidateCounts();
       if (lease.isCurrent()) {
         const removed =
           result === "missing" ||

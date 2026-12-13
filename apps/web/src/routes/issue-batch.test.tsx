@@ -555,3 +555,129 @@ describe("batch issue list", () => {
     });
   });
 });
+describe("open project counts during issue writes", () => {
+  afterEach(cleanup);
+  type Case = "Resolve" | "Reopen" | "Delete" | "Detail";
+  async function begin(action: Case, read?: OperatorApi["projectCounts"]) {
+    const { base, first } = await setupPaginated();
+    if (action === "Reopen") {
+      expect(await base.mutateIssue("resolve", first.id, first.validator)).toBe(
+        "confirmed",
+      );
+    }
+    const barrier = delayed<void>();
+    const mutateIssue = vi.fn<OperatorApi["mutateIssue"]>(async (...args) => {
+      await barrier.promise;
+      return base.mutateIssue(...args);
+    });
+    const projectCounts = vi.fn(read ?? base.projectCounts);
+    const api = { ...base, mutateIssue, projectCounts };
+    if (action === "Detail") {
+      window.history.replaceState({}, "", "/?project=intexuraos&issue=41");
+      render(<App api={api} />);
+      await screen.findByLabelText("Selected occurrence metadata");
+      await userEvent.click(screen.getByRole("button", { name: "Resolve" }));
+    } else {
+      await open(api);
+      await userEvent.click(
+        screen.getByRole("checkbox", { name: /^Select issue 41:/ }),
+      );
+      if (action === "Reopen")
+        await userEvent.click(screen.getByLabelText("More group actions"));
+      await userEvent.click(
+        screen.getByRole("button", { name: action + " 1 issue" }),
+      );
+      if (action === "Delete")
+        await userEvent.click(
+          screen.getByRole("button", { name: "Delete 1 issue permanently" }),
+        );
+    }
+    await waitFor(() => expect(mutateIssue).toHaveBeenCalledTimes(1));
+    const finish = async () => {
+      await act(async () => {
+        barrier.complete();
+        expect(await mutateIssue.mock.results[0]!.value).toBe("confirmed");
+      });
+    };
+    const openPicker = async () => {
+      await userEvent.click(
+        screen.getByRole("button", { name: "Choose projects" }),
+      );
+      const option = await screen.findByRole("checkbox", {
+        name: "IntexuraOS",
+      });
+      const count = () =>
+        option.closest("label")?.querySelector(".project-count")?.textContent;
+      return { option, count };
+    };
+    return { projectCounts, openPicker, finish };
+  }
+  it.each(["Resolve", "Reopen", "Delete"] as const)(
+    "updates an already open picker after %s without losing selection",
+    async (action) => {
+      const { projectCounts, openPicker, finish } = await begin(action);
+      const { option, count } = await openPicker();
+      await waitFor(() =>
+        expect(count()).toBe(action === "Reopen" ? "3" : "4"),
+      );
+      expect(projectCounts).toHaveBeenCalledTimes(1);
+      await finish();
+      await waitFor(() =>
+        expect(count()).toBe(action === "Reopen" ? "4" : "3"),
+      );
+      expect(projectCounts).toHaveBeenCalledTimes(2);
+      expect(option.isConnected).toBe(true);
+      expect((option as HTMLInputElement).checked).toBe(true);
+    },
+  );
+  it("reads fresh counts when the detail route remounts after a write", async () => {
+    const { projectCounts, openPicker, finish } = await begin("Detail");
+    const before = await openPicker();
+    await waitFor(() => expect(before.count()).toBe("4"));
+    await finish();
+    await screen.findByLabelText("Selected occurrence metadata");
+    expect(before.option.isConnected).toBe(false);
+    expect(projectCounts.mock.calls[0]![0].aborted).toBe(true);
+    const after = await openPicker();
+    await waitFor(() => expect(after.count()).toBe("3"));
+    expect(projectCounts).toHaveBeenCalledTimes(2);
+  });
+  it("discards a delayed count and marks a pending replacement", async () => {
+    const old = delayed<Record<string, number>>();
+    const fresh = delayed<Record<string, number>>();
+    let calls = 0;
+    const { projectCounts, openPicker, finish } = await begin("Resolve", () =>
+      ++calls === 1 ? old.promise : fresh.promise,
+    );
+    const { count } = await openPicker();
+    expect(projectCounts).toHaveBeenCalledTimes(1);
+    await finish();
+    await waitFor(() => expect(projectCounts).toHaveBeenCalledTimes(2));
+    expect(projectCounts.mock.calls[0]![0].aborted).toBe(true);
+    expect(count()).toBe("—");
+    await act(async () => fresh.complete({ intexuraos: 3 }));
+    expect(count()).toBe("3");
+    await act(async () => old.complete({ intexuraos: 4 }));
+    expect(count()).toBe("3");
+  });
+  it("clears the old count when a replacement read fails", async () => {
+    let calls = 0;
+    const { openPicker, finish } = await begin("Resolve", async () => {
+      if (++calls === 1) return { intexuraos: 4 };
+      throw Error("Unavailable");
+    });
+    const { count } = await openPicker();
+    await waitFor(() => expect(count()).toBe("4"));
+    await finish();
+    expect(await screen.findByText(/Counts unavailable/)).not.toBeNull();
+    expect(count()).toBe("—");
+  });
+  it("waits for a closed picker to open before requesting counts", async () => {
+    const { projectCounts, openPicker, finish } = await begin("Resolve");
+    await finish();
+    expect(projectCounts).not.toHaveBeenCalled();
+    const { count } = await openPicker();
+    await waitFor(() => expect(count()).toBe("3"));
+    expect(projectCounts).toHaveBeenCalledTimes(1);
+  });
+});

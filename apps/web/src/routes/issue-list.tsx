@@ -450,6 +450,9 @@ export function IssueList({
       setProgress(null);
       void refreshResults();
     } finally {
+      // An interrupted batch can still have committed writes. Refresh an open
+      // chooser once when the entire batch drains, even across a route change.
+      projectNavigation.invalidateCounts();
       lease.release();
     }
   };

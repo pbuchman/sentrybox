@@ -73,7 +73,13 @@ function Application({
     next.set("status", "unresolved");
     navigate("/?" + next.toString());
   }
+  const [countRevision, setCountRevision] = useState(0);
+  const invalidateCounts = useCallback(() => {
+    setCountRevision((previous) => previous + 1);
+  }, []);
   const projectNavigation: ProjectNavigation = {
+    countRevision,
+    invalidateCounts,
     countsFor: api.projectCounts,
     apply: applyScope,
     items: catalogue.items,

@@ -49,15 +49,23 @@ function Chooser({
   close,
 }: PickerProps & { close: () => void }) {
   const { prefs, change } = usePreferences();
-  const { countsFor, items } = navigation;
+  const { countsFor, countRevision, items } = navigation;
   const modal = useRef<HTMLDialogElement>(null);
   const [text, setText] = useState("");
   const [selected, setSelected] = useState<readonly string[]>(() =>
     scope ? scopeSlugs(scope) : [],
   );
   const [all, setAll] = useState(scope?.kind === "all");
-  const [counts, setCounts] = useState<Record<string, number> | null>(null);
-  const [failed, setFailed] = useState(false);
+  const [snapshot, setSnapshot] = useState<{
+    countsFor: ProjectNavigation["countsFor"];
+    countRevision: number;
+    value: Record<string, number> | null;
+  } | null>(null);
+  const current =
+    snapshot?.countsFor === countsFor &&
+    snapshot.countRevision === countRevision;
+  const counts = current ? snapshot.value : undefined;
+  const failed = counts === null;
   useLayoutEffect(() => {
     const panel = modal.current!;
     if (typeof panel.showModal === "function") panel.showModal();
@@ -70,13 +78,14 @@ function Chooser({
     const { signal } = controller;
     void countsFor(signal)
       .then((value) => {
-        if (!signal.aborted) setCounts(value);
+        if (!signal.aborted) setSnapshot({ countsFor, countRevision, value });
       })
       .catch(() => {
-        if (!signal.aborted) setFailed(true);
+        if (!signal.aborted)
+          setSnapshot({ countsFor, countRevision, value: null });
       });
     return () => controller.abort();
-  }, [countsFor]);
+  }, [countsFor, countRevision]);
   const search = text.toLowerCase().trim();
   const options = (items ?? []).filter((p) =>
     [p.slug, p.name].some((value) => value.toLowerCase().includes(search)),
