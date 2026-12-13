@@ -755,6 +755,110 @@ describe("polling and keyboard navigation", () => {
       });
     return { operatorIssues, advance, page };
   }
+  it.each(["live", "fixture"] as const)(
+    "uses the %s display clock across the 24-hour boundary without changing the loaded snapshot",
+    async (source) => {
+      const api = createFixtureApi();
+      const params = new URLSearchParams(
+        "project=intexuraos&status=unresolved&window=30d",
+      );
+      const page = await api.operatorIssues(
+        params,
+        new AbortController().signal,
+      );
+      const time = (offset: number) =>
+        new Date(Date.parse(page.serverTime) + offset).toISOString();
+      const issue = {
+        ...page.items.find((item) => item.id === 41)!,
+        generation: 1,
+        createdAt: time(-86400000 + 10000),
+        lastMatchingAt: time(-20000),
+      };
+      const others = page.items.filter((item) => item.id !== 41);
+      const displayed = {
+        ...page,
+        items: [issue, others[0]!],
+        nextCursor: "original-cursor",
+      };
+      const poll = {
+        ...displayed,
+        serverTime: time(15000),
+        asOf: time(15000),
+        nextCursor: "changed-cursor",
+      };
+      const operatorIssues = vi
+        .fn<typeof api.operatorIssues>()
+        .mockResolvedValueOnce(displayed)
+        .mockResolvedValueOnce(poll)
+        .mockRejectedValueOnce(Error("temporarily unavailable"))
+        .mockResolvedValueOnce({
+          ...poll,
+          revision: "changed",
+          items: [...displayed.items].reverse(),
+          serverTime: time(45000),
+        })
+        .mockResolvedValueOnce({
+          ...displayed,
+          items: others.slice(1),
+          nextCursor: null,
+          serverTime: time(75000),
+        });
+      window.history.replaceState({}, "", "/?" + params.toString());
+      render(<App api={{ ...api, operatorIssues }} source={source} />);
+      const link = await typeErrorLink(41);
+      const href = link.getAttribute("href");
+      const rows = () => [...document.querySelectorAll("[data-issue-row]")];
+      const initial = rows();
+      const row = within(initial[0] as HTMLElement);
+      const selected = row.getByRole<HTMLInputElement>("checkbox");
+      const interval = screen.getByRole("combobox", {
+        name: "Automatic refresh",
+      });
+      fireEvent.change(interval, { target: { value: "0" } });
+      vi.useFakeTimers();
+      fireEvent.change(interval, { target: { value: "15" } });
+      const advance = (ms: number) =>
+        act(async () => {
+          await vi.advanceTimersByTimeAsync(ms);
+        });
+      expect(row.getByText("New")).not.toBeNull();
+      expect(row.getByText("just now")).not.toBeNull();
+      await advance(15000);
+      expect(operatorIssues).toHaveBeenCalledTimes(2);
+      expect(Boolean(row.queryByText("New"))).toBe(source === "fixture");
+      const age = source === "fixture" ? "just now" : "35 seconds ago";
+      expect(row.getByText(age)).not.toBeNull();
+      expect(screen.queryByText("Updates available")).toBeNull();
+      await advance(15000);
+      expect(row.getByText(age)).not.toBeNull();
+      await advance(15000);
+      expect(screen.getByText("Updates available")).not.toBeNull();
+      expect(
+        row.getByText(source === "fixture" ? "just now" : "1 minute ago"),
+      ).not.toBeNull();
+      expect(rows()).toEqual(initial);
+      expect(link.getAttribute("href")).toBe(href);
+      expect(
+        new URL((link as HTMLAnchorElement).href).searchParams.get("asOf"),
+      ).toBe(displayed.asOf);
+      expect(location.search).toBe("?" + params.toString());
+      expect(selected.checked).toBe(false);
+      fireEvent.click(selected);
+      await advance(30000);
+      expect(operatorIssues).toHaveBeenCalledTimes(4);
+      fireEvent.click(screen.getByRole("button", { name: "Load more" }));
+      await advance(0);
+      const more = operatorIssues.mock.calls[4]![0];
+      expect(more.get("cursor")).toBe("original-cursor");
+      expect(more.get("asOf")).toBe(displayed.asOf);
+      expect(selected.checked).toBe(true);
+      expect(
+        row.getByText(source === "fixture" ? "just now" : "2 minutes ago"),
+      ).not.toBeNull();
+      expect(rows().slice(0, 2)).toEqual(initial);
+      expect(rows()).toHaveLength(page.items.length);
+    },
+  );
   it.each(["15m", "custom"])(
     "compares actual occurrence bounds for %s when one expires and another arrives",
     async (windowKey) => {

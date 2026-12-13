@@ -91,6 +91,7 @@ export function useIssuePage(
         (more ? previous?.items : [])?.map((item) => [item.id, item]),
       );
       let header = more ? previous : null;
+      let serverTime: string;
       let cursor = header?.nextCursor ?? null;
       const seen = new Set(header?.seen);
       let updates = header?.updates ?? false;
@@ -127,6 +128,7 @@ export function useIssuePage(
             empty: null,
             depth: 0,
           };
+          serverTime = incoming.serverTime;
           cursor = incoming.nextCursor;
           // A user-initiated append reads exactly one page. Recovery accounts for overlaps.
         } while (!more && cursor && rows.size < depth);
@@ -137,6 +139,7 @@ export function useIssuePage(
         if (signal.aborted) return null;
         const snapshot = {
           ...header,
+          serverTime,
           items: [...rows.values()],
           nextCursor: cursor,
           seen,

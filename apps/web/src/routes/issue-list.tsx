@@ -127,7 +127,7 @@ export function IssueList({
   const focusRequest = useRef<"delete" | "feedback" | number | null>(null);
   const { invalidate: cancelBatch } = batchGate;
   const projects = projectNavigation.items;
-  const { prefs, change } = usePreferences();
+  const { prefs, change, source } = usePreferences();
   const context = useMemo(
     () =>
       withAvailability(
@@ -1019,7 +1019,11 @@ export function IssueList({
                     archived={archive.has(archiveKey(issue))}
                     chartFrom={state.chartFrom}
                     chartTo={state.chartTo}
-                    serverTime={state.serverTime}
+                    serverTime={
+                      source === "fixture"
+                        ? state.first.serverTime
+                        : (signal.serverTime ?? state.serverTime)
+                    }
                   />
                 ))}
                 {peek && visible.includes(peek.row) ? (

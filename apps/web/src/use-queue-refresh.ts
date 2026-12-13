@@ -13,10 +13,12 @@ import type { Queue } from "./use-issue-page.js";
 
 interface SignalState {
   readonly first: IssuePage;
+  readonly serverTime: string;
   readonly updates: boolean;
   readonly stale: boolean;
 }
 export interface RefreshState {
+  readonly serverTime: string | undefined;
   readonly updates: boolean;
   readonly stale: boolean;
   readonly offline: boolean;
@@ -69,6 +71,7 @@ export function useQueueRefresh(
       if (!controller.signal.aborted)
         setStatus({
           first,
+          serverTime: incoming.serverTime,
           updates: incoming.revision !== first.revision,
           stale: false,
         });
@@ -76,6 +79,7 @@ export function useQueueRefresh(
       if (!controller.signal.aborted)
         setStatus((old) => ({
           first,
+          serverTime: old?.first === first ? old.serverTime : first.serverTime,
           updates: old?.first === first && old.updates,
           stale: true,
         }));
@@ -102,7 +106,15 @@ export function useQueueRefresh(
     };
   }, [check, seconds, first, idle, suspended]);
 
+  // A poll and a later page can advance the display clock independently.
+  // Keep both scoped to the loaded snapshot, without shifting its asOf.
+  const observed = status && status.first === first ? status.serverTime : null;
+  const loaded = queue.page?.serverTime;
   return {
+    serverTime:
+      observed && loaded && Date.parse(observed) > Date.parse(loaded)
+        ? observed
+        : loaded,
     updates: Boolean(
       queue.page?.updates ||
       (status && status.first === first && status.updates),
