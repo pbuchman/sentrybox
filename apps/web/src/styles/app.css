@@ -1224,6 +1224,10 @@ h3 {
   }
 }
 @media (width > 760px) and (any-pointer: coarse) {
+  .quick-look {
+    /* Keep the panel's footprint while the close target grows by 12px. */
+    padding-block: 4px 8px;
+  }
   .project-rail .brand {
     margin-bottom: 0;
   }
