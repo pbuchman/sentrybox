@@ -509,7 +509,7 @@ export function createApiClient(
       return { href: `/api/events/${String(rowId)}/download` };
     },
     issueDownload(id) {
-      return { href: `/api/issues/${String(id)}/download` };
+      return { href: `/api/issues/${String(id)}/download?archive=gzip` };
     },
   };
 }

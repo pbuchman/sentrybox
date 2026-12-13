@@ -253,6 +253,13 @@ describe("private API client", () => {
     expect(fetcher).toHaveBeenCalledTimes(3);
   });
 
+  it("requests an explicit streaming gzip file for a whole issue", () => {
+    const api = createApiClient(vi.fn());
+    expect(api.issueDownload(41)).toEqual({
+      href: "/api/issues/41/download?archive=gzip",
+    });
+  });
+
   it("uses the occurrence rowId for event routes and downloads", async () => {
     const fetcher = vi.fn(
       async () =>
