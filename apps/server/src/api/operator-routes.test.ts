@@ -126,3 +126,33 @@ it.each([
   );
   expect(response.headers["cache-control"]).toBe("no-store");
 });
+it("streams a browser attachment as gzip while preserving legacy content coding", async () => {
+  const path = "/api/issues/" + String(facts.webhookId) + "/download";
+  const filename =
+    "attachment; filename=issue-" + String(facts.webhookId) + ".ndjson.gz";
+  const legacy = await get(path);
+  expect(legacy.headers["content-type"]).toContain("application/x-ndjson");
+  expect(legacy.headers["content-encoding"]).toBe("gzip");
+  const url = path + "?archive=gzip";
+  const download = await get(url);
+  expect(download.statusCode).toBe(200);
+  expect(download.headers["content-type"]).toBe("application/gzip");
+  expect(download.headers["content-encoding"]).toBeUndefined();
+  expect(download.headers["content-length"]).toBeUndefined();
+  expect(download.headers["content-disposition"]).toBe(filename);
+  expect(download.headers["cache-control"]).toBe("no-store");
+  const { gunzipSync } = await import("node:zlib");
+  const decoded = gunzipSync(download.rawPayload);
+  expect(decoded).toEqual(gunzipSync(legacy.rawPayload));
+  expect(decoded.toString().trimEnd().split("\n")).toHaveLength(143);
+  expect((await get(url, worker)).statusCode).toBe(404);
+  expect((await get(url, ingest, { host: "ingest.test" })).statusCode).toBe(
+    404,
+  );
+  expect(
+    (await get(url, app, { origin: "https://other.test" })).statusCode,
+  ).toBe(403);
+  const missing = await get("/api/issues/99999/download?archive=gzip");
+  expect(missing.statusCode).toBe(404);
+  expect(missing.headers["content-type"]).toContain("application/json");
+});

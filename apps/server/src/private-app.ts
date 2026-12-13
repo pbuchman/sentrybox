@@ -123,6 +123,21 @@ export function createPrivateApp(options: PrivateAppOptions): FastifyInstance {
       options.operations.storageSafety.snapshot().acceptingIngest,
     now,
   });
+  // Browsers transparently decode Content-Encoding before saving a download.
+  // Keep the legacy wire contract unless the UI requests the gzip file itself.
+  app.addHook("onSend", (request, reply, payload, done) => {
+    if (
+      request.routeOptions.url === "/api/issues/:id/download" &&
+      (request.query as { archive?: unknown }).archive === "gzip" &&
+      reply.statusCode === 200 &&
+      reply.getHeader("content-encoding") === "gzip"
+    ) {
+      reply.removeHeader("content-encoding");
+      reply.header("content-type", "application/gzip");
+      reply.header("cache-control", "no-store");
+    }
+    done(null, payload);
+  });
   registerExportRoutes(app, {
     database: options.database,
     ...(options.exportBatchSize === undefined
