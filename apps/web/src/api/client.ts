@@ -1,4 +1,5 @@
 import {
+  validValidator,
   historyPage,
   issuePage,
   projectCounts,
@@ -228,9 +229,9 @@ export type DownloadSource =
   | { readonly href: string }
   | { readonly filename: string; readonly createBlob: () => Promise<Blob> };
 
-export type IssueMutation = "resolve" | "delete";
+export type IssueMutation = "resolve" | "reopen" | "delete";
 export type IssueMutationResult =
-  "confirmed" | "missing" | "rejected" | "unknown";
+  "confirmed" | "missing" | "stale" | "rejected" | "unknown";
 
 export interface OperatorApi {
   operatorIssues(
@@ -265,10 +266,11 @@ export interface OperatorApi {
     signal?: AbortSignal,
   ): Promise<EventDetail | null>;
   getEvent(rowId: number, signal?: AbortSignal): Promise<EventDetail>;
-  resolveIssue(id: number): Promise<IssueDetail>;
-  reopenIssue(id: number): Promise<IssueDetail>;
-  deleteIssue(id: number): Promise<void>;
-  mutateIssue(action: IssueMutation, id: number): Promise<IssueMutationResult>;
+  mutateIssue(
+    action: IssueMutation,
+    id: number,
+    validator: string,
+  ): Promise<IssueMutationResult>;
   retryDelivery(id: number): Promise<WebhookRedrive>;
   eventDownload(rowId: number): DownloadSource;
   issueDownload(id: number): DownloadSource;
@@ -289,9 +291,6 @@ export function createReadOnlyApi(api: OperatorApi): OperatorApi {
     async createProject() {
       return { kind: "denied" };
     },
-    resolveIssue: disabled,
-    reopenIssue: disabled,
-    deleteIssue: disabled,
     mutateIssue: disabled,
     retryDelivery: disabled,
   };
@@ -473,32 +472,10 @@ export function createApiClient(
         throw error;
       }
     },
-    async resolveIssue(id) {
-      return requestJson<IssueDetail>(
-        fetcher,
-        `/api/issues/${String(id)}/resolve`,
-        JSON_MUTATION_OPTIONS,
-      );
-    },
-    async reopenIssue(id) {
-      return requestJson<IssueDetail>(
-        fetcher,
-        `/api/issues/${String(id)}/reopen`,
-        JSON_MUTATION_OPTIONS,
-      );
-    },
-    async deleteIssue(id) {
-      await request(fetcher, `/api/issues/${String(id)}`, {
-        method: "DELETE",
-        headers: {
-          Accept: "application/json",
-          "Content-Type": "application/json",
-        },
-        body: "{}",
-      });
-    },
-    async mutateIssue(action, id) {
-      return confirmIssueMutation(fetcher, action, id);
+    async mutateIssue(action, id, validator) {
+      if (!validValidator(validator) || !Number.isSafeInteger(id) || id < 1)
+        return "rejected";
+      return confirmIssueMutation(fetcher, action, id, validator);
     },
     async retryDelivery(id) {
       return requestJson<WebhookRedrive>(
@@ -520,15 +497,17 @@ async function confirmIssueMutation(
   fetcher: Fetcher,
   action: IssueMutation,
   id: number,
+  validator: string,
 ): Promise<IssueMutationResult> {
   const issue = `/api/issues/${String(id)}`;
   try {
     const response = await fetcher(
-      action === "resolve" ? `${issue}/resolve` : issue,
+      action === "delete" ? issue : issue + "/" + action,
       {
         ...JSON_MUTATION_OPTIONS,
         redirect: "error",
-        method: action === "resolve" ? "POST" : "DELETE",
+        method: action === "delete" ? "DELETE" : "POST",
+        headers: { ...JSON_MUTATION_OPTIONS.headers, "If-Match": validator },
       },
     );
     if (
@@ -537,6 +516,14 @@ async function confirmIssueMutation(
       response.status === 0
     )
       return "unknown";
+    if (response.status === 412) {
+      const body: unknown = await response.json();
+      return isRecord(body) &&
+        isRecord(body.error) &&
+        body.error.code === "stale_issue"
+        ? "stale"
+        : "unknown";
+    }
     if (response.status === 404) {
       const body: unknown = await response.json();
       return isRecord(body) &&
@@ -557,12 +544,15 @@ async function confirmIssueMutation(
     const body: unknown = await response.json();
     return isRecord(body) &&
       body.id === id &&
-      body.status === "resolved" &&
+      body.status === (action === "resolve" ? "resolved" : "unresolved") &&
       typeof body.generation === "number" &&
       Number.isSafeInteger(body.generation) &&
       body.generation >= 1 &&
-      typeof body.resolvedAt === "string" &&
-      Number.isFinite(Date.parse(body.resolvedAt))
+      (action === "reopen"
+        ? body.resolvedAt === null
+        : typeof body.resolvedAt === "string" &&
+          Number.isFinite(Date.parse(body.resolvedAt)) &&
+          new Date(body.resolvedAt).toISOString() === body.resolvedAt)
       ? "confirmed"
       : "unknown";
   } catch {

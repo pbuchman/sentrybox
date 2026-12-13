@@ -1,3 +1,13 @@
+import { usePreferences } from "../preferences.js";
+import {
+  currentOwner,
+  issueTarget,
+  runIssueBatch,
+  sameGroup,
+  type BatchOutcome,
+} from "../batch-issues.js";
+import { validValidator } from "../api/operator-contract.js";
+import type { BatchGate } from "../use-batch-gate.js";
 import { returnToIssueList } from "../return-point.js";
 import {
   canAct,
@@ -17,6 +27,7 @@ import {
 import type {
   IssueDetail as IssueDetailModel,
   OperatorApi,
+  IssueMutation,
   SystemStatus,
   WebhookDelivery,
 } from "../api/client.js";
@@ -30,14 +41,23 @@ import { Icon } from "../components/icons.js";
 import { TimeValue } from "../components/time-value.js";
 import type { ProjectNavigation } from "../use-project-catalogue.js";
 
+interface DetailNotice {
+  message: string;
+  focusMore: boolean;
+}
 interface IssueDetailProps {
+  readonly batchGate: BatchGate;
   readonly api: OperatorApi;
   readonly projectNavigation: ProjectNavigation;
   readonly issueId: number;
   readonly requestedEventId: string | undefined;
   readonly returnPath: string | undefined;
   readonly headingRef: (heading: HTMLHeadingElement | null) => void;
-  readonly onNavigate: (path: string, returnTo?: string) => void;
+  readonly onNavigate: (
+    path: string,
+    returnTo?: string,
+    message?: string,
+  ) => void;
   readonly readOnly?: boolean;
 }
 
@@ -55,6 +75,7 @@ export function IssueDetail(props: IssueDetailProps) {
     onNavigate,
     returnPath,
   } = props;
+  const [notice, setNotice] = useState<DetailNotice | null>(null);
   const [state, setState] = useState<DetailState | null>(null);
   const [error, setError] = useState<"missing" | "unavailable" | null>(null);
   const [retry, setRetry] = useState(0);
@@ -79,6 +100,12 @@ export function IssueDetail(props: IssueDetailProps) {
     setState(null);
     setRetry((n) => n + 1);
   }, []);
+  const drain = useRef(props.batchGate.abandonedDrains);
+  useLayoutEffect(() => {
+    if (drain.current === props.batchGate.abandonedDrains) return;
+    drain.current = props.batchGate.abandonedDrains;
+    reload();
+  }, [props.batchGate.abandonedDrains, reload]);
   useEffect(() => {
     const controller = new AbortController();
     const { signal } = controller;
@@ -114,6 +141,7 @@ export function IssueDetail(props: IssueDetailProps) {
             ? "The requested issue could not be found."
             : "Check the private deployment connection and try again."}
         </p>
+        {notice ? <p>{notice.message}</p> : null}
         {!missing ? (
           <button
             className="button button-primary"
@@ -153,6 +181,8 @@ export function IssueDetail(props: IssueDetailProps) {
     <VerifiedIssue
       {...props}
       state={state}
+      notice={notice}
+      notify={setNotice}
       setState={setState}
       scope={scope}
       params={params}
@@ -164,6 +194,8 @@ export function IssueDetail(props: IssueDetailProps) {
 }
 
 interface VerifiedProps extends IssueDetailProps {
+  readonly notice: DetailNotice | null;
+  readonly notify: (message: DetailNotice | null) => void;
   readonly state: DetailState;
   readonly setState: Dispatch<SetStateAction<DetailState | null>>;
   readonly params: URLSearchParams;
@@ -173,6 +205,9 @@ interface VerifiedProps extends IssueDetailProps {
 }
 
 function VerifiedIssue({
+  batchGate,
+  notice,
+  notify,
   api,
   projectNavigation,
   issueId,
@@ -204,7 +239,22 @@ function VerifiedIssue({
       p.id === state.issue.project.id && p.slug === state.issue.project.slug,
   );
   const readOnly = !canAct(scope, state.issue.project, true, preview);
-  const blocked = readOnly || !occurrence.settled;
+  const validator = occurrence.page?.validator;
+  const blocked =
+    readOnly ||
+    !occurrence.settled ||
+    !validValidator(validator) ||
+    batchGate.busy;
+  const { prefs, change } = usePreferences();
+  const { issue } = state;
+  const markerPrefix = issue.project.slug + "#" + String(issue.id) + "@";
+  const marker =
+    markerPrefix + issue.createdAt + "/" + String(issue.generation);
+  const archived = prefs.archive.includes(marker);
+  const livePreferences = useRef(prefs);
+  livePreferences.current = prefs;
+  const menu = useRef<HTMLDetailsElement>(null);
+  const menuTrigger = useRef<HTMLElement>(null);
   const focusHeading = () => {
     heading.current?.focus({ preventScroll: true });
     if (!navigator.userAgent.includes("jsdom"))
@@ -212,44 +262,152 @@ function VerifiedIssue({
   };
   const [feedback, setFeedback] = useState<string | null>(null);
   const [actionError, setActionError] = useState<string | null>(null);
-  const [pendingAction, setPendingAction] = useState<string | null>(null);
-  const [deleteOpen, setDeleteOpen] = useState(false);
-  const deleteButton = useRef<HTMLButtonElement>(null);
-  const wasDeleteOpen = useRef(false);
+  const [pendingAction, setPendingAction] = useState<IssueMutation | null>(
+    null,
+  );
+  const [deleteVersion, setDeleteVersion] = useState<string | null>(null);
+  const deleteOpen = deleteVersion !== null;
   const [retryingDelivery, setRetryingDelivery] = useState<number | null>(null);
+  const { invalidate } = batchGate;
   useLayoutEffect(() => {
-    if (blocked) setDeleteOpen(false);
-  }, [blocked]);
-
-  useLayoutEffect(() => {
-    if (wasDeleteOpen.current && !deleteOpen) deleteButton.current?.focus();
-    wasDeleteOpen.current = deleteOpen;
-  }, [deleteOpen]);
-
-  const mutateStatus = async (
-    target: "resolved" | "unresolved",
-  ): Promise<void> => {
-    if (blocked) return;
-    setPendingAction(target);
-    setActionError(null);
-    setFeedback(null);
-    try {
-      const issue =
-        target === "resolved"
-          ? await api.resolveIssue(issueId)
-          : await api.reopenIssue(issueId);
-      setState((current) => (current === null ? null : { ...current, issue }));
-      setFeedback(
-        target === "resolved" ? "Issue resolved." : "Issue reopened.",
-      );
-    } catch (cause) {
-      setActionError(
-        cause instanceof Error
-          ? cause.message
-          : "The status could not be changed.",
-      );
-    } finally {
+    if (readOnly || !occurrence.settled || deleteVersion !== validator)
+      setDeleteVersion(null);
+    if (readOnly) {
+      invalidate();
       setPendingAction(null);
+    }
+  }, [readOnly, occurrence.settled, deleteVersion, validator, invalidate]);
+  useLayoutEffect(() => () => invalidate(), [invalidate]);
+
+  useLayoutEffect(() => {
+    if (notice)
+      (notice.focusMore ? menuTrigger.current : heading.current)?.focus();
+  }, [notice]);
+  useEffect(() => {
+    const close = (event: Event) => {
+      if (
+        menu.current?.open &&
+        event.target instanceof Node &&
+        !menu.current.contains(event.target)
+      )
+        menu.current.open = false;
+    };
+    function escape(event: KeyboardEvent) {
+      if (event.key === "Escape" && menu.current?.open) {
+        menu.current.open = false;
+        menuTrigger.current?.focus();
+      }
+    }
+    document.addEventListener("pointerdown", close);
+    document.addEventListener("focusin", close);
+    document.addEventListener("keydown", escape);
+    return () => {
+      document.removeEventListener("pointerdown", close);
+      document.removeEventListener("focusin", close);
+      document.removeEventListener("keydown", escape);
+    };
+  }, []);
+  useEffect(() => {
+    const keep = prefs.archive.filter(
+      (key) =>
+        !key.startsWith(markerPrefix) ||
+        (issue.status === "unresolved" && key === marker),
+    );
+    if (keep.length !== prefs.archive.length && !change({ archive: keep }))
+      setActionError("Archive not saved. Check browser storage and try again.");
+  }, [prefs.archive, markerPrefix, marker, issue.status, change]);
+
+  const closeMenu = () => {
+    if (menu.current) menu.current.open = false;
+  };
+  const archiveHere = () => {
+    if (blocked || issue.status !== "unresolved") return;
+    closeMenu();
+    const next = archived
+      ? prefs.archive.filter((k) => k !== marker)
+      : [...prefs.archive, marker];
+    if (change({ archive: next }))
+      setFeedback(
+        archived
+          ? "Restored to Open on this browser."
+          : "Hidden on this browser. Events and notifications continue.",
+      );
+    else
+      setActionError("Archive not saved. Check browser storage and try again.");
+    menuTrigger.current?.focus();
+  };
+  const mutate = async (action: IssueMutation) => {
+    if (
+      blocked ||
+      pendingAction ||
+      !validator ||
+      (action === "delete" && deleteVersion !== validator)
+    )
+      return;
+    const lease = batchGate.acquire();
+    if (!lease) return;
+    closeMenu();
+    setPendingAction(action);
+    setFeedback(null);
+    setActionError(null);
+    notify(null);
+    const target = issueTarget(issue, validator);
+    let result: BatchOutcome["result"] = "not-submitted";
+    try {
+      const [permitted, latest] = await Promise.all([
+        currentOwner(api, issue.project, lease.signal),
+        api.getIssue(
+          issue.id,
+          AbortSignal.any([lease.signal, AbortSignal.timeout(4000)]),
+        ),
+      ]);
+      if (!lease.isCurrent()) return;
+      if (!permitted) projectNavigation.onRetry();
+      else if (!sameGroup(issue, latest)) result = "stale";
+      else {
+        const outcomes = await runIssueBatch(
+          api,
+          action,
+          [target],
+          lease.isCurrent,
+        );
+        result = outcomes[0]!.result;
+      }
+    } catch (error) {
+      if (
+        error instanceof ApiRequestError &&
+        error.status === 404 &&
+        error.message === "Issue not found"
+      )
+        result = "missing";
+    } finally {
+      if (lease.isCurrent()) {
+        const removed =
+          result === "missing" ||
+          (result === "confirmed" && action === "delete");
+        let message = outcomeMessage(action, result);
+        if (removed || (result === "confirmed" && action === "resolve")) {
+          const archive = livePreferences.current.archive;
+          if (
+            archive.includes(marker) &&
+            !change({ archive: archive.filter((item) => item !== marker) })
+          )
+            message += " Local archive cleanup failed.";
+        }
+        setDeleteVersion(null);
+        setPendingAction(null);
+        lease.release();
+        if (removed)
+          onNavigate(
+            issueListPath(issue.project.slug, returnPath),
+            undefined,
+            message,
+          );
+        else {
+          notify({ message, focusMore: action === "delete" });
+          reload();
+        }
+      } else lease.release();
     }
   };
 
@@ -284,29 +442,10 @@ function VerifiedIssue({
     }
   };
 
-  const cancelDelete = useCallback((): void => {
-    setDeleteOpen(false);
+  const cancelDelete = useCallback(() => {
+    setDeleteVersion(null);
+    requestAnimationFrame(() => menuTrigger.current?.focus());
   }, []);
-
-  const deleteIssue = async (): Promise<void> => {
-    if (blocked || pendingAction !== null) return;
-    setPendingAction("delete");
-    setActionError(null);
-    try {
-      await api.deleteIssue(issueId);
-      onNavigate(issueListPath(state.issue.project.slug, returnPath));
-    } catch (cause) {
-      setDeleteOpen(false);
-      setActionError(
-        cause instanceof Error
-          ? cause.message
-          : "Delete failed. No data was removed.",
-      );
-    } finally {
-      setPendingAction(null);
-    }
-  };
-
   const listPath = issueListPath(state.issue.project.slug, returnPath);
   const navigateList = (): void =>
     returnToIssueList(() => onNavigate(listPath));
@@ -428,43 +567,69 @@ function VerifiedIssue({
                 </dl>
               </div>
             </div>
-            <div className="detail-actions" aria-label="Issue actions">
-              <button
-                className="button button-primary"
-                type="button"
-                disabled={pendingAction !== null || blocked}
-                onClick={() =>
-                  void mutateStatus(
-                    state.issue.status === "unresolved"
-                      ? "resolved"
-                      : "unresolved",
-                  )
-                }
-              >
-                {pendingAction === "resolved"
-                  ? "Resolving…"
-                  : pendingAction === "unresolved"
-                    ? "Reopening…"
-                    : state.issue.status === "unresolved"
-                      ? "Resolve"
-                      : "Reopen"}
-              </button>
-              <details className="action-menu">
+            <div
+              className="detail-actions"
+              aria-label="Issue actions"
+              onKeyDown={(e) => {
+                if (e.repeat && (e.key === "Enter" || e.key === " "))
+                  e.preventDefault();
+              }}
+            >
+              {issue.status === "unresolved" ? (
+                <button
+                  className="button button-primary"
+                  type="button"
+                  disabled={blocked}
+                  aria-describedby="group-impact"
+                  onClick={(e) => {
+                    if (e.detail < 2) void mutate("resolve");
+                  }}
+                >
+                  {pendingAction === "resolve" ? "Resolving…" : "Resolve"}
+                </button>
+              ) : null}
+              <details className="action-menu" ref={menu}>
                 <summary
                   className="icon-button"
                   aria-label="More issue actions"
+                  ref={menuTrigger}
                 >
                   <Icon name="more" size={20} />
                 </summary>
                 <div className="action-menu-panel">
+                  {issue.status === "resolved" ? (
+                    <button
+                      type="button"
+                      disabled={blocked}
+                      aria-describedby="group-impact"
+                      onClick={(e) => {
+                        if (e.detail < 2) void mutate("reopen");
+                      }}
+                    >
+                      Reopen
+                    </button>
+                  ) : (
+                    <button
+                      type="button"
+                      disabled={blocked}
+                      onClick={archiveHere}
+                    >
+                      {archived ? "Unarchive" : "Archive here"}
+                    </button>
+                  )}
                   <DownloadLink source={api.issueDownload(issueId)}>
                     <Icon name="download" size={17} /> Download issue
                   </DownloadLink>
                   <button
-                    ref={deleteButton}
+                    className="permanent"
                     type="button"
-                    disabled={blocked || pendingAction !== null}
-                    onClick={() => setDeleteOpen(true)}
+                    disabled={blocked}
+                    onClick={() => {
+                      if (!blocked && validator) {
+                        closeMenu();
+                        setDeleteVersion(validator);
+                      }
+                    }}
                   >
                     <Icon name="error" size={17} /> Delete permanently
                   </button>
@@ -472,6 +637,23 @@ function VerifiedIssue({
               </details>
             </div>
           </header>
+          {!readOnly ? (
+            <div id="group-impact" className="group-impact">
+              {issue.status === "unresolved" ? "Resolve" : "Reopen"} affects all{" "}
+              {String(issue.occurrenceCount)}{" "}
+              {issue.occurrenceCount === 1 ? "event" : "events"} in this group
+              {occurrence.page &&
+              occurrence.page.matchingCount < issue.occurrenceCount
+                ? ", including events outside the filters"
+                : ""}
+              .
+            </div>
+          ) : null}
+          {notice ? (
+            <p className="action-feedback" role="status">
+              {notice.message}
+            </p>
+          ) : null}
           {feedback === null ? null : (
             <p className="action-feedback" role="status">
               {feedback}
@@ -497,13 +679,38 @@ function VerifiedIssue({
       {deleteOpen ? (
         <ConfirmDeleteDialog
           eventCount={state.issue.occurrenceCount}
+          owner={issue.project.slug}
+          issueId={issue.id}
           pending={pendingAction === "delete"}
           onCancel={cancelDelete}
-          onConfirm={() => void deleteIssue()}
+          onConfirm={() => void mutate("delete")}
         />
       ) : null}
     </>
   );
+}
+
+function outcomeMessage(action: IssueMutation, result: BatchOutcome["result"]) {
+  switch (result) {
+    case "confirmed":
+      return action === "delete"
+        ? "Issue deleted permanently."
+        : action === "resolve"
+          ? "Issue resolved."
+          : "Issue reopened.";
+    case "stale":
+      return "Issue changed. Review the current group before trying again.";
+    case "missing":
+      return "Issue no longer available. Deletion was not confirmed.";
+    case "unknown":
+      return "Outcome not confirmed. The change may have been applied. Review the current group.";
+    case "rejected":
+      return "Action rejected. Review the current group.";
+    case "skipped":
+      return "Issue already in the requested state.";
+    case "not-submitted":
+      return "No change submitted. Verify the project and issue before trying again.";
+  }
 }
 
 function issueListPath(

@@ -51,6 +51,7 @@ function Application({
   const batchGate = useBatchGate();
   const { invalidate } = batchGate;
   const api = useMemo(() => suppliedApi ?? createApiClient(), [suppliedApi]);
+  const [listMessage, setListMessage] = useState<string | null>(null);
   const [location, setLocation] = useState(readLocation);
   // Route transitions invalidate timers even when navigating back to a URL
   // equal to the initial URL of this mounted list. Applying a filter stays local.
@@ -98,6 +99,7 @@ function Application({
 
   useEffect(() => {
     const navigate = (): void => {
+      setListMessage(null);
       setProjectTrigger(null);
       invalidate();
       focusOnRoute.current = true;
@@ -119,7 +121,12 @@ function Application({
     };
   }, [invalidate]);
 
-  const navigate = (next: string, returnTo?: string): void => {
+  const navigate = (
+    next: string,
+    returnTo?: string,
+    message?: string,
+  ): void => {
+    setListMessage(message ?? null);
     setProjectTrigger(null);
     invalidate();
     const point = readReturnPoint();
@@ -163,6 +170,7 @@ function Application({
       </a>
       {route === null ? (
         <IssueList
+          listMessage={listMessage}
           key={navigationId}
           api={api}
           projectNavigation={projectNavigation}
@@ -173,6 +181,7 @@ function Application({
         />
       ) : (
         <IssueDetail
+          batchGate={batchGate}
           key={navigationId}
           api={api}
           projectNavigation={projectNavigation}

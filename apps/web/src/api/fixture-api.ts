@@ -1,4 +1,10 @@
-import { demoClock, fixtureReads } from "./fixture-operator.js";
+import { ApiRequestError } from "./client.js";
+import { validValidator } from "./operator-contract.js";
+import {
+  demoClock,
+  fixtureReads,
+  fixtureValidator,
+} from "./fixture-operator.js";
 import type {
   ProjectEntry,
   ProjectForm,
@@ -232,24 +238,24 @@ export function createFixtureApi(clock = demoClock): OperatorApi {
       const issue = requiredIssue(issues, Math.floor(rowId / 1_000));
       return eventFor(issue, occurrenceFor(issue.id, rowId));
     },
-    async resolveIssue(id) {
-      issues = updateStatus(issues, id, "resolved");
-      return detailFor(id);
-    },
-    async reopenIssue(id) {
-      issues = updateStatus(issues, id, "unresolved");
-      return detailFor(id);
-    },
-    async deleteIssue(id) {
-      requiredIssue(issues, id);
-      issues = issues.filter((issue) => issue.id !== id);
-    },
-    async mutateIssue(action, id) {
-      if (!issues.some((issue) => issue.id === id)) return "missing";
+    async mutateIssue(action, id, validator) {
+      if (!validValidator(validator)) return "rejected";
+      const original = issues.find((issue) => issue.id === id);
+      if (!original) return "missing";
+      const expected = await fixtureValidator(original, occurrencesFor(id));
+      // WebCrypto can yield to another gesture. Compare the immutable entry
+      // again in the same turn as the update, just like the SQLite transaction.
+      const current = issues.find((issue) => issue.id === id);
+      if (!current) return "missing";
+      if (original !== current || expected !== validator) return "stale";
       issues =
-        action === "resolve"
-          ? updateStatus(issues, id, "resolved")
-          : issues.filter((issue) => issue.id !== id);
+        action === "delete"
+          ? issues.filter((issue) => issue.id !== id)
+          : updateStatus(
+              issues,
+              id,
+              action === "resolve" ? "resolved" : "unresolved",
+            );
       return "confirmed";
     },
     async retryDelivery(id): Promise<WebhookRedrive> {
@@ -635,6 +641,6 @@ function updateStatus(
 
 function requiredIssue(items: readonly IssueListItem[], id: number) {
   const issue = items.find((item) => item.id === id);
-  if (issue === undefined) throw new Error("Fixture issue not found");
+  if (issue === undefined) throw new ApiRequestError(404, "Issue not found");
   return issue;
 }

@@ -1,4 +1,4 @@
-import { useLayoutEffect, useRef } from "react";
+import { useLayoutEffect, useRef, useState } from "react";
 
 interface IssueSelectionToolbarProps {
   readonly mobile: boolean;
@@ -13,6 +13,9 @@ interface IssueSelectionToolbarProps {
   readonly archivable: number;
   readonly restorable: number;
   readonly onArchive: (hide: boolean) => void;
+  readonly matchingCount: number;
+  readonly eventCount: number;
+  readonly onReopen: () => void;
   readonly onResolve: () => void;
   readonly onDelete: () => void;
 }
@@ -34,9 +37,41 @@ export function IssueSelectionToolbar({
   archivable,
   restorable,
   onArchive,
+  eventCount,
+  matchingCount,
+  onReopen,
   onResolve,
   onDelete,
 }: IssueSelectionToolbarProps) {
+  const menu = useRef<HTMLDetailsElement>(null);
+  useLayoutEffect(() => {
+    const close = (e: Event) => {
+      if (
+        menu.current?.open &&
+        e.target instanceof Node &&
+        !menu.current.contains(e.target)
+      )
+        menu.current.open = false;
+    };
+    document.addEventListener("pointerdown", close);
+    document.addEventListener("focusin", close);
+    return () => {
+      document.removeEventListener("pointerdown", close);
+      document.removeEventListener("focusin", close);
+    };
+  }, []);
+  const header = useRef<HTMLDivElement>(null);
+  const [narrow, setNarrow] = useState(false);
+  useLayoutEffect(() => {
+    const el = header.current;
+    if (!el || typeof ResizeObserver === "undefined") return;
+    const measure = () => setNarrow(el.clientWidth > 0 && el.clientWidth < 940);
+    measure();
+    const observer = new ResizeObserver(measure);
+    observer.observe(el);
+    return () => observer.disconnect();
+  }, []);
+  const inMenu = !mobile && narrow;
   const masterRef = useRef<HTMLInputElement>(null);
   const returnToMaster = useRef(false);
   useLayoutEffect(() => {
@@ -48,9 +83,38 @@ export function IssueSelectionToolbar({
     }
   }, [displayed, selected]);
 
+  const archiveActions = (
+    <>
+      {archivable > 0 ? (
+        <button
+          type="button"
+          className="button"
+          disabled={disabled}
+          onClick={() => toggleArchive(true)}
+        >
+          Archive here
+        </button>
+      ) : null}
+      {restorable > 0 ? (
+        <button
+          type="button"
+          className="button"
+          disabled={disabled}
+          onClick={() => toggleArchive(false)}
+        >
+          Unarchive
+        </button>
+      ) : null}
+    </>
+  );
+  function toggleArchive(hide: boolean) {
+    if (menu.current) menu.current.open = false;
+    onArchive(hide);
+  }
   const heading = mobile ? undefined : "columnheader";
   return (
     <div
+      ref={header}
       className={"queue-header" + (selected > 0 ? " has-selection" : "")}
       role={mobile ? "group" : "row"}
       aria-label={mobile ? "Issue selection" : undefined}
@@ -92,7 +156,33 @@ export function IssueSelectionToolbar({
           role={mobile ? "group" : "columnheader"}
           aria-label="Issue selection"
         >
-          <span>{issueCount(selected)} selected</span>
+          <span className="selection-impact">
+            <span>
+              <span>
+                {selected > 9 ? String(selected) : issueCount(selected)}{" "}
+                selected
+              </span>
+              {selected !== resolvable ? (
+                <small>
+                  {selected > 9
+                    ? String(selected - resolvable)
+                    : issueCount(selected - resolvable)}{" "}
+                  already resolved
+                </small>
+              ) : null}
+            </span>
+            <span>
+              {eventCount === matchingCount
+                ? "Full groups · " +
+                  String(eventCount) +
+                  (eventCount === 1 ? " event" : " events")
+                : "All " +
+                  String(eventCount) +
+                  " events · " +
+                  String(matchingCount) +
+                  " match"}
+            </span>
+          </span>
           <button
             type="button"
             className="button issue-clear-selection"
@@ -106,46 +196,83 @@ export function IssueSelectionToolbar({
           >
             <span aria-hidden="true">×</span> <span>Clear selection</span>
           </button>
-          {archivable > 0 ? (
-            <button
-              type="button"
-              className="button"
-              disabled={disabled}
-              onClick={() => onArchive(true)}
-            >
-              Archive here
-            </button>
-          ) : null}
-          {restorable > 0 ? (
-            <button
-              type="button"
-              className="button"
-              disabled={disabled}
-              onClick={() => onArchive(false)}
-            >
-              Unarchive
-            </button>
-          ) : null}
+          {inMenu ? null : archiveActions}
           <button
             type="button"
             className="button button-primary"
             disabled={disabled || resolvable === 0}
-            onClick={onResolve}
+            onKeyDown={(e) => {
+              if (e.repeat) e.preventDefault();
+            }}
+            onClick={(e) => {
+              if (e.detail < 2) onResolve();
+            }}
+            aria-label={"Resolve " + issueCount(resolvable)}
           >
-            Resolve {issueCount(resolvable)}
+            Resolve {String(resolvable)}
+            <span className="issue-suffix">
+              {resolvable === 1 ? "issue" : "issues"}
+            </span>
           </button>
+          {selected > resolvable || inMenu ? (
+            <details
+              ref={menu}
+              className="selection-more"
+              onKeyDown={(e) => {
+                if (e.key === "Escape") {
+                  e.preventDefault();
+                  e.currentTarget.open = false;
+                  e.currentTarget.querySelector("summary")?.focus();
+                }
+              }}
+            >
+              <summary className="button" aria-label="More group actions">
+                More
+              </summary>
+              <div>
+                {inMenu ? (
+                  <div className="secondary-archive">{archiveActions}</div>
+                ) : null}
+                {selected > resolvable ? (
+                  <>
+                    <p>
+                      Reopen whole groups, including events outside the current
+                      filters. {String(resolvable)} already open will be
+                      skipped.
+                    </p>
+                    <button
+                      className="button"
+                      type="button"
+                      disabled={disabled}
+                      onKeyDown={(e) => {
+                        if (e.repeat) e.preventDefault();
+                      }}
+                      onClick={(e) => {
+                        if (e.detail > 1) return;
+                        if (menu.current) menu.current.open = false;
+                        onReopen();
+                      }}
+                    >
+                      Reopen {issueCount(selected - resolvable)}
+                    </button>
+                  </>
+                ) : null}
+              </div>
+            </details>
+          ) : null}
           <button
             type="button"
+            aria-label={"Delete " + issueCount(selected)}
             className="button button-danger"
             disabled={disabled}
             onClick={onDelete}
             data-issue-delete
           >
-            Delete {issueCount(selected)}
+            Delete {String(selected)}
+            <span className="issue-suffix">
+              {selected === 1 ? "issue" : "issues"}
+            </span>
           </button>
-          {selected !== resolvable ? (
-            <small>{issueCount(selected - resolvable)} already resolved</small>
-          ) : null}
         </div>
       ) : null}
     </div>

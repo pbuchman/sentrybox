@@ -345,12 +345,20 @@ async function installPrivateApi(
       if (path === "/api/issues/41/resolve") {
         await expectJsonMutation(request);
         status = "resolved";
-        return json(route, { ...issueDetail, status });
+        return json(route, {
+          ...issueDetail,
+          status,
+          resolvedAt: status === "resolved" ? occurredAt : null,
+        });
       }
       if (path === "/api/issues/41/reopen") {
         await expectJsonMutation(request);
         status = "unresolved";
-        return json(route, { ...issueDetail, status });
+        return json(route, {
+          ...issueDetail,
+          status,
+          resolvedAt: status === "resolved" ? occurredAt : null,
+        });
       }
       if (path === "/api/webhook-deliveries/77/retry") {
         await expectJsonMutation(request);
@@ -376,7 +384,11 @@ async function installPrivateApi(
         return route.fulfill({ status: 204 });
       }
       if (path === "/api/issues/41") {
-        return json(route, { ...issueDetail, status });
+        return json(route, {
+          ...issueDetail,
+          status,
+          resolvedAt: status === "resolved" ? occurredAt : null,
+        });
       }
       return json(
         route,
@@ -489,6 +501,7 @@ test("desktop operator scopes by project, filters, sorts, and inspects evidence"
   await expect(page.getByText("Delivery retry queued.")).toBeVisible();
   await page.getByRole("button", { name: "Resolve" }).click();
   await expect(page.getByText("Issue resolved.")).toBeVisible();
+  await page.getByLabel("More issue actions").click();
   await page.getByRole("button", { name: "Reopen" }).click();
   await expect(page.getByText("Issue reopened.")).toBeVisible();
   await expectNoDocumentOverflow(page);
@@ -748,10 +761,8 @@ for (const width of [1440, 390]) {
           page.getByRole("heading", { name: "Issues" }),
         ).toBeFocused();
       } else {
-        await expect(
-          page.getByText("Deletion failed", { exact: true }),
-        ).toBeVisible();
-        await expect(trigger).toBeFocused();
+        await expect(page.getByText(/Outcome not confirmed/i)).toBeVisible();
+        await expect(page.getByLabel("More issue actions")).toBeFocused();
       }
       await expectNoDocumentOverflow(page);
     });

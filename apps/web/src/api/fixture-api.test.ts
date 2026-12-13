@@ -99,11 +99,39 @@ describe("operator demo", () => {
       intexuraos: 4,
       "empty-fixture": 0,
     });
-    await api.resolveIssue(41);
+    await expect(api.mutateIssue("resolve", 41, a!.validator)).resolves.toBe(
+      "confirmed",
+    );
     expect((await api.projectCounts(signal)).intexuraos).toBe(3);
     expect(
       (await api.operatorIssues(p("&issueId=41"), signal)).items[0]?.validator,
     ).not.toBe(a?.validator);
+  });
+  it("checks the frozen validator, including parallel gestures, before changing the fixture", async () => {
+    const api = createFixtureApi();
+    const read = async () =>
+      (await api.operatorIssues(p("&issueId=41"), signal)).items[0]!;
+    const first = await read();
+    const results = await Promise.all([
+      api.mutateIssue("resolve", 41, first.validator),
+      api.mutateIssue("resolve", 41, first.validator),
+    ]);
+    expect(results.sort()).toEqual(["confirmed", "stale"]);
+    const second = await read();
+    expect(second.status).toBe("resolved");
+    expect(await api.mutateIssue("delete", 41, first.validator)).toBe("stale");
+    expect(await api.mutateIssue("reopen", 41, second.validator)).toBe(
+      "confirmed",
+    );
+    const third = await read();
+    expect(third.status).toBe("unresolved");
+    expect(await api.mutateIssue("delete", 41, third.validator)).toBe(
+      "confirmed",
+    );
+    expect(await api.mutateIssue("delete", 41, third.validator)).toBe(
+      "missing",
+    );
+    await expect(api.getIssue(41)).rejects.toMatchObject({ status: 404 });
   });
   it("moves the clock only on a fresh read and binds cursors to their ordering", async () => {
     let time = Date.parse("2026-07-30T12:00:00.000Z");

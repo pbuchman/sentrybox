@@ -1,3 +1,4 @@
+import { validValidator } from "../api/operator-contract.js";
 import { useQueueRefresh } from "../use-queue-refresh.js";
 import {
   readReturnPoint,
@@ -40,7 +41,12 @@ import type {
   OperatorApi,
   SystemStatus,
 } from "../api/client.js";
-import { runIssueBatch } from "../batch-issues.js";
+import {
+  runIssueBatch,
+  issueTarget,
+  currentOwner,
+  type BatchTarget,
+} from "../batch-issues.js";
 import type { BatchGate } from "../use-batch-gate.js";
 import { ConfirmDeleteDialog } from "../components/confirm-delete-dialog.js";
 import {
@@ -59,6 +65,7 @@ import type { ProjectEntry } from "../api/project-contract.js";
 import type { ProjectNavigation } from "../use-project-catalogue.js";
 
 interface IssueListProps {
+  readonly listMessage: string | null;
   readonly api: OperatorApi;
   readonly projectNavigation: ProjectNavigation;
   readonly batchGate: BatchGate;
@@ -77,6 +84,7 @@ const EMPTY_FACETS: Facets = {
 };
 
 export function IssueList({
+  listMessage,
   api,
   projectNavigation,
   batchGate,
@@ -89,6 +97,7 @@ export function IssueList({
   const pendingPoint = useRef<{ point: ReturnPoint; focus: boolean } | null>(
     restore ? { point: restore, focus: true } : null,
   );
+  const [notice, setNotice] = useState(listMessage);
   const [filters, setFilters] = useState(defaultFilters);
   const [editing, setEditing] = useState(false);
   const [system, setSystem] = useState<SystemStatus | null>(null);
@@ -97,7 +106,12 @@ export function IssueList({
     () => new Set(),
   );
   const [unknown, setUnknown] = useState<ReadonlySet<number>>(() => new Set());
-  const [confirmIds, setConfirmIds] = useState<readonly number[] | null>(null);
+  const [confirmation, setConfirmation] = useState<
+    readonly BatchTarget[] | null
+  >(null);
+  const [reopened, setReopened] = useState<ReadonlySet<number>>(
+    () => new Set(),
+  );
   const [progress, setProgress] = useState<{
     action: IssueMutation;
     completed: number;
@@ -147,7 +161,7 @@ export function IssueList({
   const loadMoreError = queue.failure === "more";
   useLayoutEffect(() => {
     setSelected(new Set());
-    setConfirmIds(null);
+    setConfirmation(null);
     setProgress(null);
     setFeedback(null);
     cancelBatch();
@@ -161,7 +175,7 @@ export function IssueList({
 
   useLayoutEffect(() => {
     const target = focusRequest.current;
-    if (target === null || confirmIds !== null || progress !== null) return;
+    if (target === null || confirmation !== null || progress !== null) return;
     if (typeof target === "number" && refreshing) {
       summaryRef.current?.focus();
       return;
@@ -175,8 +189,11 @@ export function IssueList({
               ? "[data-issue-delete]"
               : `[data-issue-checkbox="${String(target)}"]`,
           );
-    (element ?? summaryRef.current)?.focus();
-  }, [confirmIds, progress, feedback, refreshing]);
+    (element && !element.hasAttribute("disabled")
+      ? element
+      : summaryRef.current
+    )?.focus();
+  }, [confirmation, progress, feedback, refreshing]);
 
   useEffect(() => {
     let active = true;
@@ -195,10 +212,12 @@ export function IssueList({
     (next: URLSearchParams): void => {
       cancelBatch();
       setArchiveFailed(false);
+      setNotice(null);
       focusRequest.current = null;
       setSelected(new Set());
       setUnknown(new Set());
-      setConfirmIds(null);
+      setReopened(new Set());
+      setConfirmation(null);
       setProgress(null);
       setFeedback(null);
       setScopeNeedsRefresh(false);
@@ -229,8 +248,14 @@ export function IssueList({
   };
   const loaded = useMemo(
     () =>
-      state?.items.filter((row) => scopeIncludes(context, row.project)) ?? [],
-    [state, context],
+      state?.items
+        .filter((row) => scopeIncludes(context, row.project))
+        .map((row) =>
+          reopened.has(row.id)
+            ? { ...row, status: "unresolved" as const, resolvedAt: null }
+            : row,
+        ) ?? [],
+    [state, context, reopened],
   );
   const view: LocalView =
     filters.get("status") === "unresolved"
@@ -246,18 +271,42 @@ export function IssueList({
     if (keys.length !== prefs.archive.length && !change({ archive: keys }))
       setArchiveFailed(true);
   }, [loaded, prefs.archive, change]);
-  const eligible = visible.filter((item) => !unknown.has(item.id));
+  const eligible = visible.filter(
+    (item) =>
+      !unknown.has(item.id) &&
+      validValidator(item.validator) &&
+      canAct(context, item.project, !editing, preview),
+  );
   const targets = eligible.filter((item) => selected.has(item.id));
   const resolvable = targets.filter(
     (item) => item.status === "unresolved",
   ).length;
+  const confirmed =
+    confirmation !== null &&
+    confirmation.length === targets.length &&
+    targets.every((row, index) => {
+      const frozen = confirmation[index];
+      return (
+        frozen?.id === row.id &&
+        frozen.projectSlug === row.project.slug &&
+        frozen.validator === row.validator &&
+        frozen.status === row.status
+      );
+    });
+  useLayoutEffect(() => {
+    if (confirmation && !confirmed && !progress) setConfirmation(null);
+  }, [confirmation, confirmed, progress]);
   const abandonedDrain =
     seenAbandonedDrains.current !== batchGate.abandonedDrains;
   const interactionDisabled =
-    batchGate.busy || refreshing || scopeNeedsRefresh || abandonedDrain;
+    batchGate.busy ||
+    refreshing ||
+    refreshFailed ||
+    scopeNeedsRefresh ||
+    abandonedDrain;
   const cancelConfirmation = useCallback(() => {
     focusRequest.current = "delete";
-    setConfirmIds(null);
+    setConfirmation(null);
   }, []);
 
   function setArchive(hide: boolean) {
@@ -283,6 +332,7 @@ export function IssueList({
     const ids = new Set(incoming.items.map((item) => item.id));
     setSelected((current) => new Set([...current].filter((id) => ids.has(id))));
     setUnknown(new Set());
+    setReopened(new Set());
     setScopeNeedsRefresh(false);
   }, [refresh]);
 
@@ -296,25 +346,33 @@ export function IssueList({
 
   const startBatch = async (action: IssueMutation): Promise<void> => {
     if (readOnly || interactionDisabled || targets.length === 0) return;
-    // Recheck the rendered scope and the exact dialog snapshot before touching the API.
+    const owner = context.owner;
     if (
-      action === "delete" &&
-      (confirmIds?.length !== targets.length ||
-        targets.some((item) => !confirmIds.includes(item.id)))
+      !owner ||
+      targets.some((row) => !canAct(context, row.project, !editing, preview))
     )
       return;
-    if (action === "resolve" && resolvable === 0) return;
+    if (action === "delete" && !confirmed) return;
+    if (action === "resolve" && !resolvable) return;
+    if (action === "reopen" && resolvable === targets.length) return;
+    const snapshot =
+      action === "delete"
+        ? confirmation!
+        : targets.map((row) => issueTarget(row, row.validator));
     const lease = batchGate.acquire();
     if (lease === null) return;
     cancel();
     setFeedback(null);
     setProgress({ action, completed: 0, total: targets.length });
     try {
+      const permitted = await currentOwner(api, owner, lease.signal);
+      if (!lease.isCurrent()) return;
+      if (!permitted) projectNavigation.onRetry();
       const outcomes = await runIssueBatch(
         api,
         action,
-        targets,
-        lease.isCurrent,
+        snapshot,
+        () => permitted && lease.isCurrent(),
         (completed) => {
           if (lease.isCurrent())
             setProgress({ action, completed, total: targets.length });
@@ -327,9 +385,7 @@ export function IssueList({
             ({ result }) =>
               result === "missing" ||
               (result === "confirmed" &&
-                (action === "delete" ||
-                  view === "open" ||
-                  view === "archived")),
+                (action === "delete" || view !== "all")),
           )
           .map(({ target }) => target.id),
       );
@@ -340,13 +396,23 @@ export function IssueList({
           )
           .map(({ target }) => target.id),
       );
+      if (action === "reopen")
+        setReopened(
+          new Set(
+            outcomes
+              .filter((o) => o.result === "confirmed")
+              .map((o) => o.target.id),
+          ),
+        );
       const rejected = outcomes.filter(({ result }) => result === "rejected");
       setUnknown(
         (current) =>
           new Set([
             ...current,
             ...outcomes
-              .filter(({ result }) => result === "unknown")
+              .filter(
+                ({ result }) => result === "unknown" || result === "stale",
+              )
               .map(({ target }) => target.id),
           ]),
       );
@@ -359,8 +425,14 @@ export function IssueList({
       if (keys.length !== prefs.archive.length && !change({ archive: keys }))
         setArchiveFailed(true);
       setFeedback({ action, outcomes });
-      focusRequest.current = rejected[0]?.target.id ?? "feedback";
-      setConfirmIds(null);
+      focusRequest.current =
+        outcomes.find(
+          (o) =>
+            o.result === "rejected" ||
+            o.result === "stale" ||
+            o.result === "unknown",
+        )?.target.id ?? "feedback";
+      setConfirmation(null);
       setProgress(null);
       void refreshResults();
     } finally {
@@ -377,7 +449,8 @@ export function IssueList({
       ? undefined
       : {
           checked: selected.has(item.id),
-          disabled: interactionDisabled || unknown.has(item.id),
+          disabled:
+            interactionDisabled || !eligible.some((row) => row.id === item.id),
           onToggle(range: boolean) {
             if (
               interactionDisabled ||
@@ -443,11 +516,11 @@ export function IssueList({
   useLayoutEffect(() => {
     setPeek(null);
     return holdPreview;
-  }, [holdPreview, filters, progress, confirmIds, editing, state?.asOf]);
+  }, [holdPreview, filters, progress, confirmation, editing, state?.asOf]);
   const paused =
     editing ||
     selected.size > 0 ||
-    !!confirmIds ||
+    !!confirmation ||
     progress !== null ||
     batchGate.busy ||
     abandonedDrain ||
@@ -495,7 +568,7 @@ export function IssueList({
     if (anchor && window.scrollY > 0)
       pendingPoint.current = { point: anchor, focus: false };
     setSelected(new Set());
-    setConfirmIds(null);
+    setConfirmation(null);
     dismissPreview();
     void refreshResults();
   }
@@ -737,13 +810,18 @@ export function IssueList({
               onApply={applyFilters}
               onClear={clearFilters}
             />
+            {notice ? (
+              <p role="status" className="action-feedback">
+                {notice}
+              </p>
+            ) : null}
             <IssueBatchFeedback
               summaryRef={summaryRef}
               feedback={feedback}
               progress={
                 progress === null
                   ? null
-                  : `${progress.action === "resolve" ? "Resolving" : "Deleting"} issues: ${String(progress.completed)} of ${String(progress.total)} processed.`
+                  : `${progress.action === "resolve" ? "Resolving" : progress.action === "reopen" ? "Reopening" : "Deleting"} issues: ${String(progress.completed)} of ${String(progress.total)} processed.`
               }
               refreshFailed={refreshFailed}
               onRefresh={() => void refreshResults()}
@@ -751,10 +829,14 @@ export function IssueList({
             {batchGate.busy && progress === null ? (
               <p role="status">Waiting for the previous batch to finish.</p>
             ) : null}
-            {confirmIds !== null && projectName !== null ? (
+            {confirmation !== null && projectName !== null ? (
               <ConfirmDeleteDialog
-                eventCount={0}
-                batch={{ count: confirmIds.length, project: projectName }}
+                owner={activeProjectSlug ?? ""}
+                eventCount={targets.reduce(
+                  (sum, target) => sum + target.occurrenceCount,
+                  0,
+                )}
+                batch={{ count: confirmation.length, project: projectName }}
                 pending={progress !== null}
                 onCancel={cancelConfirmation}
                 onConfirm={() => void startBatch("delete")}
@@ -895,7 +977,20 @@ export function IssueList({
                   }
                   onClear={() => setSelected(new Set())}
                   onResolve={() => void startBatch("resolve")}
-                  onDelete={() => setConfirmIds(targets.map((item) => item.id))}
+                  onReopen={() => void startBatch("reopen")}
+                  matchingCount={targets.reduce(
+                    (sum, row) => sum + row.matchingCount,
+                    0,
+                  )}
+                  eventCount={targets.reduce(
+                    (sum, row) => sum + row.occurrenceCount,
+                    0,
+                  )}
+                  onDelete={() =>
+                    setConfirmation(
+                      targets.map((row) => issueTarget(row, row.validator)),
+                    )
+                  }
                 />
                 {visible.map((issue) => (
                   <IssueRow
@@ -937,7 +1032,7 @@ export function IssueList({
                   type="button"
                   onClick={() => {
                     setSelected(new Set());
-                    setConfirmIds(null);
+                    setConfirmation(null);
                     void queue.restart();
                   }}
                 >

@@ -860,7 +860,8 @@ h3 {
   font-weight: 600;
 }
 .issue-selection-actions small {
-  order: -1;
+  margin-left: 8px;
+  font-weight: 500;
   font-size: 12px;
   color: var(--muted);
 }
@@ -1154,7 +1155,6 @@ h3 {
   .queue-time > span:first-child {
     display: none;
   }
-  .issue-selection-actions small,
   .issue-clear-selection span:nth-child(2) {
     display: none;
   }
@@ -1668,8 +1668,103 @@ h3 {
   background: var(--surface-subtle);
 }
 
-.action-menu-panel button {
+.action-menu-panel button.permanent {
+  border-top: 1px solid var(--border);
   color: var(--error-deep);
+}
+.action-menu-panel button:disabled {
+  opacity: 0.58;
+  cursor: not-allowed;
+}
+.group-impact {
+  font-size: 12px;
+  line-height: 16px;
+  color: var(--muted);
+  margin: -6px 0 5px;
+  overflow-wrap: anywhere;
+}
+.selection-impact {
+  display: grid;
+  line-height: 16px;
+}
+.selection-impact > span:last-child {
+  font-size: 12px;
+  color: var(--muted);
+  font-weight: 500;
+}
+@container (width<944px) {
+  .issue-clear-selection span:nth-child(2) {
+    display: none;
+  }
+}
+.secondary-archive {
+  display: grid;
+  gap: 6px;
+}
+.secondary-archive:not(:empty):not(:last-child) {
+  margin-bottom: 10px;
+  padding-bottom: 10px;
+  border-bottom: 1px solid var(--border);
+}
+.selection-more {
+  position: relative;
+}
+.selection-more summary {
+  list-style: none;
+}
+.selection-more summary::-webkit-details-marker {
+  display: none;
+}
+.selection-more > div {
+  position: absolute;
+  z-index: 2;
+  right: 0;
+  top: calc(100% + 4px);
+  background: var(--surface);
+  border: 1px solid var(--border);
+  padding: 12px;
+  border-radius: 6px;
+  box-shadow: var(--shadow);
+  width: 205px;
+  max-width: 75vw;
+}
+.selection-more p {
+  font-size: 13px;
+  font-weight: 400;
+  margin: 0 0 8px;
+}
+.selection-more button {
+  width: 100%;
+}
+.issue-selection-actions .button {
+  gap: 3px;
+  white-space: nowrap;
+}
+@container (width<920px) {
+  .issue-selection-actions .issue-suffix {
+    display: none;
+  }
+}
+@container (width<650px) {
+  .issue-selection-actions .button {
+    padding-inline: 5px;
+  }
+  .issue-selection-actions .selection-impact {
+    font-size: 12px;
+  }
+}
+@media (max-width: 760px) {
+  .selection-more > div {
+    position: fixed;
+    right: 8px;
+    top: auto;
+    bottom: calc(152px + env(safe-area-inset-bottom));
+    max-height: calc(100dvh - 172px);
+    overflow: auto;
+  }
+  .action-menu-panel :is(button, a) {
+    min-height: 44px;
+  }
 }
 
 .section-count {
@@ -2027,6 +2122,9 @@ h3 {
 }
 
 .confirm-dialog {
+  max-height: calc(100dvh - 24px);
+  overflow: auto;
+  overflow-wrap: anywhere;
   width: min(100%, 34rem);
   padding: 1.6rem;
   border: 1px solid #efa6a2;

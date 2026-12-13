@@ -68,6 +68,65 @@ async function setupPaginated() {
 describe("batch issue list", () => {
   afterEach(cleanup);
 
+  it("keeps stale and uncertain targets unselected pending a successful reread and refreshes once", async () => {
+    const { base, response, first, second } = await setupPaginated();
+    const mutateIssue = vi
+      .fn()
+      .mockResolvedValueOnce("stale")
+      .mockResolvedValueOnce("unknown");
+    let reads = 0;
+    const operatorIssues = vi.fn(async () => {
+      if (++reads === 2) throw new Error("offline");
+      return { ...response, items: [first, second], nextCursor: null };
+    });
+    await open({ ...base, operatorIssues, mutateIssue });
+    await userEvent.click(
+      screen.getByRole("checkbox", { name: /^Select displayed/ }),
+    );
+    const button = screen.getByRole("button", { name: "Resolve 2 issues" });
+    await userEvent.dblClick(button);
+    await screen.findByText(/1 stale, 1 unconfirmed/i);
+    expect(operatorIssues).toHaveBeenCalledTimes(2);
+    expect(mutateIssue).toHaveBeenCalledTimes(2);
+    for (const box of checkboxes())
+      expect(
+        (box as HTMLInputElement).checked ||
+          !(box as HTMLInputElement).disabled,
+      ).toBe(false);
+    await userEvent.click(
+      screen.getByRole("button", { name: "Retry refresh" }),
+    );
+    await waitFor(() =>
+      expect(
+        checkboxes().every((el) => !(el as HTMLInputElement).disabled),
+      ).toBe(true),
+    );
+    expect(screen.queryByRole("button", { name: /Resolve 2/ })).toBeNull();
+    expect(mutateIssue).toHaveBeenCalledTimes(2);
+  });
+  it("rechecks the enabled project at confirmation", async () => {
+    const { base } = await setupPaginated();
+    let enabled = true;
+    const listProjects = vi.fn(async (signal: AbortSignal) => {
+      const list = await base.listProjects(signal);
+      return {
+        ...list,
+        items: list.items.map((item) => ({ ...item, enabled })),
+      };
+    });
+    const mutateIssue = vi.fn(base.mutateIssue);
+    await open({ ...base, listProjects, mutateIssue });
+    await userEvent.click(checkboxes()[0]!);
+    await userEvent.click(
+      screen.getByRole("button", { name: "Delete 1 issue" }),
+    );
+    enabled = false;
+    await userEvent.click(
+      screen.getByRole("button", { name: "Delete 1 issue permanently" }),
+    );
+    await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+    expect(mutateIssue).not.toHaveBeenCalled();
+  });
   it("makes selection explicit, skips resolved rows and never mutates in read-only mode", async () => {
     const base = createFixtureApi();
     const mutateIssue = vi.fn(base.mutateIssue);
@@ -156,7 +215,9 @@ describe("batch issue list", () => {
       }),
     );
     await waitFor(() =>
-      expect(mutateIssue.mock.calls).toEqual([["delete", first.id]]),
+      expect(mutateIssue.mock.calls).toEqual([
+        ["delete", first.id, first.validator],
+      ]),
     );
   });
 
@@ -221,8 +282,8 @@ describe("batch issue list", () => {
     ).toBeNull();
     expect((checkboxes()[0] as HTMLInputElement).checked).toBe(false);
     expect(mutateIssue.mock.calls).toEqual([
-      ["delete", first.id],
-      ["delete", second.id],
+      ["delete", first.id, first.validator],
+      ["delete", second.id, second.validator],
     ]);
   });
 
@@ -387,7 +448,7 @@ describe("batch issue list", () => {
       window.dispatchEvent(new PopStateEvent("popstate"));
     });
     expect(screen.queryByText("Loading projects…")).toBeNull();
-    expect(listProjects).toHaveBeenCalledTimes(1);
+    expect(listProjects).toHaveBeenCalledTimes(2); // Initial catalogue plus the pre-dispatch check.
     // The persistent catalogue now lets the replacement route load at once.
     await screen.findByRole("link", {
       name: /^intexuraos#42 · .+ · TimeoutError:/,

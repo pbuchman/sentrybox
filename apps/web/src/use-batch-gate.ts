@@ -1,6 +1,7 @@
 import { useCallback, useMemo, useRef, useState } from "react";
 
 interface BatchLease {
+  readonly signal: AbortSignal;
   readonly isCurrent: () => boolean;
   readonly release: () => void;
 }
@@ -14,11 +15,11 @@ export interface BatchGate {
 
 /** One gate per app instance, independent of keyed route mounts. */
 export function useBatchGate(): BatchGate {
-  const active = useRef<{ valid: boolean } | null>(null);
+  const active = useRef<AbortController | null>(null);
   const [busy, setBusy] = useState(false);
   const [abandonedDrains, setAbandonedDrains] = useState(0);
   const invalidate = useCallback(() => {
-    if (active.current !== null) active.current.valid = false;
+    active.current?.abort();
   }, []);
   return useMemo(
     () => ({
@@ -26,16 +27,18 @@ export function useBatchGate(): BatchGate {
       abandonedDrains,
       acquire() {
         if (active.current !== null) return null;
-        const lease = { valid: true };
+        const lease = new AbortController();
         active.current = lease;
         setBusy(true);
         return {
-          isCurrent: () => lease.valid,
+          signal: lease.signal,
+          isCurrent: () => !lease.signal.aborted,
           release() {
             if (active.current !== lease) return;
             active.current = null;
             setBusy(false);
-            if (!lease.valid) setAbandonedDrains((revision) => revision + 1);
+            if (lease.signal.aborted)
+              setAbandonedDrains((revision) => revision + 1);
           },
         };
       },

@@ -1,6 +1,7 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { createApiClient, createReadOnlyApi } from "./client.js";
 
+const validator = '"' + "a".repeat(43) + '"';
 describe("private API client", () => {
   afterEach(() => {
     vi.restoreAllMocks();
@@ -29,41 +30,42 @@ describe("private API client", () => {
     );
   });
 
-  it.each([
-    ["resolveIssue", "/api/issues/41/resolve"],
-    ["reopenIssue", "/api/issues/41/reopen"],
-    ["retryDelivery", "/api/webhook-deliveries/77/retry"],
-  ] as const)("%s sends a same-origin JSON POST", async (method, path) => {
-    const fetcher = vi.fn(
-      async () =>
-        new Response(JSON.stringify({ id: 41 }), {
-          status: 200,
-          headers: { "Content-Type": "application/json" },
-        }),
-    );
-    const api = createApiClient(fetcher);
+  it.each([["retryDelivery", "/api/webhook-deliveries/77/retry"]] as const)(
+    "%s sends a same-origin JSON POST",
+    async (method, path) => {
+      const fetcher = vi.fn(
+        async () =>
+          new Response(JSON.stringify({ id: 41 }), {
+            status: 200,
+            headers: { "Content-Type": "application/json" },
+          }),
+      );
+      const api = createApiClient(fetcher);
 
-    await api[method](method === "retryDelivery" ? 77 : 41);
+      await api[method](77);
 
-    expect(fetcher).toHaveBeenCalledWith(path, {
-      method: "POST",
-      headers: {
-        Accept: "application/json",
-        "Content-Type": "application/json",
-      },
-      body: "{}",
-    });
-  });
+      expect(fetcher).toHaveBeenCalledWith(path, {
+        method: "POST",
+        headers: {
+          Accept: "application/json",
+          "Content-Type": "application/json",
+        },
+        body: "{}",
+      });
+    },
+  );
 
   it("deletes with a non-empty same-origin JSON request", async () => {
     const fetcher = vi.fn(async () => new Response(null, { status: 204 }));
     const api = createApiClient(fetcher);
 
-    await api.deleteIssue(41);
+    await api.mutateIssue("delete", 41, validator);
 
     expect(fetcher).toHaveBeenCalledWith("/api/issues/41", {
       method: "DELETE",
+      redirect: "error",
       headers: {
+        "If-Match": validator,
         Accept: "application/json",
         "Content-Type": "application/json",
       },
@@ -177,8 +179,12 @@ describe("private API client", () => {
   it("never replays a mutation or a non-evidence read after a lost response", async () => {
     const fetcher = vi.fn().mockRejectedValue(new TypeError("Failed to fetch"));
     const api = createApiClient(fetcher);
-    await expect(api.resolveIssue(41)).rejects.toThrow("Failed to fetch");
-    await expect(api.deleteIssue(41)).rejects.toThrow("Failed to fetch");
+    await expect(api.mutateIssue("resolve", 41, validator)).resolves.toBe(
+      "unknown",
+    );
+    await expect(api.mutateIssue("delete", 41, validator)).resolves.toBe(
+      "unknown",
+    );
     await expect(api.listIssues(new URLSearchParams())).rejects.toThrow(
       "Failed to fetch",
     );
@@ -246,6 +252,63 @@ describe("batch write acknowledgements", () => {
     generation: 1,
     resolvedAt: "2026-07-29T11:58:00.000Z",
   };
+  it("requires one valid condition on every action and the expected reopened shape", async () => {
+    const fetcher = vi
+      .fn()
+      .mockResolvedValueOnce(
+        Response.json({ ...resolved, status: "unresolved", resolvedAt: null }),
+      )
+      .mockResolvedValueOnce(
+        Response.json({ ...resolved, status: "unresolved" }),
+      )
+      .mockResolvedValueOnce(
+        Response.json({
+          ...resolved,
+          status: "unresolved",
+          resolvedAt: null,
+          generation: 0,
+        }),
+      )
+      .mockResolvedValueOnce(
+        Response.json(
+          { error: { code: "stale_issue", message: "This issue changed." } },
+          { status: 412 },
+        ),
+      )
+      .mockResolvedValueOnce(Response.json(resolved))
+      .mockResolvedValueOnce(new Response(null, { status: 204 }));
+    const api = createApiClient(fetcher);
+    for (const condition of ["", "unquoted", "*"])
+      await expect(api.mutateIssue("delete", 41, condition)).resolves.toBe(
+        "rejected",
+      );
+    expect(fetcher).not.toHaveBeenCalled();
+    for (const expected of ["confirmed", "unknown", "unknown"])
+      await expect(api.mutateIssue("reopen", 41, validator)).resolves.toBe(
+        expected,
+      );
+    await expect(api.mutateIssue("resolve", 41, validator)).resolves.toBe(
+      "stale",
+    );
+    await expect(api.mutateIssue("resolve", 41, validator)).resolves.toBe(
+      "confirmed",
+    );
+    await expect(api.mutateIssue("delete", 41, validator)).resolves.toBe(
+      "confirmed",
+    );
+    expect(fetcher).toHaveBeenCalledTimes(6);
+    expect(fetcher.mock.calls[0]?.[0]).toBe("/api/issues/41/reopen");
+    for (const [, init] of fetcher.mock.calls)
+      expect(init).toMatchObject({
+        body: "{}",
+        redirect: "error",
+        headers: {
+          "If-Match": validator,
+          "Content-Type": "application/json",
+          Accept: "application/json",
+        },
+      });
+  });
   it("requires non-redirected exact contract responses", async () => {
     const fetcher = vi
       .fn()
@@ -266,13 +329,23 @@ describe("batch write acknowledgements", () => {
         ),
       );
     const api = createApiClient(fetcher);
-    await expect(api.mutateIssue("delete", 41)).resolves.toBe("confirmed");
-    await expect(api.mutateIssue("delete", 41)).resolves.toBe("unknown");
-    await expect(api.mutateIssue("resolve", 41)).resolves.toBe("confirmed");
+    await expect(api.mutateIssue("delete", 41, validator)).resolves.toBe(
+      "confirmed",
+    );
+    await expect(api.mutateIssue("delete", 41, validator)).resolves.toBe(
+      "unknown",
+    );
+    await expect(api.mutateIssue("resolve", 41, validator)).resolves.toBe(
+      "confirmed",
+    );
     for (let index = 0; index < 4; index += 1) {
-      await expect(api.mutateIssue("resolve", 41)).resolves.toBe("unknown");
+      await expect(api.mutateIssue("resolve", 41, validator)).resolves.toBe(
+        "unknown",
+      );
     }
-    await expect(api.mutateIssue("delete", 41)).resolves.toBe("unknown");
+    await expect(api.mutateIssue("delete", 41, validator)).resolves.toBe(
+      "unknown",
+    );
     expect(fetcher).toHaveBeenNthCalledWith(
       1,
       "/api/issues/41",
@@ -321,7 +394,9 @@ describe("batch write acknowledgements", () => {
       "unknown",
       "unknown",
     ]) {
-      await expect(api.mutateIssue("delete", 41)).resolves.toBe(outcome);
+      await expect(api.mutateIssue("delete", 41, validator)).resolves.toBe(
+        outcome,
+      );
     }
     expect(fetcher).toHaveBeenCalledTimes(6);
   });
@@ -329,7 +404,7 @@ describe("batch write acknowledgements", () => {
   it("does not allow batch mutations through a read-only transport", async () => {
     const fetcher = vi.fn();
     const api = createReadOnlyApi(createApiClient(fetcher));
-    await expect(api.mutateIssue("resolve", 41)).rejects.toThrow(
+    await expect(api.mutateIssue("resolve", 41, validator)).rejects.toThrow(
       "Mutations are disabled",
     );
     expect(fetcher).not.toHaveBeenCalled();

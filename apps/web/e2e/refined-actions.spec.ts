@@ -1,0 +1,434 @@
+import { test, expect, type Page } from "@playwright/test";
+import { IssueRepository } from "../../server/src/storage/issue-repository.js";
+import { openDatabase } from "../../server/src/storage/database.js";
+import { createPrivateApp } from "../../server/src/private-app.js";
+import { createOperationsContext } from "../../server/src/operations.js";
+import {
+  seedClock,
+  seedOperatorDatabase,
+} from "../../server/test/operator-seed.fixture.js";
+
+const fixture = "http://127.0.0.1:4174";
+const privateTest = "http://127.0.0.1:4173";
+const button = (page: Page, name: string) =>
+  page.getByRole("button", { name, exact: true });
+const more = (page: Page) => page.getByLabel("More issue actions");
+const metadata = (page: Page) =>
+  page.getByLabel("Selected occurrence metadata");
+const expectResponsive = async (page: Page) =>
+  expect(
+    await page.evaluate(
+      () => document.documentElement.scrollWidth <= innerWidth,
+    ),
+  ).toBe(true);
+
+async function isolated(page: Page, delay?: Promise<void>) {
+  const database = openDatabase(":memory:");
+  seedOperatorDatabase(database, seedClock, "queue");
+  let tick = 0;
+  const app = createPrivateApp({
+    database,
+    operations: createOperationsContext(),
+    privateOrigin: new URL("https://operator.test"),
+    organizationSlug: "demo",
+    allowedHosts: [new URL(privateTest).host],
+    allowedOrigins: [privateTest],
+    publicIngestHosts: ["ingest.test"],
+    now: () => new Date(seedClock.getTime() + ++tick),
+  });
+  await app.ready();
+  const writes: { url: string; condition: string }[] = [];
+  page.on("close", () => {
+    void app.close().then(() => database.close());
+  });
+  await page.route(
+    (url) => url.pathname.startsWith("/api/"),
+    async (route) => {
+      const req = route.request();
+      const url = new URL(req.url());
+      const method = req.method();
+      if (
+        url.origin !== privateTest ||
+        !["GET", "DELETE", "POST"].includes(method)
+      )
+        throw new Error("Unexpected test origin or method");
+      const headers: Record<string, string> = { host: url.host };
+      if (method !== "GET") {
+        const sent = await req.allHeaders();
+        expect(sent.origin).toBe(privateTest);
+        expect(sent["content-type"]).toBe("application/json");
+        expect(req.postData()).toBe("{}");
+        expect(sent["if-match"]).toMatch(/^"[A-Za-z0-9_-]{43}"$/);
+        headers.origin = sent.origin!;
+        headers["if-match"] = sent["if-match"]!;
+        headers["content-type"] = sent["content-type"]!;
+        writes.push({ url: url.pathname, condition: sent["if-match"]! });
+        if (delay) await delay;
+      }
+      const response = await app.inject({
+        method: method as "GET" | "DELETE" | "POST",
+        url: url.pathname + url.search,
+        headers,
+        ...(method !== "GET" ? { payload: req.postData()! } : {}),
+      });
+      await route.fulfill({
+        status: response.statusCode,
+        body: response.rawPayload,
+        ...(response.headers["content-type"]
+          ? { contentType: String(response.headers["content-type"]) }
+          : {}),
+      });
+    },
+  );
+  return {
+    writes,
+    resolveElsewhere: () =>
+      new IssueRepository(database).resolve(
+        1,
+        new Date(seedClock.getTime() + 5000).toISOString(),
+      ),
+  };
+}
+
+for (const source of ["fixture", "server"] as const) {
+  const demo = source === "fixture";
+  for (const [kind, slug, id, count] of [
+    ["reopened", demo ? "intexuraos" : "shop-api", demo ? 41 : 1, 143],
+    ["resolved", demo ? "intexuraos" : "done", demo ? 44 : 15, 7],
+    ["final", demo ? "website" : "billing", demo ? 61 : 14, demo ? 17 : 1],
+  ] as const) {
+    test(
+      "F04 " +
+        source +
+        " cancel then delete the " +
+        kind +
+        " issue, Back and current results",
+      async ({ page }) => {
+        const errors: string[] = [];
+        page.on("pageerror", (e) => errors.push(e.message));
+        if (demo)
+          page.on("request", (req) => {
+            if (new URL(req.url()).pathname.startsWith("/api/"))
+              errors.push("fixture network request");
+          });
+        const server = demo ? null : await isolated(page);
+        const address =
+          (demo ? fixture : privateTest) +
+          "/?project=" +
+          slug +
+          "&status=all" +
+          (kind === "reopened" ? "&environment=staging" : "");
+        await page.goto(address);
+        const link = page.locator('a[href*="issue=' + String(id) + '&"]');
+        await link.click();
+        await expect(metadata(page)).toBeVisible();
+        if (kind === "reopened") {
+          await expect(
+            page.getByText("48 of 143 retained events match"),
+          ).toBeVisible();
+          await expect(
+            page.getByText(/Resolve affects all 143 events/),
+          ).toBeVisible();
+          await button(page, "Resolve").click();
+          await expect(
+            page.getByText("Issue resolved.", { exact: true }),
+          ).toBeVisible();
+          await expect(button(page, "Reopen")).toBeHidden();
+          await more(page).click();
+          await button(page, "Reopen").click();
+          await expect(
+            page.getByText("Issue reopened.", { exact: true }),
+          ).toBeVisible();
+          await expect(button(page, "Resolve")).toBeEnabled();
+        }
+        await more(page).click();
+        await button(page, "Delete permanently").click();
+        const dialog = page.getByRole("dialog");
+        await expect(dialog).toContainText(slug);
+        await expect(dialog).toContainText(String(count) + " event");
+        await expect(dialog).toContainText("cancels pending deliveries");
+        await expect(dialog).toContainText("outside");
+        await expect(button(page, "Cancel")).toBeFocused();
+        await button(page, "Cancel").click();
+        await expect(more(page)).toBeFocused();
+        await expect(button(page, "Delete permanently")).toBeHidden();
+        if (server)
+          expect(
+            server.writes.filter((w) => w.url.endsWith("/" + String(id))),
+          ).toHaveLength(0);
+        await more(page).click();
+        await button(page, "Delete permanently").click();
+        await dialog
+          .getByRole("button", { name: /^Delete .* permanently$/ })
+          .click();
+        await expect(
+          page.getByRole("heading", { name: "Issues", exact: true }),
+        ).toBeFocused();
+        await expect(link).toHaveCount(0);
+        if (kind === "final" || (!demo && kind === "resolved"))
+          await expect(
+            page.getByRole("heading", { name: "No retained events" }),
+          ).toBeVisible();
+        else if (demo && kind === "reopened")
+          await expect(
+            page.getByRole("heading", {
+              name: "No issues match these filters",
+            }),
+          ).toBeVisible();
+        const remaining = demo
+          ? kind === "resolved"
+            ? 4
+            : 0
+          : kind === "reopened"
+            ? 7
+            : 0;
+        await expect(page.locator("[data-issue-row]")).toHaveCount(remaining);
+        await expect(
+          page.getByText(
+            new RegExp(
+              "^" +
+                String(remaining) +
+                " loaded · " +
+                String(remaining) +
+                " visible",
+            ),
+          ),
+        ).toBeVisible();
+        await expect(
+          page
+            .getByRole("status")
+            .filter({ hasText: "Issue deleted permanently." }),
+        ).toHaveCount(1);
+        if (server) {
+          expect(server.writes.map((w) => w.url)).toEqual([
+            ...(kind === "reopened"
+              ? ["/api/issues/1/resolve", "/api/issues/1/reopen"]
+              : []),
+            "/api/issues/" + String(id),
+          ]);
+          expect(new Set(server.writes.map((w) => w.condition)).size).toBe(
+            server.writes.length,
+          );
+        }
+        await page.goBack();
+        await expect(
+          page.getByRole("heading", { name: "Issue no longer available" }),
+        ).toBeFocused();
+        await expect(metadata(page)).toHaveCount(0);
+        await button(page, "Back to issues").click();
+        await expect(
+          page.getByRole("heading", { name: "Issues", exact: true }),
+        ).toBeVisible();
+        expect(errors).toEqual([]);
+      },
+    );
+  }
+}
+
+for (const activation of ["double click", "delayed", "key repeat"]) {
+  test(
+    "F05 one resolve and one announcement on " + activation,
+    async ({ page }) => {
+      const delayed = Promise.withResolvers<void>();
+      const { writes } = await isolated(
+        page,
+        activation === "delayed" ? delayed.promise : undefined,
+      );
+      await page.goto(privateTest + "/?project=shop-api&issue=1");
+      const resolve = button(page, "Resolve");
+      await expect(resolve).toBeEnabled();
+      if (activation === "key repeat") {
+        await resolve.focus();
+        await page.keyboard.down("Enter");
+        await page.keyboard.down("Enter");
+        await page.keyboard.up("Enter");
+      } else await resolve.dblclick();
+      await expect.poll(() => writes.length).toBe(1);
+      delayed.resolve();
+      await expect(
+        page.getByRole("status").filter({ hasText: "Issue resolved." }),
+      ).toHaveCount(1);
+      await expect(page.getByText("Resolved", { exact: true })).toBeVisible();
+      await expect(button(page, "Reopen")).toBeHidden();
+      expect(writes).toHaveLength(1);
+      await more(page).click();
+      await button(page, "Reopen").click();
+      await expect(button(page, "Resolve")).toBeEnabled();
+      expect(writes.map((w) => w.url)).toEqual([
+        "/api/issues/1/resolve",
+        "/api/issues/1/reopen",
+      ]);
+    },
+  );
+}
+for (const width of [320, 390]) {
+  test(
+    "V10 More and Delete dismiss independently at " + String(width),
+    async ({ page }) => {
+      await page.setViewportSize({ width, height: 800 });
+      await page.goto(fixture + "/?project=intexuraos&issue=41");
+      await expect(metadata(page)).toBeVisible();
+      await more(page).click();
+      await button(page, "Delete permanently").click();
+      await expect(button(page, "Cancel")).toBeFocused();
+      await page.keyboard.press("Escape");
+      await expect(page.getByRole("dialog")).toHaveCount(0);
+      await expect(button(page, "Delete permanently")).toBeHidden();
+      await expect(more(page)).toBeFocused();
+      await more(page).click();
+      await page.keyboard.press("Escape");
+      await expect(more(page)).toBeFocused();
+      await more(page).click();
+      await page.getByRole("heading", { level: 1 }).click();
+      await expect(button(page, "Delete permanently")).toBeHidden();
+      await expect(
+        page.getByRole("navigation", { name: "Breadcrumb" }),
+      ).not.toHaveText(/\/$/);
+      await expectResponsive(page);
+    },
+  );
+}
+test("a different operator resolving after confirmation causes a real stale reply and no replay", async ({
+  page,
+}) => {
+  const held = Promise.withResolvers<void>();
+  const server = await isolated(page, held.promise);
+  await page.goto(privateTest + "/?project=shop-api&issue=1");
+  await expect(button(page, "Resolve")).toBeEnabled();
+  await more(page).click();
+  await button(page, "Delete permanently").click();
+  await button(page, "Delete 143 events permanently").click();
+  await expect.poll(() => server.writes.length).toBe(1);
+  const changed = page.waitForResponse(
+    (response) => response.request().method() === "DELETE",
+  );
+  server.resolveElsewhere();
+  held.resolve();
+  expect((await changed).status()).toBe(412);
+  await expect(page.getByText(/Issue changed/)).toBeVisible();
+  await expect(page.getByText("Resolved", { exact: true })).toBeVisible();
+  await expect(metadata(page)).toBeVisible();
+  expect(server.writes).toHaveLength(1);
+});
+
+test("a batch reopens only explicitly selected resolved groups from More", async ({
+  page,
+}) => {
+  await page.goto(fixture + "/?project=intexuraos&status=all");
+  const row = (id: number) =>
+    page.getByRole("checkbox", {
+      name: new RegExp("^Select issue " + String(id) + ":"),
+    });
+  await row(41).check();
+  await row(44).check();
+  await expect(page.getByText("Full groups · 150 events")).toBeVisible();
+  await page.getByLabel("More group actions").click();
+  await expect(page.getByText(/1 already open will be skipped/)).toBeVisible();
+  await button(page, "Reopen 1 issue").click();
+  await expect(
+    page
+      .getByRole("status")
+      .filter({ hasText: "Reopen: 1 confirmed, 1 already open." }),
+  ).toBeVisible();
+  await expect(row(44)).not.toBeChecked();
+  await row(44).check();
+  await expect(button(page, "Resolve 1 issue")).toBeEnabled();
+  await expect(page.getByLabel("More group actions")).toBeHidden();
+});
+
+test("detail archive is local, reversible and pruned when resolution is observed", async ({
+  page,
+}) => {
+  const { writes } = await isolated(page);
+  await page.goto(privateTest + "/?project=shop-api&issue=1");
+  await expect(metadata(page)).toBeVisible();
+  await more(page).click();
+  await button(page, "Archive here").click();
+  await expect(page.getByText(/Hidden on this browser/)).toBeVisible();
+  await more(page).click();
+  await button(page, "Unarchive").click();
+  await expect(page.getByText(/Restored to Open/)).toBeVisible();
+  await more(page).click();
+  await button(page, "Archive here").click();
+  expect(writes).toHaveLength(0);
+  await button(page, "Resolve").click();
+  await expect(page.getByText("Issue resolved.")).toBeVisible();
+  await more(page).click();
+  await button(page, "Reopen").click();
+  await expect(button(page, "Resolve")).toBeEnabled();
+  await more(page).click();
+  await expect(button(page, "Archive here")).toBeVisible();
+  expect(writes).toHaveLength(2);
+});
+test("mixed selection and skipped counts remain usable across toolbar transitions", async ({
+  page,
+}, info) => {
+  await page.goto(fixture + "/?project=intexuraos&status=all");
+  const row = (id: number) =>
+    page.getByRole("checkbox", {
+      name: new RegExp("^Select issue " + String(id) + ":"),
+    });
+  await row(41).check();
+  await button(page, "Archive here").click();
+  await expect(page.locator(".archive-note")).toBeVisible();
+  await page.getByRole("checkbox", { name: /^Select displayed/ }).check();
+  const actions = page.locator(".issue-selection-actions");
+  for (const width of [
+    320, 390, 759, 760, 761, 768, 805, 831, 832, 980, 1280, 1440,
+  ]) {
+    await page.setViewportSize({ width, height: 844 });
+    await expect(actions).toContainText("5 issues selected");
+    if ([320, 761, 1280].includes(width))
+      await page.screenshot({
+        path: info.outputPath("selection-" + String(width) + ".png"),
+      });
+    await expectResponsive(page);
+    await expect(actions.getByText("1 issue already resolved")).toBeVisible();
+    const overflow = page.getByLabel("More group actions");
+    const archive = button(page, "Archive here");
+    const primary = [
+      button(page, "Resolve 4 issues"),
+      button(page, "Delete 5 issues"),
+      overflow,
+      button(page, "Clear selection"),
+    ];
+    const clickable = async (action: typeof overflow) => {
+      await expect(action).toBeInViewport();
+      expect(
+        await action.evaluate((el) => {
+          const box = el.getBoundingClientRect();
+          return (
+            box.right <= innerWidth &&
+            box.left >= 0 &&
+            el.contains(
+              document.elementFromPoint(
+                box.x + box.width / 2,
+                box.y + box.height / 2,
+              ),
+            )
+          );
+        }),
+      ).toBe(true);
+    };
+    for (const action of primary) await clickable(action);
+    const collapsed = !(await archive.isVisible());
+    if (collapsed) await overflow.click();
+    await clickable(archive);
+    await clickable(button(page, "Unarchive"));
+    if (collapsed) await page.keyboard.press("Escape");
+    if (width > 760)
+      expect(
+        await actions.evaluate((el) => el.getBoundingClientRect().height),
+      ).toBeLessThanOrEqual(40);
+  }
+});
+test("batch Resolve discloses the whole group before acting on staging matches", async ({
+  page,
+}) => {
+  await page.goto(fixture + "/?project=intexuraos&environment=staging");
+  await page.getByRole("checkbox", { name: /^Select issue 41:/ }).check();
+  await expect(page.locator(".selection-impact")).toContainText(
+    "All 143 events · 48 match",
+  );
+  await expect(button(page, "Resolve 1 issue")).toBeEnabled();
+});

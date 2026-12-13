@@ -12,6 +12,7 @@ import type {
   EventSummary,
   Facets,
   IssueDetail,
+  IssueMutation,
   OperatorApi,
 } from "../api/client.js";
 import { ApiRequestError } from "../api/client.js";
@@ -156,16 +157,15 @@ function makeApi(overrides: Partial<OperatorApi> = {}): OperatorApi {
           (candidate) => candidate.eventId === eventId,
         ) ?? null,
     ),
-    resolveIssue: vi.fn(async () => {
-      current = { ...current, status: "resolved", resolvedAt: occurredAt };
-      return current;
+    mutateIssue: vi.fn(async (action: IssueMutation) => {
+      if (action !== "delete")
+        current = {
+          ...current,
+          status: action === "resolve" ? "resolved" : "unresolved",
+          resolvedAt: action === "resolve" ? occurredAt : null,
+        };
+      return "confirmed" as const;
     }),
-    reopenIssue: vi.fn(async () => {
-      current = { ...current, status: "unresolved", resolvedAt: null };
-      return current;
-    }),
-    mutateIssue: vi.fn(),
-    deleteIssue: vi.fn(async () => undefined),
     retryDelivery: vi.fn(async () => ({
       id: 88,
       deliveryId: "retry-88",
@@ -272,8 +272,17 @@ describe("project-scoped issue detail", () => {
     await screen.findByLabelText("Selected occurrence metadata");
     await user.click(screen.getByRole("button", { name: "Resolve" }));
     expect(await screen.findByText("Issue resolved.")).not.toBeNull();
+    await screen.findByLabelText("Selected occurrence metadata");
+    expect(api.mutateIssue).toHaveBeenCalledExactlyOnceWith(
+      "resolve",
+      41,
+      historyFor(new URLSearchParams()).validator,
+    );
+    expect(screen.queryByRole("button", { name: "Resolve" })).toBeNull();
+    await user.click(screen.getByLabelText("More issue actions"));
     await user.click(screen.getByRole("button", { name: "Reopen" }));
     expect(await screen.findByText("Issue reopened.")).not.toBeNull();
+    await screen.findByLabelText("Selected occurrence metadata");
     await user.click(screen.getByLabelText("More issue actions"));
     expect(
       screen.getByRole("link", { name: "Download issue" }).getAttribute("href"),
@@ -290,7 +299,16 @@ describe("project-scoped issue detail", () => {
         name: "Delete 2 events permanently",
       }),
     );
-    await waitFor(() => expect(window.location.pathname).toBe("/"));
+    await waitFor(() =>
+      expect(new URLSearchParams(window.location.search).has("issue")).toBe(
+        false,
+      ),
+    );
+    expect(vi.mocked(api.mutateIssue).mock.calls.map((c) => c[0])).toEqual([
+      "resolve",
+      "reopen",
+      "delete",
+    ]);
     expect(new URLSearchParams(window.location.search).get("project")).toBe(
       "intexuraos",
     );
@@ -317,7 +335,7 @@ describe("project-scoped issue detail", () => {
         }) as HTMLButtonElement
       ).disabled,
     ).toBe(true);
-    expect(api.resolveIssue).not.toHaveBeenCalled();
+    expect(api.mutateIssue).not.toHaveBeenCalled();
   });
 
   it("reveals extra breadcrumbs and raw data only when requested", async () => {
@@ -596,6 +614,62 @@ describe("project-scoped issue detail", () => {
     ).toBe("https://grafana.example/explore");
     expect(screen.getByText(/grafana.example/)).not.toBeNull();
   });
+  it.each(["stale", "unknown", "rejected"] as const)(
+    "keeps %s outcome visible through a failed reread without replay",
+    async (outcome) => {
+      window.history.replaceState({}, "", "/?project=intexuraos&issue=41");
+      const getIssue = vi
+        .fn()
+        .mockResolvedValueOnce(issue)
+        .mockResolvedValueOnce(issue)
+        .mockRejectedValueOnce(new Error("lost"))
+        .mockResolvedValue(issue);
+      const api = makeApi({
+        getIssue,
+        mutateIssue: vi.fn().mockResolvedValue(outcome),
+      });
+      const user = userEvent.setup();
+      render(<App api={api} />);
+      await screen.findByLabelText("Selected occurrence metadata");
+      await user.dblClick(screen.getByRole("button", { name: "Resolve" }));
+      await screen.findByRole("heading", {
+        name: "Issue details could not be loaded",
+      });
+      const description =
+        outcome === "stale"
+          ? /issue changed/i
+          : outcome === "unknown"
+            ? /outcome not confirmed/i
+            : /action rejected/i;
+      expect(screen.getByText(description)).not.toBeNull();
+      await user.click(screen.getByRole("button", { name: "Try again" }));
+      await screen.findByLabelText("Selected occurrence metadata");
+      expect(screen.getByText(description)).not.toBeNull();
+      expect(api.mutateIssue).toHaveBeenCalledTimes(1);
+      expect(api.operatorHistory).toHaveBeenCalledTimes(2);
+    },
+  );
+  it("cancels a stale delete before dispatch even when the retained count is unchanged", async () => {
+    window.history.replaceState({}, "", "/?project=intexuraos&issue=41");
+    const getIssue = vi
+      .fn()
+      .mockResolvedValueOnce(issue)
+      .mockResolvedValue({ ...issue, generation: 2 });
+    const api = makeApi({ getIssue });
+    const user = userEvent.setup();
+    render(<App api={api} />);
+    await screen.findByLabelText("Selected occurrence metadata");
+    await user.click(screen.getByLabelText("More issue actions"));
+    await user.click(
+      screen.getByRole("button", { name: "Delete permanently" }),
+    );
+    await user.click(
+      screen.getByRole("button", { name: "Delete 2 events permanently" }),
+    );
+    await screen.findByText(/issue changed/i);
+    expect(api.mutateIssue).not.toHaveBeenCalled();
+    expect(screen.queryByRole("dialog")).toBeNull();
+  });
   it("names a core loading failure and recovers", async () => {
     const getIssue = vi
       .fn()
@@ -730,7 +804,7 @@ it.each([
     expect(
       new URLSearchParams(window.location.search).getAll("project"),
     ).toEqual(["intexuraos"]);
-    expect(api.resolveIssue).not.toHaveBeenCalled();
+    expect(api.mutateIssue).not.toHaveBeenCalled();
   } finally {
     view.unmount();
   }
