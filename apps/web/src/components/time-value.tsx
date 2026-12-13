@@ -5,6 +5,7 @@ export interface TimeValueProps {
   readonly value: string;
   readonly className?: string;
   readonly compact?: boolean;
+  readonly precise?: boolean;
   readonly serverTime?: string;
 }
 
@@ -12,6 +13,7 @@ export function TimeValue({
   value,
   className,
   compact = false,
+  precise = false,
   serverTime,
 }: TimeValueProps) {
   const hint = useId();
@@ -25,16 +27,23 @@ export function TimeValue({
   const canonical = canonicalTime(value);
 
   useEffect(() => {
-    if (fixture || serverTime) return;
+    if (fixture || serverTime || precise) return;
     const interval = window.setInterval(() => {
       setNow(Date.now());
     }, 30_000);
     return () => {
       window.clearInterval(interval);
     };
-  }, [fixture, serverTime]);
+  }, [fixture, serverTime, precise]);
   if (!Number.isFinite(Date.parse(value)))
     return <span className="time-missing">Unknown time</span>;
+  if (precise)
+    return (
+      <time className="time-precise" dateTime={canonical} title={canonical}>
+        <span aria-hidden="true">{formatUtc(canonical)}</span>
+        <span className="sr-only">{canonical}</span>
+      </time>
+    );
   if (serverTime) {
     const exact = formatUtc(canonical);
     return (

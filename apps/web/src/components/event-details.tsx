@@ -2,10 +2,11 @@ import { useState, useRef } from "react";
 import type {
   EventDetail,
   IssueDetail,
-  NormalizedFrame,
   OperatorApi,
   WebhookDelivery,
 } from "../api/client.js";
+import { MatchingLogs } from "./matching-logs.js";
+import { StackTrace } from "./stack-trace.js";
 import { EventHistory } from "./event-history.js";
 import type { OccurrenceState } from "../use-occurrence.js";
 import { DownloadLink } from "./download-link.js";
@@ -278,55 +279,33 @@ function EventEvidence({
 }) {
   const exception = event.normalized.exception;
   const frames = exception?.frames ?? [];
-  const applicationFrames = frames.filter((frame) => frame.in_app === true);
-  const libraryFrames = frames.filter((frame) => frame.in_app !== true);
+  const type = asText(exception?.type, event.exceptionType ?? "Exception");
+  const messages = [
+    ...new Set([event.title, asText(exception?.value, ""), event.message]),
+  ].filter(
+    (msg): msg is string =>
+      !!msg && msg !== issue.title && type + ": " + msg !== issue.title,
+  );
   const breadcrumbs = event.normalized.breadcrumbs ?? [];
   const [showAllBreadcrumbs, setShowAllBreadcrumbs] = useState(false);
-  const [copyState, setCopyState] = useState<string | null>(null);
-
-  const copyQuery = async (): Promise<void> => {
-    if (event.logLocator.query === null) return;
-    try {
-      await navigator.clipboard.writeText(event.logLocator.query);
-      setCopyState("Log query copied.");
-    } catch {
-      setCopyState(
-        "Could not copy automatically. Select the query and copy it.",
-      );
-    }
-  };
-
   return (
     <div className="evidence-main">
       <section
         className="evidence-card evidence-primary"
-        aria-labelledby="exception-heading"
+        aria-label="Stack trace"
+        id="stack-evidence"
+        tabIndex={-1}
       >
-        <header className="evidence-heading">
-          <p className="eyebrow">Stack evidence</p>
-          <h2 id="exception-heading">
-            {asText(exception?.type, event.exceptionType ?? "Exception")}
-          </h2>
-          <p>{asText(exception?.value, event.message ?? event.title)}</p>
+        <header className="stack-head">
+          <h2 id="exception-heading">{type}</h2>
+          <span>Stack trace</span>
         </header>
-        {applicationFrames.length === 0 ? (
-          <p className="empty-inline">
-            The SDK did not mark an application frame.
+        {messages.map((message) => (
+          <p className="exception-message" key={message}>
+            {message}
           </p>
-        ) : (
-          <FrameList
-            frames={applicationFrames}
-            label="Application stack frames"
-          />
-        )}
-        {libraryFrames.length === 0 ? null : (
-          <details className="compact-disclosure">
-            <summary>
-              Library frames <span>{String(libraryFrames.length)}</span>
-            </summary>
-            <FrameList frames={libraryFrames} label="Library stack frames" />
-          </details>
-        )}
+        ))}
+        <StackTrace frames={frames} />
         {event.truncated ? (
           <p className="notice notice-warn">
             This event reached a retention limit. The raw record contains
@@ -335,63 +314,10 @@ function EventEvidence({
         ) : null}
       </section>
 
-      <section
-        className="evidence-card log-evidence"
-        aria-labelledby="logs-heading"
-      >
-        <header className="evidence-heading evidence-heading-inline">
-          <div>
-            <p className="eyebrow">
-              {confidenceLabel(event.logLocator.confidence)}
-            </p>
-            <h2 id="logs-heading">Matching logs</h2>
-          </div>
-          <div className="inline-actions">
-            {event.logLocator.grafanaUrl === null ? null : (
-              <a
-                className="button button-primary"
-                href={event.logLocator.grafanaUrl}
-                target="_blank"
-                rel="noreferrer"
-              >
-                Open logs <Icon name="external" size={16} />
-              </a>
-            )}
-            {event.logLocator.query === null ? null : (
-              <button
-                className="button"
-                type="button"
-                onClick={() => void copyQuery()}
-              >
-                <Icon name="copy" size={16} /> Copy query
-              </button>
-            )}
-          </div>
-        </header>
-        <p>{event.logLocator.explanation}</p>
-        {event.logLocator.query === null ? (
-          <p className="empty-inline">
-            No server-log query is expected for this occurrence.
-          </p>
-        ) : (
-          <details className="query-disclosure">
-            <summary>View LogQL query</summary>
-            <pre className="code-panel">
-              <code>{event.logLocator.query}</code>
-            </pre>
-          </details>
-        )}
-        {copyState === null ? null : (
-          <p className="action-feedback" role="status">
-            {copyState}
-          </p>
-        )}
-      </section>
-
+      <MatchingLogs locator={event.logLocator} />
       <section className="evidence-card" aria-labelledby="breadcrumbs-heading">
         <header className="evidence-heading evidence-heading-inline">
           <div>
-            <p className="eyebrow">Timeline</p>
             <h2 id="breadcrumbs-heading">Breadcrumbs</h2>
           </div>
           <span className="section-count">{String(breadcrumbs.length)}</span>
@@ -414,7 +340,7 @@ function EventEvidence({
                     {timestamp === null ? (
                       <span className="time-missing">No timestamp</span>
                     ) : (
-                      <TimeValue value={timestamp} compact />
+                      <TimeValue value={timestamp} precise />
                     )}
                   </li>
                 );
@@ -438,11 +364,17 @@ function EventEvidence({
         <summary>
           <span>
             <Icon name="chevron" size={18} />
-            <strong>Context & extras</strong>
+            <strong>Tags, context &amp; extras</strong>
           </span>
           <span>Redacted</span>
         </summary>
         <div className="code-grid">
+          <div>
+            <h3>Tags</h3>
+            <pre className="code-panel">
+              <code>{pretty(event.normalized.tags ?? {})}</code>
+            </pre>
+          </div>
           <div>
             <h3>Contexts</h3>
             <pre className="code-panel">
@@ -462,9 +394,17 @@ function EventEvidence({
         <summary>
           <span>
             <Icon name="chevron" size={18} />
-            <strong>Delivery</strong>
+            <span>Issue</span> <strong>Delivery</strong>
           </span>
-          <span>{deliverySummary(issue.deliveries)}</span>
+          <span
+            className={
+              issue.deliveries.some((item) => item.state === "dead_letter")
+                ? "delivery-failed"
+                : undefined
+            }
+          >
+            {deliverySummary(issue.deliveries)}
+          </span>
         </summary>
         <DeliveryList
           deliveries={issue.deliveries}
@@ -487,39 +427,6 @@ function EventEvidence({
         </pre>
       </details>
     </div>
-  );
-}
-
-function FrameList({
-  frames,
-  label,
-}: {
-  readonly frames: readonly NormalizedFrame[];
-  readonly label: string;
-}) {
-  return (
-    <ol className="frame-list" aria-label={label}>
-      {frames
-        .slice()
-        .reverse()
-        .map((frame, index) => (
-          <li key={`${asText(frame.filename, "unknown")}-${String(index)}`}>
-            <span className="frame-index">
-              {String(index + 1).padStart(2, "0")}
-            </span>
-            <span className="frame-function">
-              {asText(frame.function, asText(frame.module, "anonymous"))}
-            </span>
-            <span className="frame-location">
-              {asText(frame.filename, "Unknown source")}
-              {typeof frame.lineno === "number"
-                ? `:${String(frame.lineno)}`
-                : ""}
-              {typeof frame.colno === "number" ? `:${String(frame.colno)}` : ""}
-            </span>
-          </li>
-        ))}
-    </ol>
   );
 }
 
@@ -584,14 +491,6 @@ function DeliveryList({
   );
 }
 
-function confidenceLabel(
-  confidence: EventDetail["logLocator"]["confidence"],
-): string {
-  if (confidence === "exact_identifier") return "Exact correlation";
-  if (confidence === "time_message_fallback") return "Time and message match";
-  return "No log correlation";
-}
-
 function deliverySummary(deliveries: IssueDetail["deliveries"]): string {
   if (deliveries.length === 0) return "No deliveries";
   const failures = deliveries.filter(
@@ -626,7 +525,6 @@ function breadcrumbTimestamp(value: unknown): string | null {
       : typeof value === "string"
         ? Date.parse(value)
         : Number.NaN;
-  return Number.isFinite(milliseconds)
-    ? new Date(milliseconds).toISOString()
-    : null;
+  const date = new Date(milliseconds);
+  return Number.isFinite(date.getTime()) ? date.toISOString() : null;
 }

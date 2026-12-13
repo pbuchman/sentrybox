@@ -364,22 +364,28 @@ function VerifiedIssue({
               <Icon name="back" size={18} /> Issues
             </button>
             <span aria-hidden="true">/</span>
-            <span>{state.issue.project.name}</span>
+            <span title={state.issue.project.name}>
+              {state.issue.project.slug}
+            </span>
             <span aria-hidden="true">/</span>
             <span>Issue #{String(state.issue.id)}</span>
+            <div className="detail-state-line">
+              <span className={`status status-${state.issue.status}`}>
+                {state.issue.status === "resolved" ? "Resolved" : "Open"}
+              </span>
+              <span className={`severity severity-${state.issue.highestLevel}`}>
+                <Icon
+                  name={
+                    state.issue.highestLevel === "warn" ? "warning" : "error"
+                  }
+                  size={14}
+                />{" "}
+                {severityLabel(state.issue.highestLevel)}
+              </span>
+            </div>
           </nav>
           <header className="issue-detail-header">
             <div className="detail-title-block">
-              <div className="detail-state-line">
-                <span className={`status status-${state.issue.status}`}>
-                  {state.issue.status === "resolved" ? "Resolved" : "Open"}
-                </span>
-                <span
-                  className={`severity severity-${state.issue.highestLevel}`}
-                >
-                  {severityLabel(state.issue.highestLevel)}
-                </span>
-              </div>
               <h1
                 ref={(el) => {
                   heading.current = el;
@@ -389,24 +395,38 @@ function VerifiedIssue({
               >
                 {state.issue.title}
               </h1>
-              <dl className="detail-summary">
-                <div>
-                  <dt>Events</dt>
-                  <dd>{String(state.issue.occurrenceCount)}</dd>
-                </div>
-                <div>
-                  <dt>First seen</dt>
-                  <dd>
-                    <TimeValue value={state.issue.firstSeen} compact />
-                  </dd>
-                </div>
-                <div>
-                  <dt>Last seen</dt>
-                  <dd>
-                    <TimeValue value={state.issue.lastSeen} compact />
-                  </dd>
-                </div>
-              </dl>
+              <div className="detail-totals">
+                <button
+                  type="button"
+                  className="stack-jump"
+                  disabled={!occurrence.event}
+                  onClick={() => {
+                    const stack = document.getElementById("stack-evidence");
+                    stack?.focus({ preventScroll: true });
+                    stack?.scrollIntoView?.({ block: "nearest" });
+                  }}
+                >
+                  Jump to stack
+                </button>
+                <dl className="detail-summary">
+                  <div>
+                    <dt>Retained events</dt>
+                    <dd>{String(state.issue.occurrenceCount)}</dd>
+                  </div>
+                  <div>
+                    <dt>First seen</dt>
+                    <dd>
+                      <TimeValue value={state.issue.firstSeen} precise />
+                    </dd>
+                  </div>
+                  <div>
+                    <dt>Last seen</dt>
+                    <dd>
+                      <TimeValue value={state.issue.lastSeen} precise />
+                    </dd>
+                  </div>
+                </dl>
+              </div>
             </div>
             <div className="detail-actions" aria-label="Issue actions">
               <button

@@ -548,6 +548,54 @@ describe("project-scoped issue detail", () => {
         .disabled,
     ).toBe(true);
   });
+  it("preserves supplied frame order, source context and missing times without inventing evidence", async () => {
+    const frames = [
+      {
+        in_app: false,
+        function: "firstLibrary",
+        filename: "router.ts",
+        lineno: 13,
+        context_line: "[REDACTED]",
+      },
+      {
+        in_app: false,
+        function: "secondLibrary",
+        filename: "runner.ts",
+        lineno: 14,
+      },
+    ];
+    const api = makeApi({
+      getIssueEvent: async () => ({
+        ...latestEvent,
+        normalized: {
+          ...latestEvent.normalized,
+          exception: { type: "TypeError", value: "Separate detail", frames },
+          breadcrumbs: [
+            { timestamp: 1e19, message: "unknown" },
+            { timestamp: 1700000000, message: "numeric" },
+          ],
+        },
+      }),
+    });
+    const user = userEvent.setup();
+    render(<App api={api} />);
+    await screen.findByText(/SDK did not mark an application frame/);
+    expect(screen.getByText("Separate detail")).not.toBeNull();
+    await user.click(screen.getByText(/Library frames/));
+    const list = screen.getByRole("list", { name: "Library stack frames" });
+    expect(
+      [...list.querySelectorAll(".frame-function")].map((e) => e.textContent),
+    ).toEqual(["firstLibrary", "secondLibrary"]);
+    const context = within(list).getByText("Code context");
+    await user.click(context);
+    expect(within(list).getByText("[REDACTED]")).not.toBeNull();
+    expect(screen.getByText("No timestamp")).not.toBeNull();
+    expect(screen.getByText("2023-11-14T22:13:20.000Z")).not.toBeNull();
+    expect(
+      screen.getByRole("link", { name: /Open logs/ }).getAttribute("href"),
+    ).toBe("https://grafana.example/explore");
+    expect(screen.getByText(/grafana.example/)).not.toBeNull();
+  });
   it("names a core loading failure and recovers", async () => {
     const getIssue = vi
       .fn()
