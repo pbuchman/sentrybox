@@ -1841,6 +1841,24 @@ h3 {
     font-size: 12px;
   }
 }
+@media (width > 760px) {
+  @container (width < 560px) {
+    /* Give the skipped count and group impact one line each beside the selection. */
+    .selection-impact:has(small) {
+      grid-template-columns: 5em auto;
+      column-gap: 8px;
+    }
+    .selection-impact > span:has(small) {
+      display: contents;
+    }
+    .selection-impact > span:has(small) > span {
+      grid-row: span 2;
+    }
+    .issue-selection-actions small {
+      margin-left: 0;
+    }
+  }
+}
 @media (max-width: 760px) {
   .selection-more > div {
     position: fixed;

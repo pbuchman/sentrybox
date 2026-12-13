@@ -595,6 +595,39 @@ test.describe("phone gestures", () => {
     await page.touchscreen.tap(point.x, point.y);
   }
 
+  test("mixed selection fits the touch header after rotation", async ({
+    page,
+  }) => {
+    await page.goto("http://127.0.0.1:4174/?project=intexuraos&status=all");
+    await master(page).tap();
+    await page.evaluate(() => document.fonts.ready);
+    const actions = page.getByRole("columnheader", { name: "Issue selection" });
+    for (const width of [761, 844, 768]) {
+      await page.setViewportSize({ width, height: 390 });
+      await expect(actions.getByText("5 issues selected")).toBeVisible();
+      await expect(actions.getByText("1 issue already resolved")).toBeVisible();
+      await expect(actions.getByText("Full groups · 221 events")).toBeVisible();
+      await checkTouchTargets(actions);
+      const fits = await actions.evaluate((el) => {
+        const header = el.parentElement!.getBoundingClientRect();
+        const bar = el.getBoundingClientRect();
+        return (
+          header.height <= 46 &&
+          bar.top >= header.top &&
+          bar.bottom <= header.bottom
+        );
+      });
+      expect(fits, `selection inside the touch header at ${width}px`).toBe(
+        true,
+      );
+    }
+    await tapNearEdge(page, actions.getByLabel("More group actions"), 20);
+    await expect(
+      actions.getByRole("button", { name: "Reopen 1 issue" }),
+    ).toBeVisible();
+    await checkTouchTargets(actions);
+  });
+
   test("touch opens uncertain outcomes at both edges and retries only the list read", async ({
     page,
   }) => {
