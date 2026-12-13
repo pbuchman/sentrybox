@@ -91,6 +91,45 @@ test("a removed anchor falls back to a neighbour without implicit selection", as
   await expect(page.locator("[data-issue-checkbox]:checked")).toHaveCount(0);
 });
 
+test("Quick look follows J and K while the previous preview is open", async ({
+  page,
+}) => {
+  const { requests } = await installSeed(page);
+  await page.goto("/?" + queueQuery);
+  await expect(links(page)).toHaveCount(13);
+  await page.evaluate(() => document.fonts.ready);
+  const preview = page.getByRole("region", { name: "Quick look" });
+  const lookups = () =>
+    requests.filter((url) => url.pathname.endsWith("by-id"));
+  expect(lookups()).toHaveLength(0);
+
+  for (const [key, id, frame] of [
+    ["j", 2, "run1"],
+    ["j", 1, "handleWebhook"],
+    ["j", 4, "run3"],
+    ["k", 1, "handleWebhook"],
+  ] as const) {
+    const link = row(page, id).getByRole("link");
+    await page.keyboard.press(key);
+    await expect(link).toBeFocused();
+    const top = await link.evaluate((el) => el.getBoundingClientRect().top);
+    await expect(
+      preview.getByText("shop-api#" + String(id), { exact: true }),
+    ).toBeVisible();
+    await expect(preview.getByRole("status")).toContainText(frame);
+    await expect(link).toBeFocused();
+    expect(await link.evaluate((el) => el.getBoundingClientRect().top)).toBe(
+      top,
+    );
+  }
+  expect(lookups()).toHaveLength(4);
+  await page.keyboard.press("Escape");
+  await expect(preview).toHaveCount(0);
+  await expect(row(page, 1).getByRole("link")).toBeFocused();
+  await page.keyboard.press("Enter");
+  await expect(page).toHaveURL(/issue=1(&|$)/);
+});
+
 test("shortcuts follow native control boundaries, survive resize and can be disabled", async ({
   page,
 }) => {

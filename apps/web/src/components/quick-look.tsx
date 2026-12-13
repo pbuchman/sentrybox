@@ -115,11 +115,12 @@ export function QuickLook({
     }
     document.addEventListener("keydown", escape, true);
     document.addEventListener("pointerdown", outside, true);
-    document.addEventListener("focusin", outside);
+    // Dismiss before the next row's focus handler schedules its own preview.
+    document.addEventListener("focusin", outside, true);
     return () => {
       document.removeEventListener("keydown", escape, true);
       document.removeEventListener("pointerdown", outside, true);
-      document.removeEventListener("focusin", outside);
+      document.removeEventListener("focusin", outside, true);
     };
   }, [anchor, dismiss]);
   const { source } = row;
