@@ -10,6 +10,11 @@ the example deployments, and historical implementation records.
 - [Product and architecture contract](specification.md) — the stable,
   deployment-neutral scope, data model, behavior, and acceptance invariants.
 
+## SentryBox Refined · planned work
+
+- [Approved design](superpowers/specs/2026-12-13-sentrybox-refined-design.md) — operator workflows, data contracts, acceptance criteria and delivery rules.
+- [Implementation plans and audit coverage](superpowers/plans/2026-12-13-sentrybox-refined.md) — API, console, preview, independent review and release. The product contract above describes shipped behaviour.
+
 ## Reference
 
 - [Image build inputs and verification](reference/image-builds.md) — pinned runtime, update procedure and measured clean rebuild results.
