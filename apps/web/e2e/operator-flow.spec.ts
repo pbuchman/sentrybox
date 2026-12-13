@@ -458,6 +458,30 @@ async function expectReadableContrast(
   expect(ratio).toBeGreaterThanOrEqual(4.5);
 }
 
+test("one project shortcut per entry stays selected across the compact breakpoint", async ({
+  page,
+}) => {
+  await page.setViewportSize({ width: 761, height: 850 });
+  await installPrivateApi(page);
+  const route = "/?project=intexuraos-backend&status=unresolved";
+  await page.goto(route);
+  const projects = page.getByRole("navigation", { name: "Projects" });
+  const active = projects.getByText(listIssue.project.name, { exact: true });
+  const link = projects.getByRole("button", { name: listIssue.project.name });
+  await expect(link).toHaveAttribute("aria-current", "page");
+  await expect(active).toHaveCount(1);
+
+  await page.setViewportSize({ width: 760, height: 850 });
+  const select = projects.getByRole("combobox", { name: "Active project" });
+  await expect(select).toHaveValue(listIssue.project.slug);
+  await expect(active).toHaveCount(1);
+
+  await page.setViewportSize({ width: 1366, height: 850 });
+  await expect(link).toHaveAttribute("aria-current", "page");
+  await expect(active).toHaveCount(1);
+  await expect(page).toHaveURL(route);
+});
+
 test("desktop operator scopes by project, filters, sorts, and inspects evidence", async ({
   page,
 }) => {

@@ -3,6 +3,7 @@ import { useRef, type ReactNode } from "react";
 import type { SystemStatus } from "../api/client.js";
 import type { ProjectNavigation } from "../use-project-catalogue.js";
 import { scopeSlugs, scopeLabel, type ScopeState } from "../project-scope.js";
+import { useMedia } from "./use-media.js";
 import { ProjectPicker } from "./project-picker.js";
 import { usePreferences } from "../preferences.js";
 import { CubeMark, Icon } from "./icons.js";
@@ -23,6 +24,7 @@ export function AppShell({
 }: AppShellProps) {
   const { prefs, change, failed, source } = usePreferences();
   const { apply } = navigation;
+  const mobile = useMedia("(max-width: 760px)");
   const projects = navigation.items ?? [];
   const selected = state.scope ? scopeSlugs(state.scope) : [];
   const healthy =
@@ -61,22 +63,26 @@ export function AppShell({
             scope={state.scope}
             apply={apply}
           />
-          <select
-            aria-label="Active project"
-            className="mobile-scope"
-            value={state.scope?.kind === "single" ? state.scope.slug : ""}
-            onChange={(e) => apply({ kind: "single", slug: e.target.value })}
-          >
-            <option value="" disabled>
-              {scopeLabel(state)}
-            </option>
-            {projects.map((p) => (
-              <option key={p.id} value={p.slug}>
-                {p.name}
-                {p.enabled ? "" : " (disabled)"}
-              </option>
-            ))}
-          </select>
+          {mobile ? (
+            <select
+              aria-label="Active project"
+              className="mobile-scope"
+              value={state.scope?.kind === "single" ? state.scope.slug : ""}
+              onChange={(e) => apply({ kind: "single", slug: e.target.value })}
+            >
+              {state.scope?.kind !== "single" ? (
+                <option value="" disabled>
+                  {scopeLabel(state)}
+                </option>
+              ) : null}
+              {projects.map((p) => (
+                <option key={p.id} value={p.slug}>
+                  {p.name}
+                  {p.enabled ? "" : " (disabled)"}
+                </option>
+              ))}
+            </select>
+          ) : null}
           {navigation.onCreate ? (
             <button
               type="button"
@@ -99,32 +105,36 @@ export function AppShell({
               <span>New project</span>
             </button>
           ) : null}
-          <h2>Projects</h2>
-          <ul>
-            {projects.map((p) => {
-              const active = selected.includes(p.slug);
-              const name = p.name + (p.enabled ? "" : " (disabled)");
-              return (
-                <li key={p.id}>
-                  <button
-                    className={
-                      active ? "project-link is-active" : "project-link"
-                    }
-                    type="button"
-                    aria-label={name}
-                    title={name + " · " + p.slug}
-                    aria-current={active ? "page" : undefined}
-                    onClick={() => apply({ kind: "single", slug: p.slug })}
-                  >
-                    <span className="project-avatar" aria-hidden="true">
-                      {Array.from(p.name)[0]?.toUpperCase()}
-                    </span>
-                    <span>{name}</span>
-                  </button>
-                </li>
-              );
-            })}
-          </ul>
+          {mobile ? null : (
+            <>
+              <h2>Projects</h2>
+              <ul>
+                {projects.map((p) => {
+                  const active = selected.includes(p.slug);
+                  const name = p.name + (p.enabled ? "" : " (disabled)");
+                  return (
+                    <li key={p.id}>
+                      <button
+                        className={
+                          active ? "project-link is-active" : "project-link"
+                        }
+                        type="button"
+                        aria-label={name}
+                        title={name + " · " + p.slug}
+                        aria-current={active ? "page" : undefined}
+                        onClick={() => apply({ kind: "single", slug: p.slug })}
+                      >
+                        <span className="project-avatar" aria-hidden="true">
+                          {Array.from(p.name)[0]?.toUpperCase()}
+                        </span>
+                        <span>{name}</span>
+                      </button>
+                    </li>
+                  );
+                })}
+              </ul>
+            </>
+          )}
         </nav>
         <ShortcutHelp />
         <Appearance />
