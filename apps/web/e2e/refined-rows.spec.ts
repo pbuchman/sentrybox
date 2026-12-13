@@ -552,6 +552,110 @@ test.describe("phone gestures", () => {
     }
   });
 
+  async function checkTouchTargets(scope: Locator) {
+    const controls = scope.locator(
+      ":is(button, select, input, a, time[tabindex], summary):visible",
+    );
+    await expect(controls.first()).toBeVisible();
+    const small = await controls.evaluateAll((nodes) =>
+      nodes.flatMap((node) => {
+        const target = node.matches(
+          'input[type="checkbox"], input[type="radio"]',
+        )
+          ? (node.closest("label") ?? node)
+          : node;
+        const { width, height } = target.getBoundingClientRect();
+        if (width >= 44 && height >= 44) return [];
+        const name =
+          node.getAttribute("aria-label") || target.className || node.tagName;
+        return [{ name, width, height }];
+      }),
+    );
+    expect(small).toEqual([]);
+  }
+
+  test("rotation keeps taps near the shared edge of Quick look and Copy ID on the intended action", async ({
+    page,
+  }) => {
+    await installSeed(page);
+    await ready(page);
+    const writes = await page.evaluateHandle(() => {
+      const ids: string[] = [];
+      Object.defineProperty(navigator, "clipboard", {
+        value: {
+          writeText(id: string) {
+            ids.push(id);
+            return Promise.resolve();
+          },
+        },
+      });
+      return ids;
+    });
+    const preview = page.getByRole("button", {
+      name: "Preview shop-api#1",
+      exact: true,
+    });
+    const copy = page.getByRole("button", {
+      name: "Copy ID shop-api#1",
+      exact: true,
+    });
+    const panel = page.getByRole("region", { name: "Quick look" });
+    async function tapOffset(target: Locator, dx: number) {
+      const point = await target.evaluate((button) => {
+        button.scrollIntoView({ block: "center", behavior: "instant" });
+        const box = button.getBoundingClientRect();
+        return { x: box.x + box.width / 2, y: box.y + box.height / 2 };
+      });
+      await page.touchscreen.tap(point.x + dx, point.y);
+    }
+
+    const expected: string[] = [];
+    for (const [width, height] of [
+      [390, 844],
+      [844, 390],
+      [390, 844],
+    ] as const) {
+      await page.setViewportSize({ width, height });
+      await tapOffset(preview, -20);
+      expect(await writes.jsonValue()).toEqual(expected);
+      await expect(panel).toContainText("handleWebhook");
+      await checkTouchTargets(panel);
+      await page.getByRole("button", { name: "Close quick look" }).tap();
+      await expect(panel).toHaveCount(0);
+      await expect(preview).toBeFocused();
+      await tapOffset(copy, 20);
+      await expect(copy).toContainText("Copied");
+      expected.push("shop-api#1");
+      expect(await writes.jsonValue()).toEqual(expected);
+      await expect(panel).toHaveCount(0);
+      await expect(forIssue(page, 1)).not.toBeChecked();
+      await expect(page).not.toHaveURL(/issue=/);
+    }
+  });
+
+  test("landscape phone controls keep their 44px targets across selection and filtering", async ({
+    page,
+  }) => {
+    await installSeed(page);
+    await ready(page);
+    await page.setViewportSize({ width: 844, height: 390 });
+    await master(page).tap();
+    await expect(master(page)).toBeChecked();
+    await checkTouchTargets(page.locator(".project-rail, .issues-page"));
+    await page.getByRole("button", { name: "Clear selection" }).tap();
+    await expect(master(page)).toBeFocused();
+    for (const name of ["Filters", "Saved views"]) {
+      const trigger = page.getByRole("button", { name, exact: true });
+      await trigger.tap();
+      await checkTouchTargets(page.getByRole("dialog"));
+      await page.keyboard.press("Escape");
+      await expect(trigger).toBeFocused();
+    }
+    expect(
+      await page.evaluate(() => document.documentElement.scrollWidth),
+    ).toBe(844);
+  });
+
   test("touch preview and ID copy are separate from the link", async ({
     page,
   }) => {

@@ -703,13 +703,7 @@ h3 {
     min-width: 0;
   }
 }
-@media (max-width: 760px) {
-  .filter-panel {
-    width: 100vw;
-    height: 100dvh;
-    border: 0;
-    border-radius: 0;
-  }
+@media (max-width: 760px), (any-pointer: coarse) {
   .issue-controls
     :is(
       button,
@@ -719,7 +713,7 @@ h3 {
       .custom-time-range input
     ),
   .issues-heading .views-trigger,
-  .saved-views button {
+  .saved-views :is(button, input:not([type="checkbox"])) {
     min-height: 44px;
     min-width: 44px;
   }
@@ -731,6 +725,14 @@ h3 {
   }
   .issue-search input {
     font-size: 16px;
+  }
+}
+@media (max-width: 760px) {
+  .filter-panel {
+    width: 100vw;
+    height: 100dvh;
+    border: 0;
+    border-radius: 0;
   }
   .active-filter-chips {
     flex-wrap: wrap;
@@ -771,6 +773,7 @@ h3 {
 }
 .issue-results {
   --check-width: 42px;
+  --actions-width: 76px;
   min-width: 0;
   border: 1px solid var(--border);
   border-radius: var(--radius-large);
@@ -784,7 +787,7 @@ h3 {
   display: grid;
   grid-template-columns:
     var(--check-width) minmax(0, 1fr) clamp(98px, 12cqi, 164px)
-    minmax(70px, 8cqi) 142px 76px;
+    minmax(70px, 8cqi) 142px var(--actions-width);
   grid-template-areas: "check identity chart count date actions";
   align-items: center;
   min-width: 0;
@@ -1126,7 +1129,9 @@ h3 {
 @container (max-width:875px) {
   .queue-row,
   .queue-header {
-    grid-template-columns: var(--check-width) minmax(0, 1fr) 80px 146px 76px;
+    grid-template-columns:
+      var(--check-width) minmax(0, 1fr) 80px
+      146px var(--actions-width);
     grid-template-areas: "check identity identity identity actions" "check chart count date actions";
   }
   .queue-row {
@@ -1191,7 +1196,23 @@ h3 {
     flex: 1;
   }
 }
-@media (max-width: 760px), (pointer: coarse) {
+/* A rotated phone can use the table layout and still need touch targets. */
+@media (max-width: 760px), (any-pointer: coarse) {
+  .queue-header {
+    height: 46px;
+  }
+  .issue-selection-actions .button,
+  .issue-checkbox,
+  .issue-select-displayed,
+  .queue-actions button,
+  .quick-look button {
+    min-height: 44px;
+    min-width: 44px;
+  }
+  .issue-results {
+    --check-width: 44px;
+    --actions-width: 96px;
+  }
   .project-rail .brand,
   .issue-table-link,
   .queue-time {
@@ -1202,15 +1223,60 @@ h3 {
     align-items: center;
   }
 }
-@media (min-width: 761px) and (pointer: coarse) {
+@media (width > 760px) and (any-pointer: coarse) {
   .project-rail .brand {
     margin-bottom: 0;
+  }
+  .issues-page {
+    padding-top: 6px;
+  }
+  .issues-heading,
+  .issue-controls {
+    margin-bottom: 4px;
+  }
+  .control-toolbar {
+    row-gap: 4px;
+  }
+  .status-tabs {
+    padding-block: 0;
+  }
+  @container (max-width:630px) {
+    .issues-heading {
+      display: grid;
+      grid-template-columns: auto minmax(0, 1fr) auto auto;
+      grid-auto-flow: column;
+      row-gap: 0;
+    }
+    .issues-heading :is(h1, .queue-refresh, .views-trigger) {
+      grid-row: 1 / 3;
+    }
+    .issues-heading .project-context {
+      max-width: 100%;
+    }
+    .issues-heading .result-count {
+      order: 0;
+    }
   }
   @container (max-width:875px) {
     .queue-row {
       /* Fit the title and UTC targets in the existing two-row layout. */
       padding-block: 4px 0;
       row-gap: 1px;
+    }
+  }
+  @container (630px < width <= 875px) {
+    .queue-row,
+    .queue-header {
+      grid-template-columns:
+        var(--check-width) minmax(0, 1fr) 80px
+        112px var(--actions-width);
+    }
+    .queue-row {
+      /* Keep time beside both lines when there is room for the title. */
+      grid-template-areas: "check identity identity date actions" "check chart count date actions";
+      min-height: 80px;
+      padding-block: 4px;
+      row-gap: 2px;
     }
   }
 }
@@ -1230,21 +1296,8 @@ h3 {
     white-space: nowrap;
     padding-inline: 5px;
   }
-  .queue-header {
-    height: 46px;
-  }
   .queue-header .queue-identity {
     padding-left: 0;
-  }
-  .issue-checkbox,
-  .issue-select-displayed,
-  .queue-actions button,
-  .quick-look button {
-    min-height: 44px;
-    min-width: 44px;
-  }
-  .issue-results {
-    --check-width: 44px;
   }
   .queue-row {
     scroll-margin-block: 54px 135px;
@@ -1262,10 +1315,6 @@ h3 {
     justify-content: flex-end;
     gap: 4px;
     box-shadow: 0 -3px 10px rgb(10 12 28 / 8%);
-  }
-  .issue-selection-actions .button {
-    min-height: 44px;
-    min-width: 44px;
   }
   .issue-selection-actions > span {
     margin-left: 4px;
@@ -2550,6 +2599,8 @@ kbd {
   .rail-tool span {
     display: none;
   }
+}
+@media (max-width: 760px), (any-pointer: coarse) {
   .preference-dialog label,
   .preference-dialog .button {
     min-height: 44px;
@@ -2792,6 +2843,14 @@ kbd {
   .project-options {
     flex: 1;
   }
+  .project-picker footer {
+    gap: 4px;
+  }
+  .project-picker footer .button {
+    padding-inline: 8px;
+  }
+}
+@media (max-width: 760px), (any-pointer: coarse) {
   .project-picker .button,
   .project-picker input[type="search"],
   .project-picker label {
@@ -2801,11 +2860,21 @@ kbd {
   .project-picker input[type="search"] {
     font-size: 16px;
   }
-  .project-picker footer {
-    gap: 4px;
+}
+@media (width > 760px) and (any-pointer: coarse) {
+  .project-navigation {
+    overflow-y: auto;
   }
-  .project-picker footer .button {
-    padding-inline: 8px;
+  .project-navigation > ul {
+    flex: none;
+  }
+  .project-rail .rail-tool,
+  .project-navigation .project-link {
+    min-width: 44px;
+    min-height: 44px;
+  }
+  .is-collapsed .project-rail {
+    padding-inline: 4px;
   }
 }
 @media (min-width: 365px) and (max-width: 760px) {
@@ -2928,6 +2997,13 @@ kbd {
   align-items: center;
   gap: 6px;
 }
+@media (max-width: 760px), (any-pointer: coarse) {
+  .queue-refresh :is(select, .button),
+  .queue-signal .button {
+    min-width: 44px;
+    min-height: 44px;
+  }
+}
 @media (max-width: 760px) {
   .product-shell .project-rail {
     grid-template-columns: minmax(0, 1fr) auto auto auto;
@@ -2938,11 +3014,6 @@ kbd {
   }
   .project-rail > .shortcuts-trigger {
     grid-area: 1/3;
-  }
-  .queue-refresh :is(select, .button),
-  .queue-signal .button {
-    min-width: 44px;
-    min-height: 44px;
   }
   .queue-refresh select {
     max-width: 72px;
