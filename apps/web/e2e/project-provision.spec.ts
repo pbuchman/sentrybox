@@ -85,10 +85,23 @@ async function installApi(context: BrowserContext) {
             json: result,
           });
         }
-      } else if (path === "/api/issues") {
-        await route.fulfill({ json: { items: [], nextCursor: null, facets } });
-      } else if (path === "/api/facets") {
-        await route.fulfill({ json: facets });
+      } else if (path === "/api/operator/issues") {
+        const now = "2026-07-30T12:00:00.000Z";
+        await route.fulfill({
+          json: {
+            v: 1,
+            items: [],
+            nextCursor: null,
+            facets,
+            serverTime: now,
+            asOf: now,
+            chartFrom: now,
+            chartTo: now,
+            from: null,
+            to: null,
+            revision: "empty",
+          },
+        });
       } else if (path === "/api/system/status") {
         await route.fulfill({
           json: {
@@ -458,5 +471,8 @@ test("separates the URL and DSN and opens only the verified empty project", asyn
   await form.getByRole("button", { name: "Open project" }).click();
   await expect(form).toHaveCount(0);
   await expect(page).toHaveURL(/project=empty-project&status=unresolved/);
+  await expect(
+    page.getByRole("heading", { name: "No retained events" }),
+  ).toBeVisible();
   expect(state.posts).toHaveLength(1);
 });
