@@ -697,11 +697,18 @@ test("a queued Resolve expires a second tab's archive before a same-generation m
 });
 
 for (const route of ["list", "detail"]) {
-  for (const prior of [false, true]) {
+  for (const history of [
+    "without a previous marker",
+    "with a previous marker",
+    "with only the addition notification",
+  ]) {
+    const prior = history !== "without a previous marker";
+    const additionOnly = history === "with only the addition notification";
     test(
       "a late Resolve keeps a new archive after Reopen from " +
         route +
-        (prior ? " with a previous marker" : " without a previous marker"),
+        " " +
+        history,
       async ({ page, context }) => {
         const committed = Promise.withResolvers<void>();
         const reply = Promise.withResolvers<void>();
@@ -714,6 +721,30 @@ for (const route of ["list", "detail"]) {
         const base = privateTest + "/?project=shop-api";
         const target = (tab: Page) =>
           tab.getByRole("checkbox", { name: /^Select issue 1:/ });
+        if (additionOnly) {
+          // Model a lost removal in the initiator tab. The other tab still
+          // performs both edits against the same browser storage.
+          await page.addInitScript(() => {
+            window.addEventListener("storage", (event) => {
+              if (event.key !== "sentrybox.v1.live") return;
+              const count = (raw: string | null) =>
+                (JSON.parse(raw ?? "{}") as { archive?: string[] }).archive
+                  ?.length ?? 0;
+              const before = count(event.oldValue);
+              const after = count(event.newValue);
+              if (before === 1 && after === 0) {
+                event.stopImmediatePropagation();
+                document.documentElement.dataset.archiveSignal = "removed";
+              }
+              if (
+                before === 0 &&
+                after === 1 &&
+                document.documentElement.dataset.archiveSignal === "removed"
+              )
+                document.documentElement.dataset.archiveSignal = "added";
+            });
+          });
+        }
         await page.goto(base + "&status=all");
         if (prior) {
           await target(page).check();
@@ -742,6 +773,11 @@ for (const route of ["list", "detail"]) {
         await observer.goto(base + "&status=archived");
         await expect(target(observer)).toBeVisible();
 
+        if (additionOnly)
+          await expect(page.locator("html")).toHaveAttribute(
+            "data-archive-signal",
+            "added",
+          );
         reply.resolve();
         if (route === "list") {
           await expect(page.getByText("Resolve: 1 confirmed.")).toBeVisible();

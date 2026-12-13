@@ -1,5 +1,7 @@
 import { act, cleanup, renderHook } from "@testing-library/react";
 import { afterEach, it, expect, vi } from "vitest";
+import { createFixtureApi } from "./api/fixture-api.js";
+import { archiveKey } from "./local-archive.js";
 import {
   readPreferences,
   preferenceKey,
@@ -207,3 +209,86 @@ it("builds collection changes from the latest stored values even before synchron
   });
   expect(readPreferences("fixture")).toMatchObject({ archive: [], views: [] });
 });
+
+function editArchive(archive: string[]) {
+  const key = preferenceKey("live");
+  const oldValue = localStorage.getItem(key);
+  expect(savePreferences("live", { ...readPreferences("live"), archive })).toBe(
+    true,
+  );
+  const newValue = localStorage.getItem(key);
+  return () =>
+    act(() => {
+      window.dispatchEvent(
+        new StorageEvent("storage", {
+          key,
+          oldValue,
+          newValue,
+          storageArea: localStorage,
+        }),
+      );
+    });
+}
+
+for (const phase of ["queue read", "Resolve", "verification"]) {
+  it.each(["only addition", "only removal", "both", "addition first"])(
+    phase + " keeps a replaced marker with %s and expires a continuous one",
+    async (delivery) => {
+      const api = createFixtureApi();
+      const row = await api.getIssue(41);
+      const continuous = await api.getIssue(45);
+      const marker = archiveKey(row);
+      const other = archiveKey(continuous);
+      const resolved = { ...row, status: "resolved" as const };
+      const tab = renderHook(() => usePreferenceState("live"));
+      const checking = phase === "verification";
+      editArchive(checking ? [other] : [marker, other])();
+      const gate = Promise.withResolvers<void>();
+      const getIssue = vi.fn(async () => {
+        await gate.promise;
+        return checking ? resolved : row;
+      });
+
+      const start = () => {
+        if (phase === "queue read") {
+          const observe = tab.result.current.beginArchiveRead();
+          return async () => {
+            await gate.promise;
+            expect(
+              observe([resolved, { ...continuous, status: "resolved" }]),
+            ).toBe(true);
+          };
+        }
+        const confirm = tab.result.current.beginResolve(
+          { getIssue },
+          new AbortController().signal,
+        );
+        return async () => {
+          expect(await confirm([row, continuous])).toBeNull();
+        };
+      };
+      const finish = start();
+      // In this case the disputed read itself is already in flight.
+      if (checking) editArchive([marker, other])();
+      const pending = checking ? finish() : null;
+      if (checking) expect(getIssue).toHaveBeenCalledTimes(1);
+
+      const remove = editArchive([other]);
+      const add = editArchive([marker, other]);
+      if (delivery === "both" || delivery === "only removal") remove();
+      if (delivery !== "only removal") add();
+      if (delivery === "addition first") remove();
+
+      await act(async () => {
+        gate.resolve();
+        await (pending ?? finish());
+      });
+      expect(readPreferences("live").archive).toEqual([marker]);
+      expect(getIssue).toHaveBeenCalledTimes(phase === "queue read" ? 0 : 1);
+      // A delayed notification must not publish its historical value.
+      if (delivery === "only addition") remove();
+      if (delivery === "only removal") add();
+      expect(tab.result.current.prefs.archive).toEqual([marker]);
+    },
+  );
+}

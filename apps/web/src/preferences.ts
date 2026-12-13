@@ -197,15 +197,16 @@ export function usePreferenceState(source: Source) {
         setState({ prefs: current.current, failed: true });
         return;
       }
-      // A queued removal can invalidate an earlier read, even if the same
-      // key has since been added again. Only publish the current value.
-      if (pendingArchive.current?.size)
-        retainMarkers(
-          pendingArchive.current,
-          decode(event.newValue).prefs.archive,
-        );
+      // Either side can prove a break in continuity. An addition can arrive
+      // before its removal, even when storage already holds the same key.
+      const pending = pendingArchive.current;
+      if (pending?.size)
+        retainMarkers(pending, decode(event.newValue).prefs.archive);
+      if (pending?.size)
+        retainMarkers(pending, decode(event.oldValue).prefs.archive);
+      // Notifications are historical. Publish only the current preferences.
       const latest = load(source);
-      retainMarkers(pendingArchive.current, latest.prefs.archive);
+      retainMarkers(pending, latest.prefs.archive);
       current.current = latest.prefs;
       setState(latest);
     }
