@@ -1,3 +1,8 @@
+import { fingerprintEvent } from "../../../packages/domain/src/index.js";
+import { WebhookDispatcher } from "../../server/src/webhooks/dispatcher.js";
+import { signWebhookBody } from "../../server/src/webhooks/signature.js";
+import { ProjectRepository } from "../../server/src/storage/project-repository.js";
+import { OutboxRepository } from "../../server/src/storage/outbox-repository.js";
 import { test, expect, type Page } from "@playwright/test";
 import { IssueRepository } from "../../server/src/storage/issue-repository.js";
 import { openDatabase } from "../../server/src/storage/database.js";
@@ -22,13 +27,80 @@ const expectResponsive = async (page: Page) =>
     ),
   ).toBe(true);
 
-async function isolated(page: Page, delay?: Promise<void>) {
+async function isolated(
+  page: Page,
+  delay?: Promise<void>,
+  retryMode?: "accepted" | "lost",
+) {
   const database = openDatabase(":memory:");
-  seedOperatorDatabase(database, seedClock, "queue");
+  const seed = seedOperatorDatabase(database, seedClock, "queue");
+  const operations = createOperationsContext();
+  const received: Buffer[] = [];
+  const targetUrl = "https://receiver.test/api/code/webhooks/sentry";
+  const secretRef = "SYNTHETIC_RECEIVER";
+  const secrets = {
+    references: () => [secretRef],
+    resolve: () => "synthetic-in-memory-only",
+  };
+  const now = () => new Date(seedClock.getTime() + 1000);
+  const outbox = new OutboxRepository(database);
+  const dispatcher = new WebhookDispatcher({
+    outbox,
+    operations,
+    now,
+    http: {
+      async send(request) {
+        expect(request.targetUrl.href).toBe(targetUrl);
+        received.push(request.body);
+        return { statusCode: received.length === 1 ? 400 : 204 };
+      },
+    },
+  });
+  let original: { issueId: number; outboxId: number } | undefined;
+  if (retryMode) {
+    new ProjectRepository(database).setIngestKey({
+      projectId: 1,
+      environment: "isolated",
+      publicKey: "test-only",
+      allowedOrigins: [],
+      forwardingMode: "disabled",
+      forwardingSecretRef: null,
+      webhookMode: "live",
+      webhookTargetUrl: targetUrl,
+      webhookSecretRef: secretRef,
+      webhookSecrets: secrets,
+      enabledAt: new Date(seedClock.getTime() - 1000).toISOString(),
+    });
+    const body = Buffer.from(
+      JSON.stringify({ event: "isolated demonstration" }),
+    );
+    const created = new IssueRepository(database).recordOccurrence({
+      projectId: 1,
+      event: {
+        ...seed.groups[0]!.events[0]!,
+        id: "f".repeat(32),
+        environment: "isolated",
+      },
+      fingerprint: fingerprintEvent({ fingerprint: ["test-receiver"] }),
+      buildOutbox: () => ({
+        deliveryId: "88888888-8888-4888-8888-888888888888",
+        mode: "live",
+        targetUrl,
+        secretRef,
+        body,
+        signature: signWebhookBody(body, secrets.resolve()),
+      }),
+    });
+    if (!created.outboxId) throw new Error("Expected synthetic outbox item");
+    original = { issueId: created.issueId, outboxId: created.outboxId };
+    expect((await dispatcher.dispatchDue()).deadLettered).toBe(1);
+    expect(received).toHaveLength(1);
+  }
   let tick = 0;
   const app = createPrivateApp({
     database,
-    operations: createOperationsContext(),
+    operations,
+    ...(retryMode ? { secrets } : {}),
     privateOrigin: new URL("https://operator.test"),
     organizationSlug: "demo",
     allowedHosts: [new URL(privateTest).host],
@@ -58,11 +130,18 @@ async function isolated(page: Page, delay?: Promise<void>) {
         expect(sent.origin).toBe(privateTest);
         expect(sent["content-type"]).toBe("application/json");
         expect(req.postData()).toBe("{}");
-        expect(sent["if-match"]).toMatch(/^"[A-Za-z0-9_-]{43}"$/);
         headers.origin = sent.origin!;
-        headers["if-match"] = sent["if-match"]!;
+        if (retryMode) {
+          expect(url.pathname).toBe(
+            "/api/webhook-deliveries/" + String(original!.outboxId) + "/retry",
+          );
+          expect(sent["if-match"]).toBeUndefined();
+        } else {
+          expect(sent["if-match"]).toMatch(/^"[A-Za-z0-9_-]{43}"$/);
+          headers["if-match"] = sent["if-match"]!;
+        }
         headers["content-type"] = sent["content-type"]!;
-        writes.push({ url: url.pathname, condition: sent["if-match"]! });
+        writes.push({ url: url.pathname, condition: sent["if-match"] ?? "" });
         if (delay) await delay;
       }
       const response = await app.inject({
@@ -71,6 +150,10 @@ async function isolated(page: Page, delay?: Promise<void>) {
         headers,
         ...(method !== "GET" ? { payload: req.postData()! } : {}),
       });
+      if (method !== "GET" && retryMode) {
+        expect(response.statusCode).toBe(202);
+        if (retryMode === "lost") return route.abort("connectionclosed");
+      }
       await route.fulfill({
         status: response.statusCode,
         body: response.rawPayload,
@@ -82,6 +165,10 @@ async function isolated(page: Page, delay?: Promise<void>) {
   );
   return {
     writes,
+    original,
+    dispatcher,
+    received,
+    outbox,
     resolveElsewhere: () =>
       new IssueRepository(database).resolve(
         1,
@@ -431,4 +518,93 @@ test("batch Resolve discloses the whole group before acting on staging matches",
     "All 143 events · 48 match",
   );
   await expect(button(page, "Resolve 1 issue")).toBeEnabled();
+});
+for (const mode of ["accepted", "lost"] as const) {
+  test(
+    "only one deliberate redrive reaches the in-memory receiver with " +
+      mode +
+      " acknowledgement",
+    async ({ page }) => {
+      const pending = Promise.withResolvers<void>();
+      const { original, writes, dispatcher, received, outbox } = await isolated(
+        page,
+        pending.promise,
+        mode,
+      );
+      const { issueId, outboxId } = original!;
+      await page.setViewportSize({
+        width: mode === "lost" ? 320 : 1280,
+        height: 800,
+      });
+      await page.goto(
+        privateTest + "/?project=shop-api&issue=" + String(issueId),
+      );
+      await expect(metadata(page)).toBeVisible();
+      await page.getByText("Delivery", { exact: true }).click();
+      const trigger = button(page, "Retry delivery");
+      await trigger.click();
+      const dialog = page.getByRole("dialog", { name: "Retry delivery?" });
+      await expect(dialog).toContainText("shop-api");
+      await expect(dialog).toContainText("#" + String(issueId));
+      await expect(dialog).toContainText("#" + String(outboxId));
+      await expect(dialog).toContainText("external automation");
+      await expect(button(page, "Cancel")).toBeFocused();
+      await expectResponsive(page);
+      await page.keyboard.press("Shift+Tab");
+      await expect(button(page, "Queue retry")).toBeFocused();
+      await page.keyboard.press("Escape");
+      await expect(trigger).toBeFocused();
+      expect(writes).toHaveLength(0);
+      await trigger.click();
+      await button(page, "Queue retry").dblclick();
+      await expect.poll(() => writes.length).toBe(1);
+      expect(writes[0]).toEqual({
+        url: "/api/webhook-deliveries/" + String(outboxId) + "/retry",
+        condition: "",
+      });
+      expect(received).toHaveLength(1);
+      pending.resolve();
+      await expect(
+        page.getByRole("status").filter({
+          hasText:
+            mode === "lost"
+              ? "Retry outcome unknown"
+              : "Delivery retry queued.",
+        }),
+      ).toBeVisible();
+      await expect(metadata(page)).toBeVisible();
+      await page.getByText("Delivery", { exact: true }).click();
+      await expect(trigger).toHaveCount(0);
+      await expect(
+        page.getByText("Retry pending", { exact: true }),
+      ).toBeVisible();
+      expect(outbox.listRedrives(outboxId)).toHaveLength(1);
+      expect(received).toHaveLength(1);
+      expect((await dispatcher.dispatchDue()).delivered).toBe(1);
+      expect((await dispatcher.dispatchDue()).claimed).toBe(0);
+      expect(received).toHaveLength(2);
+      expect(received[1]!.equals(received[0]!)).toBe(true);
+      expect(writes).toHaveLength(1);
+    },
+  );
+}
+test("demo retry persists across a review with no network request", async ({
+  page,
+}) => {
+  const writes: string[] = [];
+  page.on("request", (r) => {
+    if (r.method() !== "GET" || new URL(r.url()).pathname.startsWith("/api/"))
+      writes.push(r.method());
+  });
+  await page.goto(fixture + "/?project=intexuraos&issue=42");
+  await expect(metadata(page)).toBeVisible();
+  await page.getByText("Delivery", { exact: true }).click();
+  await button(page, "Retry delivery").click();
+  await button(page, "Queue retry").click();
+  await expect(page.getByText("Delivery retry queued.")).toBeVisible();
+  await expect(metadata(page)).toBeVisible();
+  await page.getByText("Delivery", { exact: true }).click();
+  await expect(page.getByText("Retry pending", { exact: true })).toBeVisible();
+  await expect(button(page, "Retry delivery")).toHaveCount(0);
+  expect(writes).toEqual([]);
 });

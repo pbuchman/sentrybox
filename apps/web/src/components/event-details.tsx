@@ -1,3 +1,4 @@
+import { eligibleDelivery } from "./retry-delivery-dialog.js";
 import { useState, useRef } from "react";
 import type {
   EventDetail,
@@ -253,15 +254,57 @@ export function EventDetails({
           />
         ) : null}
       </aside>
-      {event ? (
-        <EventEvidence
-          key={event.id}
-          issue={issue}
-          event={event}
-          onRetryDelivery={onRetryDelivery}
-          retryingDelivery={retryingDelivery}
-          readOnly={readOnly}
-        />
+      {event || problem || expired || empty ? (
+        <div className="evidence-main">
+          {event ? (
+            <EventEvidence
+              key={"evidence-" + String(event.id)}
+              issue={issue}
+              event={event}
+            />
+          ) : null}
+          <details className="evidence-card evidence-disclosure">
+            <summary>
+              <span>
+                <Icon name="chevron" size={18} />
+                <span>Issue</span> <strong>Delivery</strong>
+              </span>
+              <span
+                className={
+                  issue.deliveries.some((item) => item.state === "dead_letter")
+                    ? "delivery-failed"
+                    : undefined
+                }
+              >
+                {deliverySummary(issue.deliveries)}
+              </span>
+            </summary>
+            <DeliveryList
+              deliveries={issue.deliveries}
+              retryingDelivery={retryingDelivery}
+              onRetryDelivery={onRetryDelivery}
+              readOnly={readOnly}
+            />
+          </details>
+
+          {event ? (
+            <details
+              key={event.id}
+              className="evidence-card evidence-disclosure raw-event"
+            >
+              <summary>
+                <span>
+                  <Icon name="chevron" size={18} />
+                  <strong>Raw event data</strong>
+                </span>
+                <span>Normalized JSON</span>
+              </summary>
+              <pre className="code-panel">
+                <code>{pretty(event.normalized)}</code>
+              </pre>
+            </details>
+          ) : null}
+        </div>
       ) : null}
     </>
   );
@@ -270,12 +313,9 @@ export function EventDetails({
 function EventEvidence({
   issue,
   event,
-  onRetryDelivery,
-  retryingDelivery,
-  readOnly,
-}: Pick<EventDetailsProps, "issue" | "onRetryDelivery" | "retryingDelivery"> & {
+}: {
+  readonly issue: IssueDetail;
   readonly event: EventDetail;
-  readonly readOnly: boolean;
 }) {
   const exception = event.normalized.exception;
   const frames = exception?.frames ?? [];
@@ -289,7 +329,7 @@ function EventEvidence({
   const breadcrumbs = event.normalized.breadcrumbs ?? [];
   const [showAllBreadcrumbs, setShowAllBreadcrumbs] = useState(false);
   return (
-    <div className="evidence-main">
+    <>
       <section
         className="evidence-card evidence-primary"
         aria-label="Stack trace"
@@ -389,44 +429,7 @@ function EventEvidence({
           </div>
         </div>
       </details>
-
-      <details className="evidence-card evidence-disclosure">
-        <summary>
-          <span>
-            <Icon name="chevron" size={18} />
-            <span>Issue</span> <strong>Delivery</strong>
-          </span>
-          <span
-            className={
-              issue.deliveries.some((item) => item.state === "dead_letter")
-                ? "delivery-failed"
-                : undefined
-            }
-          >
-            {deliverySummary(issue.deliveries)}
-          </span>
-        </summary>
-        <DeliveryList
-          deliveries={issue.deliveries}
-          retryingDelivery={retryingDelivery}
-          onRetryDelivery={onRetryDelivery}
-          readOnly={readOnly}
-        />
-      </details>
-
-      <details className="evidence-card evidence-disclosure raw-event">
-        <summary>
-          <span>
-            <Icon name="chevron" size={18} />
-            <strong>Raw event data</strong>
-          </span>
-          <span>Normalized JSON</span>
-        </summary>
-        <pre className="code-panel">
-          <code>{pretty(event.normalized)}</code>
-        </pre>
-      </details>
-    </div>
+    </>
   );
 }
 
@@ -466,18 +469,25 @@ function DeliveryList({
           {delivery.lastError === null ? null : (
             <p className="notice notice-error">{delivery.lastError}</p>
           )}
-          {delivery.state === "dead_letter" &&
-          !delivery.redrives.some((redrive) => redrive.state === "pending") ? (
+          {eligibleDelivery(delivery) ? (
             <button
               className="button"
               type="button"
               disabled={readOnly || retryingDelivery === delivery.id}
-              onClick={() => void onRetryDelivery(delivery)}
+              onKeyDown={(event) => {
+                if (event.repeat) event.preventDefault();
+              }}
+              onClick={(event) => {
+                if (event.detail < 2) void onRetryDelivery(delivery);
+              }}
             >
               {retryingDelivery === delivery.id
-                ? "Queueing…"
+                ? "Checking delivery…"
                 : "Retry delivery"}
             </button>
+          ) : null}
+          {delivery.redrives.some((item) => item.state === "pending") ? (
+            <p>Retry pending</p>
           ) : null}
           {delivery.redrives.length === 0 ? null : (
             <p>

@@ -30,31 +30,93 @@ describe("private API client", () => {
     );
   });
 
-  it.each([["retryDelivery", "/api/webhook-deliveries/77/retry"]] as const)(
-    "%s sends a same-origin JSON POST",
-    async (method, path) => {
-      const fetcher = vi.fn(
-        async () =>
-          new Response(JSON.stringify({ id: 41 }), {
-            status: 200,
-            headers: { "Content-Type": "application/json" },
-          }),
-      );
-      const api = createApiClient(fetcher);
-
-      await api[method](77);
-
-      expect(fetcher).toHaveBeenCalledWith(path, {
+  const receipt = {
+    id: 88,
+    deliveryId: "retry-88",
+    originalOutboxId: 77,
+    state: "pending",
+    attempts: 0,
+    requestedAt: "2026-07-30T12:00:00.000Z",
+    attemptedAt: null,
+    lastError: null,
+  };
+  it("queues the original outbox ID once with no issue condition", async () => {
+    const fetcher = vi.fn(async () => Response.json(receipt, { status: 202 }));
+    const api = createApiClient(fetcher);
+    await expect(api.retryDelivery(77)).resolves.toEqual(receipt);
+    expect(fetcher).toHaveBeenCalledExactlyOnceWith(
+      "/api/webhook-deliveries/77/retry",
+      {
         method: "POST",
+        mode: "same-origin",
+        credentials: "same-origin",
+        cache: "no-store",
+        redirect: "error",
         headers: {
           Accept: "application/json",
           "Content-Type": "application/json",
         },
         body: "{}",
-      });
+      },
+    );
+  });
+  it.each([
+    [200, receipt],
+    [202, { ...receipt, id: 0 }],
+    [202, { ...receipt, deliveryId: "" }],
+    [202, { ...receipt, originalOutboxId: 78 }],
+    [202, { ...receipt, state: "delivered" }],
+    [202, { ...receipt, attempts: 1 }],
+    [202, { ...receipt, attemptedAt: receipt.requestedAt }],
+    [202, { ...receipt, lastError: "already tried" }],
+    [202, { ...receipt, requestedAt: "invalid" }],
+    [202, null],
+  ] as const)(
+    "rejects foreign or incompatible queue receipts (%i) without replay",
+    async (status, payload) => {
+      const fetcher = vi.fn(async () => Response.json(payload, { status }));
+      await expect(
+        createApiClient(fetcher).retryDelivery(77),
+      ).rejects.toThrow();
+      expect(fetcher).toHaveBeenCalledTimes(1);
     },
   );
-
+  it("rejects a redirected receipt, lost response and invalid original outbox ID", async () => {
+    const redirected = Response.json(receipt, { status: 202 });
+    Object.defineProperty(redirected, "redirected", { value: true });
+    const fetcher = vi
+      .fn()
+      .mockResolvedValueOnce(redirected)
+      .mockRejectedValueOnce(new TypeError("Disconnected"));
+    const api = createApiClient(fetcher);
+    await expect(api.retryDelivery(77)).rejects.toThrow();
+    await expect(api.retryDelivery(77)).rejects.toThrow();
+    for (const id of [0, 1.5, Number.NaN])
+      await expect(api.retryDelivery(id)).rejects.toThrow();
+    expect(fetcher).toHaveBeenCalledTimes(2);
+  });
+  it.each([404, 409])("exposes HTTP %i for reconciliation", async (status) => {
+    const fetcher = vi.fn(async () =>
+      Response.json({ error: { message: "Unable to queue" } }, { status }),
+    );
+    await expect(
+      createApiClient(fetcher).retryDelivery(77),
+    ).rejects.toMatchObject({ status });
+    expect(fetcher).toHaveBeenCalledTimes(1);
+  });
+  it("requests fresh issue evidence for a delivery review", async () => {
+    const fetcher = vi.fn(async () => Response.json({ id: 41 }));
+    await createApiClient(fetcher).getIssue(41);
+    expect(fetcher).toHaveBeenCalledWith(
+      "/api/issues/41",
+      expect.objectContaining({
+        method: "GET",
+        cache: "no-store",
+        redirect: "error",
+        mode: "same-origin",
+      }),
+    );
+  });
   it("deletes with a non-empty same-origin JSON request", async () => {
     const fetcher = vi.fn(async () => new Response(null, { status: 204 }));
     const api = createApiClient(fetcher);
@@ -401,9 +463,18 @@ describe("batch write acknowledgements", () => {
     expect(fetcher).toHaveBeenCalledTimes(6);
   });
 
-  it("does not allow batch mutations through a read-only transport", async () => {
+  it("does not allow lifecycle mutations or retries through a read-only transport", async () => {
     const fetcher = vi.fn();
     const api = createReadOnlyApi(createApiClient(fetcher));
+    await expect(api.retryDelivery(77)).rejects.toThrow(
+      "Mutations are disabled",
+    );
+    await expect(api.mutateIssue("reopen", 41, validator)).rejects.toThrow(
+      "Mutations are disabled",
+    );
+    await expect(api.mutateIssue("delete", 41, validator)).rejects.toThrow(
+      "Mutations are disabled",
+    );
     await expect(api.mutateIssue("resolve", 41, validator)).rejects.toThrow(
       "Mutations are disabled",
     );

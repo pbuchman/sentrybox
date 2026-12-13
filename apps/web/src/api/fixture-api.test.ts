@@ -231,3 +231,23 @@ it.each([
     createFixtureApi().operatorIssues(params, new AbortController().signal),
   ).rejects.toThrow();
 });
+it("models one pending redrive on the original fixture entry per session", async () => {
+  const api = createFixtureApi();
+  await expect(api.retryDelivery(77)).rejects.toMatchObject({ status: 404 });
+  const attempts = await Promise.allSettled([
+    api.retryDelivery(7042),
+    api.retryDelivery(7042),
+  ]);
+  expect(attempts[0]).toMatchObject({
+    status: "fulfilled",
+    value: { originalOutboxId: 7042, state: "pending", attempts: 0 },
+  });
+  expect(attempts[1]).toMatchObject({
+    status: "rejected",
+    reason: { status: 409 },
+  });
+  expect((await api.getIssue(42)).deliveries[0]?.redrives).toHaveLength(1);
+  expect(
+    (await createFixtureApi().getIssue(42)).deliveries[0]?.redrives,
+  ).toHaveLength(0);
+});

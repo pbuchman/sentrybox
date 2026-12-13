@@ -1,3 +1,8 @@
+import {
+  RetryDeliveryDialog,
+  eligibleDelivery,
+  unchangedDelivery,
+} from "../components/retry-delivery-dialog.js";
 import { usePreferences } from "../preferences.js";
 import {
   currentOwner,
@@ -17,8 +22,6 @@ import {
 } from "../project-scope.js";
 import {
   useCallback,
-  type Dispatch,
-  type SetStateAction,
   useEffect,
   useLayoutEffect,
   useRef,
@@ -183,7 +186,6 @@ export function IssueDetail(props: IssueDetailProps) {
       state={state}
       notice={notice}
       notify={setNotice}
-      setState={setState}
       scope={scope}
       params={params}
       requestedEventId={params.get("event") ?? props.requestedEventId}
@@ -197,7 +199,6 @@ interface VerifiedProps extends IssueDetailProps {
   readonly notice: DetailNotice | null;
   readonly notify: (message: DetailNotice | null) => void;
   readonly state: DetailState;
-  readonly setState: Dispatch<SetStateAction<DetailState | null>>;
   readonly params: URLSearchParams;
   readonly scope: ReturnType<typeof withAvailability>;
   readonly attempted: boolean;
@@ -217,7 +218,6 @@ function VerifiedIssue({
   onNavigate,
   readOnly: preview = false,
   state,
-  setState,
   scope,
   params,
   attempted,
@@ -411,37 +411,113 @@ function VerifiedIssue({
     }
   };
 
-  const retryDelivery = async (delivery: WebhookDelivery): Promise<void> => {
-    if (blocked) return;
-    setRetryingDelivery(delivery.id);
-    setActionError(null);
-    try {
-      const redrive = await api.retryDelivery(delivery.id);
-      setState((current) =>
-        current === null
-          ? null
-          : {
-              ...current,
-              issue: {
-                ...current.issue,
-                deliveries: current.issue.deliveries.map((item) =>
-                  item.id === delivery.id
-                    ? { ...item, redrives: [...item.redrives, redrive] }
-                    : item,
-                ),
-              },
-            },
-      );
-      setFeedback("Delivery retry queued.");
-    } catch (cause) {
-      setActionError(
-        cause instanceof Error ? cause.message : "Delivery retry failed.",
-      );
-    } finally {
+  // Confirmation is bound to the original delivery and its full retry history.
+  // Re-read twice. The project can change while the prompt is open.
+  const [prompt, setPrompt] = useState<{
+    delivery: WebhookDelivery;
+    location: string;
+  } | null>(null);
+  const retryTrigger = useRef<HTMLElement | null>(null);
+  const deliveryBlocked = readOnly || batchGate.busy;
+  useLayoutEffect(() => {
+    if (readOnly) {
+      setPrompt(null);
       setRetryingDelivery(null);
     }
+  }, [readOnly]);
+  const returnToRetry = useRef(false);
+  useLayoutEffect(() => {
+    if (prompt === null && returnToRetry.current) {
+      returnToRetry.current = false;
+      retryTrigger.current?.focus();
+    }
+  }, [prompt]);
+  const cancelRetry = () => {
+    if (retryingDelivery !== null) return;
+    returnToRetry.current = true;
+    setPrompt(null);
   };
-
+  const reviewDelivery = async (
+    delivery: WebhookDelivery,
+    confirmed: boolean,
+  ): Promise<void> => {
+    if (
+      deliveryBlocked ||
+      retryingDelivery !== null ||
+      !eligibleDelivery(delivery)
+    )
+      return;
+    if (confirmed && delivery !== prompt?.delivery) return;
+    const lease = batchGate.acquire();
+    if (!lease) return;
+    const location = prompt?.location ?? window.location.href;
+    if (!confirmed)
+      retryTrigger.current =
+        document.activeElement instanceof HTMLElement
+          ? document.activeElement
+          : null;
+    setRetryingDelivery(delivery.id);
+    setFeedback(null);
+    setActionError(null);
+    notify(null);
+    let message: string | null = null;
+    let sent = false;
+    try {
+      const [permitted, latest] = await Promise.all([
+        currentOwner(api, issue.project, lease.signal),
+        api.getIssue(
+          issue.id,
+          AbortSignal.any([lease.signal, AbortSignal.timeout(4000)]),
+        ),
+      ]);
+      if (!lease.isCurrent()) return;
+      if (!permitted) {
+        message = "Project could not be verified. No retry submitted.";
+        projectNavigation.onRetry();
+      } else if (
+        location !== window.location.href ||
+        !sameGroup(issue, latest) ||
+        !unchangedDelivery(delivery, latest)
+      ) {
+        message = "Delivery changed. Review the current issue before retrying.";
+      } else if (!confirmed) {
+        setPrompt({ delivery, location });
+      } else {
+        sent = true;
+        const receipt = await api.retryDelivery(delivery.id);
+        if (
+          receipt.originalOutboxId !== delivery.id ||
+          receipt.state !== "pending" ||
+          receipt.deliveryId === delivery.deliveryId ||
+          delivery.redrives.some(
+            (item) =>
+              item.id === receipt.id || item.deliveryId === receipt.deliveryId,
+          )
+        )
+          throw new Error("Unconfirmed receipt.");
+        message = "Delivery retry queued.";
+      }
+    } catch (error) {
+      const status = error instanceof ApiRequestError ? error.status : null;
+      message = !sent
+        ? "Could not verify delivery. No retry submitted."
+        : status === 404
+          ? "Delivery no longer available. Review the current issue."
+          : status === 409
+            ? "Delivery retry rejected. Review the current delivery state."
+            : "Retry outcome unknown. Check delivery history before any further action.";
+    } finally {
+      if (lease.isCurrent()) {
+        setRetryingDelivery(null);
+        if (message) {
+          setPrompt(null);
+          notify({ message, focusMore: false });
+          reload();
+        }
+      }
+      lease.release();
+    }
+  };
   const cancelDelete = useCallback(() => {
     setDeleteVersion(null);
     requestAnimationFrame(() => menuTrigger.current?.focus());
@@ -670,12 +746,21 @@ function VerifiedIssue({
             state={occurrence}
             retry={() => reload()}
             onChoose={focusHeading}
-            onRetryDelivery={retryDelivery}
+            onRetryDelivery={(delivery) => reviewDelivery(delivery, false)}
             retryingDelivery={retryingDelivery}
-            readOnly={blocked}
+            readOnly={deliveryBlocked}
           />
         </main>
       </AppShell>
+      {prompt && !readOnly ? (
+        <RetryDeliveryDialog
+          issue={issue}
+          delivery={prompt.delivery}
+          confirm={() => void reviewDelivery(prompt.delivery, true)}
+          cancel={cancelRetry}
+          pending={retryingDelivery !== null}
+        />
+      ) : null}
       {deleteOpen ? (
         <ConfirmDeleteDialog
           eventCount={state.issue.occurrenceCount}

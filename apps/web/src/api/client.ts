@@ -478,11 +478,32 @@ export function createApiClient(
       return confirmIssueMutation(fetcher, action, id, validator);
     },
     async retryDelivery(id) {
-      return requestJson<WebhookRedrive>(
+      if (!Number.isSafeInteger(id) || id < 1)
+        throw new Error("Invalid delivery.");
+      const response = await request(
         fetcher,
-        `/api/webhook-deliveries/${String(id)}/retry`,
-        JSON_MUTATION_OPTIONS,
+        "/api/webhook-deliveries/" + String(id) + "/retry",
+        {
+          ...JSON_MUTATION_OPTIONS,
+          mode: "same-origin",
+          credentials: "same-origin",
+          cache: "no-store",
+          redirect: "error",
+        },
       );
+      if (
+        response.status !== 202 ||
+        response.redirected ||
+        !response.headers
+          .get("content-type")
+          ?.toLowerCase()
+          .startsWith("application/json")
+      )
+        throw new Error("Unconfirmed delivery retry.");
+      const receipt: unknown = await response.json();
+      if (!isQueueReceipt(receipt, id))
+        throw new Error("Unconfirmed delivery retry.");
+      return receipt;
     },
     eventDownload(rowId) {
       return { href: `/api/events/${String(rowId)}/download` };
@@ -491,6 +512,26 @@ export function createApiClient(
       return { href: `/api/issues/${String(id)}/download` };
     },
   };
+}
+
+function isQueueReceipt(value: unknown, id: number): value is WebhookRedrive {
+  return (
+    isRecord(value) &&
+    !Array.isArray(value) &&
+    typeof value.id === "number" &&
+    Number.isSafeInteger(value.id) &&
+    value.id > 0 &&
+    value.originalOutboxId === id &&
+    typeof value.deliveryId === "string" &&
+    value.deliveryId.trim().length > 0 &&
+    value.state === "pending" &&
+    value.attempts === 0 &&
+    value.attemptedAt === null &&
+    value.lastError === null &&
+    typeof value.requestedAt === "string" &&
+    Number.isFinite(Date.parse(value.requestedAt)) &&
+    new Date(value.requestedAt).toISOString() === value.requestedAt
+  );
 }
 
 async function confirmIssueMutation(
@@ -597,6 +638,10 @@ async function readIssueEvidence<Result>(
   return requestJson<Result>(recoverNetworkRead, path, {
     ...READ_OPTIONS,
     method: "GET",
+    cache: "no-store",
+    redirect: "error",
+    mode: "same-origin",
+    credentials: "same-origin",
     signal: signal ?? null,
   });
 }

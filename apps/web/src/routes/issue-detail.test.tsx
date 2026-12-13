@@ -355,6 +355,201 @@ describe("project-scoped issue detail", () => {
     ).not.toBeNull();
   });
 
+  const retryReceipt = {
+    id: 88,
+    deliveryId: "retry-88",
+    originalOutboxId: 77,
+    state: "pending" as const,
+    attempts: 0,
+    requestedAt: occurredAt,
+    attemptedAt: null,
+    lastError: null,
+  };
+  const originalDelivery = issue.deliveries[0]!;
+  const reviewRetry = async (api: OperatorApi) => {
+    window.history.replaceState({}, "", "/?project=intexuraos&issue=41");
+    const user = userEvent.setup();
+    render(<App api={api} />);
+    await screen.findByLabelText("Selected occurrence metadata");
+    await user.click(screen.getByText("Delivery"));
+    const trigger = screen.getByRole("button", { name: "Retry delivery" });
+    await user.click(trigger);
+    return { user, trigger };
+  };
+  it("focuses Cancel after an owning issue reread and never submits a cancelled redrive", async () => {
+    const api = makeApi();
+    const { user, trigger } = await reviewRetry(api);
+    expect(api.getIssue).toHaveBeenCalledTimes(2);
+    expect(api.retryDelivery).not.toHaveBeenCalled();
+    const dialog = await screen.findByRole("dialog", {
+      name: "Retry delivery?",
+    });
+    for (const text of [
+      "intexuraos",
+      "#41",
+      "#77",
+      "delivery-77",
+      "external automation",
+    ])
+      expect(dialog.textContent).toContain(text);
+    const cancel = within(dialog).getByRole("button", { name: "Cancel" });
+    expect(document.activeElement).toBe(cancel);
+    await user.click(cancel);
+    expect(document.activeElement).toBe(trigger);
+    await user.click(trigger);
+    await user.keyboard("{Escape}");
+    expect(screen.queryByRole("dialog")).toBeNull();
+    expect(document.activeElement).toBe(trigger);
+    expect(api.retryDelivery).not.toHaveBeenCalled();
+  });
+  it.each([
+    "pending",
+    "retry",
+    "delivered",
+    "suppressed",
+    "pending redrive",
+  ] as const)("does not offer recovery for %s", async (state) => {
+    const delivery =
+      state === "pending redrive"
+        ? { ...originalDelivery, redrives: [retryReceipt] }
+        : { ...originalDelivery, state };
+    const api = makeApi({
+      getIssue: async () => ({ ...issue, deliveries: [delivery] }),
+    });
+    window.history.replaceState({}, "", "/?project=intexuraos&issue=41");
+    render(<App api={api} />);
+    await screen.findByLabelText("Selected occurrence metadata");
+    await userEvent.click(screen.getByText("Delivery"));
+    expect(screen.queryByRole("button", { name: "Retry delivery" })).toBeNull();
+    expect(api.retryDelivery).not.toHaveBeenCalled();
+  });
+  it.each([
+    "owner",
+    "identity",
+    "state",
+    "history",
+    "pending",
+    "gone",
+  ] as const)("rechecks a changed %s at confirmation", async (change) => {
+    let current = issue;
+    const api = makeApi({ getIssue: vi.fn(async () => current) });
+    const { user } = await reviewRetry(api);
+    const confirm = await screen.findByRole("button", { name: "Queue retry" });
+    current = {
+      ...issue,
+      project: change === "owner" ? { ...project, slug: "other" } : project,
+      deliveries:
+        change === "gone"
+          ? []
+          : [
+              {
+                ...originalDelivery,
+                deliveryId:
+                  change === "identity"
+                    ? "another"
+                    : originalDelivery.deliveryId,
+                state: change === "state" ? "suppressed" : "dead_letter",
+                redrives:
+                  change === "pending"
+                    ? [retryReceipt]
+                    : change === "history"
+                      ? [
+                          {
+                            ...retryReceipt,
+                            state: "dead_letter",
+                            attempts: 1,
+                            attemptedAt: occurredAt,
+                          },
+                        ]
+                      : [],
+              },
+            ],
+    };
+    await user.click(confirm);
+    await waitFor(() => expect(api.getIssue).toHaveBeenCalledTimes(4));
+    expect(api.retryDelivery).not.toHaveBeenCalled();
+    expect(screen.queryByRole("dialog")).toBeNull();
+    if (change !== "owner")
+      expect(await screen.findByText(/Delivery changed/)).not.toBeNull();
+  });
+  it("does not open confirmation if another retry started before the prompt", async () => {
+    let reads = 0;
+    const api = makeApi({
+      getIssue: async () =>
+        ++reads === 1
+          ? issue
+          : {
+              ...issue,
+              deliveries: [{ ...originalDelivery, redrives: [retryReceipt] }],
+            },
+    });
+    await reviewRetry(api);
+    expect(await screen.findByText(/Delivery changed/)).not.toBeNull();
+    expect(screen.queryByRole("dialog")).toBeNull();
+    expect(api.retryDelivery).not.toHaveBeenCalled();
+  });
+  it.each([404, 409, 0])(
+    "reconciles %i without replay and requires another deliberate confirmation",
+    async (status) => {
+      const retryDelivery = vi
+        .fn()
+        .mockRejectedValueOnce(
+          status
+            ? new ApiRequestError(status, "Not eligible")
+            : new TypeError("Lost reply"),
+        )
+        .mockResolvedValue(retryReceipt);
+      const api = makeApi({ retryDelivery });
+      const { user } = await reviewRetry(api);
+      await user.click(
+        await screen.findByRole("button", { name: "Queue retry" }),
+      );
+      expect(
+        await screen.findByText(
+          status === 404
+            ? /Delivery no longer available/
+            : status === 409
+              ? /Delivery retry rejected/
+              : /Retry outcome unknown/,
+        ),
+      ).not.toBeNull();
+      await screen.findByLabelText("Selected occurrence metadata");
+      expect(api.getIssue).toHaveBeenCalledTimes(4);
+      expect(retryDelivery).toHaveBeenCalledTimes(1);
+      expect(retryDelivery).toHaveBeenCalledWith(77);
+      expect(screen.queryByText("Delivery retry queued.")).toBeNull();
+      await user.click(screen.getByText("Delivery"));
+      await user.click(screen.getByRole("button", { name: "Retry delivery" }));
+      expect(retryDelivery).toHaveBeenCalledTimes(1);
+      await user.click(
+        await screen.findByRole("button", { name: "Queue retry" }),
+      );
+      await screen.findByText("Delivery retry queued.");
+      expect(retryDelivery).toHaveBeenCalledTimes(2);
+    },
+  );
+  it("abandons a pending preflight when leaving its project", async () => {
+    const delayed = Promise.withResolvers<IssueDetail>();
+    const reads = vi
+      .fn()
+      .mockResolvedValueOnce(issue)
+      .mockResolvedValueOnce(issue)
+      .mockReturnValueOnce(delayed.promise)
+      .mockResolvedValue(issue);
+    const api = makeApi({ getIssue: reads });
+    const { user } = await reviewRetry(api);
+    await user.click(
+      await screen.findByRole("button", { name: "Queue retry" }),
+    );
+    await waitFor(() => expect(reads).toHaveBeenCalledTimes(3));
+    window.history.pushState({}, "", "/?project=another");
+    window.dispatchEvent(new PopStateEvent("popstate"));
+    await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+    delayed.resolve(issue);
+    await delayed.promise;
+    expect(api.retryDelivery).not.toHaveBeenCalled();
+    expect(screen.queryByText("Delivery retry queued.")).toBeNull();
+  });
   it("keeps dead-letter delivery recovery visible but secondary", async () => {
     window.history.replaceState({}, "", "/?project=intexuraos&issue=41");
     const api = makeApi();
@@ -366,9 +561,31 @@ describe("project-scoped issue detail", () => {
     await user.click(screen.getByText("Delivery"));
     expect(screen.getByText("Destination returned 503")).not.toBeNull();
     await user.click(screen.getByRole("button", { name: "Retry delivery" }));
+    expect(api.retryDelivery).not.toHaveBeenCalled();
+    await user.click(
+      await screen.findByRole("button", { name: "Queue retry" }),
+    );
     expect(await screen.findByText("Delivery retry queued.")).not.toBeNull();
+    expect(api.retryDelivery).toHaveBeenCalledExactlyOnceWith(77);
+    expect(api.getIssue).toHaveBeenCalledTimes(4);
   });
 
+  it("keeps issue delivery independent of an expired event link", async () => {
+    window.history.replaceState(
+      {},
+      "",
+      "/?project=intexuraos&issue=41&event=missing",
+    );
+    const api = makeApi();
+    render(<App api={api} />);
+    await screen.findByText("Occurrence no longer retained");
+    await userEvent.click(screen.getByText("Delivery"));
+    await userEvent.click(
+      screen.getByRole("button", { name: "Retry delivery" }),
+    );
+    await screen.findByRole("dialog", { name: "Retry delivery?" });
+    expect(api.retryDelivery).not.toHaveBeenCalled();
+  });
   it("explains missing retained evidence and missing permalinks", async () => {
     const { unmount } = render(
       <App

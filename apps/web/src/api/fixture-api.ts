@@ -96,6 +96,7 @@ export function createFixtureApi(clock = demoClock): OperatorApi {
     { form: ProjectForm; receipt: ProjectReceipt }
   >();
 
+  const redrives = new Map<number, WebhookRedrive>();
   const detailFor = (id: number): IssueDetail => {
     const issue = requiredIssue(issues, id);
     return {
@@ -128,7 +129,7 @@ export function createFixtureApi(clock = demoClock): OperatorApi {
                 lastError: "Destination returned 503",
                 createdAt: issue.createdAt,
                 deliveredAt: null,
-                redrives: [],
+                redrives: redrives.has(7042) ? [redrives.get(7042)!] : [],
               },
             ]
           : [],
@@ -259,7 +260,16 @@ export function createFixtureApi(clock = demoClock): OperatorApi {
       return "confirmed";
     },
     async retryDelivery(id): Promise<WebhookRedrive> {
-      return {
+      const entry = issues.some((item) => item.id === 42)
+        ? detailFor(42).deliveries.find((item) => item.id === id)
+        : undefined;
+      if (!entry) throw new ApiRequestError(404, "Delivery not found");
+      if (
+        entry.state !== "dead_letter" ||
+        entry.redrives.some((item) => item.state === "pending")
+      )
+        throw new ApiRequestError(409, "Delivery cannot be retried");
+      const receipt: WebhookRedrive = {
         id: id + 1,
         deliveryId: `fixture-redrive-${String(id)}`,
         originalOutboxId: id,
@@ -269,6 +279,8 @@ export function createFixtureApi(clock = demoClock): OperatorApi {
         attemptedAt: null,
         lastError: null,
       };
+      redrives.set(id, receipt);
+      return receipt;
     },
     eventDownload(rowId) {
       const issue = requiredIssue(issues, Math.floor(rowId / 1_000));

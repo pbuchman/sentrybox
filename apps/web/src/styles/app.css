@@ -3107,3 +3107,27 @@ kbd {
     padding-bottom: max(8px, env(safe-area-inset-bottom));
   }
 }
+.retry-dialog {
+  width: min(calc(100% - 24px), 32rem);
+  padding: 20px;
+  margin: auto;
+  color: var(--ink);
+  border-color: var(--border-strong);
+}
+.retry-dialog::backdrop {
+  background: rgb(16 24 40 / 48%);
+}
+.retry-dialog h2 {
+  margin: 6px 0 12px;
+}
+.retry-dialog p + p {
+  margin-top: 8px;
+}
+.retry-dialog code {
+  font-size: 13px;
+}
+@media (max-width: 760px), (pointer: coarse) {
+  .retry-dialog .button {
+    min-height: 44px;
+  }
+}
