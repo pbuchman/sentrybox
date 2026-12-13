@@ -43,7 +43,8 @@ import { IssueSelectionToolbar } from "../components/issue-selection-toolbar.js"
 import { AppShell } from "../components/app-shell.js";
 import { FilterBar } from "../components/filter-bar.js";
 import { Icon } from "../components/icons.js";
-import { IssueRow } from "../components/issue-row.js";
+import { QuickLook } from "../components/quick-look.js";
+import { IssueRow, type PreviewTarget } from "../components/issue-row.js";
 import { useMedia } from "../components/use-media.js";
 import { issueSort } from "../issue-sort.js";
 import type { ProjectEntry } from "../api/project-contract.js";
@@ -352,29 +353,82 @@ export function IssueList({
     }
   };
 
+  const lastSelection = useRef<number | null>(null);
+  useLayoutEffect(() => {
+    if (!selected.size) lastSelection.current = null;
+  }, [selected]);
   function selectionFor(item: IssueListItem) {
     return readOnly
       ? undefined
       : {
           checked: selected.has(item.id),
           disabled: interactionDisabled || unknown.has(item.id),
-          onToggle() {
+          onToggle(range: boolean) {
             if (
               interactionDisabled ||
               unknown.has(item.id) ||
               item.project.slug !== activeProjectSlug
             )
               return;
+            const anchor = range
+              ? eligible.findIndex((row) => row.id === lastSelection.current)
+              : -1;
+            const end = eligible.findIndex((row) => row.id === item.id);
+            if (end < 0) return;
+            const rangeRows =
+              anchor < 0
+                ? [item]
+                : eligible.slice(
+                    Math.min(anchor, end),
+                    Math.max(anchor, end) + 1,
+                  );
+            lastSelection.current = item.id;
             setSelected((current) => {
               const next = new Set(current);
-              if (next.has(item.id)) next.delete(item.id);
-              else next.add(item.id);
+              for (const row of rangeRows) {
+                if (current.has(item.id)) next.delete(row.id);
+                else next.add(row.id);
+              }
               return next;
             });
           },
         };
   }
 
+  const [peek, setPeek] = useState<PreviewTarget | null>(null);
+  const previewTimer = useRef<number | undefined>(undefined);
+  const holdPreview = useCallback(
+    () => window.clearTimeout(previewTimer.current),
+    [],
+  );
+  const dismissPreview = useCallback(() => {
+    holdPreview();
+    if (
+      peek?.explicit &&
+      peek.anchor.isConnected &&
+      document.activeElement?.closest(".quick-look")
+    )
+      peek.anchor.focus({ preventScroll: true });
+    setPeek(null);
+  }, [holdPreview, peek]);
+  const leavePreview = useCallback(() => {
+    holdPreview();
+    if (!peek?.explicit)
+      previewTimer.current = window.setTimeout(() => setPeek(null), 140);
+  }, [holdPreview, peek]);
+  function openPreview(target: PreviewTarget) {
+    holdPreview();
+    if (target.explicit) {
+      setPeek(peek?.explicit && peek.anchor === target.anchor ? null : target);
+    } else if (!peek?.explicit) {
+      if (peek && peek.anchor !== target.anchor) setPeek(null);
+      previewTimer.current = window.setTimeout(() => setPeek(target), 320);
+    }
+  }
+  useLayoutEffect(() => {
+    setPeek(null);
+    return holdPreview;
+  }, [holdPreview, filters, progress, confirmIds, editing, state?.asOf]);
   const projectName = scopeLabel(context);
   const resultLabel =
     String(loaded.length) +
@@ -437,6 +491,11 @@ export function IssueList({
               <h1 ref={headingRef} tabIndex={-1}>
                 Issues
               </h1>
+              {state && visible.length > 0 ? (
+                <p className="result-count" id="result-count">
+                  {resultLabel}
+                </p>
+              ) : null}
               <SavedViews
                 applied={filters}
                 open={(next) => onNavigate("/?" + next.toString())}
@@ -585,96 +644,83 @@ export function IssueList({
               </div>
             ) : null}
             {state !== null && visible.length > 0 ? (
-              <section className="issue-results" aria-labelledby="result-count">
-                <p id="result-count" className="result-count">
-                  {resultLabel}
-                </p>
-                {!readOnly ? (
-                  <IssueSelectionToolbar
-                    displayed={eligible.length}
-                    selected={targets.length}
-                    resolvable={resolvable}
-                    archivable={
-                      targets.filter(
-                        (row) =>
-                          row.status === "unresolved" &&
-                          !archive.has(archiveKey(row)),
-                      ).length
-                    }
-                    restorable={
-                      targets.filter(
-                        (row) =>
-                          row.status === "unresolved" &&
-                          archive.has(archiveKey(row)),
-                      ).length
-                    }
-                    onArchive={setArchive}
-                    disabled={interactionDisabled}
-                    onToggleAll={() =>
-                      setSelected(
-                        targets.length === eligible.length
-                          ? new Set()
-                          : new Set(eligible.map((item) => item.id)),
-                      )
-                    }
-                    onClear={() => setSelected(new Set())}
-                    onResolve={() => void startBatch("resolve")}
-                    onDelete={() =>
-                      setConfirmIds(targets.map((item) => item.id))
-                    }
+              <div
+                role={mobile ? "region" : "table"}
+                className={"issue-results" + (readOnly ? " read-only" : "")}
+                aria-label="Issues"
+                aria-describedby="result-count"
+              >
+                <IssueSelectionToolbar
+                  mobile={mobile}
+                  readOnly={readOnly}
+                  dateLabel={
+                    (filters.get("sort")?.startsWith("first-")
+                      ? "First seen"
+                      : "Last seen") +
+                    (loaded.some(
+                      (item) => item.matchingCount !== item.occurrenceCount,
+                    )
+                      ? " · matching"
+                      : "")
+                  }
+                  displayed={eligible.length}
+                  selected={targets.length}
+                  resolvable={resolvable}
+                  archivable={
+                    targets.filter(
+                      (row) =>
+                        row.status === "unresolved" &&
+                        !archive.has(archiveKey(row)),
+                    ).length
+                  }
+                  restorable={
+                    targets.filter(
+                      (row) =>
+                        row.status === "unresolved" &&
+                        archive.has(archiveKey(row)),
+                    ).length
+                  }
+                  onArchive={setArchive}
+                  disabled={interactionDisabled}
+                  onToggleAll={() =>
+                    setSelected(
+                      targets.length === eligible.length
+                        ? new Set()
+                        : new Set(eligible.map((item) => item.id)),
+                    )
+                  }
+                  onClear={() => setSelected(new Set())}
+                  onResolve={() => void startBatch("resolve")}
+                  onDelete={() => setConfirmIds(targets.map((item) => item.id))}
+                />
+                {visible.map((issue) => (
+                  <IssueRow
+                    key={issue.id}
+                    issue={issue}
+                    variant={mobile ? "card" : "table"}
+                    selection={selectionFor(issue)}
+                    filters={filters}
+                    onNavigate={onNavigate}
+                    onPreview={openPreview}
+                    onLeave={leavePreview}
+                    archived={archive.has(archiveKey(issue))}
+                    chartFrom={state.chartFrom}
+                    chartTo={state.chartTo}
+                    serverTime={state.serverTime}
+                  />
+                ))}
+                {peek && visible.includes(peek.row) ? (
+                  <QuickLook
+                    key={String(peek.row.id) + peek.row.matchingEventId}
+                    api={api}
+                    row={peek.row}
+                    anchor={peek.anchor}
+                    dismiss={dismissPreview}
+                    hold={holdPreview}
+                    leave={leavePreview}
                   />
                 ) : null}
-                {!mobile ? (
-                  <table
-                    aria-label="Issues"
-                    className={readOnly ? undefined : "issues-selectable-table"}
-                  >
-                    <thead>
-                      <tr>
-                        {readOnly ? null : (
-                          <th className="issue-selection-cell">
-                            <span className="sr-only">Select</span>
-                          </th>
-                        )}
-                        <th className="severity-cell">
-                          <span className="sr-only">Severity</span>
-                        </th>
-                        <th>Issue</th>
-                        <th>Events</th>
-                        <th>Last activity</th>
-                        <th className="row-action-cell">
-                          <span className="sr-only">Open</span>
-                        </th>
-                      </tr>
-                    </thead>
-                    <tbody>
-                      {visible.map((issue) => (
-                        <IssueRow
-                          key={issue.id}
-                          issue={issue}
-                          filters={filters}
-                          selection={selectionFor(issue)}
-                          variant="table"
-                          onNavigate={onNavigate}
-                        />
-                      ))}
-                    </tbody>
-                  </table>
-                ) : (
-                  <div className="issue-card-list" aria-label="Issues">
-                    {visible.map((issue) => (
-                      <IssueRow
-                        key={issue.id}
-                        issue={issue}
-                        filters={filters}
-                        selection={selectionFor(issue)}
-                        variant="card"
-                        onNavigate={onNavigate}
-                      />
-                    ))}
-                  </div>
-                )}
-              </section>
+              </div>
             ) : null}
             {queue.failure === "restart" ? (
               <div className="pagination-error" role="alert">

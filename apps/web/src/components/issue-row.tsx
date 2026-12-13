@@ -1,176 +1,283 @@
-import type { MouseEvent } from "react";
-import type { IssueListItem } from "../api/client.js";
+import { useState, type MouseEvent as ReactMouseEvent } from "react";
+import type { OperatorRow } from "../api/operator-contract.js";
 import { Icon } from "./icons.js";
 import { TimeValue } from "./time-value.js";
+import { Activity } from "./activity.js";
 
+export interface PreviewTarget {
+  readonly row: OperatorRow;
+  readonly anchor: HTMLElement;
+  readonly explicit: boolean;
+}
 interface IssueRowProps {
-  readonly issue: IssueListItem;
+  readonly issue: OperatorRow;
   readonly filters: URLSearchParams;
   readonly selection:
     | {
         readonly checked: boolean;
         readonly disabled: boolean;
-        readonly onToggle: () => void;
+        readonly onToggle: (range: boolean) => void;
       }
     | undefined;
   readonly variant: "table" | "card";
   readonly onNavigate: (path: string) => void;
+  readonly onPreview: (target: PreviewTarget) => void;
+  readonly onLeave: () => void;
+  readonly archived: boolean;
+  readonly serverTime: string;
+  readonly chartFrom: string;
+  readonly chartTo: string;
 }
 
-const OCCURRENCE_FILTERS = [
-  "release",
-  "service",
-  "environment",
-  "level",
-  "from",
-  "to",
-  "query",
-];
+function stateLabel(
+  item: OperatorRow,
+  serverTime: string,
+  archived: boolean,
+  mixed: boolean,
+) {
+  if (item.status === "resolved") return "Resolved";
+  if (archived) return "Archived here";
+  if (item.generation > 1) return "Regressed";
+  const age = Date.parse(serverTime) - Date.parse(item.createdAt);
+  if (item.generation === 1 && age >= 0 && age < 86400000) return "New";
+  return mixed ? "Open" : null;
+}
 
 export function IssueRow({
   issue,
   filters,
   variant,
-  onNavigate,
   selection,
+  onNavigate,
+  onPreview,
+  onLeave,
+  archived,
+  serverTime,
+  chartFrom,
+  chartTo,
 }: IssueRowProps) {
+  const [copy, setCopy] = useState<"Copied" | "Copy failed" | null>(null);
+  const name = issue.project.slug + "#" + String(issue.id);
   const next = new URLSearchParams(filters);
   next.set("issue", String(issue.id));
-  if (
-    issue.matchingEventId !== undefined &&
-    OCCURRENCE_FILTERS.some((key) => filters.has(key))
-  ) {
-    next.set("event", issue.matchingEventId);
-  }
-  const path = `/?${next.toString()}`;
-  const navigate = (event: MouseEvent<HTMLAnchorElement>): void => {
+  next.set("event", issue.matchingEventId);
+  const path = "/?" + next.toString();
+  function navigate(event: ReactMouseEvent<HTMLAnchorElement>) {
     if (
       event.button !== 0 ||
       event.metaKey ||
       event.ctrlKey ||
       event.shiftKey ||
       event.altKey
-    ) {
+    )
       return;
-    }
     event.preventDefault();
     onNavigate(path);
-  };
-  const severity = severityLabel(issue.highestLevel);
-
-  const checkbox =
-    selection === undefined ? null : (
-      <label className="issue-checkbox">
-        <input
-          type="checkbox"
-          data-issue-checkbox={issue.id}
-          aria-label={`Select issue ${String(issue.id)}: ${issue.title}`}
-          checked={selection.checked}
-          disabled={selection.disabled}
-          onChange={selection.onToggle}
-        />
-      </label>
-    );
-
-  if (variant === "card") {
-    return (
-      <article
-        className={`issue-card${checkbox === null ? "" : " issue-card-selectable"}`}
-        aria-label={issue.title}
-      >
-        {checkbox}
-        <a href={path} aria-label={issue.title} onClick={navigate}>
-          <span className="issue-card-main">
-            <Severity issue={issue} label={severity} />
-            <span className="issue-copy">
-              <Title issue={issue} />
-              <span className="issue-secondary">
-                {matchLabel(issue, severity)}
-              </span>
-            </span>
-          </span>
-          <span className="issue-card-meta">
-            <span>{eventCount(issue)}</span>
-            <TimeValue value={issue.lastSeen} compact />
-          </span>
-          <span className="issue-card-chevron" aria-hidden="true">
-            <Icon name="chevron" size={18} />
-          </span>
-        </a>
-      </article>
-    );
   }
-
-  return (
-    <tr>
-      {checkbox === null ? null : (
-        <td className="issue-selection-cell">{checkbox}</td>
-      )}
-      <td className="severity-cell">
-        <Severity issue={issue} label={severity} />
-      </td>
-      <td>
-        <a
-          className="issue-table-link"
-          href={path}
-          aria-label={issue.title}
-          onClick={navigate}
-        >
-          <Title issue={issue} />
-          <span className="issue-secondary">{matchLabel(issue, severity)}</span>
-        </a>
-      </td>
-      <td className="count-cell">{eventCount(issue)}</td>
-      <td className="time-cell">
-        <TimeValue value={issue.lastSeen} compact />
-      </td>
-      <td className="row-action-cell" aria-hidden="true">
-        <Icon name="chevron" size={18} />
-      </td>
-    </tr>
+  const card = variant === "card";
+  const cell = card ? undefined : "cell";
+  const source = issue.source;
+  const type = source.exceptionType?.trim();
+  const title = source.title || issue.title;
+  const text = type && !title.startsWith(type) ? type + ": " + title : title;
+  const label = source.service ?? "Unknown service";
+  const severity =
+    issue.matchingLevel === "warn"
+      ? "Warning"
+      : issue.matchingLevel === "fatal"
+        ? "Fatal"
+        : "Error";
+  const state = stateLabel(
+    issue,
+    serverTime,
+    archived,
+    filters.get("status") === "all",
   );
-}
-
-function Severity({
-  issue,
-  label,
-}: {
-  readonly issue: IssueListItem;
-  readonly label: string;
-}) {
-  return (
-    <span
-      className={`severity-icon severity-${issue.highestLevel}`}
-      title={label}
-    >
-      <Icon name={issue.highestLevel === "warn" ? "warning" : "error"} />
-    </span>
-  );
-}
-
-function Title({ issue }: { readonly issue: IssueListItem }) {
-  return (
-    <span className="issue-title-line">
-      <span className="issue-title">{issue.title}</span>
-      {issue.status === "resolved" ? (
-        <span className="status status-resolved">Resolved</span>
-      ) : null}
-    </span>
-  );
-}
-
-function eventCount(issue: IssueListItem): string {
   const count = issue.matchingCount;
-  return `${String(count)} ${count === 1 ? "event" : "events"}`;
-}
-
-function matchLabel(issue: IssueListItem, severity: string): string {
-  if (issue.matchingCount === issue.occurrenceCount) return severity;
-  return `${severity} · ${String(issue.matchingCount)} of ${String(issue.occurrenceCount)} events match`;
-}
-
-function severityLabel(level: IssueListItem["highestLevel"]): string {
-  if (level === "warn") return "Warning";
-  if (level === "fatal") return "Fatal";
-  return "Error";
+  const subset = count !== issue.occurrenceCount;
+  const outside = count - issue.bins.reduce((a, b) => a + b, 0);
+  const first = filters.get("sort")?.startsWith("first-");
+  const time = first ? issue.firstMatchingAt : issue.lastMatchingAt;
+  const statusHint =
+    state === "Regressed"
+      ? "Recurred after resolution. A manual reopen alone does not represent a new event."
+      : state === "Archived here"
+        ? "Hidden on this browser. Events and notifications continue."
+        : undefined;
+  async function copyId() {
+    try {
+      await navigator.clipboard.writeText(name);
+      setCopy("Copied");
+    } catch {
+      setCopy("Copy failed");
+    }
+  }
+  return (
+    <div
+      role={card ? "article" : "row"}
+      aria-label={card ? text : undefined}
+      aria-selected={card ? undefined : selection?.checked}
+      data-issue-row={issue.id}
+      className={"queue-row" + (selection?.checked ? " is-selected" : "")}
+    >
+      {selection ? (
+        <div role={cell} className="queue-selection">
+          <label className="issue-checkbox">
+            <input
+              type="checkbox"
+              data-issue-checkbox={issue.id}
+              aria-label={"Select issue " + String(issue.id) + ": " + text}
+              checked={selection.checked}
+              disabled={selection.disabled}
+              onChange={(e) =>
+                selection.onToggle(
+                  e.nativeEvent instanceof MouseEvent && e.nativeEvent.shiftKey,
+                )
+              }
+            />
+          </label>
+        </div>
+      ) : null}
+      <div className="queue-identity" role={cell}>
+        <span
+          className={"severity-icon level-" + issue.matchingLevel}
+          role="img"
+          aria-label={severity}
+          title={severity}
+        >
+          {issue.matchingLevel === "fatal" ? (
+            <svg
+              width="18"
+              height="18"
+              viewBox="0 0 24 24"
+              fill="currentColor"
+              aria-hidden="true"
+            >
+              <path d="M8 1h8l7 7v8l-7 7H8l-7-7V8Z" />
+              <path
+                d="M12 6v8m0 3v1"
+                stroke="var(--surface)"
+                strokeWidth="2.5"
+              />
+            </svg>
+          ) : (
+            <Icon
+              name={issue.matchingLevel === "warn" ? "warning" : "error"}
+              size={18}
+            />
+          )}
+        </span>
+        <a
+          href={path}
+          className="issue-table-link"
+          aria-label={name + " · " + label + " · " + text}
+          onClick={navigate}
+          onPointerEnter={(e) => {
+            if (e.pointerType === "mouse")
+              onPreview({
+                row: issue,
+                anchor: e.currentTarget,
+                explicit: false,
+              });
+          }}
+          onPointerLeave={onLeave}
+          onFocus={(e) => {
+            if (e.currentTarget.matches(":focus-visible"))
+              onPreview({
+                row: issue,
+                anchor: e.currentTarget,
+                explicit: false,
+              });
+          }}
+          onBlur={onLeave}
+        >
+          <span className="issue-title-line">
+            <span className="issue-title">{text}</span>
+            {state ? (
+              <span
+                className={
+                  "queue-state state-" + state.toLowerCase().split(" ")[0]
+                }
+                title={statusHint}
+              >
+                {filters.get("status") === "all" &&
+                issue.status === "unresolved" &&
+                state !== "Open" ? (
+                  <span>Open · </span>
+                ) : null}
+                {state}
+                {statusHint ? (
+                  <span className="sr-only">. {statusHint}</span>
+                ) : null}
+              </span>
+            ) : null}
+          </span>
+          <span className="queue-source">
+            <span className="queue-id">{name}</span>
+            <span className="queue-service">{label}</span>
+            {source.culprit ? (
+              <span className="queue-culprit">{source.culprit}</span>
+            ) : null}
+          </span>
+        </a>
+      </div>
+      <span className="queue-chart" role={cell}>
+        <Activity bins={issue.bins} from={chartFrom} to={chartTo} />
+        {outside > 0 ? <small>{outside} outside chart</small> : null}
+      </span>
+      <span role={cell} className="queue-count">
+        {subset ? (
+          <span className="match-count">
+            {count} of {issue.occurrenceCount}
+            <span className="sr-only"> events match</span>
+          </span>
+        ) : (
+          <>
+            {count}
+            <span className="sr-only"> retained events</span>
+          </>
+        )}
+      </span>
+      <span role={cell} className="queue-date">
+        <TimeValue value={time} serverTime={serverTime} />
+      </span>
+      <span className="queue-actions" role={cell}>
+        <button
+          type="button"
+          title="Copy ID"
+          aria-label={"Copy ID " + name}
+          onClick={() => void copyId()}
+          onBlur={() => setCopy(null)}
+        >
+          <Icon name={copy === "Copied" ? "check" : "copy"} size={16} />
+          {copy ? (
+            <span className="copy-note" role="status">
+              {copy}
+            </span>
+          ) : null}
+        </button>
+        <button
+          type="button"
+          aria-label={"Preview " + name}
+          title="Quick look"
+          onClick={(e) =>
+            onPreview({ row: issue, anchor: e.currentTarget, explicit: true })
+          }
+        >
+          <svg
+            width="18"
+            height="18"
+            viewBox="0 0 24 24"
+            fill="none"
+            stroke="currentColor"
+            strokeWidth="1.7"
+            aria-hidden="true"
+          >
+            <path d="M2 12q10-16 20 0-10 16-20 0Z" />
+            <circle cx="12" cy="12" r="3" />
+          </svg>
+        </button>
+      </span>
+    </div>
+  );
 }

@@ -70,7 +70,7 @@ describe("project-first issue list", () => {
     );
     expect(
       await screen.findByRole("link", {
-        name: "Invoice export failed during PDF rendering",
+        name: /Invoice export failed during PDF rendering$/,
       }),
     ).not.toBeNull();
   });
@@ -100,7 +100,7 @@ describe("project-first issue list", () => {
     expect(screen.getByRole("button", { name: /warn/i })).not.toBeNull();
     expect(
       await screen.findByRole("link", {
-        name: "Message delivery returned an invalid response",
+        name: /Message delivery returned an invalid response$/,
       }),
     ).not.toBeNull();
   });
@@ -207,7 +207,7 @@ describe("project-first issue list", () => {
     );
     expect(
       await screen.findByRole("link", {
-        name: "TimeoutError: upstream request exceeded 10s",
+        name: /TimeoutError: upstream request exceeded 10s$/,
       }),
     ).not.toBeNull();
     const query = operatorIssues.mock.calls.at(-1)?.[0];
@@ -260,7 +260,7 @@ describe("project-first issue list", () => {
 
 async function typeErrorLink(id: number) {
   const links = await screen.findAllByRole("link", {
-    name: "TypeError: Cannot read properties of undefined",
+    name: /TypeError: Cannot read properties of undefined$/,
   });
   const link = links.find(
     (el) =>
@@ -488,6 +488,11 @@ describe("bounded queue", () => {
       ...page.items[0]!,
       id: 1000 + i,
       title: "Item " + String(i),
+      source: {
+        ...page.items[0]!.source,
+        title: "Item " + String(i),
+        exceptionType: null,
+      },
     }));
     window.history.replaceState(
       {},
@@ -496,6 +501,45 @@ describe("bounded queue", () => {
     );
     return { api, page, rows };
   }
+  it("uses server time and generation for state and explains counts beyond the chart", async () => {
+    const { api, page, rows } = await synthetic();
+    const ages = [-1, 0, 86399999, 86400000, 5, 5, 5];
+    const items = ages.map((age, i) => ({
+      ...rows[i]!,
+      generation: i === 4 || i === 5 ? 2 : 1,
+      createdAt: new Date(Date.parse(page.serverTime) - age).toISOString(),
+      bins: [...Array<number>(23).fill(0), 1],
+      status: i === 5 ? ("resolved" as const) : ("unresolved" as const),
+    }));
+    window.history.replaceState({}, "", "/?project=intexuraos&status=all");
+    render(
+      <App
+        api={{ ...api, operatorIssues: async () => ({ ...page, items }) }}
+      />,
+    );
+    await screen.findByRole("link", { name: /Item 0/ });
+    const states = Array.from(
+      document.querySelectorAll("[data-issue-row]"),
+      (row) => row.querySelector(".queue-state")?.textContent?.split(". ")[0],
+    );
+    expect(states).toEqual([
+      "Open",
+      "Open · New",
+      "Open · New",
+      "Open",
+      "Open · Regressed",
+      "Resolved",
+      "Open · New",
+    ]);
+    expect(screen.getByText(/manual reopen alone/)).not.toBeNull();
+    expect(screen.getAllByText(/outside chart/)).toHaveLength(items.length);
+    const first = document.querySelector(
+      "[data-issue-row] a",
+    ) as HTMLAnchorElement;
+    expect(new URL(first.href).searchParams.get("event")).toBe(
+      items[0]!.matchingEventId,
+    );
+  });
   it("distinguishes no projects from unavailable results and permits an explicit restart after an invalid cursor", async () => {
     const { api, page, rows } = await synthetic();
     window.history.replaceState({}, "", "/");
@@ -539,7 +583,14 @@ describe("bounded queue", () => {
       if (cursor === "one")
         return {
           ...page,
-          items: [{ ...rows[0]!, title: "Changed" }, ...rows.slice(50, 99)],
+          items: [
+            {
+              ...rows[0]!,
+              title: "Changed",
+              source: { ...rows[0]!.source, title: "Changed" },
+            },
+            ...rows.slice(50, 99),
+          ],
           nextCursor: "two",
           facets: null,
         };

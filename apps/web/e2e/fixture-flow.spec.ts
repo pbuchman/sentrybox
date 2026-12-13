@@ -123,7 +123,7 @@ test("ordinary issue links open newest evidence and deep links select a retained
   await expect(rail.getByRole("button", { pressed: true })).toContainText(
     "11:56:00 UTC",
   );
-  expect(new URL(page.url()).searchParams.has("event")).toBe(false);
+  expect(new URL(page.url()).searchParams.get("event")).toBe("fixture-41-0");
 
   await page.goto("/organizations/example/issues/41/events/fixture-41-80/");
   await expect(rail.getByRole("button", { pressed: true })).toContainText(

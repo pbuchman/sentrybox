@@ -1,0 +1,531 @@
+import { writeFile } from "node:fs/promises";
+import { test, expect, type Locator, type Page } from "@playwright/test";
+import {
+  installSeed,
+  queueQuery,
+  eightFilters,
+  issueOrder,
+  rowIds,
+} from "./refined-seed.js";
+
+const issueLinks = (page: Page) => page.locator('a[href*="issue="]');
+const master = (page: Page) =>
+  page.getByRole("checkbox", { name: /^Select displayed issues/ });
+const forIssue = (page: Page, id: number) =>
+  page.locator('[data-issue-checkbox="' + String(id) + '"]');
+async function ready(page: Page, query = queueQuery) {
+  await page.goto("/?" + query);
+  await expect(issueLinks(page).first()).toBeVisible();
+  await page.evaluate(() => document.fonts.ready);
+}
+async function measure(page: Page) {
+  return issueLinks(page).evaluateAll((links) => {
+    const bar = document.querySelector(".issue-selection-actions");
+    const bottom =
+      bar && getComputedStyle(bar).position === "fixed"
+        ? bar.getBoundingClientRect().top
+        : innerHeight;
+    const rects = links.map((link) =>
+      link
+        .closest("tr,article,[role=row],[role=article]")!
+        .getBoundingClientRect(),
+    );
+    return {
+      names: links.map((link) => link.getAttribute("aria-label")),
+      firstY: rects[0]!.y,
+      complete: rects.filter(
+        (r) => r.height > 0 && r.y >= 0 && r.bottom <= bottom,
+      ).length,
+      width: document.documentElement.scrollWidth,
+      height: rects[0]!.height,
+    };
+  });
+}
+async function hit(page: Page, target: Locator) {
+  const box = await target.evaluate((el) => {
+    const r = el.getBoundingClientRect(),
+      x = r.x + r.width / 2,
+      y = r.top + r.height / 2;
+    const top = document.elementFromPoint(x, y);
+    return {
+      x,
+      y,
+      tag: top?.tagName,
+      type: top?.getAttribute("type"),
+      correct: el === top,
+      withinRail: Boolean(top?.closest(".project-rail")),
+    };
+  });
+  expect(box).toMatchObject({
+    correct: true,
+    tag: "INPUT",
+    type: "checkbox",
+    withinRail: false,
+  });
+  await page.mouse.click(box.x, box.y);
+  await expect(target).toBeChecked();
+  await expect(target).toBeFocused();
+  await page.keyboard.press("Space");
+  await expect(target).not.toBeChecked();
+  expect(new URL(page.url()).searchParams.get("project")).toBe("shop-api");
+  return box;
+}
+
+test("F01 master and visible rows own their centres beside both long names", async ({
+  page,
+}, info) => {
+  await installSeed(page);
+  await ready(page);
+  const hits = [];
+  for (const width of [761, 768, 1280, 1440, 1462, 1463, 1920]) {
+    await page.setViewportSize({ width, height: 800 });
+    await expect(page.getByRole("table", { name: "Issues" })).toBeVisible();
+    const contained = await page
+      .locator(".project-rail")
+      .evaluate((rail) =>
+        Array.from(rail.querySelectorAll("button.project-link")).every(
+          (el) =>
+            el.getBoundingClientRect().right <=
+            rail.getBoundingClientRect().right,
+        ),
+      );
+    expect(contained).toBe(true);
+    for (const offset of [0, 120, 240]) {
+      const reached = await page.evaluate((y) => {
+        window.scrollTo({ top: y, behavior: "instant" });
+        return scrollY;
+      }, offset);
+      if (offset && reached === 0) continue;
+      const toggle = master(page);
+      await expect(toggle).toBeInViewport({ ratio: 1 });
+      const before = (await measure(page)).firstY;
+      const all = await hit(page, toggle);
+      const id = await page
+        .locator("[data-issue-checkbox]")
+        .evaluateAll(
+          (els, minY) =>
+            Number(
+              els
+                .find((el) => el.getBoundingClientRect().y > minY + 24)
+                ?.getAttribute("data-issue-checkbox"),
+            ),
+          all.y,
+        );
+      expect(id).toBeGreaterThan(0);
+      const one = await hit(page, forIssue(page, id));
+      expect((await measure(page)).firstY).toBe(before);
+      hits.push({ width, offset, reached, all, one });
+    }
+  }
+  await writeFile(info.outputPath("hits.json"), JSON.stringify(hits));
+  await info.attach("pointer centres", {
+    body: JSON.stringify(hits),
+    contentType: "application/json",
+  });
+});
+
+test("V01 U01 stable density, names, source, exact chart and no eager detail access", async ({
+  page,
+}, info) => {
+  const { facts, requests } = await installSeed(page);
+  const results = [];
+  for (const [width, height, minimum, filtered] of [
+    [1280, 800, 8, false],
+    [1440, 900, 9, false],
+    [761, 800, 4, false],
+    [1280, 800, 7, true],
+    [1440, 900, 8, true],
+    [390, 844, 1, true],
+  ] as const) {
+    await page.setViewportSize({ width, height });
+    await ready(page, filtered ? eightFilters : queueQuery);
+    const before = await measure(page);
+    results.push({ width, height, filtered, ...before });
+    await page.screenshot({
+      path: info.outputPath(
+        String(width) + (filtered ? "-filtered" : "") + ".png",
+      ),
+    });
+    expect(before.names).toHaveLength(filtered ? 8 : 13);
+    expect(new Set(before.names).size).toBe(before.names.length);
+    const ids = await rowIds(page);
+    ids.forEach((id, i) => {
+      const event = facts.groups
+        .find((g) => g.id === id)!
+        .events.find((e) => !filtered || e.environment === "staging")!;
+      expect(before.names[i]).toBe(
+        "shop-api#" +
+          String(id) +
+          " · " +
+          (event.serverName ?? "Unknown service") +
+          " · " +
+          event.title,
+      );
+    });
+    expect(before.complete).toBeGreaterThanOrEqual(minimum);
+    if (width >= 761) expect(before.firstY).toBeLessThanOrEqual(220);
+    if (width >= 1280) {
+      expect(before.height).toBeGreaterThanOrEqual(56);
+      expect(before.height).toBeLessThanOrEqual(64);
+    }
+    await expect(page.locator(".activity").first().locator("i")).toHaveCount(
+      24,
+    );
+    await forIssue(page, ids[0]!).check();
+    const selected = await measure(page);
+    results.push({ width, height, filtered, selected: true, ...selected });
+    expect(selected.firstY).toBe(before.firstY);
+    expect(selected.complete).toBeGreaterThanOrEqual(minimum);
+    await expect(
+      page.getByRole("button", { name: "Resolve 1 issue" }),
+    ).toBeInViewport();
+    await page.screenshot({
+      path: info.outputPath(
+        String(width) + (filtered ? "-filtered" : "") + "-selected.png",
+      ),
+    });
+  }
+  expect(requests.filter((u) => u.pathname.includes("/events/"))).toHaveLength(
+    0,
+  );
+  await writeFile(info.outputPath("density.json"), JSON.stringify(results));
+  await info.attach("density", {
+    body: JSON.stringify(results),
+    contentType: "application/json",
+  });
+});
+
+test("U04 dates and first three IDs follow the actual order for the matching event set", async ({
+  page,
+}) => {
+  const { facts } = await installSeed(page);
+  for (const subset of [false, true]) {
+    await ready(page, subset ? eightFilters : queueQuery);
+    for (const sort of ["first-asc", "first-desc", "last-asc", "last-desc"]) {
+      const groups = facts.groups
+        .map((g) => ({
+          ...g,
+          events: g.events.filter(
+            (e) => !subset || e.environment === "staging",
+          ),
+        }))
+        .filter((g) => g.events.length);
+      const ids = issueOrder(groups, sort);
+      await page
+        .getByRole("combobox", { name: "Sort issues" })
+        .selectOption(sort);
+      await expect.poll(() => rowIds(page)).toEqual(ids);
+      const first = sort.startsWith("first");
+      await expect(
+        page.getByRole("columnheader", {
+          name: first ? /First seen/ : /Last seen/,
+        }),
+      ).toBeVisible();
+      for (const [i, id] of ids.slice(0, 3).entries()) {
+        const events = groups.find((g) => g.id === id)!.events;
+        const timestamp = events.at(first ? -1 : 0)!.occurredAt;
+        const time = page.locator(".queue-row time").nth(i);
+        await expect(time).toHaveAttribute("datetime", timestamp);
+        await time.focus();
+        await expect(time).toBeFocused();
+        await expect(time.locator(".utc-hint")).toBeVisible();
+        await expect(time).toHaveAccessibleDescription(
+          new RegExp(timestamp.slice(0, 19).replace("T", " ")),
+        );
+      }
+    }
+  }
+});
+
+test("F06 focus, Escape, deliberate touch, copy and a single direct navigation", async ({
+  page,
+}) => {
+  const { requests } = await installSeed(page);
+  await ready(page);
+  const title = page.getByRole("link", {
+    name: /^shop-api#1 · whatsapp-service/,
+  });
+  const popup = page.getByRole("region", { name: "Quick look" });
+  await title.focus();
+  await expect(popup).toContainText("handleWebhook");
+  await expect(popup).toContainText("production");
+  await expect(title).toBeFocused();
+  await page.keyboard.press("Escape");
+  await expect(popup).toHaveCount(0);
+  await expect(title).toBeFocused();
+  await page
+    .getByRole("button", { name: "Copy ID shop-api#1", exact: true })
+    .click();
+  await expect(page).not.toHaveURL(/issue=/);
+  await page
+    .getByRole("button", { name: "Preview shop-api#10", exact: true })
+    .click();
+  await expect(popup).toContainText(/No application frame/);
+  await page.keyboard.press("Escape");
+  await expect(
+    page.getByRole("button", { name: "Preview shop-api#10", exact: true }),
+  ).toBeFocused();
+  await title.hover();
+  await expect(popup).toContainText("handleWebhook");
+  await title.click();
+  await expect(page).toHaveURL(/issue=1(&|$)/);
+  expect(
+    requests.filter((u) => u.pathname.endsWith("by-id")).length,
+  ).toBeGreaterThan(0);
+  await page.goBack();
+  await title.focus();
+  await page.keyboard.press("Enter");
+  await expect(page).toHaveURL(/issue=1(&|$)/);
+});
+
+test("V05 V06 long filters and rotation keep selection, focus, sort and controls inside the page", async ({
+  page,
+}) => {
+  await installSeed(page);
+  await ready(page, queueQuery + "&sort=severity-desc");
+  const target = forIssue(page, 1);
+  await target.check();
+  for (const width of [
+    320, 390, 759, 760, 761, 768, 805, 831, 832, 980, 1280,
+  ]) {
+    await page.setViewportSize({ width, height: 800 });
+    await expect(target).toBeChecked();
+    await expect(target).toBeFocused();
+    expect(
+      await page.evaluate(
+        () => document.documentElement.scrollWidth <= innerWidth,
+      ),
+    ).toBe(true);
+    expect(
+      await page
+        .getByRole("combobox", { name: "Sort issues" })
+        .evaluate((el) => el.scrollWidth <= el.clientWidth),
+    ).toBe(true);
+  }
+  await page.keyboard.press("Tab");
+  await expect(
+    page
+      .locator('a[href*="issue=1"]')
+      .first()
+      .and(page.locator(":focus"))
+      .or(page.locator('[aria-label^="shop-api#1 ·"]:focus')),
+  ).toHaveCount(1);
+  const search = page.getByRole("searchbox", { name: "Search issues" });
+  await search.fill("x".repeat(300));
+  await search.press("Enter");
+  for (const width of [320, 390, 759, 760, 761, 768, 805, 831, 832, 980]) {
+    await page.setViewportSize({ width, height: 800 });
+    expect(
+      await page.evaluate(
+        () => document.documentElement.scrollWidth <= innerWidth,
+      ),
+    ).toBe(true);
+  }
+});
+test("V07 text, focus and selected states in Light and Dark have measurable contrast", async ({
+  page,
+}, info) => {
+  await installSeed(page);
+  await ready(page);
+  for (const colorScheme of ["light", "dark"] as const) {
+    await page.emulateMedia({ colorScheme });
+    const first = forIssue(page, 2);
+    await first.check();
+    await first.focus();
+    await page.keyboard.press("Tab");
+    const link = page.getByRole("link", { name: /^shop-api#2 ·/ });
+    await expect(link).toBeFocused();
+    const sample = () =>
+      page.evaluate(() => {
+        function lum(color: string) {
+          const [r, g, b] = color
+            .match(/[0-9.]+/gu)!
+            .slice(0, 3)
+            .map((value) => Number(value) / 255)
+            .map((v) =>
+              v <= 0.04045 ? v / 12.92 : ((v + 0.055) / 1.055) ** 2.4,
+            );
+          return 0.2126 * r! + 0.7152 * g! + 0.0722 * b!;
+        }
+        const ratio = (a: string, b: string) =>
+          (Math.max(lum(a), lum(b)) + 0.05) / (Math.min(lum(a), lum(b)) + 0.05);
+        function background(el: Element): string {
+          const color = getComputedStyle(el).backgroundColor;
+          if (color === "rgba(0, 0, 0, 0)" && el.parentElement)
+            return background(el.parentElement);
+          return color;
+        }
+        const items = [
+          ...document.querySelectorAll(
+            ".issue-title,.queue-service,.queue-id,.queue-state,.queue-count,.queue-time>span:nth-child(2),.status-tabs button,.issue-selection-actions button,.project-link,.result-count",
+          ),
+        ].filter((el) => el.getBoundingClientRect().height);
+        const active = document.activeElement!;
+        return {
+          focusColor: getComputedStyle(active).outlineColor,
+          surface: background(active),
+          focus: ratio(
+            getComputedStyle(active).outlineColor,
+            background(active),
+          ),
+          text: Math.min(
+            ...items.map((el) =>
+              ratio(getComputedStyle(el).color, background(el)),
+            ),
+          ),
+          outline: getComputedStyle(active).outlineStyle,
+          shadow: getComputedStyle(
+            document.querySelector(".queue-row.is-selected")!,
+          ).boxShadow,
+        };
+      });
+    const immediate = await sample();
+    await page.evaluate(() =>
+      Promise.all(
+        document
+          .getAnimations()
+          .filter((a) => a instanceof CSSTransition)
+          .map((a) => a.finished.catch(() => undefined)),
+      ),
+    );
+    const metrics = await sample();
+
+    await writeFile(
+      info.outputPath(colorScheme + ".json"),
+      JSON.stringify({ immediate, metrics }),
+    );
+    await info.attach(colorScheme + " contrast", {
+      body: JSON.stringify(metrics),
+      contentType: "application/json",
+    });
+    expect(immediate.focus).toBeGreaterThanOrEqual(3);
+    expect(immediate.text).toBeGreaterThanOrEqual(4.5);
+    expect(metrics.outline).not.toBe("none");
+    expect(metrics.shadow).not.toBe("none");
+    expect(metrics.focus).toBeGreaterThanOrEqual(3);
+    expect(metrics.text).toBeGreaterThanOrEqual(4.5);
+    await page.screenshot({ path: info.outputPath(colorScheme + ".png") });
+    await first.uncheck();
+  }
+  for (const severity of ["Warning", "Error", "Fatal"]) {
+    await expect(
+      page.getByRole("img", { name: severity, exact: true }).first(),
+    ).toBeVisible();
+  }
+});
+
+test("F06 ignores a late preview, permits modified clicks, and never makes a disabled project actionable", async ({
+  page,
+}, info) => {
+  await installSeed(page);
+  const delayed = Promise.withResolvers<void>();
+  await page.route("**/api/issues/1/events/by-id?*", async (route) => {
+    await delayed.promise;
+    await route.fallback();
+  });
+  await ready(page);
+  const preview = page.getByRole("region", { name: "Quick look" });
+  const one = page.getByRole("button", {
+    name: "Preview shop-api#1",
+    exact: true,
+  });
+  await one.click();
+  await expect(preview).toContainText("Loading frame");
+  await page
+    .getByRole("button", { name: "Preview shop-api#2", exact: true })
+    .click();
+  await expect(preview).toContainText("checkout-worker");
+  await expect(preview).toContainText("run1");
+  delayed.resolve();
+  await expect(preview).not.toContainText("handleWebhook");
+  await page.screenshot({ path: info.outputPath("preview.png") });
+  await page.keyboard.press("Escape");
+  const link = page.getByRole("link", { name: /^shop-api#2 ·/ });
+  // Observe cancellation after the application click handler. Prevent this
+  // specific synthetic event from actually opening platform-specific UI.
+  expect(
+    await link.evaluate((el) =>
+      ["metaKey", "ctrlKey", "altKey", "shiftKey"].map((key) => {
+        let native = false;
+        window.addEventListener(
+          "click",
+          (e) => {
+            native = !e.defaultPrevented;
+            e.preventDefault();
+          },
+          { once: true },
+        );
+        el.dispatchEvent(
+          new MouseEvent("click", {
+            bubbles: true,
+            cancelable: true,
+            [key]: true,
+          }),
+        );
+        return native;
+      }),
+    ),
+  ).toEqual([true, true, true, true]);
+  for (const kind of ["modified", "middle"]) {
+    const popup = page.context().waitForEvent("page");
+    if (kind === "modified") await link.click({ modifiers: ["ControlOrMeta"] });
+    else await link.click({ button: "middle" });
+    const other = await popup;
+    await expect(other).toHaveURL(/issue=2&event=/);
+    await other.close();
+  }
+  expect(new URL(page.url()).searchParams.has("issue")).toBe(false);
+  await ready(page, "project=disabled");
+  await expect(
+    page.getByRole("checkbox", { name: /^Select issue/ }),
+  ).toHaveCount(0);
+  await expect(page.getByText(/disabled · Read only/)).toBeVisible();
+});
+test.describe("phone gestures", () => {
+  test.use({ hasTouch: true, viewport: { width: 390, height: 844 } });
+  test("touch preview and ID copy are separate from the link", async ({
+    page,
+  }) => {
+    await installSeed(page);
+    await ready(page);
+    const preview = page.getByRole("button", {
+      name: "Preview shop-api#1",
+      exact: true,
+    });
+    const copy = page.getByRole("button", {
+      name: "Copy ID shop-api#1",
+      exact: true,
+    });
+    for (const target of [
+      preview,
+      copy,
+      page.locator('[data-issue-row="1"] label'),
+    ]) {
+      const box = await target.boundingBox();
+      expect(box?.height).toBeGreaterThanOrEqual(44);
+      expect(box?.width).toBeGreaterThanOrEqual(44);
+    }
+    await preview.tap();
+    await expect(
+      page.getByRole("region", { name: "Quick look" }),
+    ).toContainText("handleWebhook");
+    await page.getByRole("button", { name: "Close quick look" }).tap();
+    await copy.tap();
+    await expect(page).not.toHaveURL(/issue=/);
+    await page.getByRole("link", { name: /^shop-api#1 ·/ }).tap();
+    await expect(page).toHaveURL(/issue=1&event=/);
+  });
+});
+test("selects a range in loaded order and clears the anchor after clearing selection", async ({
+  page,
+}) => {
+  await installSeed(page);
+  await ready(page);
+  const ids = await rowIds(page);
+  await forIssue(page, ids[2]!).click();
+  await forIssue(page, ids[6]!).click({ modifiers: ["Shift"] });
+  await expect(page.locator("[data-issue-checkbox]:checked")).toHaveCount(5);
+  await page.getByRole("button", { name: "Clear selection" }).click();
+  await forIssue(page, ids[8]!).click({ modifiers: ["Shift"] });
+  await expect(page.locator("[data-issue-checkbox]:checked")).toHaveCount(1);
+});

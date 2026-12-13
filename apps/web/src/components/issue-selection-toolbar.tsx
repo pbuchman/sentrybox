@@ -1,6 +1,9 @@
 import { useLayoutEffect, useRef } from "react";
 
 interface IssueSelectionToolbarProps {
+  readonly mobile: boolean;
+  readonly readOnly: boolean;
+  readonly dateLabel: string;
   readonly displayed: number;
   readonly selected: number;
   readonly resolvable: number;
@@ -19,6 +22,9 @@ export function issueCount(count: number): string {
 }
 
 export function IssueSelectionToolbar({
+  mobile,
+  readOnly,
+  dateLabel,
   displayed,
   selected,
   resolvable,
@@ -42,35 +48,63 @@ export function IssueSelectionToolbar({
     }
   }, [displayed, selected]);
 
+  const heading = mobile ? undefined : "columnheader";
   return (
     <div
-      className={`issue-selection-toolbar${selected > 0 ? " issue-selection-toolbar-active" : ""}`}
-      role="group"
-      aria-label="Issue selection"
+      className={"queue-header" + (selected > 0 ? " has-selection" : "")}
+      role={mobile ? "group" : "row"}
+      aria-label={mobile ? "Issue selection" : undefined}
     >
-      <label className="issue-select-displayed">
-        <input
-          ref={masterRef}
-          type="checkbox"
-          checked={displayed > 0 && selected === displayed}
-          onChange={onToggleAll}
-          disabled={disabled || displayed === 0}
-        />
-        <span>Select displayed issues ({displayed})</span>
-      </label>
-      {selected > 0 ? (
-        <div className="issue-selection-actions">
+      {!readOnly ? (
+        <div role={heading} className="queue-selection">
+          <label className="issue-select-displayed">
+            <input
+              ref={masterRef}
+              type="checkbox"
+              checked={displayed > 0 && selected === displayed}
+              onChange={onToggleAll}
+              disabled={disabled || displayed === 0}
+            />
+            <span className="sr-only">
+              Select displayed issues ({displayed})
+            </span>
+          </label>
+        </div>
+      ) : null}
+      <span className="queue-identity" role={heading}>
+        {mobile && !readOnly ? "Select displayed issues" : "Issue"}
+      </span>
+      <span className="queue-chart" role={heading}>
+        Activity
+      </span>
+      <span className="queue-count" role={heading}>
+        Events
+      </span>
+      <span className="queue-date" role={heading}>
+        {dateLabel}
+      </span>
+      <span className="queue-actions" role={heading}>
+        <span className="sr-only">Actions</span>
+      </span>
+      {selected > 0 && !readOnly ? (
+        <div
+          className="issue-selection-actions"
+          role={mobile ? "group" : "columnheader"}
+          aria-label="Issue selection"
+        >
           <span>{issueCount(selected)} selected</span>
           <button
             type="button"
             className="button issue-clear-selection"
+            aria-label="Clear selection"
+            title="Clear selection"
             disabled={disabled}
             onClick={() => {
               returnToMaster.current = true;
               onClear();
             }}
           >
-            Clear selection
+            <span aria-hidden="true">×</span> <span>Clear selection</span>
           </button>
           {archivable > 0 ? (
             <button

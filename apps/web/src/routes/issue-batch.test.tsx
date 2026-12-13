@@ -13,7 +13,8 @@ import type { IssueMutationResult, OperatorApi } from "../api/client.js";
 import { createFixtureApi } from "../api/fixture-api.js";
 import { App } from "../app.js";
 
-const TITLE = "TypeError: Cannot read properties of undefined";
+const TITLE =
+  /^intexuraos#41 · .+ · TypeError: Cannot read properties of undefined$/;
 
 async function open(
   api: OperatorApi = createFixtureApi(),
@@ -51,7 +52,16 @@ async function setupPaginated() {
   const first = response.items.find((i) => i.id === 41),
     second = response.items.find((i) => i.id === 42);
   if (!first || !second) throw new Error("Missing synthetic issues");
-  const extra = { ...second, id: 304, title: "Synthetic additional issue" };
+  const extra = {
+    ...second,
+    id: 304,
+    title: "Synthetic additional issue",
+    source: {
+      ...second.source,
+      title: "Synthetic additional issue",
+      exceptionType: null,
+    },
+  };
   return { base, response, first, second, extra };
 }
 
@@ -89,6 +99,7 @@ describe("batch issue list", () => {
       ...extra,
       id: 999,
       title: "Foreign issue",
+      source: { ...extra.source, title: "Foreign issue" },
       project: { ...extra.project, slug: "billing-portal" },
     };
     const operatorIssues = vi.fn(async (filters: URLSearchParams) =>
@@ -117,7 +128,9 @@ describe("batch issue list", () => {
       screen.getByRole("checkbox", { name: /^Select displayed issues/ }),
     );
     await userEvent.click(screen.getByRole("button", { name: "Load more" }));
-    await screen.findByRole("link", { name: extra.title });
+    await screen.findByRole("link", {
+      name: /^intexuraos#304 · .+ · Synthetic additional issue$/,
+    });
     expect(
       screen.queryByRole("checkbox", { name: /Select issue .*Foreign issue/ }),
     ).toBeNull();
@@ -201,7 +214,11 @@ describe("batch issue list", () => {
       }),
     );
     expect(screen.queryByRole("link", { name: TITLE })).toBeNull();
-    expect(screen.queryByRole("link", { name: extra.title })).toBeNull();
+    expect(
+      screen.queryByRole("link", {
+        name: /^intexuraos#304 · .+ · Synthetic additional issue$/,
+      }),
+    ).toBeNull();
     expect((checkboxes()[0] as HTMLInputElement).checked).toBe(false);
     expect(mutateIssue.mock.calls).toEqual([
       ["delete", first.id],
@@ -254,7 +271,9 @@ describe("batch issue list", () => {
       );
       window.dispatchEvent(new PopStateEvent("popstate"));
     });
-    await screen.findByRole("link", { name: second.title });
+    await screen.findByRole("link", {
+      name: /^intexuraos#42 · .+ · TimeoutError:/,
+    });
     expect((checkboxes()[0] as HTMLInputElement).disabled).toBe(true);
     oldBatchDrained = true;
     await act(async () => pending.complete("confirmed"));
@@ -267,7 +286,7 @@ describe("batch issue list", () => {
     await waitFor(() =>
       expect((checkboxes()[0] as HTMLInputElement).disabled).toBe(false),
     );
-    expect(screen.queryByRole("link", { name: first.title })).toBeNull();
+    expect(screen.queryByRole("link", { name: TITLE })).toBeNull();
     expect(mutateIssue).toHaveBeenCalledTimes(3);
     expect(screen.queryByText(/Delete:.* confirmed/i)).toBeNull();
   });
@@ -309,7 +328,9 @@ describe("batch issue list", () => {
     );
     await open({ ...base, operatorIssues, mutateIssue });
     await userEvent.click(screen.getByRole("button", { name: "Load more" }));
-    await screen.findByRole("link", { name: extra.title });
+    await screen.findByRole("link", {
+      name: /^intexuraos#304 · .+ · Synthetic additional issue$/,
+    });
     await userEvent.click(
       screen.getByRole("checkbox", {
         name: new RegExp(`^Select issue ${String(first.id)}:`),
@@ -368,12 +389,16 @@ describe("batch issue list", () => {
     expect(screen.queryByText("Loading projects…")).toBeNull();
     expect(listProjects).toHaveBeenCalledTimes(1);
     // The persistent catalogue now lets the replacement route load at once.
-    await screen.findByRole("link", { name: second.title });
+    await screen.findByRole("link", {
+      name: /^intexuraos#42 · .+ · TimeoutError:/,
+    });
 
     await act(async () => {
       mutation.complete("confirmed");
     });
-    await screen.findByRole("link", { name: second.title });
+    await screen.findByRole("link", {
+      name: /^intexuraos#42 · .+ · TimeoutError:/,
+    });
     expect(
       operatorIssues.mock.calls.filter(
         ([filters]) => filters.get("status") === "resolved",
