@@ -1,7 +1,8 @@
-import type { ReactNode } from "react";
+import { useRef, type ReactNode } from "react";
 import type { SystemStatus } from "../api/client.js";
 import type { ProjectEntry } from "../api/project-contract.js";
-import { Icon } from "./icons.js";
+import { usePreferences } from "../preferences.js";
+import { CubeMark, Icon } from "./icons.js";
 import { useMedia } from "./use-media.js";
 
 interface AppShellProps {
@@ -24,6 +25,7 @@ export function AppShell({
   children,
 }: AppShellProps) {
   const mobile = useMedia("(max-width: 760px)");
+  const { prefs, change, failed, source } = usePreferences();
   const active = projects.find((project) => project.slug === activeProjectSlug);
   const healthy =
     system?.status === "ok" &&
@@ -31,13 +33,31 @@ export function AppShell({
     system.outbox.deadLetter === 0;
 
   return (
-    <div className="product-shell" inert={inert}>
+    <div
+      className={
+        prefs.expanded ? "product-shell" : "product-shell is-collapsed"
+      }
+      inert={inert}
+    >
       {mobile ? null : (
         <aside className="project-rail" aria-label="Project navigation">
           <a className="brand" href="/">
-            <Icon name="box" className="brand-icon" size={30} />
+            <CubeMark variant="dark" />
             <span>SentryBox</span>
           </a>
+          <button
+            type="button"
+            className="rail-tool"
+            aria-expanded={prefs.expanded}
+            aria-label={
+              prefs.expanded ? "Collapse navigation" : "Expand navigation"
+            }
+            title={prefs.expanded ? "Collapse navigation" : "Expand navigation"}
+            onClick={() => change({ expanded: !prefs.expanded })}
+          >
+            <Icon name="panel" size={18} />
+            <span>Collapse navigation</span>
+          </button>
           <nav className="project-navigation" aria-label="Projects">
             <div className="project-navigation-heading">
               <h2>Projects</h2>
@@ -73,7 +93,9 @@ export function AppShell({
               </ul>
             )}
           </nav>
+          <Appearance />
           <div
+            title={system === null ? "System unavailable" : systemLabel(system)}
             className={healthy ? "system-state is-healthy" : "system-state"}
             aria-live="polite"
           >
@@ -91,9 +113,10 @@ export function AppShell({
       {mobile ? (
         <div className="mobile-app-header">
           <a className="brand" href="/">
-            <Icon name="box" className="brand-icon" size={28} />
+            <CubeMark variant="dark" />
             <span>SentryBox</span>
           </a>
+          <Appearance />
         </div>
       ) : null}
       <div className="product-main">
@@ -120,6 +143,16 @@ export function AppShell({
               </select>
             </label>
             <NewProjectButton onNewProject={onNewProject} />
+          </div>
+        ) : null}
+        {source === "fixture" ? (
+          <div className="demo-label">
+            Demo · Synthetic data · Clock fixed at 30 Jul 2026, 12:00 UTC
+          </div>
+        ) : null}
+        {failed ? (
+          <div className="storage-warning" role="status">
+            Local preferences unavailable or not saved. Check browser storage.
           </div>
         ) : null}
         {children}
@@ -150,4 +183,69 @@ function systemLabel(system: SystemStatus): string {
   }
   if (system.status === "not_ready") return "System starting";
   return "System healthy";
+}
+
+function Appearance() {
+  const { prefs, change, failed, clear } = usePreferences();
+  const panel = useRef<HTMLDialogElement>(null);
+  return (
+    <>
+      <button
+        className="rail-tool"
+        type="button"
+        aria-label="Appearance"
+        aria-haspopup="dialog"
+        title="Appearance"
+        onClick={() => panel.current?.showModal()}
+      >
+        <Icon name="appearance" size={18} />
+        <span>Appearance</span>
+      </button>
+      <dialog
+        className="preference-dialog"
+        ref={panel}
+        aria-labelledby="appearance-title"
+      >
+        <div className="dialog-heading">
+          <h2 id="appearance-title">Appearance</h2>
+          <button
+            type="button"
+            aria-label="Close appearance"
+            className="button"
+            onClick={() => panel.current?.close()}
+          >
+            <Icon name="close" />
+          </button>
+        </div>
+        <fieldset>
+          <legend>Theme</legend>
+          {(["system", "light", "dark"] as const).map((theme) => (
+            <label key={theme}>
+              <input
+                type="radio"
+                name="theme"
+                checked={prefs.theme === theme}
+                onChange={() => change({ theme })}
+              />
+              {theme[0]?.toUpperCase()}
+              {theme.slice(1)}
+            </label>
+          ))}
+        </fieldset>
+        <p>
+          Everyone using this browser profile shares these settings. Clearing
+          removes saved views, archive markers and preferences for this data
+          source.
+        </p>
+        <button className="button" type="button" onClick={() => clear()}>
+          Clear local preferences
+        </button>
+        {failed ? (
+          <p role="alert">
+            Preferences unavailable or not saved. Check browser storage.
+          </p>
+        ) : null}
+      </dialog>
+    </>
+  );
 }

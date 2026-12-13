@@ -1,6 +1,9 @@
+import type { ReactElement } from "react";
 interface IconProps {
   readonly name:
     | "back"
+    | "panel"
+    | "appearance"
     | "box"
     | "check"
     | "check-circle"
@@ -78,6 +81,18 @@ export function ErrorIcon(props: NamedIconProps) {
 }
 
 const iconPaths = {
+  panel: (
+    <>
+      <rect x="3" y="4" width="18" height="16" rx="2" />
+      <path d="M9 4v16" />
+    </>
+  ),
+  appearance: (
+    <>
+      <circle cx="12" cy="12" r="9" />
+      <path d="M12 3a9 9 0 0 0 0 18Z" fill="currentColor" />
+    </>
+  ),
   back: (
     <>
       <path d="m15 18-6-6 6-6" />
@@ -168,3 +183,29 @@ const iconPaths = {
     </>
   ),
 } as const;
+
+export function CubeMark({
+  variant,
+}: {
+  variant: "light" | "dark" | "mono";
+}): ReactElement {
+  const [top, left, right] =
+    variant === "dark"
+      ? ["#edeaff", "#b7acff", "#8f7eff"]
+      : variant === "light"
+        ? ["#887ae0", "#5145a6", "#362d78"]
+        : ["currentColor", "currentColor", "currentColor"];
+  return (
+    <svg
+      className="brand-icon"
+      width="28"
+      height="28"
+      viewBox="0 0 32 32"
+      aria-hidden="true"
+    >
+      <path fill={top} d="M16 3 29 10 16 17 3 10Z" />
+      <path fill={left} d="M3 12 15 19V30L3 23Z" />
+      <path fill={right} d="M29 12 17 19V30L29 23Z" />
+    </svg>
+  );
+}

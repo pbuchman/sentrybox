@@ -1,3 +1,8 @@
+import {
+  PreferencesContext,
+  usePreferenceState,
+  type Source,
+} from "./preferences.js";
 import { flushSync } from "react-dom";
 import { useBatchGate } from "./use-batch-gate.js";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
@@ -14,6 +19,7 @@ import "./styles/app.css";
 
 interface AppProps {
   readonly api?: OperatorApi;
+  readonly source?: Source;
   readonly readOnly?: boolean;
 }
 
@@ -31,7 +37,15 @@ interface IssueRoute {
   readonly returnPath: string | undefined;
 }
 
-export function App({ api: suppliedApi, readOnly = false }: AppProps) {
+export function App(props: AppProps) {
+  return <Application key={props.source ?? "live"} {...props} />;
+}
+function Application({
+  api: suppliedApi,
+  readOnly = false,
+  source = "live",
+}: AppProps) {
+  const preferences = usePreferenceState(source);
   const batchGate = useBatchGate();
   const { invalidate } = batchGate;
   const api = useMemo(() => suppliedApi ?? createApiClient(), [suppliedApi]);
@@ -94,7 +108,7 @@ export function App({ api: suppliedApi, readOnly = false }: AppProps) {
 
   const route = issueRoute(location);
   return (
-    <>
+    <PreferencesContext value={preferences}>
       <a className="skip-link" href="#main-content">
         Skip to main content
       </a>
@@ -133,7 +147,7 @@ export function App({ api: suppliedApi, readOnly = false }: AppProps) {
           }
         />
       ) : null}
-    </>
+    </PreferencesContext>
   );
 }
 

@@ -15,7 +15,7 @@ body {
   background: var(--canvas);
   color: var(--ink);
   font-family: var(--font-interface);
-  font-size: 1rem;
+  font-size: 0.875rem;
   line-height: 1.45;
 }
 
@@ -38,7 +38,7 @@ a {
 }
 
 :focus-visible {
-  outline: 3px solid rgb(23 105 224 / 35%);
+  outline: 2px solid var(--blue);
   outline-offset: 2px;
 }
 
@@ -60,13 +60,13 @@ h3 {
 
 h1 {
   margin-bottom: var(--space-3);
-  font-size: clamp(2rem, 4vw, 3rem);
+  font-size: 1.375rem;
   letter-spacing: -0.035em;
 }
 
 h2 {
   margin-bottom: var(--space-3);
-  font-size: 1.25rem;
+  font-size: 1.0625rem;
   letter-spacing: -0.015em;
 }
 
@@ -95,7 +95,7 @@ h3 {
   padding: var(--space-3) var(--space-4);
   border-radius: var(--radius-small);
   background: var(--ink-strong);
-  color: white;
+  color: var(--canvas);
   transform: translateY(-180%);
 }
 
@@ -106,7 +106,7 @@ h3 {
 .product-shell {
   display: grid;
   min-height: 100vh;
-  grid-template-columns: 228px minmax(0, 1fr);
+  grid-template-columns: 208px minmax(0, 1fr);
 }
 
 .project-rail {
@@ -116,17 +116,18 @@ h3 {
   height: 100vh;
   min-width: 0;
   flex-direction: column;
-  padding: 1.45rem 1rem 1rem;
-  border-right: 1px solid var(--border);
-  background: var(--surface);
+  padding: 12px 8px 8px;
+  color: white;
+  background: var(--rail);
 }
 
 .brand {
   display: inline-flex;
   min-width: 0;
   align-items: center;
-  gap: 0.7rem;
-  color: var(--ink-strong);
+  gap: 8px;
+  color: white;
+  padding: 0 4px;
   font-size: 1.12rem;
   font-weight: 700;
   letter-spacing: -0.01em;
@@ -140,7 +141,8 @@ h3 {
 .project-navigation {
   min-height: 0;
   flex: 1;
-  margin-top: 2.25rem;
+  margin-top: 16px;
+  overflow: auto;
 }
 
 .project-navigation h2 {
@@ -219,7 +221,7 @@ h3 {
 
 .project-link.is-active .project-avatar {
   background: var(--blue);
-  color: white;
+  color: var(--canvas);
 }
 
 .rail-empty {
@@ -326,7 +328,7 @@ h3 {
   gap: 0.2rem;
   padding: 0.2rem;
   border-radius: 10px;
-  background: #e9edf3;
+  background: var(--surface-subtle);
 }
 
 .status-tabs button {
@@ -341,7 +343,7 @@ h3 {
 }
 
 .status-tabs button.is-active {
-  background: white;
+  background: var(--surface);
   color: var(--ink-strong);
   box-shadow: 0 1px 3px rgb(16 24 40 / 12%);
 }
@@ -393,7 +395,7 @@ h3 {
 .button-primary {
   border-color: var(--blue);
   background: var(--blue);
-  color: white;
+  color: var(--canvas);
 }
 
 .button-primary:hover {
@@ -409,7 +411,7 @@ h3 {
 .button-danger {
   border-color: var(--error-deep);
   background: var(--error-deep);
-  color: white;
+  color: var(--canvas);
 }
 
 .icon-button {
@@ -425,7 +427,7 @@ h3 {
   padding: 0 0.3rem;
   border-radius: 999px;
   background: var(--blue);
-  color: white;
+  color: var(--canvas);
   font-size: 0.7rem;
 }
 
@@ -850,7 +852,7 @@ h3 {
   display: block;
   height: 3.7rem;
   border-radius: 8px;
-  background: #eef1f5;
+  background: var(--surface-subtle);
   animation: skeleton 1.2s ease-in-out infinite alternate;
 }
 
@@ -1014,7 +1016,7 @@ h3 {
   overflow: hidden;
   border: 1px solid var(--border);
   border-radius: var(--radius-small);
-  background: white;
+  background: var(--surface);
   box-shadow: var(--shadow);
 }
 
@@ -1176,7 +1178,7 @@ h3 {
 }
 
 .occurrence-download:hover {
-  background: white;
+  background: var(--surface);
   color: var(--blue);
 }
 
@@ -1207,7 +1209,7 @@ h3 {
   margin: -1.25rem -1.25rem 1.25rem;
   padding: 0.85rem 1.25rem;
   border-bottom: 1px solid var(--border);
-  background: #fbfcfe;
+  background: var(--canvas);
 }
 
 .event-meta-strip > span {
@@ -1516,8 +1518,8 @@ h3 {
     align-items: center;
     padding: 0 1rem;
     border-bottom: 1px solid var(--border);
-    background: rgb(255 255 255 / 94%);
-    backdrop-filter: blur(12px);
+    background: var(--rail);
+    justify-content: space-between;
   }
 
   .mobile-project-picker {
@@ -2016,5 +2018,197 @@ h3 {
 
   .new-project-button {
     min-height: 2.75rem;
+  }
+}
+
+button,
+a {
+  transition:
+    background-color 120ms,
+    color 120ms,
+    border-color 120ms;
+}
+button:enabled {
+  cursor: pointer;
+}
+button:disabled {
+  cursor: not-allowed;
+}
+button:active:enabled {
+  filter: brightness(0.89);
+}
+input[type="checkbox"],
+input[type="radio"] {
+  accent-color: var(--blue);
+}
+code,
+pre,
+kbd {
+  font-family: var(--font-code);
+  font-weight: 400;
+}
+.brand {
+  height: 36px;
+  margin-bottom: 8px;
+}
+.brand-icon,
+.icon {
+  flex: none;
+}
+.project-rail h2,
+.project-rail .rail-empty {
+  color: var(--rail-muted);
+}
+.rail-tool,
+.project-link {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  width: 100%;
+  min-height: 36px;
+  padding: 4px 8px;
+  border: 0;
+  border-radius: var(--radius);
+  background: transparent;
+  color: var(--rail-muted);
+  font-size: 13px;
+  text-align: left;
+}
+.project-link {
+  padding: 4px;
+}
+.project-rail .project-link:hover,
+.rail-tool:hover {
+  background: #3a3654;
+  color: white;
+}
+.project-link.is-active,
+.project-rail .project-link.is-active:hover {
+  background: var(--rail-active);
+  color: white;
+}
+.project-rail .project-link.is-active .project-avatar {
+  background: #c5bcff;
+  color: #201e32;
+}
+.project-rail .system-state {
+  border-color: #524d70;
+  padding: 8px;
+  color: #ffb4b9;
+  font-size: 12px;
+}
+.project-rail .system-state.is-healthy {
+  color: #87e8c7;
+}
+.rail-tool:focus-visible,
+.project-rail :focus-visible,
+.mobile-app-header :focus-visible {
+  outline-color: #e4deff;
+  outline-offset: -2px;
+}
+.project-rail dialog :focus-visible,
+.mobile-app-header dialog :focus-visible {
+  outline-color: var(--blue);
+}
+.product-shell.is-collapsed {
+  grid-template-columns: 52px minmax(0, 1fr);
+}
+.is-collapsed
+  .project-rail
+  :is(.project-link, .rail-tool, .brand, .system-state)
+  > span,
+.is-collapsed .project-navigation-heading,
+.is-collapsed .rail-empty {
+  position: absolute;
+  clip-path: inset(50%);
+  width: 1px;
+  height: 1px;
+  overflow: hidden;
+}
+.is-collapsed .project-rail .project-link span.project-avatar {
+  position: static;
+  clip-path: none;
+  width: 28px;
+  height: 28px;
+}
+.is-collapsed .project-navigation-heading {
+  display: none;
+}
+.preference-dialog {
+  width: min(368px, calc(100vw - 24px));
+  border: 1px solid var(--border);
+  border-radius: var(--radius-large);
+  padding: 16px;
+  color: var(--ink);
+  background: var(--surface);
+  box-shadow: var(--shadow);
+}
+.preference-dialog::backdrop {
+  background: rgb(12 10 32 / 45%);
+}
+.dialog-heading {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: 8px;
+}
+.dialog-heading h2 {
+  margin: 0;
+  color: var(--ink);
+}
+.preference-dialog fieldset {
+  border: 0;
+  padding: 0;
+  margin: 16px 0;
+  display: flex;
+  flex-wrap: wrap;
+  gap: 12px;
+}
+.preference-dialog label {
+  display: flex;
+  align-items: center;
+  min-height: 36px;
+  gap: 4px;
+  cursor: pointer;
+}
+.preference-dialog p {
+  font-size: 13px;
+  color: var(--muted);
+  line-height: 1.55;
+}
+.storage-warning,
+.demo-label {
+  padding: 4px 16px;
+  font-size: 12px;
+  font-weight: 600;
+}
+.storage-warning,
+.preference-dialog [role="alert"] {
+  background: var(--warn-subtle);
+  color: var(--warn);
+}
+.demo-label {
+  color: var(--blue-deep);
+  background: var(--blue-subtle);
+}
+@media (max-width: 760px) {
+  .mobile-app-header {
+    height: 48px;
+  }
+  .mobile-app-header .brand {
+    margin-bottom: 0;
+  }
+  .rail-tool {
+    width: 44px;
+    height: 44px;
+    justify-content: center;
+  }
+  .rail-tool span {
+    display: none;
+  }
+  .preference-dialog label,
+  .preference-dialog .button {
+    min-height: 44px;
+    min-width: 44px;
   }
 }
