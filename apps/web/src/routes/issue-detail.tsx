@@ -7,19 +7,21 @@ import {
 } from "../project-scope.js";
 import {
   useCallback,
+  type Dispatch,
+  type SetStateAction,
   useEffect,
   useLayoutEffect,
   useRef,
   useState,
 } from "react";
 import type {
-  EventDetail,
-  EventSummary,
   IssueDetail as IssueDetailModel,
   OperatorApi,
   SystemStatus,
   WebhookDelivery,
 } from "../api/client.js";
+import { ApiRequestError } from "../api/client.js";
+import { useOccurrence } from "../use-occurrence.js";
 import { AppShell } from "../components/app-shell.js";
 import { ConfirmDeleteDialog } from "../components/confirm-delete-dialog.js";
 import { DownloadLink } from "../components/download-link.js";
@@ -41,36 +43,22 @@ interface IssueDetailProps {
 
 interface DetailState {
   readonly issue: IssueDetailModel;
-  readonly events: readonly EventSummary[];
-  readonly event: EventDetail | null;
-  readonly nextEventCursor: string | null;
-  readonly requestedEventMissing: boolean;
   readonly system: SystemStatus | null;
 }
 
-export function IssueDetail({
-  api,
-  projectNavigation,
-  issueId,
-  requestedEventId,
-  returnPath,
-  headingRef,
-  onNavigate,
-  readOnly: preview = false,
-}: IssueDetailProps) {
+export function IssueDetail(props: IssueDetailProps) {
+  const {
+    api,
+    projectNavigation,
+    issueId,
+    headingRef,
+    onNavigate,
+    returnPath,
+  } = props;
   const [state, setState] = useState<DetailState | null>(null);
-  const [error, setError] = useState(false);
+  const [error, setError] = useState<"missing" | "unavailable" | null>(null);
   const [retry, setRetry] = useState(0);
-  const [feedback, setFeedback] = useState<string | null>(null);
-  const [actionError, setActionError] = useState<string | null>(null);
-  const [pendingAction, setPendingAction] = useState<string | null>(null);
-  const [deleteOpen, setDeleteOpen] = useState(false);
-  const deleteButton = useRef<HTMLButtonElement>(null);
-  const wasDeleteOpen = useRef(false);
-  const [retryingDelivery, setRetryingDelivery] = useState<number | null>(null);
-  const [loadingMoreEvents, setLoadingMoreEvents] = useState(false);
-  const [occurrenceError, setOccurrenceError] = useState(false);
-  const selectionRequest = useRef(0);
+  const [attempted, setAttempted] = useState(false);
   const params = new URLSearchParams(
     window.location.pathname === "/" ? window.location.search : "",
   );
@@ -84,71 +72,164 @@ export function IssueDetail({
     owner &&
     scope.items?.find((p) => p.id === owner.id && p.slug === owner.slug);
   const explicit = params.has("scope") || params.has("project");
-  const mismatch = Boolean(
-    owner &&
-    scope.items &&
-    (!selected || (explicit && !scopeIncludes(scope, owner))),
+  const exit = () => returnToIssueList(() => onNavigate(returnPath ?? "/"));
+  const reload = useCallback((automatic = false) => {
+    setAttempted(automatic);
+    setError(null);
+    setState(null);
+    setRetry((n) => n + 1);
+  }, []);
+  useEffect(() => {
+    const controller = new AbortController();
+    const { signal } = controller;
+    void Promise.all([
+      api.getIssue(issueId, signal),
+      safeRead(() => api.getSystemStatus()),
+    ])
+      .then(([issue, system]) => {
+        if (!signal.aborted) setState({ issue, system });
+      })
+      .catch((reason: unknown) => {
+        if (!signal.aborted)
+          setError(
+            reason instanceof ApiRequestError && reason.status === 404
+              ? "missing"
+              : "unavailable",
+          );
+      });
+    return () => controller.abort();
+  }, [api, issueId, retry]);
+  if (error || (state && !scope.items && projectNavigation.unavailable)) {
+    const missing = error === "missing";
+    return (
+      <main id="main-content" className="standalone-state" role="alert">
+        <Icon name="error" size={34} />
+        <h1 ref={headingRef} tabIndex={-1}>
+          {missing
+            ? "Issue no longer available"
+            : "Issue details could not be loaded"}
+        </h1>
+        <p>
+          {missing
+            ? "The requested issue could not be found."
+            : "Check the private deployment connection and try again."}
+        </p>
+        {!missing ? (
+          <button
+            className="button button-primary"
+            type="button"
+            onClick={() => {
+              if (!scope.items) projectNavigation.onRetry();
+              reload();
+            }}
+          >
+            Try again
+          </button>
+        ) : null}
+        <button type="button" className="button" onClick={exit}>
+          Back to issues
+        </button>
+      </main>
+    );
+  }
+  if (!state || !scope.items)
+    return <StandaloneState label="Loading issue evidence…" />;
+  if (
+    !selected ||
+    state.issue.id !== issueId ||
+    (explicit && !scopeIncludes(scope, state.issue.project))
+  )
+    return (
+      <main id="main-content" className="detail-page">
+        <h1 ref={headingRef} tabIndex={-1}>
+          Issue outside this project selection
+        </h1>
+        <button type="button" className="button" onClick={exit}>
+          Back to issues
+        </button>
+      </main>
+    );
+  return (
+    <VerifiedIssue
+      {...props}
+      state={state}
+      setState={setState}
+      scope={scope}
+      params={params}
+      requestedEventId={params.get("event") ?? props.requestedEventId}
+      attempted={attempted}
+      reload={reload}
+    />
   );
-  const readOnly = !owner || !canAct(scope, owner, true, preview);
+}
+
+interface VerifiedProps extends IssueDetailProps {
+  readonly state: DetailState;
+  readonly setState: Dispatch<SetStateAction<DetailState | null>>;
+  readonly params: URLSearchParams;
+  readonly scope: ReturnType<typeof withAvailability>;
+  readonly attempted: boolean;
+  readonly reload: (automatic?: boolean) => void;
+}
+
+function VerifiedIssue({
+  api,
+  projectNavigation,
+  issueId,
+  requestedEventId,
+  returnPath,
+  headingRef,
+  onNavigate,
+  readOnly: preview = false,
+  state,
+  setState,
+  scope,
+  params,
+  attempted,
+  reload,
+}: VerifiedProps) {
+  const heading = useRef<HTMLHeadingElement>(null);
+  const original = useRef(params);
+  const occurrence = useOccurrence(
+    api,
+    state.issue,
+    original.current,
+    requestedEventId ?? null,
+  );
   useLayoutEffect(() => {
-    if (readOnly) setDeleteOpen(false);
-  }, [readOnly]);
+    if (occurrence.problem === "changed" && !attempted) reload(true);
+  }, [attempted, occurrence.problem, reload]);
+  const selected = scope.items?.find(
+    (p) =>
+      p.id === state.issue.project.id && p.slug === state.issue.project.slug,
+  );
+  const readOnly = !canAct(scope, state.issue.project, true, preview);
+  const blocked = readOnly || !occurrence.settled;
+  const focusHeading = () => {
+    heading.current?.focus({ preventScroll: true });
+    if (!navigator.userAgent.includes("jsdom"))
+      window.scrollTo({ top: 0, behavior: "instant" });
+  };
+  const [feedback, setFeedback] = useState<string | null>(null);
+  const [actionError, setActionError] = useState<string | null>(null);
+  const [pendingAction, setPendingAction] = useState<string | null>(null);
+  const [deleteOpen, setDeleteOpen] = useState(false);
+  const deleteButton = useRef<HTMLButtonElement>(null);
+  const wasDeleteOpen = useRef(false);
+  const [retryingDelivery, setRetryingDelivery] = useState<number | null>(null);
+  useLayoutEffect(() => {
+    if (blocked) setDeleteOpen(false);
+  }, [blocked]);
 
   useLayoutEffect(() => {
     if (wasDeleteOpen.current && !deleteOpen) deleteButton.current?.focus();
     wasDeleteOpen.current = deleteOpen;
   }, [deleteOpen]);
 
-  useEffect(() => {
-    const controller = new AbortController();
-    const { signal } = controller;
-    selectionRequest.current += 1;
-    setError(false);
-    setState(null);
-    void Promise.all([
-      api.getIssue(issueId, signal),
-      api.listIssueEvents(issueId, undefined, signal),
-      safeRead(() => api.getSystemStatus()),
-      requestedEventId === undefined
-        ? null
-        : api.getIssueEvent(issueId, requestedEventId, signal),
-    ])
-      .then(async ([issue, firstPage, system, requestedEvent]) => {
-        if (signal.aborted) return;
-        const latest = firstPage.items[0];
-        const event =
-          requestedEventId === undefined && latest !== undefined
-            ? await api.getEvent(latest.rowId, signal)
-            : requestedEvent;
-        if (signal.aborted) return;
-        const events =
-          event !== null &&
-          !firstPage.items.some((item) => item.rowId === event.id)
-            ? [...firstPage.items, summaryFromDetail(event, issue.project.slug)]
-            : firstPage.items;
-        setState({
-          issue,
-          events,
-          event,
-          nextEventCursor: firstPage.nextCursor,
-          requestedEventMissing:
-            requestedEventId !== undefined && event === null,
-          system,
-        });
-      })
-      .catch(() => {
-        if (!signal.aborted) setError(true);
-      });
-    return () => {
-      controller.abort();
-      selectionRequest.current += 1;
-    };
-  }, [api, issueId, requestedEventId, retry]);
-
   const mutateStatus = async (
     target: "resolved" | "unresolved",
   ): Promise<void> => {
-    if (readOnly) return;
+    if (blocked) return;
     setPendingAction(target);
     setActionError(null);
     setFeedback(null);
@@ -172,60 +253,8 @@ export function IssueDetail({
     }
   };
 
-  const selectEvent = async (rowId: number): Promise<void> => {
-    const request = selectionRequest.current + 1;
-    selectionRequest.current = request;
-    setPendingAction(`event-${String(rowId)}`);
-    setActionError(null);
-    try {
-      const event = await api.getEvent(rowId);
-      if (selectionRequest.current !== request) return;
-      setState((current) =>
-        current === null
-          ? null
-          : { ...current, event, requestedEventMissing: false },
-      );
-      const query = new URLSearchParams(window.location.search);
-      query.set("issue", String(issueId));
-      query.set("event", event.eventId);
-      window.history.replaceState(
-        window.history.state,
-        "",
-        `/?${query.toString()}`,
-      );
-    } catch {
-      if (selectionRequest.current === request)
-        setActionError("Occurrence details could not be loaded. Try again.");
-    } finally {
-      if (selectionRequest.current === request) setPendingAction(null);
-    }
-  };
-
-  const loadMoreEvents = async (): Promise<void> => {
-    const cursor = state?.nextEventCursor;
-    if (state === null || cursor === null) return;
-    setLoadingMoreEvents(true);
-    setOccurrenceError(false);
-    try {
-      const page = await api.listIssueEvents(issueId, cursor);
-      setState((current) =>
-        current === null
-          ? null
-          : {
-              ...current,
-              events: mergeOccurrences(current.events, page.items),
-              nextEventCursor: page.nextCursor,
-            },
-      );
-    } catch {
-      setOccurrenceError(true);
-    } finally {
-      setLoadingMoreEvents(false);
-    }
-  };
-
   const retryDelivery = async (delivery: WebhookDelivery): Promise<void> => {
-    if (readOnly) return;
+    if (blocked) return;
     setRetryingDelivery(delivery.id);
     setActionError(null);
     try {
@@ -260,7 +289,7 @@ export function IssueDetail({
   }, []);
 
   const deleteIssue = async (): Promise<void> => {
-    if (readOnly || state === null || pendingAction !== null) return;
+    if (blocked || pendingAction !== null) return;
     setPendingAction("delete");
     setActionError(null);
     try {
@@ -278,66 +307,9 @@ export function IssueDetail({
     }
   };
 
-  if (state === null && !error)
-    return <StandaloneState label="Loading issue evidence…" />;
-  if (error) {
-    return (
-      <main id="main-content" className="standalone-state" role="alert">
-        <Icon name="error" size={34} />
-        <h1 ref={headingRef} tabIndex={-1}>
-          Issue details could not be loaded
-        </h1>
-        <p>Check the private deployment connection and try again.</p>
-        <button
-          className="button button-primary"
-          type="button"
-          onClick={() => setRetry((value) => value + 1)}
-        >
-          Try again
-        </button>
-      </main>
-    );
-  }
-  if (state === null) return null;
-  if (!scope.items && !projectNavigation.unavailable)
-    return (
-      <main id="main-content" className="detail-page" aria-busy="true">
-        Checking project…
-      </main>
-    );
-
-  if (
-    mismatch ||
-    (!scope.items && explicit) ||
-    state.events.some(
-      (event) =>
-        event.issueId !== issueId ||
-        String(event.projectId) !== state.issue.project.id ||
-        event.projectSlug !== state.issue.project.slug,
-    ) ||
-    state.issue.id !== issueId ||
-    (state.event &&
-      (state.event.issueId !== issueId ||
-        String(state.event.projectId) !== state.issue.project.id))
-  )
-    return (
-      <main id="main-content" className="detail-page">
-        <h1 ref={headingRef} tabIndex={-1}>
-          Issue outside this project selection
-        </h1>
-        <button
-          type="button"
-          className="button"
-          onClick={() => returnToIssueList(() => onNavigate(returnPath ?? "/"))}
-        >
-          Back to issues
-        </button>
-      </main>
-    );
   const listPath = issueListPath(state.issue.project.slug, returnPath);
   const navigateList = (): void =>
     returnToIssueList(() => onNavigate(listPath));
-  const latestOccurrence = state.events[0];
 
   return (
     <>
@@ -356,11 +328,13 @@ export function IssueDetail({
                   className="button"
                   type="button"
                   onClick={() => {
-                    const next = new URLSearchParams({
-                      project: selected.slug,
-                      issue: String(issueId),
-                    });
-                    const event = state.event?.eventId ?? requestedEventId;
+                    const next = new URLSearchParams(params);
+                    next.delete("scope");
+                    next.delete("issue");
+                    next.delete("event");
+                    next.set("project", selected.slug);
+                    next.set("issue", String(issueId));
+                    const event = occurrence.event?.eventId ?? requestedEventId;
                     if (event) next.set("event", event);
                     onNavigate("/?" + next.toString(), listPath);
                   }}
@@ -406,7 +380,13 @@ export function IssueDetail({
                   {severityLabel(state.issue.highestLevel)}
                 </span>
               </div>
-              <h1 ref={headingRef} tabIndex={-1}>
+              <h1
+                ref={(el) => {
+                  heading.current = el;
+                  headingRef(el);
+                }}
+                tabIndex={-1}
+              >
                 {state.issue.title}
               </h1>
               <dl className="detail-summary">
@@ -432,7 +412,7 @@ export function IssueDetail({
               <button
                 className="button button-primary"
                 type="button"
-                disabled={pendingAction !== null || readOnly}
+                disabled={pendingAction !== null || blocked}
                 onClick={() =>
                   void mutateStatus(
                     state.issue.status === "unresolved"
@@ -463,7 +443,7 @@ export function IssueDetail({
                   <button
                     ref={deleteButton}
                     type="button"
-                    disabled={readOnly || pendingAction !== null}
+                    disabled={blocked || pendingAction !== null}
                     onClick={() => setDeleteOpen(true)}
                   >
                     <Icon name="error" size={17} /> Delete permanently
@@ -482,49 +462,16 @@ export function IssueDetail({
               {actionError}
             </p>
           )}
-          {state.requestedEventMissing ? (
-            <div className="state-panel state-error" role="alert">
-              <h2>Occurrence no longer retained</h2>
-              <p>
-                This event is unavailable in the retained history for this
-                issue.
-              </p>
-              {latestOccurrence === undefined ? null : (
-                <button
-                  className="button"
-                  type="button"
-                  disabled={pendingAction !== null}
-                  onClick={() => void selectEvent(latestOccurrence.rowId)}
-                >
-                  Open latest retained occurrence
-                </button>
-              )}
-            </div>
-          ) : null}
-          {state.event === null && state.events.length === 0 ? (
-            <div className="state-panel">
-              <h2>No retained evidence</h2>
-              <p>
-                Issue metadata remains available, but every occurrence has
-                expired.
-              </p>
-            </div>
-          ) : (
-            <EventDetails
-              api={api}
-              issue={state.issue}
-              event={state.event}
-              events={state.events}
-              onSelectEvent={(rowId) => void selectEvent(rowId)}
-              nextEventCursor={state.nextEventCursor}
-              loadingMoreEvents={loadingMoreEvents}
-              occurrenceError={occurrenceError}
-              onLoadMoreEvents={() => void loadMoreEvents()}
-              onRetryDelivery={retryDelivery}
-              retryingDelivery={retryingDelivery}
-              readOnly={readOnly}
-            />
-          )}
+          <EventDetails
+            api={api}
+            issue={state.issue}
+            state={occurrence}
+            retry={() => reload()}
+            onChoose={focusHeading}
+            onRetryDelivery={retryDelivery}
+            retryingDelivery={retryingDelivery}
+            readOnly={blocked}
+          />
         </main>
       </AppShell>
       {deleteOpen ? (
@@ -545,27 +492,6 @@ function issueListPath(
 ): string {
   const defaults = new URLSearchParams({ project, status: "unresolved" });
   return returnPath ?? `/?${defaults.toString()}`;
-}
-
-function summaryFromDetail(
-  event: EventDetail,
-  projectSlug: string,
-): EventSummary {
-  return { ...event, id: event.eventId, rowId: event.id, projectSlug };
-}
-
-function mergeOccurrences(
-  current: readonly EventSummary[],
-  page: readonly EventSummary[],
-) {
-  const byId = new Map(
-    [...current, ...page].map((event) => [event.rowId, event]),
-  );
-  return [...byId.values()].sort(
-    (left, right) =>
-      right.occurredAt.localeCompare(left.occurredAt) ||
-      right.id.localeCompare(left.id),
-  );
 }
 
 function StandaloneState({ label }: { readonly label: string }) {

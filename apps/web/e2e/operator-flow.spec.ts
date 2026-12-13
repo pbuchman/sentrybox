@@ -274,6 +274,27 @@ async function json(route: Route, body: unknown, status = 200): Promise<void> {
   });
 }
 
+function eventHistory(url: URL, items = [eventSummary]) {
+  const first = items[0]!;
+  return {
+    v: 1,
+    mode: "matching",
+    asOf: url.searchParams.get("asOf") ?? occurredAt,
+    validator: '"' + "a".repeat(43) + '"',
+    retainedCount: issueDetail.occurrenceCount,
+    matchingCount: items.length,
+    selectedId: first.id,
+    latestId: first.id,
+    firstId: items.at(-1)!.id,
+    olderId: items[1]?.id ?? null,
+    newerId: null,
+    membership: "matching",
+    olderCursor: null,
+    newerCursor: null,
+    items,
+  };
+}
+
 async function installPrivateApi(
   page: Page,
   handle?: (route: Route, url: URL) => boolean | Promise<boolean>,
@@ -311,8 +332,8 @@ async function installPrivateApi(
           facets,
         });
       }
-      if (path === "/api/issues/41/events") {
-        return json(route, { items: [eventSummary], nextCursor: null });
+      if (path === "/api/operator/issues/41/history") {
+        return json(route, eventHistory(url));
       }
       if (
         path === "/api/issues/41/events/by-id" &&
@@ -482,12 +503,9 @@ test("webhook event permalink opens the exact retained occurrence", async ({
   await expect(
     page.getByRole("heading", { name: "TypeError", exact: true }),
   ).toBeVisible();
-  await expect(
-    page
-      .getByRole("complementary", { name: "Occurrences" })
-      .getByRole("button")
-      .first(),
-  ).toHaveAttribute("aria-pressed", "true");
+  await expect(page.getByLabel("Selected occurrence metadata")).toContainText(
+    eventSummary.id,
+  );
   await expect(page.getByRole("button", { name: "Resolve" })).toBeDisabled();
   await page.getByRole("button", { name: "Work in this project" }).click();
   await expect(page).toHaveURL(
@@ -660,17 +678,14 @@ for (const width of [1440, 390]) {
       const deletion = Promise.withResolvers<void>();
       await page.setViewportSize({ width, height: 844 });
       await installPrivateApi(page, async (route, url) => {
-        if (url.pathname === "/api/issues/41/events") {
-          const older = [1, 2].map((index) => ({
+        if (url.pathname === "/api/operator/issues/41/history") {
+          const older = [1].map((index) => ({
             ...eventSummary,
             id: `event-${String(index)}`,
             rowId: 501 - index,
             occurredAt: `2026-07-29T11:5${String(8 - index)}:00.000Z`,
           }));
-          await json(route, {
-            items: [eventSummary, ...older],
-            nextCursor: null,
-          });
+          await json(route, eventHistory(url, [eventSummary, ...older]));
           return true;
         }
         if (
@@ -692,13 +707,15 @@ for (const width of [1440, 390]) {
         page.getByRole("heading", { name: listIssue.title }),
       ).toBeFocused();
       const rail = page.getByRole("complementary", { name: "Occurrences" });
-      for (const minute of ["58", "57", "56"]) {
-        const occurrence = rail.getByRole("button", {
+      await rail.getByRole("button", { name: "History", exact: true }).click();
+      for (const minute of ["58", "57"]) {
+        const occurrence = page.getByRole("option", {
           name: new RegExp(`11:${minute}:00 UTC`),
         });
         await occurrence.scrollIntoViewIfNeeded();
         await expect(occurrence.locator(".time-exact")).toBeInViewport();
       }
+      await page.keyboard.press("Escape");
       await page.getByLabel("More issue actions").click();
       const trigger = page.getByRole("button", { name: "Delete permanently" });
       await trigger.focus();

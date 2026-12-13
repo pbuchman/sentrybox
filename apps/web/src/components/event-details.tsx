@@ -1,12 +1,13 @@
-import { useState } from "react";
+import { useState, useRef } from "react";
 import type {
   EventDetail,
-  EventSummary,
   IssueDetail,
   NormalizedFrame,
   OperatorApi,
   WebhookDelivery,
 } from "../api/client.js";
+import { EventHistory } from "./event-history.js";
+import type { OccurrenceState } from "../use-occurrence.js";
 import { DownloadLink } from "./download-link.js";
 import { Icon } from "./icons.js";
 import { TimeValue } from "./time-value.js";
@@ -14,13 +15,9 @@ import { TimeValue } from "./time-value.js";
 interface EventDetailsProps {
   readonly api: OperatorApi;
   readonly issue: IssueDetail;
-  readonly event: EventDetail | null;
-  readonly events: readonly EventSummary[];
-  readonly onSelectEvent: (rowId: number) => void;
-  readonly nextEventCursor: string | null;
-  readonly loadingMoreEvents: boolean;
-  readonly occurrenceError: boolean;
-  readonly onLoadMoreEvents: () => void;
+  readonly state: OccurrenceState;
+  readonly retry: () => void;
+  readonly onChoose: () => void;
   readonly onRetryDelivery: (delivery: WebhookDelivery) => Promise<void>;
   readonly retryingDelivery: number | null;
   readonly readOnly?: boolean;
@@ -31,89 +28,231 @@ const BREADCRUMB_PREVIEW = 6;
 export function EventDetails({
   api,
   issue,
-  event,
-  events,
-  onSelectEvent,
-  nextEventCursor,
-  loadingMoreEvents,
-  occurrenceError,
-  onLoadMoreEvents,
+  state,
+  retry,
+  onChoose,
   onRetryDelivery,
   retryingDelivery,
   readOnly = false,
 }: EventDetailsProps) {
+  const { page, event, problem } = state;
+  const [open, setOpen] = useState(false);
+  const trigger = useRef<HTMLButtonElement>(null);
+  const [copied, setCopied] = useState("");
+  const select = (id: string | null, mode: "matching" | "all") => {
+    setOpen(false);
+    setCopied("");
+    state.select(id, mode);
+    if (open) requestAnimationFrame(onChoose);
+    else onChoose();
+  };
+  const copy = async () => {
+    if (!event) return;
+    const params = new URLSearchParams({
+      project: issue.project.slug,
+      issue: String(issue.id),
+      event: event.eventId,
+    });
+    try {
+      await navigator.clipboard.writeText(
+        location.origin + "/?" + params.toString(),
+      );
+      setCopied("Event link copied.");
+    } catch {
+      setCopied("Could not copy the event link.");
+    }
+  };
+  const empty = page?.membership === "empty";
+  const expired = page?.membership === "missing" || problem === "expired";
+  const choose = (id: string | null) => {
+    if (id && page) select(id, page.mode);
+  };
   return (
-    <div className="evidence-workspace">
-      <aside className="occurrence-rail" aria-labelledby="occurrences-heading">
-        <div className="occurrence-rail-heading">
-          <div>
-            <p className="eyebrow">Evidence</p>
-            <h2 id="occurrences-heading">Occurrences</h2>
-          </div>
-          <span>{String(events.length)}</span>
-        </div>
-        {events.length === 0 ? (
-          <p className="empty-inline">No occurrence is retained.</p>
-        ) : (
-          <ol className="occurrence-list">
-            {events.map((occurrence) => (
-              <li
-                key={occurrence.rowId}
-                className={
-                  occurrence.rowId === event?.id ? "is-selected" : undefined
-                }
+    <>
+      <aside className="event-selector" aria-label="Occurrences">
+        {expired ? (
+          <div role="alert">
+            <h2>Occurrence no longer retained</h2>
+            <p>
+              This event is unavailable in the retained history for this issue.
+            </p>
+            {page?.latestId ? (
+              <button
+                type="button"
+                className="button"
+                onClick={() => select(null, "all")}
               >
-                <button
-                  type="button"
-                  aria-pressed={occurrence.rowId === event?.id}
-                  onClick={() => onSelectEvent(occurrence.rowId)}
-                >
-                  <span
-                    className={`occurrence-level severity-${occurrence.level}`}
-                    aria-hidden="true"
-                  />
-                  <span className="occurrence-copy">
-                    <strong>
-                      <TimeValue value={occurrence.occurredAt} />
-                    </strong>
-                    <span>
-                      {shortRelease(occurrence.release)} ·{" "}
-                      {occurrence.environment}
-                    </span>
-                  </span>
-                  <Icon name="chevron" size={17} />
-                </button>
-                <DownloadLink
-                  className="occurrence-download"
-                  source={api.eventDownload(occurrence.rowId)}
-                  label={`Download occurrence from ${occurrence.occurredAt}`}
-                >
-                  <Icon name="download" size={15} />
-                </DownloadLink>
-              </li>
-            ))}
-          </ol>
-        )}
-        {occurrenceError ? (
-          <div className="pagination-error" role="alert">
-            <p>More occurrences could not be loaded.</p>
-            <button className="button" type="button" onClick={onLoadMoreEvents}>
+                Open latest retained occurrence
+              </button>
+            ) : null}
+          </div>
+        ) : problem ? (
+          <div className="notice notice-error" role="alert">
+            {problem === "unverified"
+              ? "Could not verify this occurrence."
+              : problem === "changed"
+                ? "The group changed while loading its history."
+                : "Occurrence details could not be loaded."}
+            <button className="button" type="button" onClick={retry}>
               Try again
             </button>
           </div>
-        ) : nextEventCursor === null ? null : (
-          <button
-            className="button load-occurrences"
-            type="button"
-            disabled={loadingMoreEvents}
-            onClick={onLoadMoreEvents}
-          >
-            {loadingMoreEvents ? "Loading…" : "Load more"}
-          </button>
+        ) : empty ? (
+          <div>
+            <h2>
+              {page.retainedCount
+                ? "No retained events match"
+                : "No retained evidence"}
+            </h2>
+            {page.retainedCount ? (
+              <button
+                className="button"
+                type="button"
+                onClick={() => select(null, "all")}
+              >
+                All events
+              </button>
+            ) : (
+              <p>
+                Issue metadata remains available, but every occurrence has
+                expired.
+              </p>
+            )}
+          </div>
+        ) : page ? (
+          <>
+            <div className="event-controls">
+              <span>
+                {String(page.matchingCount)} of {String(page.retainedCount)}{" "}
+                retained events match
+              </span>
+              {page.membership === "outside" ? (
+                <strong>Outside the current filters</strong>
+              ) : null}
+              {page.matchingCount !== page.retainedCount ? (
+                page.mode === "matching" ? (
+                  <button
+                    type="button"
+                    className="button"
+                    onClick={() => select(page.selectedId, "all")}
+                  >
+                    All events
+                  </button>
+                ) : (
+                  <button
+                    type="button"
+                    className="button"
+                    disabled={!page.matchingCount}
+                    onClick={() =>
+                      select(
+                        page.membership === "outside" ? null : page.selectedId,
+                        "matching",
+                      )
+                    }
+                  >
+                    Return to matches
+                  </button>
+                )
+              ) : null}
+              <div className="event-stepper">
+                <button
+                  type="button"
+                  className="button"
+                  disabled={!page.newerId}
+                  onClick={() => choose(page.latestId)}
+                >
+                  Latest
+                </button>
+                <button
+                  type="button"
+                  className="button"
+                  disabled={!page.newerId}
+                  onClick={() => choose(page.newerId)}
+                >
+                  Newer
+                </button>
+                <button
+                  type="button"
+                  className="button"
+                  disabled={!page.olderId}
+                  onClick={() => choose(page.olderId)}
+                >
+                  Older
+                </button>
+                <button
+                  type="button"
+                  className="button"
+                  disabled={!page.olderId}
+                  onClick={() => choose(page.firstId)}
+                >
+                  First
+                </button>
+                <button
+                  type="button"
+                  className="button"
+                  ref={trigger}
+                  disabled={!event}
+                  onClick={() => setOpen(true)}
+                  aria-haspopup="dialog"
+                >
+                  History
+                </button>
+              </div>
+            </div>
+            {event ? (
+              <div
+                className="selected-event"
+                role="group"
+                aria-label="Selected occurrence metadata"
+              >
+                <code>{event.eventId}</code>
+                <TimeValue value={event.occurredAt} />
+                <span>
+                  <b>Service</b> {event.service ?? "Not supplied"}
+                </span>
+                <span>
+                  <b>Environment</b> {event.environment}
+                </span>
+                <span>
+                  <b>Release</b> {event.release ?? "Not supplied"}
+                </span>
+                <button
+                  type="button"
+                  className="icon-button"
+                  aria-label="Copy event link"
+                  title="Copy event link"
+                  onClick={() => void copy()}
+                >
+                  <Icon name="copy" size={16} />
+                </button>
+                <DownloadLink
+                  className="icon-button"
+                  label={"Download occurrence from " + event.occurredAt}
+                  source={api.eventDownload(event.id)}
+                >
+                  <Icon name="download" size={16} />
+                </DownloadLink>
+                {copied ? <span role="status">{copied}</span> : null}
+              </div>
+            ) : (
+              <span role="status">Loading selected occurrence…</span>
+            )}
+          </>
+        ) : (
+          <span role="status">Loading history…</span>
         )}
+        {event && open ? (
+          <EventHistory
+            state={state}
+            select={select}
+            close={() => {
+              setOpen(false);
+              requestAnimationFrame(() => trigger.current?.focus());
+            }}
+          />
+        ) : null}
       </aside>
-
-      {event === null ? null : (
+      {event ? (
         <EventEvidence
           key={event.id}
           issue={issue}
@@ -122,8 +261,8 @@ export function EventDetails({
           retryingDelivery={retryingDelivery}
           readOnly={readOnly}
         />
-      )}
-    </div>
+      ) : null}
+    </>
   );
 }
 
@@ -163,27 +302,6 @@ function EventEvidence({
         className="evidence-card evidence-primary"
         aria-labelledby="exception-heading"
       >
-        <div
-          className="event-meta-strip"
-          aria-label="Selected occurrence metadata"
-        >
-          <span>
-            <strong>Occurred</strong>
-            <TimeValue value={event.occurredAt} compact />
-          </span>
-          <span>
-            <strong>Release</strong>
-            {shortRelease(event.release)}
-          </span>
-          <span>
-            <strong>Environment</strong>
-            {event.environment}
-          </span>
-          <span>
-            <strong>Service</strong>
-            {event.service ?? "Not supplied"}
-          </span>
-        </div>
         <header className="evidence-heading">
           <p className="eyebrow">Stack evidence</p>
           <h2 id="exception-heading">
@@ -464,13 +582,6 @@ function DeliveryList({
       ))}
     </ol>
   );
-}
-
-function shortRelease(release: string | null): string {
-  if (release === null || release.length === 0) return "Unknown";
-  return release.length > 18
-    ? `${release.slice(0, 8)}…${release.slice(-7)}`
-    : release;
 }
 
 function confidenceLabel(

@@ -173,7 +173,7 @@ function Application({
         />
       ) : (
         <IssueDetail
-          key={location.pathname + location.search}
+          key={navigationId}
           api={api}
           projectNavigation={projectNavigation}
           issueId={route.issueId}

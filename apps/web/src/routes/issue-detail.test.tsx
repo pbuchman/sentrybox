@@ -14,6 +14,8 @@ import type {
   IssueDetail,
   OperatorApi,
 } from "../api/client.js";
+import { ApiRequestError } from "../api/client.js";
+import type { HistoryPage } from "../api/operator-contract.js";
 import { App } from "../app.js";
 
 const occurredAt = "2026-07-29T11:58:00.000Z";
@@ -93,6 +95,32 @@ const facets: Facets = {
   ],
 };
 
+function historyFor(
+  query: URLSearchParams,
+  items: EventSummary[] = [latest, older],
+): HistoryPage {
+  const id = query.get("anchor") ?? items[0]?.id;
+  const index = items.findIndex((e) => e.id === id);
+  const found = items[index];
+  return {
+    v: 1,
+    asOf: query.get("asOf") ?? occurredAt,
+    validator: '"' + "A".repeat(43) + '"',
+    retainedCount: items.length,
+    matchingCount: items.length,
+    selectedId: found?.id ?? null,
+    mode: query.get("mode") === "all" || !found ? "all" : "matching",
+    membership: found ? "matching" : items.length ? "missing" : "empty",
+    latestId: items[0]?.id ?? null,
+    firstId: items.at(-1)?.id ?? null,
+    olderId: found ? (items[index + 1]?.id ?? null) : null,
+    newerId: items[index - 1]?.id ?? null,
+    newerCursor: null,
+    olderCursor: null,
+    items: found ? items : [],
+  };
+}
+
 function makeApi(overrides: Partial<OperatorApi> = {}): OperatorApi {
   let current = issue;
   return {
@@ -102,7 +130,9 @@ function makeApi(overrides: Partial<OperatorApi> = {}): OperatorApi {
     }),
     createProject: async () => ({ kind: "denied" }),
     operatorIssues: vi.fn(),
-    operatorHistory: vi.fn(),
+    operatorHistory: vi.fn(async (_id: number, query: URLSearchParams) =>
+      historyFor(query),
+    ),
     projectCounts: vi.fn(),
     listIssues: vi.fn(),
     getFacets: vi.fn(async () => facets),
@@ -174,7 +204,9 @@ describe("project-scoped issue detail", () => {
     expect(
       screen.getByRole("complementary", { name: "Occurrences" }),
     ).not.toBeNull();
-    expect(screen.getByRole("heading", { name: "TypeError" })).not.toBeNull();
+    expect(
+      await screen.findByRole("heading", { name: "TypeError" }),
+    ).not.toBeNull();
     expect(
       screen.getByRole("heading", { name: "Matching logs" }),
     ).not.toBeNull();
@@ -187,7 +219,12 @@ describe("project-scoped issue detail", () => {
         .closest("details")
         ?.hasAttribute("open"),
     ).toBe(false);
-    expect(api.getEvent).toHaveBeenCalledWith(501, expect.any(AbortSignal));
+    expect(api.getIssueEvent).toHaveBeenCalledWith(
+      41,
+      latest.id,
+      expect.any(AbortSignal),
+    );
+    expect(api.getEvent).not.toHaveBeenCalled();
   });
 
   it("cancels the mounted issue evidence reads when leaving the route", async () => {
@@ -195,7 +232,8 @@ describe("project-scoped issue detail", () => {
     const { unmount } = render(<App api={api} />);
     await screen.findByRole("heading", { name: issue.title });
 
-    const signal = vi.mocked(api.getEvent).mock.calls[0]?.[1];
+    await waitFor(() => expect(api.getIssueEvent).toHaveBeenCalledOnce());
+    const signal = vi.mocked(api.getIssueEvent).mock.calls[0]?.[2];
     expect(signal?.aborted).toBe(false);
     unmount();
     expect(signal?.aborted).toBe(true);
@@ -207,14 +245,21 @@ describe("project-scoped issue detail", () => {
     render(<App api={api} />);
     await screen.findByRole("heading", { name: issue.title });
     const rail = screen.getByRole("complementary", { name: "Occurrences" });
-    const occurrenceButtons = within(rail).getAllByRole("button");
-    await user.click(occurrenceButtons[1]!);
+    await user.click(
+      await within(rail).findByRole("button", { name: "Older" }),
+    );
 
     await waitFor(() =>
       expect(window.location.search).toBe("?issue=41&event=event-older"),
     );
     expect(api.getIssue).toHaveBeenCalledTimes(1);
-    expect(api.getEvent).toHaveBeenLastCalledWith(500);
+    await waitFor(() =>
+      expect(api.getIssueEvent).toHaveBeenLastCalledWith(
+        41,
+        older.id,
+        expect.any(AbortSignal),
+      ),
+    );
   });
 
   it("resolves, reopens, downloads, and confirms permanent deletion from a compact action menu", async () => {
@@ -224,6 +269,7 @@ describe("project-scoped issue detail", () => {
     render(<App api={api} />);
     await screen.findByRole("heading", { name: issue.title });
 
+    await screen.findByLabelText("Selected occurrence metadata");
     await user.click(screen.getByRole("button", { name: "Resolve" }));
     expect(await screen.findByText("Issue resolved.")).not.toBeNull();
     await user.click(screen.getByRole("button", { name: "Reopen" }));
@@ -279,6 +325,7 @@ describe("project-scoped issue detail", () => {
     render(<App api={makeApi()} />);
     await screen.findByRole("heading", { name: issue.title });
 
+    await screen.findByLabelText("Selected occurrence metadata");
     expect(screen.getAllByRole("listitem").length).toBeGreaterThan(5);
     await user.click(screen.getByRole("button", { name: /Show 2 more/ }));
     expect(screen.getByText("step-8")).not.toBeNull();
@@ -297,6 +344,7 @@ describe("project-scoped issue detail", () => {
     render(<App api={api} />);
     await screen.findByRole("heading", { name: issue.title });
 
+    await screen.findByLabelText("Selected occurrence metadata");
     await user.click(screen.getByText("Delivery"));
     expect(screen.getByText("Destination returned 503")).not.toBeNull();
     await user.click(screen.getByRole("button", { name: "Retry delivery" }));
@@ -307,7 +355,8 @@ describe("project-scoped issue detail", () => {
     const { unmount } = render(
       <App
         api={makeApi({
-          listIssueEvents: vi.fn(async () => ({ items: [], nextCursor: null })),
+          getIssue: async () => ({ ...issue, occurrenceCount: 0 }),
+          operatorHistory: async (_id, query) => historyFor(query, []),
         })}
       />,
     );
@@ -315,21 +364,16 @@ describe("project-scoped issue detail", () => {
     unmount();
 
     window.history.replaceState({}, "", "/?issue=41&event=missing");
-    const api = makeApi({
-      listIssueEvents: vi.fn(async () => ({
-        items: [latest],
-        nextCursor: "older",
-      })),
-    });
+    const api = makeApi();
     render(<App api={api} />);
     expect(
       await screen.findByText("Occurrence no longer retained"),
     ).not.toBeNull();
-    expect(api.listIssueEvents).toHaveBeenCalledExactlyOnceWith(
-      41,
-      undefined,
-      expect.any(AbortSignal),
-    );
+    expect(api.listIssueEvents).not.toHaveBeenCalled();
+    expect(api.getIssueEvent).not.toHaveBeenCalled();
+    expect(
+      vi.mocked(api.operatorHistory).mock.calls[0]?.[1].get("anchor"),
+    ).toEqual("missing");
     expect(api.getEvent).not.toHaveBeenCalled();
     expect(
       screen.getByRole("complementary", { name: "Occurrences" }),
@@ -345,6 +389,165 @@ describe("project-scoped issue detail", () => {
     );
   });
 
+  it("keeps an in-flight selection scoped and never promotes the late body or a stale download", async () => {
+    window.history.replaceState(
+      { asOf: occurredAt },
+      "",
+      "/?scope=all&issue=41&environment=prod&query=value&status=resolved&sort=last-asc",
+    );
+    const waiting = Promise.withResolvers<EventDetail>();
+    const api = makeApi({
+      getIssueEvent: vi.fn(async (_id: number, key: string) =>
+        key === latest.id ? waiting.promise : olderEvent,
+      ),
+    });
+    const user = userEvent.setup();
+    render(<App api={api} />);
+    await user.click(await screen.findByRole("button", { name: "Older" }));
+    const download = await screen.findByRole("link", {
+      name: /Download occurrence/,
+    });
+    expect(download.getAttribute("href")).toBe("/api/events/500/download");
+    expect(
+      screen.getByLabelText("Selected occurrence metadata").textContent,
+    ).toContain(older.id);
+    expect(
+      screen.getByRole<HTMLButtonElement>("button", { name: "Resolve" })
+        .disabled,
+    ).toBe(true);
+    const params = vi.mocked(api.operatorHistory).mock.calls.at(-1)![1];
+    expect(Object.fromEntries(params)).toMatchObject({
+      project: project.slug,
+      mode: "matching",
+      anchor: older.id,
+      asOf: occurredAt,
+      environment: "prod",
+      query: "value",
+    });
+    for (const name of ["scope", "status", "sort"])
+      expect(params.has(name)).toBe(false);
+    expect(vi.mocked(api.getIssueEvent).mock.calls[0]?.[2]?.aborted).toBe(true);
+    waiting.resolve(latestEvent);
+    await user.click(screen.getByRole("button", { name: "Copy event link" }));
+    expect(await navigator.clipboard.readText()).toBe(
+      window.location.origin +
+        "/?project=intexuraos&issue=41&event=event-older",
+    );
+    expect(window.location.search).toContain("scope=all");
+    expect(
+      screen
+        .getByRole("link", { name: /Download occurrence/ })
+        .getAttribute("href"),
+    ).toBe("/api/events/500/download");
+  });
+
+  it.each([
+    { id: 500 },
+    { eventId: older.id },
+    { projectId: 2 },
+    { issueId: 17 },
+    { occurredAt: older.occurredAt },
+  ])("rejects conflicting evidence %o", async (patch) => {
+    const api = makeApi({
+      getIssueEvent: async () => ({ ...latestEvent, ...patch }),
+    });
+    render(<App api={api} />);
+    await screen.findByText(/could not verify this occurrence/i);
+    expect(screen.queryByText("Raw event data")).toBeNull();
+    expect(
+      screen.queryByRole("link", { name: /Download occurrence/ }),
+    ).toBeNull();
+    expect(
+      screen.getByRole<HTMLButtonElement>("button", { name: "Resolve" })
+        .disabled,
+    ).toBe(true);
+  });
+  it("suspends inconsistent group facts and rereads before accepting the history", async () => {
+    window.history.replaceState({}, "", "/?project=intexuraos&issue=41");
+    const waiting = Promise.withResolvers<IssueDetail>();
+    const getIssue = vi
+      .fn()
+      .mockResolvedValueOnce({ ...issue, occurrenceCount: 3 })
+      .mockReturnValue(waiting.promise);
+    const api = makeApi({ getIssue });
+    render(<App api={api} />);
+    await waitFor(() => expect(getIssue).toHaveBeenCalledTimes(2));
+    expect(
+      screen
+        .queryByRole("button", { name: "Resolve" })
+        ?.hasAttribute("disabled") ?? true,
+    ).toBe(true);
+    expect(api.getIssueEvent).not.toHaveBeenCalled();
+    waiting.resolve(issue);
+    expect(await screen.findByText("processRequest")).not.toBeNull();
+    expect(api.operatorHistory).toHaveBeenCalledTimes(2);
+  });
+  it("does not request an occurrence for the wrong owner or a missing issue", async () => {
+    window.history.replaceState({}, "", "/?project=another&issue=41");
+    const api = makeApi();
+    const view = render(<App api={api} />);
+    await screen.findByText("Issue outside this project selection");
+    expect(api.operatorHistory).not.toHaveBeenCalled();
+    expect(api.getIssueEvent).not.toHaveBeenCalled();
+    view.unmount();
+    const absent = makeApi({
+      getIssue: vi.fn().mockRejectedValue(new ApiRequestError(404, "Gone")),
+    });
+    render(<App api={absent} />);
+    await screen.findByRole("heading", { name: "Issue no longer available" });
+    expect(document.activeElement?.textContent).toContain(
+      "Issue no longer available",
+    );
+    expect(
+      screen.getByRole("button", { name: "Back to issues" }),
+    ).not.toBeNull();
+    expect(absent.operatorHistory).not.toHaveBeenCalled();
+  });
+  it("clears the previous payload and download before the next read returns", async () => {
+    const response = Promise.withResolvers<EventDetail>();
+    const api = makeApi({
+      getIssueEvent: vi.fn(async (_id: number, event: string) =>
+        event === older.id ? response.promise : latestEvent,
+      ),
+    });
+    const user = userEvent.setup();
+    render(<App api={api} />);
+    await screen.findByText("Raw event data");
+    await user.click(screen.getByRole("button", { name: "Older" }));
+    await screen.findByText("Loading selected occurrence…");
+    expect(screen.queryByLabelText("Selected occurrence metadata")).toBeNull();
+    expect(screen.queryByText("Raw event data")).toBeNull();
+    expect(
+      screen.queryByRole("link", { name: /Download occurrence/ }),
+    ).toBeNull();
+    response.resolve(olderEvent);
+    expect(
+      (await screen.findByLabelText("Selected occurrence metadata"))
+        .textContent,
+    ).toContain(older.id);
+    expect(
+      screen
+        .getByRole("link", { name: /Download occurrence/ })
+        .getAttribute("href"),
+    ).toBe("/api/events/500/download");
+  });
+  it("stops after one automatic reread when group facts remain inconsistent", async () => {
+    window.history.replaceState({}, "", "/?project=intexuraos&issue=41");
+    const api = makeApi({
+      operatorHistory: async (_id, query) => ({
+        ...historyFor(query),
+        retainedCount: 3,
+      }),
+    });
+    render(<App api={api} />);
+    await screen.findByText(/group changed while loading/);
+    expect(api.getIssue).toHaveBeenCalledTimes(2);
+    expect(api.getIssueEvent).not.toHaveBeenCalled();
+    expect(
+      screen.getByRole<HTMLButtonElement>("button", { name: "Resolve" })
+        .disabled,
+    ).toBe(true);
+  });
   it("names a core loading failure and recovers", async () => {
     const getIssue = vi
       .fn()
