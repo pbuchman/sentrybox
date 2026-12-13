@@ -3182,6 +3182,19 @@ kbd {
 .history-dialog code {
   color: var(--muted);
 }
+@media (max-width: 760px) {
+  /* Stack the count and warning beside the return action on phones. */
+  .event-controls:has(> strong) {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) auto;
+  }
+  .event-controls > strong + button {
+    grid-area: 1 / 2 / 3;
+  }
+  .event-stepper {
+    grid-column: 1 / -1;
+  }
+}
 @media (max-width: 760px), (any-pointer: coarse) {
   .event-selector :is(.button, .icon-button) {
     min-height: 44px;

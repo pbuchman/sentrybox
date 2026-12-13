@@ -16,9 +16,10 @@ export const eightFilters =
 export async function installSeed(
   page: Page,
   size: "queue" | "large" = "queue",
+  clock = seedClock,
 ) {
   const database = openDatabase(":memory:");
-  const facts = seedOperatorDatabase(database, seedClock, size);
+  const facts = seedOperatorDatabase(database, clock, size);
   const app = createPrivateApp({
     database,
     operations: createOperationsContext(),
@@ -27,7 +28,7 @@ export async function installSeed(
     allowedHosts: ["operator.test"],
     allowedOrigins: ["https://operator.test"],
     publicIngestHosts: ["ingest.test"],
-    now: () => seedClock,
+    now: () => clock,
   });
   await app.ready();
   const reads: URLSearchParams[] = [];

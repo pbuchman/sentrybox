@@ -165,6 +165,70 @@ test.describe("touch laptops", () => {
   });
 });
 
+test.describe("phone evidence", () => {
+  const portrait = { width: 390, height: 844 };
+  test.use({
+    viewport: portrait,
+    isMobile: true,
+    hasTouch: true,
+    deviceScaleFactor: 3,
+  });
+
+  test("V08 keeps the selected frame in view outside filters after reload and rotation", async ({
+    page,
+  }) => {
+    // Fractional UTC seconds can put the service on the next line.
+    const { facts } = await installSeed(
+      page,
+      "queue",
+      new Date("2026-07-30T12:00:00.485Z"),
+    );
+    const [latest, match] = facts.groups.find(
+      (group) => group.id === 1,
+    )!.events;
+    const scope = page.getByText("Outside the current filters", {
+      exact: true,
+    });
+    const button = (name: string) =>
+      page.getByRole("button", { name, exact: true });
+    const checkOutside = async () => {
+      await expect(selected(page)).toContainText(latest!.id);
+      await expect(selected(page)).toContainText("production");
+      await expect(selected(page)).toContainText("12:00:00.485 UTC");
+      await expect(scope).toBeInViewport();
+      await expect(
+        page.getByText("48 of 143 retained events match"),
+      ).toBeInViewport();
+      const first = frames(page).getByRole("listitem").first();
+      await expect(first).toContainText("handleWebhook");
+      await page.evaluate(() => document.fonts.ready);
+      expect(await page.evaluate(() => window.scrollY)).toBe(0);
+      expect(
+        await first.evaluate((el) => el.getBoundingClientRect().top),
+      ).toBeLessThanOrEqual(700);
+      await expect(first).toBeInViewport({ ratio: 1 });
+      const back = await button("Return to matches").boundingBox();
+      expect(Math.min(back!.width, back!.height)).toBeGreaterThanOrEqual(44);
+    };
+
+    await page.goto("/?project=shop-api&environment=staging");
+    await page.getByRole("link", { name: /^shop-api#1 ·/ }).tap();
+    await expect(selected(page)).toContainText(match!.id);
+    await button("All events").tap();
+    await button("Latest").tap();
+    await checkOutside();
+    await page.reload();
+    await checkOutside();
+    await page.setViewportSize({ width: 844, height: 390 });
+    await expect(selected(page)).toContainText(latest!.id);
+    await page.setViewportSize(portrait);
+    await checkOutside();
+    await button("Return to matches").tap();
+    await expect(selected(page)).toContainText(match!.id);
+    await expect(scope).toHaveCount(0);
+  });
+});
+
 test("V02 before the split leaves 240px for a path, move the full source and line below", async ({
   page,
 }) => {
