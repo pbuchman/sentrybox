@@ -98,7 +98,8 @@ test("fixture investigations and both download formats stay in the browser", asy
     .getByText("Issues")
     .click();
   await expect(page).toHaveURL(`${baseURL}/?${combinedFilters.toString()}`);
-  await expect(page.getByRole("heading", { name: "Issues" })).toBeFocused();
+  await expect(page.getByRole("heading", { name: "Issues" })).toBeVisible();
+  await expect(row).toBeFocused();
   await page.getByRole("button", { name: "Billing Portal" }).click();
   await expect(
     page.getByRole("link", {
