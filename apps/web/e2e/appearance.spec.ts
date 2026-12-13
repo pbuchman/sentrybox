@@ -127,3 +127,29 @@ test("another open tab keeps independent changes and respects removal and clear"
   await page.getByRole("button", { name: "Saved views" }).click();
   await expect(page.getByText("No saved views in this browser.")).toBeVisible();
 });
+test("a row restored in another tab stays outside the current batch", async ({
+  page,
+  context,
+}) => {
+  const other = await context.newPage();
+  await Promise.all([page.goto(path), other.goto(path + "&status=all")]);
+  const target = page.getByRole("checkbox", { name: /^Select issue 41:/ });
+  const shared = other.getByRole("checkbox", { name: /^Select issue 41:/ });
+  const next = page.getByRole("checkbox", { name: /^Select issue 45:/ });
+  await target.check();
+  await shared.check();
+  await other.getByRole("button", { name: "Archive here" }).click();
+  await expect(target).toHaveCount(0);
+  await next.check();
+  await expect(
+    page.getByRole("button", { name: "Resolve 1 issue" }),
+  ).toBeVisible();
+  await shared.check();
+  await other.getByRole("button", { name: "Unarchive" }).click();
+  await expect(target).toBeVisible();
+  await expect(target).not.toBeChecked();
+  await expect(next).toBeChecked();
+  await expect(
+    page.getByRole("button", { name: "Resolve 1 issue" }),
+  ).toBeVisible();
+});

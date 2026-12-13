@@ -12,6 +12,29 @@ import userEvent from "@testing-library/user-event";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { createFixtureApi } from "../api/fixture-api.js";
 import { App } from "../app.js";
+import { archiveKey } from "../local-archive.js";
+import {
+  preferenceKey,
+  readPreferences,
+  savePreferences,
+} from "../preferences.js";
+
+function updateArchive(archive: readonly string[]) {
+  const key = preferenceKey("live");
+  const oldValue = localStorage.getItem(key);
+  expect(savePreferences("live", { ...readPreferences("live"), archive })).toBe(
+    true,
+  );
+  fireEvent(
+    window,
+    new StorageEvent("storage", {
+      key,
+      oldValue,
+      newValue: localStorage.getItem(key),
+      storageArea: localStorage,
+    }),
+  );
+}
 
 describe("project-first issue list", () => {
   beforeEach(() => {
@@ -667,6 +690,29 @@ describe("bounded queue", () => {
     ).not.toBeNull();
     expect(operatorIssues).toHaveBeenCalledTimes(3);
   });
+  it("keeps an in-flight target but drops its selection after it was hidden and restored", async () => {
+    const { api, page } = await synthetic();
+    const marker = archiveKey(page.items.find((row) => row.id === 41)!);
+    const pending = Promise.withResolvers<"rejected">();
+    const mutateIssue = vi.fn(() => pending.promise);
+    render(<App api={{ ...api, mutateIssue }} />);
+    const issue = () =>
+      screen.queryByRole<HTMLInputElement>("checkbox", {
+        name: /Select issue 41:/,
+      });
+    await typeErrorLink(41);
+    fireEvent.click(issue()!);
+    fireEvent.click(screen.getByRole("button", { name: "Resolve 1 issue" }));
+    await waitFor(() => expect(mutateIssue).toHaveBeenCalledTimes(1));
+    updateArchive([marker]);
+    expect(issue()).toBeNull();
+    updateArchive([]);
+    await act(async () => pending.resolve("rejected"));
+    await screen.findByText(/1 rejected/i);
+    await waitFor(() => expect(issue()?.disabled).toBe(false));
+    expect(issue()?.checked).toBe(false);
+    expect(mutateIssue).toHaveBeenCalledTimes(1);
+  });
   it("keeps paging available after archiving an entire page without lifecycle mutations", async () => {
     const { api, page, rows } = await synthetic();
     const mutateIssue = vi.fn(api.mutateIssue);
@@ -955,6 +1001,60 @@ describe("polling and keyboard navigation", () => {
       expect(screen.queryByText("Updates available")).toBeNull();
     },
   );
+  it("resumes once when a second tab hides the last selection and never restores it", async () => {
+    const { operatorIssues, page, advance } = await queue(15);
+    const marker = archiveKey(page.items.find((row) => row.id === 41)!);
+    const issue = () =>
+      screen.queryByRole<HTMLInputElement>("checkbox", {
+        name: /Select issue 41:/,
+      });
+    fireEvent.click(issue()!);
+    fireEvent.click(screen.getByRole("button", { name: "Delete 1 issue" }));
+    await advance(15000);
+    expect(operatorIssues).toHaveBeenCalledTimes(1);
+    updateArchive([marker]);
+    expect(screen.queryByRole("dialog")).toBeNull();
+    expect(issue()).toBeNull();
+    expect(
+      screen.queryByRole("button", { name: "Clear selection" }),
+    ).toBeNull();
+    await advance(0);
+    expect(operatorIssues).toHaveBeenCalledTimes(2);
+    await advance(45000);
+    expect(operatorIssues).toHaveBeenCalledTimes(5);
+    updateArchive([]);
+    expect(issue()?.checked).toBe(false);
+    expect(
+      screen.queryByRole("button", { name: "Resolve 1 issue" }),
+    ).toBeNull();
+  });
+
+  it("drops a hidden range anchor and preserves the other explicit selections", async () => {
+    const { operatorIssues, page, advance } = await queue(15);
+    const boxes = () =>
+      screen.getAllByRole<HTMLInputElement>("checkbox", {
+        name: /^Select issue /,
+      });
+    const last = page.items.at(-1)!;
+    expect(boxes()).toHaveLength(4);
+    fireEvent.click(boxes()[0]!);
+    fireEvent.click(boxes()[3]!);
+    updateArchive([archiveKey(last)]);
+    expect(boxes()).toHaveLength(3);
+    await advance(30000);
+    expect(operatorIssues).toHaveBeenCalledTimes(1);
+    updateArchive([]);
+    fireEvent.click(boxes()[1]!, { shiftKey: true });
+    expect(boxes().map((box) => box.checked)).toEqual([
+      true,
+      true,
+      false,
+      false,
+    ]);
+    expect(
+      screen.getByRole("button", { name: "Resolve 2 issues" }),
+    ).toBeTruthy();
+  });
   it("pauses for selection, a hidden page and offline, resumes once and prevents overlap", async () => {
     const { operatorIssues, advance, page } = await queue(15);
     const pending = Promise.withResolvers<typeof page>();

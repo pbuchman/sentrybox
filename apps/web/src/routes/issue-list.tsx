@@ -266,7 +266,10 @@ export function IssueList({
       ? "open"
       : (filters.get("status") as LocalView);
   const archive = useMemo(() => new Set(prefs.archive), [prefs.archive]);
-  const visible = visibleRows(loaded, archive, view);
+  const visible = useMemo(
+    () => visibleRows(loaded, archive, view),
+    [loaded, archive, view],
+  );
   const hiddenCount = loaded.filter(
     (row) => row.status === "unresolved" && archive.has(archiveKey(row)),
   ).length;
@@ -338,8 +341,6 @@ export function IssueList({
   const refreshResults = useCallback(async () => {
     const incoming = await refresh();
     if (!incoming) return;
-    const ids = new Set(incoming.items.map((item) => item.id));
-    setSelected((current) => new Set([...current].filter((id) => ids.has(id))));
     setUnknown(new Set());
     setReopened(new Set());
     setScopeNeedsRefresh(false);
@@ -413,7 +414,11 @@ export function IssueList({
               .map((o) => o.target.id),
           ),
         );
-      const rejected = outcomes.filter(({ result }) => result === "rejected");
+      const rejected = new Set(
+        outcomes
+          .filter(({ result }) => result === "rejected")
+          .map(({ target }) => target.id),
+      );
       setUnknown(
         (current) =>
           new Set([
@@ -425,7 +430,9 @@ export function IssueList({
               .map(({ target }) => target.id),
           ]),
       );
-      setSelected(new Set(rejected.map(({ target }) => target.id)));
+      setSelected(
+        (current) => new Set([...current].filter((id) => rejected.has(id))),
+      );
       queue.reconcile(hidden, resolved);
       const removed = targets.filter(
         (row) => hidden.has(row.id) || resolved.has(row.id),
@@ -459,8 +466,18 @@ export function IssueList({
 
   const lastSelection = useRef<number | null>(null);
   useLayoutEffect(() => {
-    if (!selected.size) lastSelection.current = null;
-  }, [selected]);
+    // Storage events can hide rows without changing the query. A draft
+    // temporarily disables visible rows and must preserve their selection.
+    if (!selected.size) {
+      lastSelection.current = null;
+      return;
+    }
+    const ids = new Set(visible.map((row) => row.id));
+    if (lastSelection.current !== null && !ids.has(lastSelection.current))
+      lastSelection.current = null;
+    const remaining = [...selected].filter((id) => ids.has(id));
+    if (remaining.length !== selected.size) setSelected(new Set(remaining));
+  }, [selected, visible]);
   function selectionFor(item: IssueListItem) {
     return readOnly
       ? undefined
