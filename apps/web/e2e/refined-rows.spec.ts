@@ -483,6 +483,75 @@ test("F06 ignores a late preview, permits modified clicks, and never makes a dis
 });
 test.describe("phone gestures", () => {
   test.use({ hasTouch: true, viewport: { width: 390, height: 844 } });
+  test("V05 keeps each full status label inside its own phone target", async ({
+    page,
+  }) => {
+    await installSeed(page);
+    await page.setViewportSize({ width: 320, height: 640 });
+    await ready(page, queueQuery + "&sort=severity-desc");
+    const tabs = page
+      .getByRole("group", { name: "Issue status" })
+      .getByRole("button");
+    await expect(tabs).toHaveCount(4);
+    for (const tab of await tabs.all()) {
+      await tab.tap();
+      await expect(tab).toHaveAttribute("aria-pressed", "true");
+      const bounds = await tabs.evaluateAll((buttons) =>
+        buttons.map((button) => {
+          const box = button.getBoundingClientRect();
+          const range = document.createRange();
+          range.selectNodeContents(button);
+          const text = range.getBoundingClientRect();
+          return {
+            label: button.textContent,
+            fits: text.left >= box.left && text.right <= box.right,
+            target: box.width >= 44 && box.height >= 44,
+          };
+        }),
+      );
+      expect(bounds.filter((b) => !b.fits || !b.target)).toEqual([]);
+      expect(
+        await page.evaluate(() => document.documentElement.scrollWidth),
+      ).toBe(320);
+    }
+  });
+
+  test("touch layouts give the brand, issue links and UTC times separate 44px targets", async ({
+    page,
+  }) => {
+    await installSeed(page);
+    await ready(page);
+    for (const [width, height] of [
+      [320, 640],
+      [390, 844],
+      [844, 390],
+      [1280, 800],
+    ] as const) {
+      await page.setViewportSize({ width, height });
+      const times = page.locator(".queue-row time");
+      await expect(times).toHaveCount(13);
+      const targets = page
+        .getByRole("link", { name: "SentryBox", exact: true })
+        .or(issueLinks(page))
+        .or(times);
+      await expect(targets).toHaveCount(27);
+      const small = await targets.evaluateAll((elements) =>
+        elements
+          .filter((el) => {
+            const box = el.getBoundingClientRect();
+            return box.width < 44 || box.height < 44;
+          })
+          .map((el) => el.className),
+      );
+      expect([...new Set(small)]).toEqual([]);
+      const time = times.first();
+      await time.tap();
+      await expect(time).toBeFocused();
+      await expect(time.locator(".utc-hint")).toBeVisible();
+      await expect(page).not.toHaveURL(/issue=/);
+    }
+  });
+
   test("touch preview and ID copy are separate from the link", async ({
     page,
   }) => {

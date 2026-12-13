@@ -688,7 +688,7 @@ h3 {
     flex: 0 0 44px;
   }
   .status-tabs button {
-    flex: 1;
+    flex: 1 0 auto;
   }
   .toolbar-actions {
     display: grid;
@@ -1191,6 +1191,29 @@ h3 {
     flex: 1;
   }
 }
+@media (max-width: 760px), (pointer: coarse) {
+  .project-rail .brand,
+  .issue-table-link,
+  .queue-time {
+    min-height: 44px;
+  }
+  .queue-time {
+    align-content: center;
+    align-items: center;
+  }
+}
+@media (min-width: 761px) and (pointer: coarse) {
+  .project-rail .brand {
+    margin-bottom: 0;
+  }
+  @container (max-width:875px) {
+    .queue-row {
+      /* Fit the title and UTC targets in the existing two-row layout. */
+      padding-block: 4px 0;
+      row-gap: 1px;
+    }
+  }
+}
 @media (max-width: 760px) {
   .product-main .issues-page {
     width: 100%;
@@ -1261,11 +1284,11 @@ h3 {
   }
   .queue-header,
   .queue-row {
-    grid-template-columns: var(--check-width) minmax(0, 1fr) 64px 108px;
-    grid-template-areas: "check identity identity identity" "check chart count date" "check actions actions actions";
+    grid-template-columns: var(--check-width) minmax(0, 1fr) 108px;
+    grid-template-areas: "check identity identity" "check chart count" "check date actions";
   }
   .queue-header {
-    grid-template-areas: "check identity identity identity";
+    grid-template-areas: "check identity identity";
   }
   .queue-header .queue-count,
   .queue-header .queue-date {
@@ -1275,8 +1298,8 @@ h3 {
     padding-left: 0;
     padding-right: 8px;
   }
-  .queue-row .queue-date {
-    padding-right: 8px;
+  .queue-time {
+    width: fit-content;
   }
   .queue-identity {
     gap: 5px;
@@ -1310,7 +1333,7 @@ h3 {
     padding-right: 6px;
   }
   .queue-row {
-    row-gap: 6px;
+    row-gap: 5px;
     padding: 10px 0 1px;
   }
   .queue-selection {
@@ -1326,8 +1349,8 @@ h3 {
   .queue-row .queue-actions button {
     min-width: 44px;
   }
-  .queue-time:focus .utc-hint {
-    right: 0;
+  .queue-time .utc-hint {
+    inset: auto auto 100% 0;
   }
   .activity {
     height: 19px;
@@ -3105,6 +3128,47 @@ kbd {
   }
   .history-dialog footer {
     padding-bottom: max(8px, env(safe-area-inset-bottom));
+  }
+}
+@media (min-width: 761px) and (pointer: coarse) {
+  .detail-page {
+    padding-top: 6px;
+  }
+  @container detail (width >= 1000px) {
+    .detail-actions {
+      grid-row: 1 / 3;
+    }
+    .detail-totals {
+      grid-column: 1;
+    }
+    .event-selector:has(.event-controls) {
+      display: grid;
+      grid-template-columns: 1fr 2fr;
+      margin-bottom: 6px;
+    }
+    .event-controls {
+      padding: 3px 8px;
+      gap: 2px 6px;
+    }
+    .selected-event {
+      display: grid;
+      /* Keep the 32-character ID intact and let the actions span both rows. */
+      grid-template-columns: minmax(240px, 3fr) 2fr 2fr auto auto;
+      padding: 3px 8px;
+      align-content: center;
+    }
+    .selected-event > :is(.time-value, .time-missing) {
+      grid-column: 2 / 4;
+    }
+    .selected-event > button {
+      grid-area: 1 / 4 / 3 / 5;
+    }
+    .selected-event > a {
+      grid-area: 1 / 5 / 3 / 6;
+    }
+    .selected-event > [role] {
+      grid-column: 1 / -1;
+    }
   }
 }
 .retry-dialog {

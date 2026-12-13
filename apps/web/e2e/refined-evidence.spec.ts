@@ -112,6 +112,59 @@ for (const [width, height] of [
   );
 }
 
+test.describe("touch laptops", () => {
+  test.use({ hasTouch: true, colorScheme: "dark" });
+  test("V08 preserves the frame budget and 44px event controls with a coarse pointer", async ({
+    page,
+  }, info) => {
+    for (const [width, height] of [
+      [1280, 800],
+      [1440, 900],
+    ] as const) {
+      await page.setViewportSize({ width, height });
+      await page.goto(fixture + "&event=" + position(75));
+      expect(
+        await page.evaluate(() => matchMedia("(pointer: coarse)").matches),
+      ).toBe(true);
+      await measure(page, 75, "direct", info);
+      const controls = page
+        .getByRole("complementary", { name: "Occurrences" })
+        .locator("button, a");
+      await expect(controls).toHaveCount(7);
+      const smallest = await controls.evaluateAll((elements) =>
+        Math.min(
+          ...elements.map((el) => {
+            const box = el.getBoundingClientRect();
+            return Math.min(box.width, box.height);
+          }),
+        ),
+      );
+      expect(smallest).toBeGreaterThanOrEqual(44);
+    }
+  });
+
+  test("V08 leaves room for the frame when the event is outside the filters", async ({
+    page,
+  }) => {
+    await page.setViewportSize({ width: 1280, height: 800 });
+    await installSeed(page);
+    await page.goto("/?project=shop-api&environment=staging");
+    await page.getByRole("link", { name: /^shop-api#1 ·/ }).tap();
+    await page.getByRole("button", { name: "All events", exact: true }).tap();
+    await page.getByRole("button", { name: "Latest", exact: true }).tap();
+    await expect(page.getByText("Outside the current filters")).toBeVisible();
+    await expect(selected(page)).toContainText("production");
+    await page.evaluate(() => document.fonts.ready);
+    const first = frames(page).getByRole("listitem").first();
+    await expect(first).toContainText("handleWebhook");
+    expect(
+      await first.evaluate((el) => el.getBoundingClientRect().top),
+    ).toBeLessThanOrEqual(340);
+    await page.getByRole("button", { name: "Return to matches" }).tap();
+    await expect(selected(page)).toContainText("staging");
+  });
+});
+
 test("V02 before the split leaves 240px for a path, move the full source and line below", async ({
   page,
 }) => {
