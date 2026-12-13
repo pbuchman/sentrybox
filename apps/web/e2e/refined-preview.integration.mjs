@@ -234,6 +234,161 @@ async function filterPanel(page) {
   await panel.getByRole("combobox", { name: "Time range" }).selectOption("30d");
   await button(panel, "Show issues").click();
 }
+async function verifyFilterFocus(page, facts) {
+  const results = [];
+  await openQueue(page, facts);
+  const start = page.url();
+  const trigger = button(page, "Filters");
+  const panel = page.getByRole("dialog", { name: "Filters" });
+  const staging = panel.getByRole("checkbox", { name: /staging/ });
+  const last = panel.getByRole("checkbox").last();
+  const footer = panel.locator("footer");
+  for (const [width, height] of [
+    [1280, 800],
+    [390, 844],
+    [844, 390],
+  ]) {
+    await page.setViewportSize({ width, height });
+    await trigger.click();
+    await staging.check();
+    await expect(footer).toBeInViewport({ ratio: 1 });
+    const before = await footer.boundingBox();
+    await last.focus();
+    await page.keyboard.press("Tab");
+    await expect(button(panel, "Clear")).toBeFocused();
+    await expect(button(panel, "Clear")).toBeInViewport({ ratio: 1 });
+    await page.keyboard.press("Shift+Tab");
+    await expect(last).toBeFocused();
+    await expect(last).toBeInViewport({ ratio: 1 });
+    await expect(footer).toBeInViewport({ ratio: 1 });
+    assert.deepEqual(await footer.boundingBox(), before);
+    const scroll = await panel
+      .locator(".filter-scroll")
+      .evaluate((el) => el.scrollTop);
+    if (height < 400) assert(scroll > 0);
+    await expect(staging).toBeChecked();
+    await page.keyboard.press("Escape");
+    await expect(trigger).toBeFocused();
+    assert.equal(page.url(), start);
+    results.push({ width, height, scroll, bottom: before.y + before.height });
+  }
+  await page.setViewportSize({ width: 1440, height: 900 });
+  return results;
+}
+
+async function verifyContrast(page, facts) {
+  const results = [];
+  const [id] = await openQueue(page, facts);
+  const first = row(page, id);
+  const input = first.getByRole("checkbox");
+  const link = first.getByRole("link");
+  for (const colorScheme of ["light", "dark"]) {
+    await page.emulateMedia({ colorScheme });
+    await input.check();
+    await input.focus();
+    await page.keyboard.press("Tab");
+    await expect(link).toBeFocused();
+    const sample = await link.evaluate((active) => {
+      const style = (el) => globalThis.getComputedStyle(el);
+      function background(el) {
+        const bg = style(el).backgroundColor;
+        return bg === "rgba(0, 0, 0, 0)" && el.parentElement
+          ? background(el.parentElement)
+          : bg;
+      }
+      function luminance(rgb) {
+        const [red, green, blue] = rgb
+          .match(/[0-9.]+/gu)
+          .slice(0, 3)
+          .map((c) => Number(c) / 255)
+          .map((c) =>
+            c <= 0.04045 ? c / 12.92 : ((c + 0.055) / 1.055) ** 2.4,
+          );
+        return 0.2126 * red + 0.7152 * green + 0.0722 * blue;
+      }
+      function contrast(color, el) {
+        const a = luminance(color),
+          b = luminance(background(el));
+        return (Math.max(a, b) + 0.05) / (Math.min(a, b) + 0.05);
+      }
+      const doc = active.ownerDocument;
+      const elements = [
+        ...doc.querySelectorAll(
+          ".issue-title,.queue-service,.queue-id,.queue-state,.queue-count,.queue-time>span:nth-child(2),.status-tabs button,.issue-selection-actions button,.project-link,.result-count",
+        ),
+      ].filter((el) => el.getBoundingClientRect().height > 0);
+      const selected = active.closest(".queue-row.is-selected");
+      const shapes = [...doc.querySelectorAll(".severity-icon svg")].map(
+        (el) => el.innerHTML,
+      );
+      return {
+        surface: background(active),
+        focus: contrast(style(active).outlineColor, active),
+        text: Math.min(...elements.map((el) => contrast(style(el).color, el))),
+        samples: elements.length,
+        outline:
+          style(active).outlineStyle !== "none" &&
+          parseFloat(style(active).outlineWidth) > 0,
+        selected: Boolean(selected && style(selected).boxShadow !== "none"),
+        shapes: new Set(shapes).size,
+      };
+    });
+    assert(sample.outline && sample.selected && sample.samples >= 13);
+    assert(sample.focus >= 3 && sample.text >= 4.5);
+    assert.equal(sample.shapes, 3);
+    for (const name of ["Warning", "Error", "Fatal"])
+      await expect(
+        page.getByRole("img", { name, exact: true }).first(),
+      ).toBeVisible();
+    await expect(button(page, "Disabled project (disabled)")).toBeVisible();
+    results.push({ colorScheme, ...sample });
+    await input.uncheck();
+  }
+  assert.notEqual(results[0].surface, results[1].surface);
+  await page.emulateMedia({ colorScheme: "light" });
+  return results;
+}
+
+async function verifyFilterTiming(s, page, facts) {
+  // Freeze the browser debounce only. The server still computes the 30-day range.
+  const timed = await openPage(page.context().browser(), s);
+  const delays = [0, 300, 349, 351, 600];
+  try {
+    const clock = timed.page.clock;
+    const anchor = Date.parse(s.clock);
+    await clock.install({ time: new Date(anchor - 60000) });
+    await clock.pauseAt(new Date(anchor));
+    for (const ms of delays) {
+      for (const [query, expected] of [
+        ["no-matching-title", []],
+        ["Discount 100%_off", [facts.shop[8].id]],
+      ]) {
+        await openQueue(timed.page, facts);
+        const term = search(timed.page);
+        await term.fill(query);
+        await clock.runFor(ms);
+        await filterPanel(timed.page);
+        await clock.runFor(700);
+        const applied = new URL(timed.page.url()).searchParams;
+        assert.equal(applied.get("query"), query);
+        assert.equal(applied.get("window"), "30d");
+        await expect(term).toHaveValue(query);
+        await expect(
+          timed.page.getByText(
+            expected.length ? /1 loaded · 1 visible/ : /0 loaded · 0 visible/,
+          ),
+        ).toBeVisible();
+        await checkedRows(timed.page, expected);
+      }
+    }
+    assert.deepEqual(timed.issues, []);
+    assert.deepEqual(timed.writes, []);
+    return delays;
+  } finally {
+    await timed.context.close();
+  }
+}
+
 async function verifyFilters(s, state, facts) {
   const { page, context } = state;
   await openQueue(page, facts);
@@ -649,6 +804,39 @@ async function verifyProvisioning(s, state) {
   }
   try {
     const before = writes.length;
+    const field = form.getByLabel("Project name");
+    const slug = form.getByLabel("Project slug");
+    await page.setViewportSize({ width: 390, height: 844 });
+    await button(page, "New project").click();
+    await slug.fill("Bad_slug");
+    await expect(slug).toHaveAttribute("aria-invalid", "true");
+    for (const [value, size, invalid] of [
+      ["   ", 0, true],
+      [" Ż ", 1, false],
+      ["Z\u0307".repeat(100), 100, false],
+      [String.fromCodePoint(0x10400).repeat(101), 101, true],
+      ["a\u0007b", 3, true],
+    ]) {
+      await field.fill(value);
+      await expect(
+        form.getByText(new RegExp("^" + size + " of 100 characters")),
+      ).toBeVisible();
+      await expect(field).toHaveAttribute("aria-invalid", String(invalid));
+    }
+    await field.fill(name);
+    await page.setViewportSize({ width: 844, height: 390 });
+    await expect(field).toBeFocused();
+    await expect(field).toHaveValue(name);
+    await page.keyboard.press("Tab");
+    await expect(slug).toBeFocused();
+    await expect(slug).toHaveValue("Bad_slug");
+    await slug.fill("a".repeat(64));
+    await expect(slug).toHaveAttribute("aria-invalid", "true");
+    await slug.fill(createdSlug);
+    await expect(slug).toHaveAttribute("aria-invalid", "false");
+    await button(form, "Cancel").click();
+    await page.setViewportSize({ width: 1440, height: 900 });
+    assert.equal(writes.length, before);
     await fill(createdSlug);
     await button(form, "Cancel").click();
     await expect(form).toHaveCount(0);
@@ -1303,6 +1491,16 @@ test("private packaged operator workflow", { timeout: 300000 }, async (t) => {
         await check("U01 V01 V05 distinct names and density", () =>
           verifyDensity(page, facts),
         );
+        await check("V04 V06 filter footer, focus, scrolling and Escape", () =>
+          verifyFilterFocus(page, facts),
+        );
+        await check(
+          "V07 text and focus contrast, selection and severity shapes",
+          () => verifyContrast(page, facts),
+        );
+        await check("F02 filter timing on zero and one matching issue", () =>
+          verifyFilterTiming(s, page, facts),
+        );
         await check(
           "F02 F03 typed search, native paste, applied and saved filters, scope exit",
           () => verifyFilters(s, state, facts),
@@ -1339,7 +1537,7 @@ test("private packaged operator workflow", { timeout: 300000 }, async (t) => {
         assert.deepEqual(issues, []);
         assert.deepEqual(writes, []);
         await check(
-          "U07 cancellation, conflict and one project after lost receipt",
+          "U07 V06 Unicode limits, rotation, cancellation, conflict and one project after lost receipt",
           () => verifyProvisioning(s, state),
         );
         await check(
