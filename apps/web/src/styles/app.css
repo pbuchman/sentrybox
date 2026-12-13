@@ -1843,18 +1843,24 @@ h3 {
 }
 @media (width > 760px) {
   @container (width < 560px) {
-    /* Give the skipped count and group impact one line each beside the selection. */
-    .selection-impact:has(small) {
-      grid-template-columns: 5em auto;
-      column-gap: 8px;
-    }
-    .selection-impact > span:has(small) {
-      display: contents;
-    }
-    .selection-impact > span:has(small) > span {
-      grid-row: span 2;
+    .issue-selection-actions > :is(.button-primary, .button-danger) {
+      padding-inline: 4px;
     }
     .issue-selection-actions small {
+      margin-left: 4px;
+    }
+    /* Compact counts share a row, leaving the full width for the event scope. */
+    .selection-impact.split-counts {
+      grid-template-columns: min-content auto;
+      column-gap: 4px;
+    }
+    .split-counts > span:first-child {
+      display: contents;
+    }
+    .split-counts > span:first-child > span {
+      grid-row: span 2;
+    }
+    .issue-selection-actions .split-counts small {
       margin-left: 0;
     }
   }

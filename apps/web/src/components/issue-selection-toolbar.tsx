@@ -115,6 +115,9 @@ export function IssueSelectionToolbar({
     onArchive(hide);
   }
   const heading = mobile ? undefined : "columnheader";
+  const compactCounts = selected > 9;
+  const formatCount = compactCounts ? String : issueCount;
+  const splitCounts = !compactCounts && selected !== resolvable;
   return (
     <div
       ref={header}
@@ -159,18 +162,16 @@ export function IssueSelectionToolbar({
           role={mobile ? "group" : "columnheader"}
           aria-label="Issue selection"
         >
-          <span className="selection-impact">
+          <span
+            className={
+              splitCounts ? "selection-impact split-counts" : "selection-impact"
+            }
+          >
             <span>
-              <span>
-                {selected > 9 ? String(selected) : issueCount(selected)}{" "}
-                selected
-              </span>
+              <span>{formatCount(selected)} selected</span>
               {selected !== resolvable ? (
                 <small>
-                  {selected > 9
-                    ? String(selected - resolvable)
-                    : issueCount(selected - resolvable)}{" "}
-                  already resolved
+                  {formatCount(selected - resolvable)} already resolved
                 </small>
               ) : null}
             </span>

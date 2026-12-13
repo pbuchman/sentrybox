@@ -1,4 +1,5 @@
 import type { Page } from "@playwright/test";
+import { IssueRepository } from "../../server/src/storage/issue-repository.js";
 import { openDatabase } from "../../server/src/storage/database.js";
 import { createPrivateApp } from "../../server/src/private-app.js";
 import { createOperationsContext } from "../../server/src/operations.js";
@@ -56,7 +57,7 @@ export async function installSeed(
       });
     },
   );
-  return { facts, reads, requests };
+  return { facts, reads, requests, issues: new IssueRepository(database) };
 }
 
 // Independent expected order from the raw occurrences, without using the list query.
