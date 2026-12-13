@@ -1,3 +1,4 @@
+import type { OperatorRow } from "../api/operator-contract.js";
 import {
   act,
   cleanup,
@@ -8,11 +9,7 @@ import {
 } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { afterEach, describe, expect, it, vi } from "vitest";
-import type {
-  IssueListItem,
-  IssueMutationResult,
-  OperatorApi,
-} from "../api/client.js";
+import type { IssueMutationResult, OperatorApi } from "../api/client.js";
 import { createFixtureApi } from "../api/fixture-api.js";
 import { App } from "../app.js";
 
@@ -47,8 +44,9 @@ function checkboxes() {
 
 async function setupPaginated() {
   const base = createFixtureApi();
-  const response = await base.listIssues(
+  const response = await base.operatorIssues(
     new URLSearchParams("project=intexuraos"),
+    new AbortController().signal,
   );
   const first = response.items.find((i) => i.id === 41),
     second = response.items.find((i) => i.id === 42);
@@ -93,7 +91,7 @@ describe("batch issue list", () => {
       title: "Foreign issue",
       project: { ...extra.project, slug: "billing-portal" },
     };
-    const listIssues = vi.fn(async (filters: URLSearchParams) =>
+    const operatorIssues = vi.fn(async (filters: URLSearchParams) =>
       filters.has("cursor")
         ? { ...response, items: [extra, alien], nextCursor: null }
         : { ...response, items: [first], nextCursor: "cursor1" },
@@ -102,10 +100,10 @@ describe("batch issue list", () => {
       async (): Promise<IssueMutationResult> => "confirmed",
     );
     await open(
-      { ...base, listIssues, mutateIssue },
+      { ...base, operatorIssues, mutateIssue },
       "project=intexuraos&project=billing-portal&status=all",
     );
-    expect(listIssues.mock.calls[0]?.[0].getAll("project")).toEqual([
+    expect(operatorIssues.mock.calls[0]?.[0].getAll("project")).toEqual([
       "intexuraos",
     ]);
     expect(
@@ -161,7 +159,7 @@ describe("batch issue list", () => {
         return "unknown";
       },
     );
-    const listIssues = vi.fn(async (filters: URLSearchParams) => {
+    const operatorIssues = vi.fn(async (filters: URLSearchParams) => {
       if (filters.has("cursor")) return oldPage.promise;
       if (!refreshed)
         return { ...response, items: [first, second], nextCursor: "old" };
@@ -172,7 +170,7 @@ describe("batch issue list", () => {
         nextCursor: null,
       };
     });
-    await open({ ...base, listIssues, mutateIssue });
+    await open({ ...base, operatorIssues, mutateIssue });
     await userEvent.click(
       screen.getByRole("checkbox", { name: /^Select displayed issues/ }),
     );
@@ -214,7 +212,7 @@ describe("batch issue list", () => {
   it("does not dispatch abandoned writes and revalidates the new route before making stale rows actionable", async () => {
     const { base, response, first, second } = await setupPaginated();
     const pending = delayed<IssueMutationResult>();
-    const extra = (n: number): IssueListItem => ({
+    const extra = (n: number): OperatorRow => ({
       ...first,
       id: 299 + n,
       title: `Extra ${String(n)}`,
@@ -222,7 +220,7 @@ describe("batch issue list", () => {
     let oldBatchDrained = false;
     let rejectRefresh = true;
     const mutateIssue = vi.fn(async () => pending.promise);
-    const listIssues = vi.fn(async (filters: URLSearchParams) => {
+    const operatorIssues = vi.fn(async (filters: URLSearchParams) => {
       if (filters.get("status") === "unresolved") {
         if (oldBatchDrained && rejectRefresh) throw new Error("unavailable");
         return {
@@ -237,7 +235,7 @@ describe("batch issue list", () => {
         nextCursor: null,
       };
     });
-    await open({ ...base, listIssues, mutateIssue });
+    await open({ ...base, operatorIssues, mutateIssue });
     await userEvent.click(
       screen.getByRole("checkbox", { name: /^Select displayed issues/ }),
     );
@@ -283,7 +281,7 @@ describe("batch issue list", () => {
       project: { ...newlyArrived.project, slug: "billing-portal" },
     };
     let mutated = false;
-    const listIssues = vi.fn(async (filters: URLSearchParams) => {
+    const operatorIssues = vi.fn(async (filters: URLSearchParams) => {
       const cursor = filters.get("cursor");
       if (!mutated)
         return cursor === null
@@ -309,7 +307,7 @@ describe("batch issue list", () => {
         return id === first.id ? "confirmed" : "rejected";
       },
     );
-    await open({ ...base, listIssues, mutateIssue });
+    await open({ ...base, operatorIssues, mutateIssue });
     await userEvent.click(screen.getByRole("button", { name: "Load more" }));
     await screen.findByRole("link", { name: extra.title });
     await userEvent.click(
@@ -335,7 +333,7 @@ describe("batch issue list", () => {
     expect(rejected.checked).toBe(true);
     expect(document.activeElement).toBe(rejected);
     expect(
-      listIssues.mock.calls.some(
+      operatorIssues.mock.calls.some(
         ([params]) => params.get("cursor") === "refresh-final",
       ),
     ).toBe(true);
@@ -346,12 +344,15 @@ describe("batch issue list", () => {
     const mutation = delayed<IssueMutationResult>();
     const mutateIssue = vi.fn(async () => mutation.promise);
     const listProjects = vi.fn(base.listProjects);
-    const listIssues = vi.fn(async (filters: URLSearchParams) => ({
+    const operatorIssues = vi.fn(async (filters: URLSearchParams) => ({
       ...response,
-      items: filters.get("status") === "resolved" ? [second] : [first],
+      items:
+        filters.get("status") === "resolved"
+          ? [{ ...second, status: "resolved" as const }]
+          : [first],
       nextCursor: null,
     }));
-    await open({ ...base, listProjects, listIssues, mutateIssue });
+    await open({ ...base, listProjects, operatorIssues, mutateIssue });
     await userEvent.click(
       screen.getByRole("checkbox", { name: /^Select displayed issues/ }),
     );
@@ -374,7 +375,7 @@ describe("batch issue list", () => {
     });
     await screen.findByRole("link", { name: second.title });
     expect(
-      listIssues.mock.calls.filter(
+      operatorIssues.mock.calls.filter(
         ([filters]) => filters.get("status") === "resolved",
       ),
     ).toHaveLength(2); // Initial read, followed by one abandoned-drain reconciliation.
