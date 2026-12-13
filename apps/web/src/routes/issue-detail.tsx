@@ -35,6 +35,7 @@ import type {
   WebhookDelivery,
 } from "../api/client.js";
 import { ApiRequestError } from "../api/client.js";
+import { statusProblem } from "../issue-query.js";
 import { useOccurrence } from "../use-occurrence.js";
 import { AppShell } from "../components/app-shell.js";
 import { ConfirmDeleteDialog } from "../components/confirm-delete-dialog.js";
@@ -86,6 +87,14 @@ export function IssueDetail(props: IssueDetailProps) {
   const params = new URLSearchParams(
     window.location.pathname === "/" ? window.location.search : "",
   );
+  const predicates = params.getAll("issueId");
+  const linkProblem =
+    !Number.isSafeInteger(issueId) ||
+    params.getAll("issue").length > 1 ||
+    predicates.length > 1 ||
+    (predicates.length === 1 && predicates[0] !== String(issueId))
+      ? "The link must identify one issue and its filter must match that issue."
+      : statusProblem(params);
   params.set("issue", String(issueId));
   const scope = withAvailability(
     resolveScope(params, projectNavigation.items, null),
@@ -110,6 +119,7 @@ export function IssueDetail(props: IssueDetailProps) {
     reload();
   }, [props.batchGate.abandonedDrains, reload]);
   useEffect(() => {
+    if (linkProblem) return;
     const controller = new AbortController();
     const { signal } = controller;
     void Promise.all([
@@ -128,7 +138,20 @@ export function IssueDetail(props: IssueDetailProps) {
           );
       });
     return () => controller.abort();
-  }, [api, issueId, retry]);
+  }, [api, issueId, retry, linkProblem]);
+  if (linkProblem) {
+    return (
+      <main id="main-content" className="standalone-state" role="alert">
+        <h1 ref={headingRef} tabIndex={-1}>
+          Check the issue link
+        </h1>
+        <p>{linkProblem}</p>
+        <button type="button" className="button" onClick={exit}>
+          Back to issues
+        </button>
+      </main>
+    );
+  }
   if (error || (state && !scope.items && projectNavigation.unavailable)) {
     const missing = error === "missing";
     return (

@@ -194,6 +194,60 @@ describe("project-scoped issue detail", () => {
     vi.restoreAllMocks();
   });
 
+  it.each([
+    "issueId=45",
+    "issueId=41&issueId=45",
+    "issueId=41&issueId=41",
+    "issueId=",
+    "issue=45",
+    "status=all&status=resolved",
+  ])(
+    "rejects a contradictory detail link (%s) before exposing evidence or actions",
+    async (predicate) => {
+      const api = makeApi();
+      window.history.replaceState(
+        {},
+        "",
+        "/?project=intexuraos&issue=41&" + predicate,
+      );
+      render(<App api={api} />);
+      const alert = await screen.findByRole("alert");
+      expect(
+        within(alert).getByRole("heading", { name: "Check the issue link" }),
+      ).toBeTruthy();
+      expect(
+        within(alert).getByRole("button", { name: "Back to issues" }),
+      ).toBeTruthy();
+      expect(api.getIssue).not.toHaveBeenCalled();
+      expect(api.operatorHistory).not.toHaveBeenCalled();
+      expect(screen.queryByText(/retained events match/)).toBeNull();
+      expect(screen.queryByRole("button", { name: "Resolve" })).toBeNull();
+      expect(api.mutateIssue).not.toHaveBeenCalled();
+    },
+  );
+
+  it.each(["", "&issueId=41"])(
+    "preserves a matching issue predicate (%s) independent of queue status",
+    async (predicate) => {
+      const api = makeApi();
+      window.history.replaceState(
+        {},
+        "",
+        "/?project=intexuraos&status=resolved&issue=41" + predicate,
+      );
+      render(<App api={api} />);
+      await screen.findByLabelText("Selected occurrence metadata");
+      const [id, params] = vi.mocked(api.operatorHistory).mock.calls[0]!;
+      expect(id).toBe(41);
+      expect(params.getAll("issueId")).toEqual(predicate ? ["41"] : []);
+      expect(params.has("status")).toBe(false);
+      expect(
+        screen.getByRole<HTMLButtonElement>("button", { name: "Resolve" })
+          .disabled,
+      ).toBe(false);
+    },
+  );
+
   it("puts occurrences beside the selected evidence and keeps technical data secondary", async () => {
     const api = makeApi();
     render(<App api={api} />);

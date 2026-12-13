@@ -26,7 +26,7 @@ function historyParams(
   selection: Selection,
 ) {
   const params = operatorParams(query, selection.asOf);
-  for (const key of ["scope", "status", "sort", "issueId"]) params.delete(key);
+  for (const key of ["scope", "status", "sort"]) params.delete(key);
   params.set("project", project);
   params.set("limit", "30");
   params.set("mode", selection.mode);
