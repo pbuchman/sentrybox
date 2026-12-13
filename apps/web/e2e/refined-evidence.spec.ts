@@ -196,6 +196,9 @@ test.describe("phone evidence", () => {
       await expect(selected(page)).toContainText("production");
       await expect(selected(page)).toContainText("12:00:00.485 UTC");
       await expect(scope).toBeInViewport();
+      await expect(button("Resolve")).toHaveAccessibleDescription(
+        "Resolve affects all 143 events in this group. 95 events do not match the filters.",
+      );
       await expect(
         page.getByText("48 of 143 retained events match"),
       ).toBeInViewport();

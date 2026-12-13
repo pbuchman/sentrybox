@@ -41,7 +41,7 @@ import type {
   WebhookDelivery,
 } from "../api/client.js";
 import { ApiRequestError } from "../api/client.js";
-import { outsideFilterNotice, statusProblem } from "../issue-query.js";
+import { statusProblem } from "../issue-query.js";
 import { useOccurrence } from "../use-occurrence.js";
 import { AppShell } from "../components/app-shell.js";
 import { ConfirmDeleteDialog } from "../components/confirm-delete-dialog.js";
@@ -753,7 +753,9 @@ function VerifiedIssue({
               {issue.occurrenceCount === 1
                 ? "the only event"
                 : `all ${String(issue.occurrenceCount)} events`}{" "}
-              in this group. {outsideFilterNotice(outsideCount)}
+              in this group.
+              {outsideCount > 0 &&
+                ` ${String(outsideCount)} ${outsideCount === 1 ? "event does" : "events do"} not match the filters.`}
             </div>
           ) : null}
           {notice ? (
