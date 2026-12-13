@@ -1,3 +1,4 @@
+import { scopeParams, scopeSlugs, type Scope } from "./project-scope.js";
 import {
   PreferencesContext,
   usePreferenceState,
@@ -57,7 +58,22 @@ function Application({
   useEffect(() => {
     if (!canCreate) setProjectTrigger(null);
   }, [canCreate]);
+  function applyScope(scope: Scope) {
+    const next = scopeParams(scope);
+    const slugs = scopeSlugs(scope);
+    preferences.change({
+      lastScope: next.toString(),
+      recent: [...new Set([...slugs, ...preferences.prefs.recent])].slice(
+        0,
+        12,
+      ),
+    });
+    next.set("status", "unresolved");
+    navigate("/?" + next.toString());
+  }
   const projectNavigation: ProjectNavigation = {
+    countsFor: api.projectCounts,
+    apply: applyScope,
     items: catalogue.items,
     unavailable: catalogue.unavailable,
     onCreate: canCreate ? setProjectTrigger : undefined,
@@ -95,10 +111,10 @@ function Application({
     };
   }, [invalidate]);
 
-  const navigate = (next: string): void => {
+  const navigate = (next: string, returnTo?: string): void => {
     setProjectTrigger(null);
     invalidate();
-    window.history.pushState({}, "", next);
+    window.history.pushState(returnTo ? { returnTo } : {}, "", next);
     focusOnRoute.current = true;
     setLocation(readLocation());
     if (!navigator.userAgent.includes("jsdom")) {
@@ -124,7 +140,7 @@ function Application({
         />
       ) : (
         <IssueDetail
-          key={`${String(route.issueId)}:${route.eventId ?? ""}`}
+          key={location.pathname + location.search}
           api={api}
           projectNavigation={projectNavigation}
           issueId={route.issueId}
@@ -140,11 +156,7 @@ function Application({
           api={api}
           onCreated={catalogue.mergeCreated}
           onDismiss={dismissCreate}
-          onOpenProject={(slug) =>
-            navigate(
-              `/?${new URLSearchParams({ project: slug, status: "unresolved" }).toString()}`,
-            )
-          }
+          onOpenProject={(slug) => applyScope({ kind: "single", slug })}
         />
       ) : null}
     </PreferencesContext>
@@ -175,7 +187,13 @@ function issueRoute(location: LocationState): IssueRoute | null {
   query.delete("issue");
   query.delete("event");
   query.delete("cursor");
-  const returnPath = query.has("project") ? `/?${query.toString()}` : undefined;
+  const stored: unknown = window.history.state?.returnTo;
+  const returnPath =
+    typeof stored === "string" && stored.startsWith("/?")
+      ? stored
+      : query.has("project") || query.has("scope")
+        ? "/?" + query.toString()
+        : undefined;
   return { issueId: Number(issueId), eventId, returnPath };
 }
 

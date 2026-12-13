@@ -18,6 +18,7 @@ describe("project-first issue list", () => {
 
   afterEach(() => {
     cleanup();
+    localStorage.clear();
     vi.useRealTimers();
     vi.restoreAllMocks();
   });
@@ -266,3 +267,84 @@ async function typeErrorLink(id: number) {
   if (!link) throw new Error("Expected stable TypeError identity");
   return link;
 }
+describe("explicit project scopes", () => {
+  afterEach(() => {
+    cleanup();
+    localStorage.clear();
+  });
+  it("shows a legacy duplicate read-only and requires deliberate re-selection", async () => {
+    window.history.replaceState(
+      {},
+      "",
+      "/?project=missing&project=intexuraos&project=billing-portal",
+    );
+    render(<App api={createFixtureApi()} />);
+    expect(await screen.findByText(/reselect/i)).not.toBeNull();
+    await typeErrorLink(41);
+    expect(
+      new URLSearchParams(window.location.search).getAll("project"),
+    ).toHaveLength(3);
+    expect(
+      screen.queryByRole("checkbox", { name: /Select issue 41/ }),
+    ).toBeNull();
+    await userEvent.click(screen.getByRole("button", { name: "IntexuraOS" }));
+    await waitFor(() =>
+      expect(
+        new URLSearchParams(window.location.search).getAll("project"),
+      ).toEqual(["intexuraos"]),
+    );
+    expect(
+      await screen.findByRole("checkbox", { name: /Select issue 41/ }),
+    ).not.toBeNull();
+  });
+  it("keeps a lone result in All read-only, and discards a picker draft", async () => {
+    window.history.replaceState({}, "", "/?scope=all&query=timeout");
+    const base = createFixtureApi(),
+      projectCounts = vi.fn(base.projectCounts);
+    render(<App api={{ ...base, projectCounts }} />);
+    await screen.findByRole("link", { name: /TimeoutError/ });
+    expect(screen.queryByRole("checkbox", { name: /Select issue/ })).toBeNull();
+    expect(projectCounts).not.toHaveBeenCalled();
+    await userEvent.click(
+      screen.getByRole("button", { name: "Choose projects" }),
+    );
+    const dialog = screen.getByRole("dialog", { name: "Choose projects" });
+    await userEvent.type(
+      within(dialog).getByRole("searchbox"),
+      "billing-portal",
+    );
+    await userEvent.click(
+      within(dialog).getByRole("checkbox", { name: "Billing Portal" }),
+    );
+    await userEvent.click(
+      within(dialog).getByRole("button", { name: "Cancel" }),
+    );
+    expect(window.location.search).toContain("scope=all");
+    expect(projectCounts).toHaveBeenCalledTimes(1);
+  });
+  it("revokes an active selection and confirmation on a conflicting catalogue refresh", async () => {
+    window.history.replaceState({}, "", "/?project=intexuraos");
+    const base = createFixtureApi(),
+      mutateIssue = vi.fn(base.mutateIssue);
+    const data = await base.listProjects(new AbortController().signal);
+    const listProjects = vi.fn(async () => data);
+    render(<App api={{ ...base, listProjects, mutateIssue }} />);
+    await userEvent.click(
+      await screen.findByRole("checkbox", { name: /Select issue 41/ }),
+    );
+    await userEvent.click(
+      screen.getByRole("button", { name: "Delete 1 issue" }),
+    );
+    expect(screen.getByRole("dialog")).not.toBeNull();
+    listProjects.mockResolvedValue({
+      ...data,
+      items: data.items.map((p) => ({ ...p, enabled: false })),
+    });
+    document.dispatchEvent(new Event("visibilitychange"));
+    await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+    expect(
+      screen.queryByRole("checkbox", { name: /Select issue 41/ }),
+    ).toBeNull();
+    expect(mutateIssue).not.toHaveBeenCalled();
+  });
+});

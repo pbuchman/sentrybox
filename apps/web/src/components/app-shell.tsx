@@ -1,37 +1,34 @@
 import { useRef, type ReactNode } from "react";
 import type { SystemStatus } from "../api/client.js";
-import type { ProjectEntry } from "../api/project-contract.js";
+import type { ProjectNavigation } from "../use-project-catalogue.js";
+import { scopeSlugs, scopeLabel, type ScopeState } from "../project-scope.js";
+import { ProjectPicker } from "./project-picker.js";
 import { usePreferences } from "../preferences.js";
 import { CubeMark, Icon } from "./icons.js";
-import { useMedia } from "./use-media.js";
 
 interface AppShellProps {
-  readonly projects: readonly ProjectEntry[];
-  readonly onNewProject: ((trigger: HTMLButtonElement) => void) | undefined;
-  readonly activeProjectSlug: string | null;
+  readonly navigation: ProjectNavigation;
+  readonly state: ScopeState;
   readonly system: SystemStatus | null;
-  readonly onSelectProject: (slug: string) => void;
   readonly inert?: boolean;
   readonly children: ReactNode;
 }
-
 export function AppShell({
-  projects,
-  onNewProject,
-  activeProjectSlug,
+  navigation,
+  state,
   system,
-  onSelectProject,
   inert,
   children,
 }: AppShellProps) {
-  const mobile = useMedia("(max-width: 760px)");
   const { prefs, change, failed, source } = usePreferences();
-  const active = projects.find((project) => project.slug === activeProjectSlug);
+  const { apply } = navigation;
+  const projects = navigation.items ?? [];
+  const selected = state.scope ? scopeSlugs(state.scope) : [];
   const healthy =
     system?.status === "ok" &&
     system.ingest.accepting &&
     system.outbox.deadLetter === 0;
-
+  const label = system === null ? "System unavailable" : systemLabel(system);
   return (
     <div
       className={
@@ -39,112 +36,106 @@ export function AppShell({
       }
       inert={inert}
     >
-      {mobile ? null : (
-        <aside className="project-rail" aria-label="Project navigation">
-          <a className="brand" href="/">
-            <CubeMark variant="dark" />
-            <span>SentryBox</span>
-          </a>
-          <button
-            type="button"
-            className="rail-tool"
-            aria-expanded={prefs.expanded}
-            aria-label={
-              prefs.expanded ? "Collapse navigation" : "Expand navigation"
-            }
-            title={prefs.expanded ? "Collapse navigation" : "Expand navigation"}
-            onClick={() => change({ expanded: !prefs.expanded })}
+      <aside className="project-rail" aria-label="Project navigation">
+        <a className="brand" href="/" aria-label="SentryBox">
+          <CubeMark variant="dark" />
+          <span>SentryBox</span>
+        </a>
+        <button
+          type="button"
+          className="rail-tool rail-collapse"
+          aria-expanded={prefs.expanded}
+          aria-label={
+            prefs.expanded ? "Collapse navigation" : "Expand navigation"
+          }
+          title={prefs.expanded ? "Collapse navigation" : "Expand navigation"}
+          onClick={() => change({ expanded: !prefs.expanded })}
+        >
+          <Icon name="panel" size={18} />
+          <span>Collapse navigation</span>
+        </button>
+        <nav className="project-navigation" aria-label="Projects">
+          <ProjectPicker
+            navigation={navigation}
+            scope={state.scope}
+            apply={apply}
+          />
+          <select
+            aria-label="Active project"
+            className="mobile-scope"
+            value={state.scope?.kind === "single" ? state.scope.slug : ""}
+            onChange={(e) => apply({ kind: "single", slug: e.target.value })}
           >
-            <Icon name="panel" size={18} />
-            <span>Collapse navigation</span>
-          </button>
-          <nav className="project-navigation" aria-label="Projects">
-            <div className="project-navigation-heading">
-              <h2>Projects</h2>
-              <NewProjectButton onNewProject={onNewProject} />
-            </div>
-            {projects.length === 0 ? (
-              <p className="rail-empty">No projects yet</p>
-            ) : (
-              <ul>
-                {projects.map((project) => (
-                  <li key={project.id}>
-                    <button
-                      className={
-                        project.slug === activeProjectSlug
-                          ? "project-link is-active"
-                          : "project-link"
-                      }
-                      type="button"
-                      aria-current={
-                        project.slug === activeProjectSlug ? "page" : undefined
-                      }
-                      onClick={() => onSelectProject(project.slug)}
-                    >
-                      <span className="project-avatar" aria-hidden="true">
-                        {project.name.slice(0, 1).toUpperCase()}
-                      </span>
-                      <span>
-                        {project.name + (project.enabled ? "" : " (disabled)")}
-                      </span>
-                    </button>
-                  </li>
-                ))}
-              </ul>
-            )}
-          </nav>
-          <Appearance />
-          <div
-            title={system === null ? "System unavailable" : systemLabel(system)}
-            className={healthy ? "system-state is-healthy" : "system-state"}
-            aria-live="polite"
-          >
-            {healthy ? (
-              <Icon name="check-circle" size={20} />
-            ) : (
-              <Icon name="error" size={20} />
-            )}
-            <span>
-              {system === null ? "System unavailable" : systemLabel(system)}
-            </span>
-          </div>
-        </aside>
-      )}
-      {mobile ? (
-        <div className="mobile-app-header">
-          <a className="brand" href="/">
-            <CubeMark variant="dark" />
-            <span>SentryBox</span>
-          </a>
-          <Appearance />
-        </div>
-      ) : null}
-      <div className="product-main">
-        {mobile ? (
-          <div className="mobile-project-region">
-            <label className="mobile-project-picker">
-              <span className="sr-only">Active project</span>
-              <span className="project-avatar" aria-hidden="true">
-                {(active?.name ?? "P").slice(0, 1).toUpperCase()}
-              </span>
-              <select
-                aria-label="Active project"
-                value={activeProjectSlug ?? ""}
-                onChange={(event) => onSelectProject(event.target.value)}
+            <option value="" disabled>
+              {scopeLabel(state)}
+            </option>
+            {projects.map((p) => (
+              <option key={p.id} value={p.slug}>
+                {p.name}
+                {p.enabled ? "" : " (disabled)"}
+              </option>
+            ))}
+          </select>
+          {navigation.onCreate ? (
+            <button
+              type="button"
+              aria-label="New project"
+              className="rail-tool new-project-button"
+              title="New project"
+              onClick={(e) => navigation.onCreate?.(e.currentTarget)}
+            >
+              <svg
+                width="18"
+                height="18"
+                viewBox="0 0 24 24"
+                aria-hidden="true"
+                stroke="currentColor"
+                strokeWidth="1.75"
+                strokeLinecap="round"
               >
-                <option value="" disabled>
-                  Select a project
-                </option>
-                {projects.map((project) => (
-                  <option key={project.id} value={project.slug}>
-                    {project.name + (project.enabled ? "" : " (disabled)")}
-                  </option>
-                ))}
-              </select>
-            </label>
-            <NewProjectButton onNewProject={onNewProject} />
-          </div>
-        ) : null}
+                <path d="M4 12h16M12 4v16" />
+              </svg>
+              <span>New project</span>
+            </button>
+          ) : null}
+          <h2>Projects</h2>
+          <ul>
+            {projects.map((p) => {
+              const active = selected.includes(p.slug);
+              const name = p.name + (p.enabled ? "" : " (disabled)");
+              return (
+                <li key={p.id}>
+                  <button
+                    className={
+                      active ? "project-link is-active" : "project-link"
+                    }
+                    type="button"
+                    aria-label={name}
+                    title={name + " · " + p.slug}
+                    aria-current={active ? "page" : undefined}
+                    onClick={() => apply({ kind: "single", slug: p.slug })}
+                  >
+                    <span className="project-avatar" aria-hidden="true">
+                      {Array.from(p.name)[0]?.toUpperCase()}
+                    </span>
+                    <span>{name}</span>
+                  </button>
+                </li>
+              );
+            })}
+          </ul>
+        </nav>
+        <Appearance />
+        <div
+          title={label}
+          className={healthy ? "system-state is-healthy" : "system-state"}
+          aria-live="polite"
+        >
+          <Icon name={healthy ? "check-circle" : "error"} size={18} />
+          <span>{label}</span>
+        </div>
+      </aside>
+      <div className="product-main">
         {source === "fixture" ? (
           <div className="demo-label">
             Demo · Synthetic data · Clock fixed at 30 Jul 2026, 12:00 UTC
@@ -158,20 +149,6 @@ export function AppShell({
         {children}
       </div>
     </div>
-  );
-}
-
-function NewProjectButton({
-  onNewProject,
-}: Pick<AppShellProps, "onNewProject">) {
-  return onNewProject === undefined ? null : (
-    <button
-      className="button new-project-button"
-      type="button"
-      onClick={(event) => onNewProject(event.currentTarget)}
-    >
-      New project
-    </button>
   );
 }
 

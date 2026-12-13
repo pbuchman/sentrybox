@@ -218,6 +218,7 @@ describe("project-scoped issue detail", () => {
   });
 
   it("resolves, reopens, downloads, and confirms permanent deletion from a compact action menu", async () => {
+    window.history.replaceState({}, "", "/?project=intexuraos&issue=41");
     const api = makeApi();
     const user = userEvent.setup();
     render(<App api={api} />);
@@ -290,6 +291,7 @@ describe("project-scoped issue detail", () => {
   });
 
   it("keeps dead-letter delivery recovery visible but secondary", async () => {
+    window.history.replaceState({}, "", "/?project=intexuraos&issue=41");
     const api = makeApi();
     const user = userEvent.setup();
     render(<App api={api} />);
@@ -450,3 +452,35 @@ function detail(item: EventSummary): EventDetail {
     },
   };
 }
+it.each([
+  "/?issue=41",
+  "/organizations/example/issues/41/",
+  "/?scope=all&issue=41",
+  "/?project=intexuraos&project=intexuraos&issue=41",
+])("requires an explicit owner before writes from %s", async (path) => {
+  window.history.replaceState({}, "", path);
+  const api = makeApi();
+  const view = render(<App api={api} />);
+  try {
+    await screen.findByRole("heading", { name: issue.title });
+    expect(
+      screen.getByRole<HTMLButtonElement>("button", { name: "Resolve" })
+        .disabled,
+    ).toBe(true);
+    await userEvent.click(
+      screen.getByRole("button", { name: "Work in this project" }),
+    );
+    await waitFor(() =>
+      expect(
+        screen.getByRole<HTMLButtonElement>("button", { name: "Resolve" })
+          .disabled,
+      ).toBe(false),
+    );
+    expect(
+      new URLSearchParams(window.location.search).getAll("project"),
+    ).toEqual(["intexuraos"]);
+    expect(api.resolveIssue).not.toHaveBeenCalled();
+  } finally {
+    view.unmount();
+  }
+});

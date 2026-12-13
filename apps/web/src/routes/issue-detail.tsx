@@ -1,4 +1,10 @@
 import {
+  canAct,
+  scopeIncludes,
+  withAvailability,
+  resolveScope,
+} from "../project-scope.js";
+import {
   useCallback,
   useEffect,
   useLayoutEffect,
@@ -28,7 +34,7 @@ interface IssueDetailProps {
   readonly requestedEventId: string | undefined;
   readonly returnPath: string | undefined;
   readonly headingRef: (heading: HTMLHeadingElement | null) => void;
-  readonly onNavigate: (path: string) => void;
+  readonly onNavigate: (path: string, returnTo?: string) => void;
   readonly readOnly?: boolean;
 }
 
@@ -49,7 +55,7 @@ export function IssueDetail({
   returnPath,
   headingRef,
   onNavigate,
-  readOnly = false,
+  readOnly: preview = false,
 }: IssueDetailProps) {
   const [state, setState] = useState<DetailState | null>(null);
   const [error, setError] = useState(false);
@@ -64,6 +70,28 @@ export function IssueDetail({
   const [loadingMoreEvents, setLoadingMoreEvents] = useState(false);
   const [occurrenceError, setOccurrenceError] = useState(false);
   const selectionRequest = useRef(0);
+  const params = new URLSearchParams(
+    window.location.pathname === "/" ? window.location.search : "",
+  );
+  params.set("issue", String(issueId));
+  const scope = withAvailability(
+    resolveScope(params, projectNavigation.items, null),
+    projectNavigation.unavailable,
+  );
+  const owner = state?.issue.project;
+  const selected =
+    owner &&
+    scope.items?.find((p) => p.id === owner.id && p.slug === owner.slug);
+  const explicit = params.has("scope") || params.has("project");
+  const mismatch = Boolean(
+    owner &&
+    scope.items &&
+    (!selected || (explicit && !scopeIncludes(scope, owner))),
+  );
+  const readOnly = !owner || !canAct(scope, owner, true, preview);
+  useLayoutEffect(() => {
+    if (readOnly) setDeleteOpen(false);
+  }, [readOnly]);
 
   useLayoutEffect(() => {
     if (wasDeleteOpen.current && !deleteOpen) deleteButton.current?.focus();
@@ -270,7 +298,41 @@ export function IssueDetail({
     );
   }
   if (state === null) return null;
+  if (!scope.items && !projectNavigation.unavailable)
+    return (
+      <main id="main-content" className="detail-page" aria-busy="true">
+        Checking project…
+      </main>
+    );
 
+  if (
+    mismatch ||
+    (!scope.items && explicit) ||
+    state.events.some(
+      (event) =>
+        event.issueId !== issueId ||
+        String(event.projectId) !== state.issue.project.id ||
+        event.projectSlug !== state.issue.project.slug,
+    ) ||
+    state.issue.id !== issueId ||
+    (state.event &&
+      (state.event.issueId !== issueId ||
+        String(state.event.projectId) !== state.issue.project.id))
+  )
+    return (
+      <main id="main-content" className="detail-page">
+        <h1 ref={headingRef} tabIndex={-1}>
+          Issue outside this project selection
+        </h1>
+        <button
+          type="button"
+          className="button"
+          onClick={() => onNavigate(returnPath ?? "/")}
+        >
+          Back to issues
+        </button>
+      </main>
+    );
   const listPath = issueListPath(state.issue.project.slug, returnPath);
   const navigateList = (): void => onNavigate(listPath);
   const latestOccurrence = state.events[0];
@@ -279,20 +341,43 @@ export function IssueDetail({
     <>
       <AppShell
         inert={deleteOpen}
-        projects={
-          projectNavigation.items ?? [{ ...state.issue.project, enabled: true }]
-        }
-        onNewProject={projectNavigation.onCreate}
-        activeProjectSlug={state.issue.project.slug}
+        navigation={projectNavigation}
+        state={scope}
         system={state.system}
-        onSelectProject={(slug) =>
-          onNavigate(
-            `/?${new URLSearchParams({ project: slug, status: "unresolved" }).toString()}`,
-          )
-        }
       >
         <main id="main-content" className="detail-page">
-          {readOnly ? (
+          {readOnly && !preview ? (
+            <div role="status" className="scope-note">
+              {scope.reason ?? "Read only"}
+              {selected?.enabled && !projectNavigation.unavailable ? (
+                <button
+                  className="button"
+                  type="button"
+                  onClick={() => {
+                    const next = new URLSearchParams({
+                      project: selected.slug,
+                      issue: String(issueId),
+                    });
+                    const event = state.event?.eventId ?? requestedEventId;
+                    if (event) next.set("event", event);
+                    onNavigate("/?" + next.toString(), listPath);
+                  }}
+                >
+                  Work in this project
+                </button>
+              ) : null}
+              {projectNavigation.unavailable ? (
+                <button
+                  type="button"
+                  className="button"
+                  onClick={projectNavigation.onRetry}
+                >
+                  Retry
+                </button>
+              ) : null}
+            </div>
+          ) : null}
+          {preview ? (
             <p className="read-only-note" role="status">
               Live deployment preview · destructive actions are disabled
               locally.

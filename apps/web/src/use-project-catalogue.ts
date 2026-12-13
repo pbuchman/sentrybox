@@ -1,3 +1,4 @@
+import type { Scope } from "./project-scope.js";
 import { useCallback, useEffect, useRef, useState } from "react";
 import type { OperatorApi } from "./api/client.js";
 import type { ProjectCatalogue, ProjectEntry } from "./api/project-contract.js";
@@ -7,6 +8,8 @@ const MAX_BACKOFF_MS = 8_000;
 const READ_DEADLINE_MS = 4_000;
 
 export interface ProjectNavigation {
+  readonly countsFor: OperatorApi["projectCounts"];
+  readonly apply: (scope: Scope) => void;
   readonly items: readonly ProjectEntry[] | null;
   readonly unavailable: boolean;
   readonly onRetry: () => void;

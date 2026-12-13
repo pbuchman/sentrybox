@@ -1,3 +1,13 @@
+import { usePreferences } from "../preferences.js";
+import {
+  resolveScope,
+  canAct,
+  scopeIncludes,
+  scopeLabel,
+  scopeParams,
+  storedScope,
+  withAvailability,
+} from "../project-scope.js";
 import {
   useCallback,
   useEffect,
@@ -40,6 +50,7 @@ interface IssueListProps {
 }
 
 interface ListState {
+  readonly asOf?: string;
   readonly items: readonly IssueListItem[];
   readonly facets: Facets;
   readonly nextCursor: string | null;
@@ -58,7 +69,7 @@ export function IssueList({
   api,
   projectNavigation,
   batchGate,
-  readOnly,
+  readOnly: preview,
   headingRef,
   onNavigate,
 }: IssueListProps) {
@@ -94,13 +105,32 @@ export function IssueList({
   const visibleExtent = useRef(0);
   const { invalidate: cancelBatch } = batchGate;
   const requestScope = useRef<symbol | null>(null);
-  const activeProjectSlug = filters.get("project");
-  const projects = projectNavigation.items;
-  const activeProject = projects?.find(
-    (project) => project.slug === activeProjectSlug,
-  );
-  const hasActiveProject = activeProject !== undefined;
 
+  const projects = projectNavigation.items;
+  const { prefs } = usePreferences();
+  const context = withAvailability(
+    resolveScope(filters, projects, storedScope(prefs.lastScope)),
+    projectNavigation.unavailable,
+  );
+  const activeProjectSlug =
+    context.scope?.kind === "single" ? context.scope.slug : null;
+  const hasActiveProject = context.scope !== null && filters.size > 0;
+  const multi = context.scope !== null && context.scope.kind !== "single";
+  const readOnly =
+    !context.owner || !canAct(context, context.owner, true, preview);
+  const authorization = context.owner?.id;
+  const query = useMemo(() => {
+    const params = new URLSearchParams(filters);
+    if (activeProjectSlug !== null) params.set("project", activeProjectSlug);
+    return params;
+  }, [activeProjectSlug, filters]);
+  useLayoutEffect(() => {
+    setSelected(new Set());
+    setConfirmIds(null);
+    setProgress(null);
+    setFeedback(null);
+    cancelBatch();
+  }, [authorization, cancelBatch, readOnly]);
   useLayoutEffect(
     () => () => {
       requestScope.current = null;
@@ -155,7 +185,6 @@ export function IssueList({
       setRefreshing(false);
       setRefreshFailed(false);
       setScopeNeedsRefresh(false);
-      canonicalizeProject(next);
       updateQuery(next);
       setState(null);
       setError(false);
@@ -166,25 +195,23 @@ export function IssueList({
     [cancelBatch],
   );
 
-  const selectProject = useCallback(
-    (slug: string): void => {
-      const next = new URLSearchParams();
-      next.set("project", slug);
-      next.set("status", "unresolved");
-      applyFilters(next);
-    },
-    [applyFilters],
-  );
-
-  const clearFilters = useCallback((): void => {
-    if (activeProjectSlug === null) return;
-    const next = new URLSearchParams([
-      ["project", activeProjectSlug],
-      ["status", "unresolved"],
-    ]);
+  const auto =
+    context.scope && filters.size === 0
+      ? scopeParams(context.scope).toString()
+      : null;
+  useLayoutEffect(() => {
+    if (!auto) return;
+    const next = new URLSearchParams(auto);
+    next.set("status", "unresolved");
     applyFilters(next);
-  }, [activeProjectSlug, applyFilters]);
-
+  }, [auto, applyFilters]);
+  const clearFilters = () => {
+    const next = new URLSearchParams();
+    for (const [key, value] of filters)
+      if (key === "scope" || key === "project") next.append(key, value);
+    next.set("status", "unresolved");
+    applyFilters(next);
+  };
   const loadMore = async (): Promise<void> => {
     const scope = requestScope.current;
     if (
@@ -199,10 +226,13 @@ export function IssueList({
       return;
     setLoadingMore(true);
     setLoadMoreError(false);
-    const next = apiFiltersFor(filters);
+    const next = apiFiltersFor(query);
     next.set("cursor", state.nextCursor);
     try {
-      const page = await api.listIssues(next);
+      if (state.asOf) next.set("asOf", state.asOf);
+      const page = multi
+        ? await api.operatorIssues(next, new AbortController().signal)
+        : await api.listIssues(next);
       if (requestScope.current !== scope) return;
       setState((current) => {
         if (current === null) return null;
@@ -219,7 +249,13 @@ export function IssueList({
     }
   };
 
-  const visible = uniqueProjectRows(state?.items ?? [], activeProjectSlug);
+  const visible = [
+    ...new Map(
+      (state?.items ?? [])
+        .filter((item) => scopeIncludes(context, item.project))
+        .map((item) => [item.id, item]),
+    ).values(),
+  ];
   useLayoutEffect(() => {
     visibleExtent.current = visible.length;
   }, [visible.length]);
@@ -247,16 +283,16 @@ export function IssueList({
     setError(false);
     const isCurrent = () => requestScope.current === generation;
     try {
-      const sort = issueSort(filters.get("sort"));
+      const sort = issueSort(query.get("sort"));
       const [page, facets] = await Promise.all([
         listForSort(
           api,
-          apiFiltersFor(filters),
+          apiFiltersFor(query),
           sort,
           isCurrent,
           previousExtent.current,
         ),
-        api.getFacets(facetCatalogScope(filters)),
+        api.getFacets(facetCatalogScope(query)),
       ]);
       if (!isCurrent()) return;
       const items = uniqueProjectRows(
@@ -276,17 +312,17 @@ export function IssueList({
     } finally {
       if (isCurrent()) setRefreshing(false);
     }
-  }, [activeProjectSlug, api, filters]);
+  }, [activeProjectSlug, api, query]);
 
   useEffect(() => {
     const mustRevalidate =
       seenAbandonedDrains.current !== batchGate.abandonedDrains;
     seenAbandonedDrains.current = batchGate.abandonedDrains;
-    if (activeProjectSlug === null || !hasActiveProject) {
+    if (!hasActiveProject) {
       setState(null);
       return;
     }
-    if (mustRevalidate) {
+    if (mustRevalidate && !multi) {
       // The new route may have read before the previous route's writes settled.
       // Let this effect own the new generation, including when its catalog
       // becomes available in the very same commit as the abandoned drain.
@@ -305,9 +341,30 @@ export function IssueList({
     setRefreshing(false);
     setRefreshFailed(false);
     setState(null);
-    const sort = issueSort(filters.get("sort"));
-    const apiFilters = apiFiltersFor(filters);
-    const facetsRequest = api.getFacets(facetCatalogScope(filters));
+    const sort = issueSort(query.get("sort"));
+    const apiFilters = apiFiltersFor(query);
+    if (multi) {
+      const controller = new AbortController();
+      void api
+        .operatorIssues(apiFilters, controller.signal)
+        .then((page) => {
+          if (!isCurrent()) return;
+          setState({
+            items: page.items,
+            facets: page.facets ?? EMPTY_FACETS,
+            nextCursor: page.nextCursor,
+            asOf: page.asOf,
+          });
+        })
+        .catch(() => {
+          if (isCurrent()) setError(true);
+        });
+      return () => {
+        if (isCurrent()) requestScope.current = null;
+        controller.abort();
+      };
+    }
+    const facetsRequest = api.getFacets(facetCatalogScope(query));
     void Promise.all([
       listForSort(api, apiFilters, sort, isCurrent),
       facetsRequest,
@@ -332,7 +389,8 @@ export function IssueList({
     api,
     batchGate.abandonedDrains,
     hasActiveProject,
-    filters,
+    multi,
+    query,
     refreshResults,
     retry,
   ]);
@@ -444,7 +502,7 @@ export function IssueList({
         };
   }
 
-  const projectName = activeProject?.name ?? null;
+  const projectName = scopeLabel(context);
   const resultLabel = useMemo(() => {
     if (state === null) return "";
     return `${String(visible.length)} issue${visible.length === 1 ? "" : "s"}${state.nextCursor === null ? "" : "+"}`;
@@ -465,19 +523,29 @@ export function IssueList({
   }
 
   return (
-    <AppShell
-      projects={projects}
-      onNewProject={projectNavigation.onCreate}
-      activeProjectSlug={activeProjectSlug}
-      system={system}
-      onSelectProject={selectProject}
-    >
+    <AppShell navigation={projectNavigation} state={context} system={system}>
       <main ref={mainRef} id="main-content" className="issues-page">
-        {activeProject === undefined ? (
+        {context.reason ? (
+          <div className="scope-note" role="status">
+            {context.reason}{" "}
+            {projectNavigation.unavailable ? (
+              <button
+                className="button"
+                type="button"
+                onClick={projectNavigation.onRetry}
+              >
+                Retry
+              </button>
+            ) : null}
+          </div>
+        ) : null}
+        {!context.scope ? (
           <ProjectChooser
             headingRef={headingRef}
             projects={projects}
-            onSelectProject={selectProject}
+            onSelectProject={(slug) =>
+              projectNavigation.apply({ kind: "single", slug })
+            }
           />
         ) : (
           <>
@@ -674,7 +742,9 @@ function ProjectChooser({
       <h1 ref={headingRef} tabIndex={-1}>
         Choose a project
       </h1>
-      <p>Issues, filters and releases are always scoped to one project.</p>
+      <p>
+        Select one project to work on issues, or choose several to compare them.
+      </p>
       {projects.length === 0 ? (
         <div className="empty-state">
           <h2>No projects yet</h2>
@@ -834,7 +904,7 @@ function sortIssues(items: readonly IssueListItem[], sort: IssueSort) {
 
 function defaultFilters(): URLSearchParams {
   const filters = new URLSearchParams(window.location.search);
-  canonicalizeProject(filters);
+  if (filters.size === 0) return filters;
   if (!isIssueStatus(filters.get("status"))) {
     filters.set("status", "unresolved");
   }
@@ -862,18 +932,13 @@ function uniqueProjectRows(
   ];
 }
 
-function canonicalizeProject(filters: URLSearchParams): void {
-  const project = filters.get("project");
-  if (project !== null) filters.set("project", project);
-}
-
 function apiFiltersFor(filters: URLSearchParams): URLSearchParams {
   const next = new URLSearchParams(filters);
-  canonicalizeProject(next);
-  next.delete("sort");
+  if (!next.has("scope")) next.delete("sort");
   next.delete("cursor");
   if (next.get("status") === "all") next.delete("status");
-  if (issueSort(filters.get("sort")) !== "last-desc") next.set("limit", "100");
+  if (!next.has("scope") && issueSort(filters.get("sort")) !== "last-desc")
+    next.set("limit", "100");
   return next;
 }
 

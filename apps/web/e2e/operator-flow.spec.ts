@@ -449,6 +449,12 @@ test("webhook event permalink opens the exact retained occurrence", async ({
       .getByRole("button")
       .first(),
   ).toHaveAttribute("aria-pressed", "true");
+  await expect(page.getByRole("button", { name: "Resolve" })).toBeDisabled();
+  await page.getByRole("button", { name: "Work in this project" }).click();
+  await expect(page).toHaveURL(
+    /project=intexuraos-backend.*event=event-sdk-id/,
+  );
+  await expect(page.getByRole("button", { name: "Resolve" })).toBeEnabled();
   await page.getByLabel("More issue actions").click();
   await page.getByRole("button", { name: "Delete permanently" }).click();
   await page
@@ -816,5 +822,60 @@ test("keeps batch controls reachable when selecting a distant mobile row and ret
   await expect(master).toBeFocused();
   await expect(master).not.toBeChecked();
   await expect(last).not.toBeChecked();
+  await expectNoDocumentOverflow(page);
+});
+test("a bounded project picker preserves a cancelled draft, a saved set and a deliberate narrowing", async ({
+  page,
+}) => {
+  const base = "http://127.0.0.1:4174";
+  await page.goto(base + "/?project=intexuraos&status=resolved");
+  const trigger = page.getByRole("button", { name: "Choose projects" });
+  const picker = page.getByRole("dialog", { name: "Choose projects" });
+  await trigger.click();
+  await expect(picker.getByText("0", { exact: true })).toBeVisible();
+  await picker
+    .getByRole("button", { name: "Favourite Billing Portal" })
+    .click();
+  await picker.getByRole("checkbox", { name: "Billing Portal" }).check();
+  await page.keyboard.press("Escape");
+  await expect(trigger).toBeFocused();
+  await expect(page).toHaveURL(/status=resolved/);
+  await trigger.click();
+  await expect(
+    picker.getByRole("checkbox", { name: "Billing Portal" }),
+  ).not.toBeChecked();
+  await expect(
+    picker.getByRole("button", { name: "Favourite Billing Portal" }),
+  ).toHaveAttribute("aria-pressed", "true");
+  await picker.getByRole("checkbox", { name: "Billing Portal" }).check();
+  await picker.getByRole("button", { name: "Apply" }).click();
+  await expect(page).toHaveURL(
+    /scope=set&project=intexuraos&project=billing-portal&status=unresolved/,
+  );
+  await expect(
+    page.getByRole("link", { name: /Invoice export/ }),
+  ).toBeVisible();
+  await expect(
+    page.getByRole("checkbox", { name: /Select issue/ }),
+  ).toHaveCount(0);
+  await page.goto(base + "/");
+  await expect(page).toHaveURL(/scope=set/);
+  await page.getByRole("link", { name: /Invoice export/ }).click();
+  await page.getByRole("button", { name: "Work in this project" }).click();
+  await expect(page.getByRole("button", { name: "Resolve" })).toBeEnabled();
+  await page
+    .getByRole("navigation", { name: "Breadcrumb" })
+    .getByText("Issues")
+    .click();
+  await expect(page).toHaveURL(/scope=set/);
+  await page.setViewportSize({ width: 390, height: 844 });
+  await trigger.click();
+  const input = picker.getByRole("searchbox");
+  await input.fill("portal");
+  await page.setViewportSize({ width: 844, height: 390 });
+  await expect(input).toBeFocused();
+  await expect(
+    picker.getByRole("checkbox", { name: "Billing Portal" }),
+  ).toBeVisible();
   await expectNoDocumentOverflow(page);
 });
