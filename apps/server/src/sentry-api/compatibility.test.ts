@@ -6,6 +6,7 @@ import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { Client } from "@modelcontextprotocol/sdk/client/index.js";
 import { StdioClientTransport } from "@modelcontextprotocol/sdk/client/stdio.js";
+import { InitializeResultSchema } from "@modelcontextprotocol/sdk/types.js";
 import type { NormalizedEvent } from "@sentrybox/protocol";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { createPrivateApp } from "../private-app.js";
@@ -460,6 +461,17 @@ describe("pinned official Sentry MCP compatibility", () => {
       stderr: "pipe",
     });
     const childClosed = transportClosePromise(transport);
+    const initialization = new AbortController();
+    // Spawn precedes CLI startup. Abort on the real initialize reply, before
+    // the client accepts it, so the close deadline measures shutdown alone.
+    transport.onmessage = (message) => {
+      if (
+        "result" in message &&
+        InitializeResultSchema.safeParse(message.result).success
+      ) {
+        initialization.abort(new Error("forced initialization failure"));
+      }
+    };
     const client = new Client({
       name: "error-hub-failed-initialization",
       version: "1.0.0",
@@ -469,9 +481,11 @@ describe("pinned official Sentry MCP compatibility", () => {
     try {
       await expect(
         client.connect(transport, {
-          signal: AbortSignal.abort(new Error("forced initialization failure")),
+          signal: initialization.signal,
         }),
       ).rejects.toThrow("forced initialization failure");
+      expect(initialization.signal.aborted).toBe(true);
+      expect(client.getServerVersion()).toBeUndefined();
       expect(transport.spawnedPid).toBeTypeOf("number");
     } finally {
       await client.close().catch(() => undefined);
