@@ -108,6 +108,13 @@ describe("batch issue list", () => {
     expect(listIssues.mock.calls[0]?.[0].getAll("project")).toEqual([
       "intexuraos",
     ]);
+    expect(
+      screen.queryByRole("checkbox", { name: /^Select displayed issues/ }),
+    ).toBeNull();
+    expect(screen.getByText(/reselect/i)).not.toBeNull();
+    expect(mutateIssue).not.toHaveBeenCalled();
+    await userEvent.click(screen.getByRole("button", { name: "IntexuraOS" }));
+    await screen.findByRole("checkbox", { name: /^Select displayed issues/ });
     await userEvent.click(
       screen.getByRole("checkbox", { name: /^Select displayed issues/ }),
     );
