@@ -1,3 +1,4 @@
+import { ApiRequestError, type OperatorApi } from "./api/client.js";
 import type { OperatorRow } from "./api/operator-contract.js";
 
 export type ArchiveIssue = Pick<
@@ -63,3 +64,71 @@ export function pruneArchive(
 }
 
 export type ObserveArchive = (rows: readonly ArchiveIssue[]) => boolean;
+
+// A manual Reopen preserves generation. The Resolve reply may already be
+// older than a marker added by a second tab. Only check those disputed
+// identities, never all loaded issues or the current filtered queue.
+export async function resolvedMarkers(
+  api: Pick<OperatorApi, "getIssue">,
+  targets: readonly ArchiveIssue[],
+  prior: ReadonlySet<string>,
+  current: ReadonlySet<string>,
+  scope: AbortSignal,
+) {
+  const expired = new Set<string>();
+  const disputed: ArchiveIssue[] = [];
+  for (const target of targets) {
+    const key = archiveKey(target);
+    if (!current.has(key)) continue;
+    if (prior.has(key)) expired.add(key);
+    else disputed.push(target);
+  }
+
+  let unverified = false;
+  if (disputed.length) {
+    const signal = AbortSignal.any([scope, AbortSignal.timeout(4000)]);
+    const check = async (target: ArchiveIssue) => {
+      const key = archiveKey(target);
+      if (!current.has(key)) return;
+      try {
+        signal.throwIfAborted();
+        const row = await api.getIssue(target.id, signal);
+        signal.throwIfAborted();
+        if (
+          row.id !== target.id ||
+          row.project.id !== target.project.id ||
+          row.project.slug !== target.project.slug ||
+          row.createdAt !== target.createdAt ||
+          row.generation !== target.generation ||
+          (row.status !== "unresolved" && row.status !== "resolved")
+        )
+          unverified = true;
+        else if (row.status === "resolved") expired.add(key);
+      } catch (error) {
+        if (
+          !signal.aborted &&
+          error instanceof ApiRequestError &&
+          error.status === 404 &&
+          error.message === "Issue not found"
+        )
+          expired.add(key);
+        else unverified = true;
+      }
+    };
+    for (let i = 0; i < disputed.length; i += 3) {
+      await Promise.all(disputed.slice(i, i + 3).map(check));
+    }
+  }
+
+  // Storage events can invalidate a key again while the reads are pending.
+  return {
+    expired: targets.filter(
+      (row) => current.has(archiveKey(row)) && expired.has(archiveKey(row)),
+    ),
+    unverified,
+  };
+}
+
+export type ArchiveFailure = "storage" | "unverified";
+export const archiveCheckWarning =
+  "Could not verify the local archive. Check the issue before changing it.";

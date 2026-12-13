@@ -6,8 +6,10 @@ import {
   useRef,
   useState,
 } from "react";
+import type { OperatorApi } from "./api/client.js";
 import {
   pruneArchive,
+  resolvedMarkers,
   type ArchiveIssue,
   type ObserveArchive,
 } from "./local-archive.js";
@@ -255,17 +257,44 @@ export function usePreferenceState(source: Source) {
     [change],
   );
 
-  // The current list or detail accepts one read at a time. Expire only
-  // markers continuously present since it started, and consume it once.
-  const beginArchiveRead = useCallback((): ObserveArchive => {
-    const keys = new Set(readPreferences(source).archive);
+  // The current list or detail accepts one read or guarded action at a time.
+  // Its markers can only shrink as removals arrive from this or another tab.
+  const trackArchive = useCallback(() => {
+    const { prefs, failed } = load(source);
+    const keys = new Set(prefs.archive);
     pendingArchive.current = keys;
+    return { keys, failed };
+  }, [source]);
+  const beginArchiveRead = useCallback((): ObserveArchive => {
+    const { keys } = trackArchive();
     return (rows) => {
       if (pendingArchive.current !== keys) return true;
       pendingArchive.current = null;
       return !keys.size || cleanArchive(rows, [], keys);
     };
-  }, [source, cleanArchive]);
+  }, [trackArchive, cleanArchive]);
+  const beginResolve = (
+    api: Pick<OperatorApi, "getIssue">,
+    scope: AbortSignal,
+  ) => {
+    const { keys: prior } = trackArchive();
+    return async (targets: readonly ArchiveIssue[]) => {
+      if (scope.aborted || !targets.length) return null;
+      const { keys: current, failed } = trackArchive();
+      if (failed) return "storage";
+      const { expired, unverified } = await resolvedMarkers(
+        api,
+        targets,
+        prior,
+        current,
+        scope,
+      );
+      if (scope.aborted || pendingArchive.current !== current) return null;
+      pendingArchive.current = null;
+      if (expired.length && !cleanArchive([], expired)) return "storage";
+      return unverified ? "unverified" : null;
+    };
+  };
   const clear = useCallback(() => {
     const cleared = clearPreferences(source);
     if (cleared) {
@@ -285,6 +314,7 @@ export function usePreferenceState(source: Source) {
     clear,
     source,
     beginArchiveRead,
+    beginResolve,
     expireArchive: (targets: readonly ArchiveIssue[]) =>
       cleanArchive([], targets),
   };

@@ -9,7 +9,13 @@ import { ignoresShortcut } from "../components/shortcut-help.js";
 import type { Refresh } from "../preferences.js";
 import { SavedViews } from "../components/saved-views.js";
 import { useIssuePage } from "../use-issue-page.js";
-import { archiveKey, visibleRows, type LocalView } from "../local-archive.js";
+import {
+  type ArchiveFailure,
+  archiveCheckWarning,
+  archiveKey,
+  visibleRows,
+  type LocalView,
+} from "../local-archive.js";
 import { dateProblem, statusProblem, viewParams } from "../issue-query.js";
 import { usePreferences } from "../preferences.js";
 import {
@@ -91,7 +97,9 @@ export function IssueList({
   const [filters, setFilters] = useState(defaultFilters);
   const [editing, setEditing] = useState(false);
   const [system, setSystem] = useState<SystemStatus | null>(null);
-  const [archiveFailed, setArchiveFailed] = useState(false);
+  const [archiveFailure, setArchiveFailure] = useState<ArchiveFailure | null>(
+    null,
+  );
   const [selected, setSelected] = useState<ReadonlySet<number>>(
     () => new Set(),
   );
@@ -117,7 +125,8 @@ export function IssueList({
   const focusRequest = useRef<"delete" | "feedback" | number | null>(null);
   const { invalidate: cancelBatch } = batchGate;
   const projects = projectNavigation.items;
-  const { prefs, change, source, expireArchive } = usePreferences();
+  const { prefs, change, source, expireArchive, beginResolve } =
+    usePreferences();
   const context = useMemo(
     () =>
       withAvailability(
@@ -205,7 +214,7 @@ export function IssueList({
   const applyFilters = useCallback(
     (next: URLSearchParams): void => {
       cancelBatch();
-      setArchiveFailed(false);
+      setArchiveFailure(null);
       setNotice(null);
       focusRequest.current = null;
       setSelected(new Set());
@@ -269,7 +278,7 @@ export function IssueList({
     const incoming = state.items
       .slice(from)
       .filter((row) => scopeIncludes(context, row.project));
-    if (!observe(incoming)) setArchiveFailed(true);
+    if (!observe(incoming)) setArchiveFailure("storage");
   }, [state, context]);
   const eligible = visible.filter(
     (item) =>
@@ -326,7 +335,7 @@ export function IssueList({
       }
       return { archive: [...next] };
     });
-    setArchiveFailed(!saved);
+    setArchiveFailure(saved ? null : "storage");
     if (saved) setSelected(new Set());
   }
 
@@ -364,6 +373,8 @@ export function IssueList({
     cancel();
     setFeedback(null);
     setProgress({ action, completed: 0, total: targets.length });
+    const checkResolve =
+      action === "resolve" ? beginResolve(api, lease.signal) : null;
     try {
       const permitted = await currentOwner(api, owner, lease.signal);
       if (!lease.isCurrent()) return;
@@ -394,6 +405,13 @@ export function IssueList({
       const hidden =
         view === "all" ? removed : new Set([...removed, ...committed]);
       const resolved = new Set(action === "resolve" ? committed : []);
+      if (checkResolve && resolved.size) {
+        const problem = await checkResolve(
+          submitted.filter((row) => resolved.has(row.id)),
+        );
+        if (!lease.isCurrent()) return;
+        if (problem) setArchiveFailure(problem);
+      }
       if (action === "reopen") setReopened(new Set(committed));
       const rejected = new Set(
         outcomes
@@ -417,10 +435,9 @@ export function IssueList({
       queue.reconcile(hidden, resolved);
       // Leaving the Resolved view on Reopen does not expire a new archive.
       // Match only the identities frozen for this batch against current storage.
-      const expired = submitted.filter(
-        (row) => removed.has(row.id) || resolved.has(row.id),
-      );
-      if (expired.length && !expireArchive(expired)) setArchiveFailed(true);
+      const expired = submitted.filter((row) => removed.has(row.id));
+      if (expired.length && !expireArchive(expired))
+        setArchiveFailure("storage");
       setFeedback({ action, outcomes });
       focusRequest.current =
         outcomes.find(
@@ -868,9 +885,11 @@ export function IssueList({
                 onRetry={() => void queue.restart()}
               />
             ) : null}
-            {archiveFailed ? (
+            {archiveFailure ? (
               <p role="alert">
-                Archive not saved. Check browser storage and try again.
+                {archiveFailure === "unverified"
+                  ? archiveCheckWarning
+                  : "Archive not saved. Check browser storage and try again."}
               </p>
             ) : null}
             {hiddenCount > 0 ? (

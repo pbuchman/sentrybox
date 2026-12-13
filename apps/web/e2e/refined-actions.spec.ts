@@ -29,7 +29,7 @@ const expectResponsive = async (page: Page) =>
 
 async function isolated(
   page: Page,
-  delay?: Promise<void>,
+  delay?: Promise<void> | { afterResolve: () => Promise<void> },
   retryMode?: "accepted" | "lost",
 ) {
   const database = openDatabase(":memory:");
@@ -142,7 +142,7 @@ async function isolated(
         }
         headers["content-type"] = sent["content-type"]!;
         writes.push({ url: url.pathname, condition: sent["if-match"] ?? "" });
-        if (delay) await delay;
+        if (delay && !("afterResolve" in delay)) await delay;
       }
       const response = await app.inject({
         method: method as "GET" | "DELETE" | "POST",
@@ -150,6 +150,14 @@ async function isolated(
         headers,
         ...(method !== "GET" ? { payload: req.postData()! } : {}),
       });
+      if (
+        delay &&
+        "afterResolve" in delay &&
+        url.pathname === "/api/issues/1/resolve"
+      ) {
+        expect(response.statusCode).toBe(200);
+        await delay.afterResolve();
+      }
       if (method !== "GET" && retryMode) {
         expect(response.statusCode).toBe(202);
         if (retryMode === "lost") return route.abort("connectionclosed");
@@ -687,3 +695,71 @@ test("a queued Resolve expires a second tab's archive before a same-generation m
     "/api/issues/1/resolve",
   ]);
 });
+
+for (const route of ["list", "detail"]) {
+  for (const prior of [false, true]) {
+    test(
+      "a late Resolve keeps a new archive after Reopen from " +
+        route +
+        (prior ? " with a previous marker" : " without a previous marker"),
+      async ({ page, context }) => {
+        const committed = Promise.withResolvers<void>();
+        const reply = Promise.withResolvers<void>();
+        const { writes } = await isolated(page, {
+          afterResolve: () => {
+            committed.resolve();
+            return reply.promise;
+          },
+        });
+        const base = privateTest + "/?project=shop-api";
+        const target = (tab: Page) =>
+          tab.getByRole("checkbox", { name: /^Select issue 1:/ });
+        await page.goto(base + "&status=all");
+        if (prior) {
+          await target(page).check();
+          await button(page, "Archive here").click();
+          await expect(target(page)).not.toBeChecked();
+        }
+        if (route === "list") {
+          await target(page).check();
+          await button(page, "Resolve 1 issue").click();
+        } else {
+          await page.goto(base + "&issue=1");
+          await button(page, "Resolve").click();
+        }
+        await committed.promise;
+        const other = await context.newPage();
+        const observer = await context.newPage();
+        await other.goto(base + "&issue=1");
+        await expect(
+          other.getByText("Resolved", { exact: true }),
+        ).toBeVisible();
+        await more(other).click();
+        await button(other, "Reopen").click();
+        await expect(button(other, "Resolve")).toBeEnabled();
+        await more(other).click();
+        await button(other, "Archive here").click();
+        await observer.goto(base + "&status=archived");
+        await expect(target(observer)).toBeVisible();
+
+        reply.resolve();
+        if (route === "list") {
+          await expect(page.getByText("Resolve: 1 confirmed.")).toBeVisible();
+          await expect(page.locator('[data-issue-row="1"]')).toContainText(
+            "Archived here",
+          );
+        } else await expect(button(page, "Resolve")).toBeEnabled();
+        await observer.reload();
+        await expect(observer.locator("[data-issue-row]")).toHaveCount(1);
+        await expect(target(observer)).toBeVisible();
+        await button(observer, "Open").click();
+        await expect(observer.locator("[data-issue-row]")).toHaveCount(12);
+        await expect(target(observer)).toHaveCount(0);
+        expect(writes.map((write) => write.url)).toEqual([
+          "/api/issues/1/resolve",
+          "/api/issues/1/reopen",
+        ]);
+      },
+    );
+  }
+}

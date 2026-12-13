@@ -3,7 +3,12 @@ import {
   eligibleDelivery,
   unchangedDelivery,
 } from "../components/retry-delivery-dialog.js";
-import { archiveKey, type ObserveArchive } from "../local-archive.js";
+import {
+  type ArchiveFailure,
+  archiveCheckWarning,
+  archiveKey,
+  type ObserveArchive,
+} from "../local-archive.js";
 import { usePreferences } from "../preferences.js";
 import {
   currentOwner,
@@ -272,7 +277,7 @@ function VerifiedIssue({
     !occurrence.settled ||
     !validValidator(validator) ||
     batchGate.busy;
-  const { prefs, change, expireArchive } = usePreferences();
+  const { prefs, change, expireArchive, beginResolve } = usePreferences();
   const { issue } = state;
   const marker = archiveKey(issue);
   const archived = prefs.archive.includes(marker);
@@ -373,6 +378,9 @@ function VerifiedIssue({
     setActionError(null);
     notify(null);
     const target = issueTarget(issue, validator);
+    const checkResolve =
+      action === "resolve" ? beginResolve(api, lease.signal) : null;
+    let archiveProblem: ArchiveFailure | null = null;
     let result: BatchOutcome["result"] = "not-submitted";
     try {
       const [permitted, latest] = await Promise.all([
@@ -393,6 +401,8 @@ function VerifiedIssue({
           lease.isCurrent,
         );
         result = outcomes[0]!.result;
+        if (checkResolve && result === "confirmed" && lease.isCurrent())
+          archiveProblem = await checkResolve([issue]);
       }
     } catch (error) {
       if (
@@ -409,10 +419,12 @@ function VerifiedIssue({
           (result === "confirmed" && action === "delete");
         let message = outcomeMessage(action, result);
         if (
-          (removed || (result === "confirmed" && action === "resolve")) &&
-          !expireArchive([issue])
+          archiveProblem === "storage" ||
+          (removed && !expireArchive([issue]))
         )
           message += " Local archive cleanup failed.";
+        else if (archiveProblem === "unverified")
+          message += " " + archiveCheckWarning;
         setDeleteVersion(null);
         setPendingAction(null);
         lease.release();

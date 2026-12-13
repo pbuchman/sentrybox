@@ -874,6 +874,139 @@ describe("bounded queue", () => {
     },
   );
 
+  it.each(["confirmed", "unknown"] as const)(
+    "keeps only the post-reopen marker while the last Resolve is pending and the first outcome is %s",
+    async (outcome) => {
+      const { api, page } = await synthetic();
+      const markers = [41, 45].map((id) =>
+        archiveKey(page.items.find((item) => item.id === id)!),
+      );
+      window.history.replaceState({}, "", "/?project=intexuraos&status=all");
+      updateArchive(markers);
+      const committed = Promise.withResolvers<void>();
+      const last = Promise.withResolvers<void>();
+      const mutateIssue = vi.fn<typeof api.mutateIssue>(async (...args) => {
+        const result = await api.mutateIssue(...args);
+        if (args[1] === 45) {
+          committed.resolve();
+          await last.promise;
+        }
+        return args[1] === 41 && result === "confirmed" ? outcome : result;
+      });
+      const getIssue = vi.fn(api.getIssue);
+      const operatorIssues = vi.fn(api.operatorIssues);
+      render(<App api={{ ...api, mutateIssue, operatorIssues, getIssue }} />);
+      for (const id of [41, 45])
+        fireEvent.click(
+          await screen.findByRole("checkbox", {
+            name: new RegExp("^Select issue " + String(id) + ":"),
+          }),
+        );
+      fireEvent.click(screen.getByRole("button", { name: "Resolve 2 issues" }));
+      await screen.findByText(/Resolving issues: 1 of 2 processed/);
+      await committed.promise;
+      const resolved = await api.operatorIssues(
+        new URLSearchParams("project=intexuraos&status=resolved"),
+        new AbortController().signal,
+      );
+      // Another tab observes resolution for 41. Both issues reopen, but only
+      // 41 is archived anew. The old marker on 45 must still expire.
+      updateArchive([markers[1]!]);
+      for (const id of [41, 45]) {
+        const row = resolved.items.find((item) => item.id === id)!;
+        expect(await api.mutateIssue("reopen", id, row.validator)).toBe(
+          "confirmed",
+        );
+      }
+      updateArchive(markers);
+      await act(async () => last.resolve());
+      await screen.findByText(
+        outcome === "confirmed"
+          ? "Resolve: 2 confirmed."
+          : "Resolve: 1 confirmed, 1 unconfirmed.",
+      );
+      expect(readPreferences("live").archive).toEqual([markers[0]]);
+      expect(mutateIssue).toHaveBeenCalledTimes(2);
+      expect(operatorIssues).toHaveBeenCalledTimes(2);
+      expect(getIssue.mock.calls.map(([id]) => id)).toEqual(
+        outcome === "confirmed" ? [41] : [],
+      );
+    },
+  );
+
+  it.each([
+    "unavailable",
+    "for a different project",
+    "replaced",
+    "abandoned",
+  ] as const)(
+    "protects a changed marker when the post-Resolve check is %s",
+    async (mode) => {
+      const { api, page } = await synthetic();
+      const row = page.items.find((item) => item.id === 41)!;
+      const marker = archiveKey(row);
+      const unrelated = archiveKey(page.items.find((item) => item.id === 45)!);
+      const reply = Promise.withResolvers<void>();
+      const read = Promise.withResolvers<void>();
+      const mutateIssue = vi.fn<typeof api.mutateIssue>(async (...args) => {
+        await reply.promise;
+        return api.mutateIssue(...args);
+      });
+      const getIssue = vi.fn<typeof api.getIssue>(async (id, signal) => {
+        const latest = await api.getIssue(id, signal);
+        await read.promise;
+        if (mode === "unavailable") throw Error("Read unavailable");
+        return mode === "for a different project"
+          ? { ...latest, project: { ...latest.project, id: "other" } }
+          : latest;
+      });
+      const operatorIssues = vi.fn(api.operatorIssues);
+      const view = render(
+        <App api={{ ...api, getIssue, mutateIssue, operatorIssues }} />,
+      );
+      fireEvent.click(
+        await screen.findByRole("checkbox", { name: /^Select issue 41:/ }),
+      );
+      fireEvent.click(screen.getByRole("button", { name: "Resolve 1 issue" }));
+      await waitFor(() => expect(mutateIssue).toHaveBeenCalledTimes(1));
+      updateArchive([marker, unrelated]);
+      await act(async () => reply.resolve());
+      await waitFor(() => expect(getIssue).toHaveBeenCalledTimes(1));
+      expect(readPreferences("live").archive).toEqual([marker, unrelated]);
+      if (mode === "replaced") {
+        const resolved = await api.operatorIssues(
+          new URLSearchParams("project=intexuraos&status=resolved"),
+          new AbortController().signal,
+        );
+        const current = resolved.items.find((item) => item.id === 41)!;
+        updateArchive([unrelated]);
+        expect(await api.mutateIssue("reopen", 41, current.validator)).toBe(
+          "confirmed",
+        );
+        updateArchive([marker, unrelated]);
+      }
+      if (mode === "abandoned") view.unmount();
+      await act(async () => read.resolve());
+      if (mode === "abandoned") {
+        expect(getIssue.mock.calls[0]![1]?.aborted).toBe(true);
+        expect(operatorIssues).toHaveBeenCalledTimes(1);
+      } else {
+        await screen.findByText("Resolve: 1 confirmed.");
+        expect(operatorIssues).toHaveBeenCalledTimes(2);
+        if (mode !== "replaced")
+          expect(
+            screen.getByText(/Could not verify the local archive/),
+          ).toBeTruthy();
+      }
+      expect(readPreferences("live").archive).toEqual([marker, unrelated]);
+      expect(mutateIssue).toHaveBeenCalledExactlyOnceWith(
+        "resolve",
+        41,
+        row.validator,
+      );
+    },
+  );
+
   it("cleans a confirmed detail deletion even before notification from another tab", async () => {
     const { api, page } = await synthetic();
     const marker = archiveKey(page.items.find((item) => item.id === 41)!);
@@ -932,30 +1065,36 @@ describe("bounded queue", () => {
       row.validator,
     );
   });
-  it("reports failed local cleanup separately from a confirmed Resolve and never retries the write", async () => {
-    const { api, page } = await synthetic();
-    const marker = archiveKey(page.items.find((item) => item.id === 41)!);
-    const held = Promise.withResolvers<void>();
-    const mutateIssue = vi.fn<typeof api.mutateIssue>(async (...args) => {
-      await held.promise;
-      return api.mutateIssue(...args);
-    });
-    render(<App api={{ ...api, mutateIssue }} />);
-    fireEvent.click(
-      await screen.findByRole("checkbox", { name: /^Select issue 41:/ }),
-    );
-    fireEvent.click(screen.getByRole("button", { name: "Resolve 1 issue" }));
-    await waitFor(() => expect(mutateIssue).toHaveBeenCalledTimes(1));
-    updateArchive([marker]);
-    vi.spyOn(Storage.prototype, "setItem").mockImplementation(() => {
-      throw Error("unavailable");
-    });
-    await act(async () => held.resolve());
-    await screen.findByText("Resolve: 1 confirmed.");
-    expect(screen.getByText(/Archive not saved/)).toBeTruthy();
-    expect(readPreferences("live").archive).toEqual([marker]);
-    expect(mutateIssue).toHaveBeenCalledTimes(1);
-  });
+  it.each(["getItem", "setItem"] as const)(
+    "reports failed local cleanup (%s) separately from a confirmed Resolve and never retries the write",
+    async (method) => {
+      const { api, page } = await synthetic();
+      const marker = archiveKey(page.items.find((item) => item.id === 41)!);
+      const held = Promise.withResolvers<void>();
+      const mutateIssue = vi.fn<typeof api.mutateIssue>(async (...args) => {
+        await held.promise;
+        return api.mutateIssue(...args);
+      });
+      render(<App api={{ ...api, mutateIssue }} />);
+      fireEvent.click(
+        await screen.findByRole("checkbox", { name: /^Select issue 41:/ }),
+      );
+      fireEvent.click(screen.getByRole("button", { name: "Resolve 1 issue" }));
+      await waitFor(() => expect(mutateIssue).toHaveBeenCalledTimes(1));
+      updateArchive([marker]);
+      const unavailable = vi
+        .spyOn(Storage.prototype, method)
+        .mockImplementation(() => {
+          throw Error("unavailable");
+        });
+      await act(async () => held.resolve());
+      await screen.findByText("Resolve: 1 confirmed.");
+      expect(screen.getByText(/Archive not saved/)).toBeTruthy();
+      unavailable.mockRestore();
+      expect(readPreferences("live").archive).toEqual([marker]);
+      expect(mutateIssue).toHaveBeenCalledTimes(1);
+    },
+  );
   it("keeps an in-flight target but drops its selection after it was hidden and restored", async () => {
     const { api, page } = await synthetic();
     const marker = archiveKey(page.items.find((row) => row.id === 41)!);
