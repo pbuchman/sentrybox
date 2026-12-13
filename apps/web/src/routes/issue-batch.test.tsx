@@ -68,6 +68,91 @@ async function setupPaginated() {
 describe("batch issue list", () => {
   afterEach(cleanup);
 
+  async function cancelDraft() {
+    const initial = location.href;
+    await userEvent.click(screen.getByRole("button", { name: "Filters" }));
+    const dialog = screen.getByRole("dialog", { name: "Filters" });
+    await userEvent.click(
+      within(dialog).getByRole("checkbox", { name: /staging/i }),
+    );
+    await userEvent.keyboard("{Escape}");
+    expect(screen.queryByRole("dialog")).toBeNull();
+    expect(location.href).toBe(initial);
+  }
+
+  it("finishes the frozen batch after cancelling a same-scope filter draft", async () => {
+    const base = createFixtureApi();
+    const wait = delayed<void>();
+    let slot = 0;
+    const mutateIssue = vi.fn<OperatorApi["mutateIssue"]>(async (...args) => {
+      const index = slot++;
+      await wait.promise;
+      if (index === 0) return base.mutateIssue(...args);
+      return index === 1 ? "unknown" : "rejected";
+    });
+    await open(
+      { ...base, mutateIssue },
+      "project=intexuraos&status=unresolved",
+    );
+    const ids = checkboxes().map((el) =>
+      Number(el.getAttribute("data-issue-checkbox")),
+    );
+    expect(ids).toHaveLength(4);
+    await userEvent.click(
+      screen.getByRole("checkbox", { name: /^Select displayed/ }),
+    );
+    await userEvent.click(
+      screen.getByRole("button", { name: "Resolve 4 issues" }),
+    );
+    await waitFor(() => expect(mutateIssue).toHaveBeenCalledTimes(3));
+    await cancelDraft();
+    await act(async () => wait.complete());
+    await screen.findByText(/1 confirmed, 2 rejected, 1 unconfirmed/);
+    expect(mutateIssue.mock.calls.map(([, id]) => id)).toEqual(ids);
+    await userEvent.click(screen.getByText("Issues needing attention (3)"));
+    expect(
+      screen.getByText(
+        new RegExp("#" + String(ids[1]) + ": Outcome not confirmed"),
+      ),
+    ).toBeTruthy();
+    for (const id of ids.slice(2))
+      expect(
+        screen.getByText(new RegExp("#" + String(id) + ": Action rejected")),
+      ).toBeTruthy();
+    await waitFor(() => expect(checkboxes()).toHaveLength(3));
+    expect(
+      (await base.projectCounts(new AbortController().signal)).intexuraos,
+    ).toBe(3);
+  });
+
+  it("keeps unresolved outcomes and the write block through draft cancellation after a failed refresh", async () => {
+    const base = createFixtureApi();
+    const mutateIssue = vi
+      .fn<OperatorApi["mutateIssue"]>()
+      .mockResolvedValue("unknown");
+    const operatorIssues = vi.fn<OperatorApi["operatorIssues"]>((...args) => {
+      if (mutateIssue.mock.calls.length)
+        return Promise.reject(new Error("offline"));
+      return base.operatorIssues(...args);
+    });
+    await open({ ...base, operatorIssues, mutateIssue });
+    await userEvent.click(
+      screen.getByRole("checkbox", { name: /^Select issue 41:/ }),
+    );
+    await userEvent.click(
+      screen.getByRole("button", { name: "Resolve 1 issue" }),
+    );
+    await screen.findByRole("button", { name: "Retry refresh" });
+    await cancelDraft();
+    expect(screen.getByText(/1 unconfirmed/)).toBeTruthy();
+    expect(screen.getByText(/#41: Outcome not confirmed/)).toBeTruthy();
+    expect(checkboxes().every((el) => (el as HTMLInputElement).disabled)).toBe(
+      true,
+    );
+    expect(operatorIssues).toHaveBeenCalledTimes(2);
+    expect(mutateIssue).toHaveBeenCalledTimes(1);
+  });
+
   it("keeps stale and uncertain targets unselected pending a successful reread and refreshes once", async () => {
     const { base, response, first, second } = await setupPaginated();
     const mutateIssue = vi

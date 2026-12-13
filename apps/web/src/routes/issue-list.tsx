@@ -140,8 +140,11 @@ export function IssueList({
     context.scope?.kind === "single" ? context.scope.slug : null;
   const hasActiveProject =
     context.scope !== null && filters.size > 0 && dateProblem(filters) === null;
-  const readOnly =
-    !context.owner || !canAct(context, context.owner, !editing, preview);
+  // A draft suspends new actions. Only a change of authority or applied
+  // scope can abandon work that was already submitted.
+  const scopeReadOnly =
+    !context.owner || !canAct(context, context.owner, true, preview);
+  const readOnly = scopeReadOnly || editing;
   const authorization = context.owner?.id;
   const query = useMemo(() => {
     const params = new URLSearchParams(filters);
@@ -165,7 +168,7 @@ export function IssueList({
     setProgress(null);
     setFeedback(null);
     cancelBatch();
-  }, [authorization, cancelBatch, readOnly]);
+  }, [authorization, cancelBatch, scopeReadOnly]);
   useLayoutEffect(
     () => () => {
       cancelBatch();
