@@ -50,7 +50,11 @@ test("uses OS colours, persists a manual override before mount and loads real lo
   ).toEqual([true, true, true]);
   expect(remote).toEqual([]);
   await appearance.click();
-  await expect(page.getByText(/browser profile/i)).toBeVisible();
+  await expect(
+    page
+      .getByRole("dialog", { name: "Appearance" })
+      .getByText(/browser profile/i),
+  ).toBeVisible();
   await page.getByRole("button", { name: "Clear local preferences" }).click();
   await expect(root).toHaveCSS("color-scheme", "light");
 });
