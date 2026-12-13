@@ -20,7 +20,7 @@ import {
   type LogLocatorOptions,
 } from "../logs/query-builder.js";
 
-interface IssueListRow {
+export interface IssueListRow {
   id: number;
   project_id: number;
   project_slug: string;
@@ -363,7 +363,7 @@ function issueFacets(database: ErrorHubDatabase, issueId: number) {
   return grouped;
 }
 
-function scalarFacet(
+export function scalarFacet(
   database: ErrorHubDatabase,
   column: string,
   common: string,
@@ -390,7 +390,7 @@ function scalarFacet(
   });
 }
 
-function mapIssueListRow(row: IssueListRow) {
+export function mapIssueListRow(row: IssueListRow) {
   return {
     id: row.id,
     project: {
@@ -473,4 +473,29 @@ function safeOperationalError(value: string | null): string | null {
     .replaceAll(/https?:\/\/\S+/giu, "[REDACTED_URL]")
     .replaceAll(/\b(?:bearer|token|secret)\s*[:=]?\s*\S+/giu, "[REDACTED]")
     .slice(0, 256);
+}
+
+// The private v1 API also accepts a numeric project locator. The operator
+// projection only accepts exact catalogue slugs, including for facets.
+export function operatorPredicate(
+  filters: PrivateFilters,
+  issueId: number | null,
+) {
+  const base = eventFilterPredicate(
+    { ...filters, project: [] },
+    { event: "e", issue: "i", project: "p" },
+  );
+  const clauses = [base.sql];
+  const parameters = [...base.parameters];
+  if (filters.project.length) {
+    clauses.push(
+      "p.slug IN (" + filters.project.map(() => "?").join(",") + ")",
+    );
+    parameters.push(...filters.project);
+  }
+  if (issueId !== null) {
+    clauses.push("i.id = ?");
+    parameters.push(issueId);
+  }
+  return { sql: clauses.join(" AND "), parameters };
 }
