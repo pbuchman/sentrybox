@@ -1,3 +1,7 @@
+import {
+  readOperatorAggregates,
+  type OperatorAggregates,
+} from "./operator-aggregates.js";
 import { createHash } from "node:crypto";
 import type { ErrorHubDatabase } from "../storage/database.js";
 import { validatorFromFacts } from "./issue-validator.js";
@@ -42,6 +46,14 @@ export interface IssuePageBase {
   readonly from: string | null;
   readonly to: string | null;
   readonly revision: string;
+}
+
+export interface OperatorRow extends OperatorRowBase {
+  readonly bins: number[];
+}
+export interface IssuePage extends IssuePageBase {
+  readonly items: readonly OperatorRow[];
+  readonly facets: OperatorAggregates["facets"];
 }
 
 interface Row extends IssueListRow {
@@ -181,8 +193,8 @@ function mapRow(r: Row): OperatorRowBase {
 export function readOperatorPage(
   db: ErrorHubDatabase,
   q: OperatorQuery,
-): IssuePageBase {
-  return db.transaction((): IssuePageBase => {
+): IssuePage {
+  return db.transaction((): IssuePage => {
     const order = orderings[q.sort];
     const rows = pageRows(db, q, order);
     const page = rows.slice(0, q.limit);
@@ -191,9 +203,15 @@ export function readOperatorPage(
     const revision = createHash("sha256")
       .update(JSON.stringify(items))
       .digest("base64url");
+    const { binsById, facets } = readOperatorAggregates(
+      db,
+      q,
+      items.map((r) => r.id),
+    );
     return {
       v: 1,
-      items,
+      items: items.map((row) => ({ ...row, bins: binsById.get(row.id)! })),
+      facets,
       revision,
       serverTime: q.serverTime,
       asOf: q.asOf,
