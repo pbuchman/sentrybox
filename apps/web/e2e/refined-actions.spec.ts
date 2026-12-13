@@ -169,6 +169,11 @@ async function isolated(
     dispatcher,
     received,
     outbox,
+    reopenElsewhere: () =>
+      new IssueRepository(database).reopen(
+        1,
+        new Date(seedClock.getTime() + 5000).toISOString(),
+      ),
     resolveElsewhere: () =>
       new IssueRepository(database).resolve(
         1,
@@ -654,3 +659,31 @@ for (const route of ["list", "detail"]) {
     },
   );
 }
+test("a queued Resolve expires a second tab's archive before a same-generation manual reopen", async ({
+  page,
+  context,
+}) => {
+  const held = Promise.withResolvers<void>();
+  const server = await isolated(page, held.promise);
+  const other = await context.newPage();
+  const path = privateTest + "/?project=shop-api&status=unresolved";
+  await Promise.all([page.goto(path), other.goto(path)]);
+  const target = (tab: Page) =>
+    tab.getByRole("checkbox", { name: /^Select issue 1:/ });
+  await target(page).check();
+  await button(page, "Resolve 1 issue").click();
+  await expect.poll(() => server.writes.length).toBe(1);
+  await target(other).check();
+  await button(other, "Archive here").click();
+  await expect(target(page)).toHaveCount(0);
+  held.resolve();
+  await expect(page.getByText("Resolve: 1 confirmed.")).toBeVisible();
+  await expect(target(other)).toBeVisible();
+  expect(server.reopenElsewhere()?.status).toBe("unresolved");
+  await page.reload();
+  await expect(target(page)).toBeVisible();
+  await expect(target(page)).not.toBeChecked();
+  expect(server.writes.map((write) => write.url)).toEqual([
+    "/api/issues/1/resolve",
+  ]);
+});

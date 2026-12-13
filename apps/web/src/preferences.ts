@@ -6,7 +6,6 @@ import {
   useRef,
   useState,
 } from "react";
-
 import {
   pruneArchive,
   type ArchiveIssue,
@@ -186,7 +185,7 @@ type Update = Change | ((latest: Preferences) => Change | null);
 export function usePreferenceState(source: Source) {
   const [{ prefs, failed }, setState] = useState(() => load(source));
   const current = useRef(prefs);
-  const pending = useRef<Set<string> | null>(null);
+  const pendingArchive = useRef<Set<string> | null>(null);
   useLayoutEffect(() => {
     function synchronize(event: StorageEvent) {
       if (event.key !== null && event.key !== preferenceKey(source)) return;
@@ -198,10 +197,13 @@ export function usePreferenceState(source: Source) {
       }
       // A queued removal can invalidate an earlier read, even if the same
       // key has since been added again. Only publish the current value.
-      if (pending.current?.size)
-        retainMarkers(pending.current, decode(event.newValue).prefs.archive);
+      if (pendingArchive.current?.size)
+        retainMarkers(
+          pendingArchive.current,
+          decode(event.newValue).prefs.archive,
+        );
       const latest = load(source);
-      retainMarkers(pending.current, latest.prefs.archive);
+      retainMarkers(pendingArchive.current, latest.prefs.archive);
       current.current = latest.prefs;
       setState(latest);
     }
@@ -213,7 +215,7 @@ export function usePreferenceState(source: Source) {
       // Changes can arrive before the corresponding cross-tab storage event.
       const latest = load(source);
       const base = latest.failed ? current.current : latest.prefs;
-      retainMarkers(pending.current, base.archive);
+      retainMarkers(pendingArchive.current, base.archive);
       const patch = typeof update === "function" ? update(base) : update;
       if (patch === null) {
         current.current = base;
@@ -224,7 +226,7 @@ export function usePreferenceState(source: Source) {
       const saved = !latest.failed && savePreferences(source, next);
       if (saved) {
         current.current = next;
-        retainMarkers(pending.current, next.archive);
+        retainMarkers(pendingArchive.current, next.archive);
       } else if (patch.views === undefined && patch.archive === undefined) {
         // Display choices can be transient. Never hide issues or invent a
         // saved view on a failed write.
@@ -257,17 +259,17 @@ export function usePreferenceState(source: Source) {
   // markers continuously present since it started, and consume it once.
   const beginArchiveRead = useCallback((): ObserveArchive => {
     const keys = new Set(readPreferences(source).archive);
-    pending.current = keys;
+    pendingArchive.current = keys;
     return (rows) => {
-      if (pending.current !== keys) return true;
-      pending.current = null;
+      if (pendingArchive.current !== keys) return true;
+      pendingArchive.current = null;
       return !keys.size || cleanArchive(rows, [], keys);
     };
   }, [source, cleanArchive]);
   const clear = useCallback(() => {
     const cleared = clearPreferences(source);
     if (cleared) {
-      pending.current?.clear();
+      pendingArchive.current?.clear();
       current.current = defaults;
     }
     setState({ prefs: current.current, failed: !cleared });
@@ -283,7 +285,8 @@ export function usePreferenceState(source: Source) {
     clear,
     source,
     beginArchiveRead,
-    cleanArchive,
+    expireArchive: (targets: readonly ArchiveIssue[]) =>
+      cleanArchive([], targets),
   };
 }
 export const PreferencesContext = createContext<ReturnType<

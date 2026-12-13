@@ -803,6 +803,159 @@ describe("bounded queue", () => {
     expect(readPreferences("live").archive).toEqual([marker]);
     expect(operatorIssues).toHaveBeenCalledTimes(2);
   });
+  it.each([
+    ["resolve", "confirmed", "before"],
+    ["resolve", "confirmed", "after"],
+    ["delete", "confirmed", "before"],
+    ["delete", "confirmed", "after"],
+    ["resolve", "unknown", "before"],
+    ["delete", "unknown", "after"],
+    ["resolve", "rejected", "before"],
+    ["delete", "stale", "before"],
+  ] as const)(
+    "handles %s (%s) with storage delivered %s the acknowledgement",
+    async (action, result, timing) => {
+      const { api, page } = await synthetic();
+      const row = page.items.find((item) => item.id === 41)!;
+      const other = [
+        archiveKey({ ...row, generation: row.generation + 1 }),
+        archiveKey({ ...row, createdAt: row.lastSeen }),
+        archiveKey({ ...row, project: { ...row.project, slug: "other" } }),
+        archiveKey(page.items.find((item) => item.id === 45)!),
+      ];
+      const markers = [archiveKey(row), ...other];
+      const held = Promise.withResolvers<void>();
+      const mutateIssue = vi.fn<typeof api.mutateIssue>(async (...args) => {
+        await held.promise;
+        return result === "confirmed" ? api.mutateIssue(...args) : result;
+      });
+      const operatorIssues = vi.fn(api.operatorIssues);
+      render(<App api={{ ...api, operatorIssues, mutateIssue }} />);
+      const checkbox = await screen.findByRole("checkbox", {
+        name: /^Select issue 41:/,
+      });
+      fireEvent.click(checkbox);
+      if (action === "delete") {
+        fireEvent.click(screen.getByRole("button", { name: "Delete 1 issue" }));
+        fireEvent.click(
+          screen.getByRole("button", { name: "Delete 1 issue permanently" }),
+        );
+      } else
+        fireEvent.click(
+          screen.getByRole("button", { name: "Resolve 1 issue" }),
+        );
+      await waitFor(() => expect(mutateIssue).toHaveBeenCalledTimes(1));
+      const deliver = storeArchive(markers);
+      if (timing === "before") {
+        deliver();
+        if (action === "delete")
+          expect(screen.getByRole("dialog").textContent).toContain(
+            "143 retained",
+          );
+      }
+      expect(readPreferences("live").archive).toEqual(markers);
+      await act(async () => {
+        held.resolve();
+        expect(await mutateIssue.mock.results[0]!.value).toBe(result);
+      });
+      await waitFor(() => expect(operatorIssues).toHaveBeenCalledTimes(2));
+      await act(async () => {
+        await operatorIssues.mock.results[1]!.value;
+      });
+      const expected = result === "confirmed" ? other : markers;
+      expect(readPreferences("live").archive).toEqual(expected);
+      if (timing === "after") deliver();
+      expect(readPreferences("live").archive).toEqual(expected);
+      expect(mutateIssue).toHaveBeenCalledExactlyOnceWith(
+        action,
+        41,
+        row.validator,
+      );
+    },
+  );
+
+  it("cleans a confirmed detail deletion even before notification from another tab", async () => {
+    const { api, page } = await synthetic();
+    const marker = archiveKey(page.items.find((item) => item.id === 41)!);
+    window.history.replaceState({}, "", "/?project=intexuraos&issue=41");
+    const held = Promise.withResolvers<void>();
+    const mutateIssue = vi.fn<typeof api.mutateIssue>(async (...args) => {
+      await held.promise;
+      return api.mutateIssue(...args);
+    });
+    render(<App api={{ ...api, mutateIssue }} />);
+    await screen.findByLabelText("Selected occurrence metadata");
+    fireEvent.click(screen.getByLabelText("More issue actions"));
+    fireEvent.click(screen.getByRole("button", { name: "Delete permanently" }));
+    fireEvent.click(
+      screen.getByRole("button", { name: "Delete 143 events permanently" }),
+    );
+    await waitFor(() => expect(mutateIssue).toHaveBeenCalledTimes(1));
+    const deliver = storeArchive([marker]);
+    await act(async () => held.resolve());
+    await screen.findByText("Issue deleted permanently.");
+    expect(readPreferences("live").archive).toEqual([]);
+    deliver();
+    expect(readPreferences("live").archive).toEqual([]);
+    expect(mutateIssue).toHaveBeenCalledTimes(1);
+  });
+  it("keeps a post-reopen archive created before the Reopen response arrives", async () => {
+    const { api, page } = await synthetic();
+    const row = page.items.find((item) => item.status === "resolved")!;
+    const marker = archiveKey(row);
+    const committed = Promise.withResolvers<void>();
+    const response = Promise.withResolvers<void>();
+    const mutateIssue = vi.fn<typeof api.mutateIssue>(async (...args) => {
+      const result = await api.mutateIssue(...args);
+      committed.resolve();
+      await response.promise;
+      return result;
+    });
+    window.history.replaceState({}, "", "/?project=intexuraos&status=resolved");
+    render(<App api={{ ...api, mutateIssue }} />);
+    fireEvent.click(
+      await screen.findByRole("checkbox", { name: /^Select issue 44:/ }),
+    );
+    fireEvent.click(screen.getByLabelText("More group actions"));
+    fireEvent.click(screen.getByRole("button", { name: "Reopen 1 issue" }));
+    await committed.promise;
+    const fresh = await api.getIssue(row.id, new AbortController().signal);
+    expect(fresh.status).toBe("unresolved");
+    expect(archiveKey(fresh)).toBe(marker);
+    updateArchive([marker]);
+    await act(async () => response.resolve());
+    await screen.findByText("Reopen: 1 confirmed.");
+    expect(readPreferences("live").archive).toEqual([marker]);
+    expect(mutateIssue).toHaveBeenCalledExactlyOnceWith(
+      "reopen",
+      row.id,
+      row.validator,
+    );
+  });
+  it("reports failed local cleanup separately from a confirmed Resolve and never retries the write", async () => {
+    const { api, page } = await synthetic();
+    const marker = archiveKey(page.items.find((item) => item.id === 41)!);
+    const held = Promise.withResolvers<void>();
+    const mutateIssue = vi.fn<typeof api.mutateIssue>(async (...args) => {
+      await held.promise;
+      return api.mutateIssue(...args);
+    });
+    render(<App api={{ ...api, mutateIssue }} />);
+    fireEvent.click(
+      await screen.findByRole("checkbox", { name: /^Select issue 41:/ }),
+    );
+    fireEvent.click(screen.getByRole("button", { name: "Resolve 1 issue" }));
+    await waitFor(() => expect(mutateIssue).toHaveBeenCalledTimes(1));
+    updateArchive([marker]);
+    vi.spyOn(Storage.prototype, "setItem").mockImplementation(() => {
+      throw Error("unavailable");
+    });
+    await act(async () => held.resolve());
+    await screen.findByText("Resolve: 1 confirmed.");
+    expect(screen.getByText(/Archive not saved/)).toBeTruthy();
+    expect(readPreferences("live").archive).toEqual([marker]);
+    expect(mutateIssue).toHaveBeenCalledTimes(1);
+  });
   it("keeps an in-flight target but drops its selection after it was hidden and restored", async () => {
     const { api, page } = await synthetic();
     const marker = archiveKey(page.items.find((row) => row.id === 41)!);

@@ -1,4 +1,4 @@
-import { validValidator } from "../api/operator-contract.js";
+import { validValidator, type OperatorRow } from "../api/operator-contract.js";
 import { useQueueRefresh } from "../use-queue-refresh.js";
 import {
   readReturnPoint,
@@ -9,12 +9,7 @@ import { ignoresShortcut } from "../components/shortcut-help.js";
 import type { Refresh } from "../preferences.js";
 import { SavedViews } from "../components/saved-views.js";
 import { useIssuePage } from "../use-issue-page.js";
-import {
-  archiveKey,
-  visibleRows,
-  pruneArchive,
-  type LocalView,
-} from "../local-archive.js";
+import { archiveKey, visibleRows, type LocalView } from "../local-archive.js";
 import { dateProblem, statusProblem, viewParams } from "../issue-query.js";
 import { usePreferences } from "../preferences.js";
 import {
@@ -41,12 +36,7 @@ import type {
   OperatorApi,
   SystemStatus,
 } from "../api/client.js";
-import {
-  runIssueBatch,
-  issueTarget,
-  currentOwner,
-  type BatchTarget,
-} from "../batch-issues.js";
+import { runIssueBatch, issueTarget, currentOwner } from "../batch-issues.js";
 import type { BatchGate } from "../use-batch-gate.js";
 import { ConfirmDeleteDialog } from "../components/confirm-delete-dialog.js";
 import {
@@ -107,7 +97,7 @@ export function IssueList({
   );
   const [unknown, setUnknown] = useState<ReadonlySet<number>>(() => new Set());
   const [confirmation, setConfirmation] = useState<
-    readonly BatchTarget[] | null
+    readonly OperatorRow[] | null
   >(null);
   const [reopened, setReopened] = useState<ReadonlySet<number>>(
     () => new Set(),
@@ -127,7 +117,7 @@ export function IssueList({
   const focusRequest = useRef<"delete" | "feedback" | number | null>(null);
   const { invalidate: cancelBatch } = batchGate;
   const projects = projectNavigation.items;
-  const { prefs, change, source } = usePreferences();
+  const { prefs, change, source, expireArchive } = usePreferences();
   const context = useMemo(
     () =>
       withAvailability(
@@ -298,7 +288,9 @@ export function IssueList({
       const frozen = confirmation[index];
       return (
         frozen?.id === row.id &&
-        frozen.projectSlug === row.project.slug &&
+        frozen.project.slug === row.project.slug &&
+        frozen.createdAt === row.createdAt &&
+        frozen.generation === row.generation &&
         frozen.validator === row.validator &&
         frozen.status === row.status
       );
@@ -365,10 +357,8 @@ export function IssueList({
     if (action === "delete" && !confirmed) return;
     if (action === "resolve" && !resolvable) return;
     if (action === "reopen" && resolvable === targets.length) return;
-    const snapshot =
-      action === "delete"
-        ? confirmation!
-        : targets.map((row) => issueTarget(row, row.validator));
+    const submitted = action === "delete" ? confirmation! : targets;
+    const snapshot = submitted.map((row) => issueTarget(row, row.validator));
     const lease = batchGate.acquire();
     if (lease === null) return;
     cancel();
@@ -389,31 +379,22 @@ export function IssueList({
         },
       );
       if (!lease.isCurrent()) return;
-      const hidden = new Set(
+      const committed = outcomes
+        .filter(({ result }) => result === "confirmed")
+        .map(({ target }) => target.id);
+      const removed = new Set(
         outcomes
           .filter(
             ({ result }) =>
               result === "missing" ||
-              (result === "confirmed" &&
-                (action === "delete" || view !== "all")),
+              (result === "confirmed" && action === "delete"),
           )
           .map(({ target }) => target.id),
       );
-      const resolved = new Set(
-        outcomes
-          .filter(
-            ({ result }) => action === "resolve" && result === "confirmed",
-          )
-          .map(({ target }) => target.id),
-      );
-      if (action === "reopen")
-        setReopened(
-          new Set(
-            outcomes
-              .filter((o) => o.result === "confirmed")
-              .map((o) => o.target.id),
-          ),
-        );
+      const hidden =
+        view === "all" ? removed : new Set([...removed, ...committed]);
+      const resolved = new Set(action === "resolve" ? committed : []);
+      if (action === "reopen") setReopened(new Set(committed));
       const rejected = new Set(
         outcomes
           .filter(({ result }) => result === "rejected")
@@ -434,17 +415,12 @@ export function IssueList({
         (current) => new Set([...current].filter((id) => rejected.has(id))),
       );
       queue.reconcile(hidden, resolved);
-      const removed = targets.filter(
-        (row) => hidden.has(row.id) || resolved.has(row.id),
+      // Leaving the Resolved view on Reopen does not expire a new archive.
+      // Match only the identities frozen for this batch against current storage.
+      const expired = submitted.filter(
+        (row) => removed.has(row.id) || resolved.has(row.id),
       );
-      const keys = pruneArchive(prefs.archive, [], removed);
-      if (
-        keys.length !== prefs.archive.length &&
-        !change(({ archive }) => ({
-          archive: pruneArchive(archive, [], removed),
-        }))
-      )
-        setArchiveFailed(true);
+      if (expired.length && !expireArchive(expired)) setArchiveFailed(true);
       setFeedback({ action, outcomes });
       focusRequest.current =
         outcomes.find(
@@ -866,7 +842,7 @@ export function IssueList({
             {confirmation !== null && projectName !== null ? (
               <ConfirmDeleteDialog
                 owner={activeProjectSlug ?? ""}
-                eventCount={targets.reduce(
+                eventCount={confirmation.reduce(
                   (sum, target) => sum + target.occurrenceCount,
                   0,
                 )}
@@ -1017,11 +993,7 @@ export function IssueList({
                     (sum, row) => sum + row.occurrenceCount,
                     0,
                   )}
-                  onDelete={() =>
-                    setConfirmation(
-                      targets.map((row) => issueTarget(row, row.validator)),
-                    )
-                  }
+                  onDelete={() => setConfirmation(targets)}
                 />
                 {visible.map((issue) => (
                   <IssueRow

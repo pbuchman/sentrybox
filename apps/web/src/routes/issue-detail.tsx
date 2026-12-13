@@ -272,12 +272,10 @@ function VerifiedIssue({
     !occurrence.settled ||
     !validValidator(validator) ||
     batchGate.busy;
-  const { prefs, change } = usePreferences();
+  const { prefs, change, expireArchive } = usePreferences();
   const { issue } = state;
   const marker = archiveKey(issue);
   const archived = prefs.archive.includes(marker);
-  const livePreferences = useRef(prefs);
-  livePreferences.current = prefs;
   const menu = useRef<HTMLDetailsElement>(null);
   const menuTrigger = useRef<HTMLElement>(null);
   const focusHeading = () => {
@@ -410,16 +408,11 @@ function VerifiedIssue({
           result === "missing" ||
           (result === "confirmed" && action === "delete");
         let message = outcomeMessage(action, result);
-        if (removed || (result === "confirmed" && action === "resolve")) {
-          const archive = livePreferences.current.archive;
-          if (
-            archive.includes(marker) &&
-            !change(({ archive }) => ({
-              archive: archive.filter((item) => item !== marker),
-            }))
-          )
-            message += " Local archive cleanup failed.";
-        }
+        if (
+          (removed || (result === "confirmed" && action === "resolve")) &&
+          !expireArchive([issue])
+        )
+          message += " Local archive cleanup failed.";
         setDeleteVersion(null);
         setPendingAction(null);
         lease.release();
