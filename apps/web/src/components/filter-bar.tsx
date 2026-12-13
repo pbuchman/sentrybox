@@ -6,6 +6,8 @@ import {
   facetText,
   fields,
   parseSearch,
+  statusOptions,
+  statusProblem,
   windows,
   type Field,
 } from "../issue-query.js";
@@ -27,12 +29,6 @@ const labels = {
   level: "Level",
   environment: "Environment",
 };
-const statusOptions = [
-  ["unresolved", "Open"],
-  ["resolved", "Resolved"],
-  ["all", "All"],
-  ["archived", "Archived here"],
-] as const;
 const dateKeys = ["window", "from", "to"];
 function timeLabel(params: URLSearchParams) {
   const key = params.get("window");
@@ -113,13 +109,16 @@ export function FilterBar({
     pending || query.length > 1024
       ? parseSearch(query, filters)
       : { ok: true as const, params: filters };
-  const error = result.ok ? dateProblem(filters) : result.message;
+  const invalidStatus = statusProblem(filters);
+  const error = result.ok
+    ? (invalidStatus ?? dateProblem(filters))
+    : result.message;
   const timer = useRef<number | undefined>(undefined);
   const suggestionsList = focused ? suggestions(query, facets) : [];
   const qualified = /^([\w.-]+)#([1-9]\d*)$/u.exec(query.trim());
   const target = qualified && projects.find((p) => p.slug === qualified[1]);
   const active = chips(filters, facets);
-  const status = filters.get("status") ?? "unresolved";
+  const status = invalidStatus ? null : (filters.get("status") ?? "unresolved");
   useLayoutEffect(() => {
     setQuery(current);
     setExpanded(false);

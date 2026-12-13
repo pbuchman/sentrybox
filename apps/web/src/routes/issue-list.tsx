@@ -15,7 +15,7 @@ import {
   pruneArchive,
   type LocalView,
 } from "../local-archive.js";
-import { dateProblem, viewParams } from "../issue-query.js";
+import { dateProblem, statusProblem, viewParams } from "../issue-query.js";
 import { usePreferences } from "../preferences.js";
 import {
   resolveScope,
@@ -138,13 +138,14 @@ export function IssueList({
   );
   const activeProjectSlug =
     context.scope?.kind === "single" ? context.scope.slug : null;
+  const queryProblem = statusProblem(filters) ?? dateProblem(filters);
   const hasActiveProject =
-    context.scope !== null && filters.size > 0 && dateProblem(filters) === null;
+    context.scope !== null && filters.size > 0 && queryProblem === null;
   // A draft suspends new actions. Only a change of authority or applied
   // scope can abandon work that was already submitted.
   const scopeReadOnly =
     !context.owner || !canAct(context, context.owner, true, preview);
-  const readOnly = scopeReadOnly || editing;
+  const readOnly = scopeReadOnly || editing || !!queryProblem;
   const authorization = context.owner?.id;
   const query = useMemo(() => {
     const params = new URLSearchParams(filters);
@@ -845,10 +846,7 @@ export function IssueList({
                 onConfirm={() => void startBatch("delete")}
               />
             ) : null}
-            {state === null &&
-            !error &&
-            !refreshFailed &&
-            !dateProblem(filters) ? (
+            {state === null && !error && !refreshFailed && !queryProblem ? (
               <IssueSkeleton
                 label={
                   filters.has("sort")
@@ -1216,7 +1214,11 @@ function ErrorPanel({
 function defaultFilters(): URLSearchParams {
   const filters = viewParams(new URLSearchParams(window.location.search), true);
   if (filters.size === 0) return filters;
-  if (!isIssueStatus(filters.get("status"))) {
+  // Keep the legacy single-value fallback without collapsing repeated keys.
+  if (
+    !filters.has("status") ||
+    (filters.getAll("status").length === 1 && statusProblem(filters))
+  ) {
     filters.set("status", "unresolved");
   }
   const sort = filters.get("sort");
@@ -1228,15 +1230,6 @@ function defaultFilters(): URLSearchParams {
   filters.delete("event");
   updateQuery(filters, true);
   return filters;
-}
-
-function isIssueStatus(value: string | null): boolean {
-  return (
-    value === "archived" ||
-    value === "all" ||
-    value === "unresolved" ||
-    value === "resolved"
-  );
 }
 
 function updateQuery(filters: URLSearchParams, preserve = false): void {

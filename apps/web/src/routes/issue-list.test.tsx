@@ -26,6 +26,52 @@ describe("project-first issue list", () => {
     vi.restoreAllMocks();
   });
 
+  it.each([
+    "all&status=resolved",
+    "resolved&status=all",
+    "archived&status=all",
+    "all&status=archived",
+    "archived&status=unresolved",
+    "unresolved&status=archived",
+    "resolved&status=resolved",
+    "unknown&status=all",
+  ])(
+    "blocks ambiguous status %s before reading or enabling actions until the operator corrects it",
+    async (raw) => {
+      const base = createFixtureApi();
+      const operatorIssues = vi.fn(base.operatorIssues);
+      const mutateIssue = vi.fn(base.mutateIssue);
+      const query = "?project=intexuraos&status=" + raw;
+      window.history.replaceState({}, "", "/" + query);
+      render(<App api={{ ...base, operatorIssues, mutateIssue }} />);
+      await screen.findByRole("heading", { name: "Issues" });
+      expect(operatorIssues).not.toHaveBeenCalled();
+      expect(location.search).toBe(query);
+      expect(screen.getByRole("alert").textContent).toMatch(
+        /Choose one issue status/,
+      );
+      const choices = within(
+        screen.getByRole("group", { name: "Issue status" }),
+      );
+      expect(choices.queryByRole("button", { pressed: true })).toBeNull();
+      expect(
+        screen.queryByRole("checkbox", { name: /Select issue/ }),
+      ).toBeNull();
+      expect(screen.queryByRole("button", { name: /^Resolve \d/ })).toBeNull();
+      await userEvent.click(choices.getByRole("button", { name: "Open" }));
+      await typeErrorLink(41);
+      expect(operatorIssues).toHaveBeenCalledTimes(1);
+      expect(operatorIssues.mock.calls[0]![0].getAll("status")).toEqual([
+        "unresolved",
+      ]);
+      expect(new URLSearchParams(location.search).getAll("status")).toEqual([
+        "unresolved",
+      ]);
+      expect(screen.queryByRole("alert")).toBeNull();
+      expect(mutateIssue).not.toHaveBeenCalled();
+    },
+  );
+
   it("requires a project before showing issues and stores the scope in the URL", async () => {
     render(<App api={createFixtureApi()} />);
 

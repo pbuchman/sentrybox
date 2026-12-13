@@ -11,6 +11,23 @@ export const windows = [
   ["30d", "Last 30 days"],
   ["custom", "Custom UTC"],
 ] as const;
+export const statusOptions = [
+  ["unresolved", "Open"],
+  ["resolved", "Resolved"],
+  ["all", "All"],
+  ["archived", "Archived here"],
+] as const;
+export function statusProblem(params: URLSearchParams): string | null {
+  const statuses = params.getAll("status");
+  if (
+    statuses.length > 1 ||
+    statuses.some(
+      (status) => !statusOptions.some(([value]) => value === status),
+    )
+  )
+    return "Choose one issue status to continue.";
+  return null;
+}
 export const fields = ["service", "environment", "release", "level"] as const;
 export type Field = (typeof fields)[number];
 const allowed = new Set([
@@ -35,8 +52,12 @@ export function viewParams(applied: URLSearchParams, includeText: boolean) {
 }
 export function operatorParams(applied: URLSearchParams, asOf?: string) {
   const next = viewParams(applied, true);
-  if (next.get("status") === "all") next.delete("status");
-  if (next.get("status") === "archived") next.set("status", "unresolved");
+  // Never turn a repeated status into an unfiltered or single-status request.
+  const statuses = next.getAll("status");
+  if (statuses.length === 1) {
+    if (statuses[0] === "all") next.delete("status");
+    if (statuses[0] === "archived") next.set("status", "unresolved");
+  }
   // Interpret older two-ended links as custom without rewriting the browser URL.
   if (!next.has("window") && next.has("from") && next.has("to"))
     next.set("window", "custom");

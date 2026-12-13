@@ -110,3 +110,14 @@ it.each([
 ])("refuses malformed dates or a backwards interval", (raw) => {
   expect(dateProblem(new URLSearchParams(raw))).toBeTruthy();
 });
+it.each([
+  ["all", []],
+  ["resolved", ["resolved"]],
+  ["archived", ["unresolved"]],
+  ["unresolved", ["unresolved"]],
+] as const)("translates only a single status of %s", (status, expected) => {
+  const params = new URLSearchParams({ status });
+  expect(operatorParams(params).getAll("status")).toEqual(expected);
+  params.append("status", "resolved");
+  expect(operatorParams(params).getAll("status")).toEqual([status, "resolved"]);
+});
