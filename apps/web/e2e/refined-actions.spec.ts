@@ -247,7 +247,11 @@ for (const source of ["fixture", "server"] as const) {
         await expect(dialog).toContainText(slug);
         await expect(dialog).toContainText(String(count) + " event");
         await expect(dialog).toContainText("cancels pending deliveries");
-        await expect(dialog).toContainText("outside");
+        if (kind === "reopened")
+          await expect(dialog).toContainText(
+            "95 events are outside the current filters.",
+          );
+        else await expect(dialog).not.toContainText("outside");
         await expect(button(page, "Cancel")).toBeFocused();
         await button(page, "Cancel").click();
         await expect(more(page)).toBeFocused();
@@ -409,6 +413,86 @@ test("a different operator resolving after confirmation causes a real stale repl
   await expect(page.getByText("Resolved", { exact: true })).toBeVisible();
   await expect(metadata(page)).toBeVisible();
   expect(server.writes).toHaveLength(1);
+});
+
+test("one retained event has singular counts and no outside warning when it matches", async ({
+  page,
+}) => {
+  const server = await isolated(page);
+  await page.goto("/?project=billing&environment=production");
+  await expect(
+    page.getByRole("img", { name: /^1 retained event in 24 intervals/ }),
+  ).toHaveCount(1);
+  await expect(page.locator(".queue-row .queue-count")).toHaveText(
+    "1 retained event",
+  );
+  await page.getByRole("checkbox", { name: /^Select issue 14:/ }).check();
+  await expect(
+    page.getByText("Full group · 1 event", { exact: true }),
+  ).toBeVisible();
+  await button(page, "Delete 1 issue").click();
+  const dialog = page.getByRole("dialog");
+  await expect(dialog).toContainText("1 retained event");
+  await expect(dialog).not.toContainText("outside");
+  await button(page, "Cancel").click();
+  await page.getByRole("link", { name: /^billing#14 ·/ }).click();
+  await expect(
+    page.getByText("1 retained event · 1 match", { exact: true }),
+  ).toBeVisible();
+  await expect(button(page, "Resolve")).toHaveAccessibleDescription(
+    "Resolve affects the only event in this group.",
+  );
+  await more(page).click();
+  await button(page, "Delete permanently").click();
+  await expect(dialog).toContainText(
+    "This removes 1 event, every facet, and delivery history.",
+  );
+  await expect(dialog).not.toContainText("outside");
+  await page.keyboard.press("Escape");
+  await expect(more(page)).toBeFocused();
+  expect(server.writes).toHaveLength(0);
+});
+
+test("Reopen and Delete warn about events outside the filters only for affected groups", async ({
+  page,
+}) => {
+  const server = await isolated(page);
+  server.resolveElsewhere();
+  const select = (id: number) =>
+    page.getByRole("checkbox", {
+      name: new RegExp("^Select issue " + String(id) + ":"),
+    });
+  const menu = page.getByLabel("More group actions");
+  const warning = /outside the current filters/;
+  // All 143 in resolved #1 match, but the time range excludes part of open #3.
+  await page.goto(
+    "/?project=shop-api&status=all&from=2026-07-30T11:57:38.000Z&to=2026-07-30T12:00:00.000Z",
+  );
+  await select(1).check();
+  await select(3).check();
+  await menu.click();
+  const reopen = page.getByText(/1 already open will be skipped/);
+  await expect(reopen).toBeVisible();
+  await expect(reopen).not.toContainText(warning);
+  await page.keyboard.press("Escape");
+  await button(page, "Delete 2 issues").click();
+  const dialog = page.getByRole("dialog");
+  await expect(dialog).toContainText(warning);
+  await button(page, "Cancel").click();
+
+  await page.goto("/?project=shop-api&status=all&environment=staging");
+  await select(1).check();
+  await menu.click();
+  await expect(
+    page.getByText(/95 events are outside the current filters/),
+  ).toBeVisible();
+  await page.keyboard.press("Escape");
+  await button(page, "Delete 1 issue").click();
+  await expect(dialog).toContainText(
+    "95 events are outside the current filters.",
+  );
+  await button(page, "Cancel").click();
+  expect(server.writes).toHaveLength(0);
 });
 
 test("a batch reopens only explicitly selected resolved groups from More", async ({

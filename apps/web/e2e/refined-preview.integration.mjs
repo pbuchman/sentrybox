@@ -1011,13 +1011,17 @@ async function verifyDeliveries(s, state, facts) {
   ]);
   return after.redrives.length;
 }
-async function beginDelete(page, count) {
+async function beginDelete(page, count, outsideCount = 0) {
   await more(page).click();
   await button(page, "Delete permanently").click();
   const dialog = page.getByRole("dialog");
   await expect(dialog).toContainText(count + " event");
   await expect(dialog).toContainText("cancels pending deliveries");
-  await expect(dialog).toContainText("outside");
+  if (outsideCount)
+    await expect(dialog).toContainText(
+      outsideCount + " events are outside the current filters.",
+    );
+  else await expect(dialog).not.toContainText("outside");
   await expect(button(dialog, "Cancel")).toBeFocused();
   return dialog.getByRole("button", { name: /^Delete .* permanently$/ });
 }
@@ -1176,11 +1180,12 @@ async function removeGroup(s, state, g, reopen = false) {
         current.deliveries.length === 1,
     );
   }
-  await beginDelete(page, count);
+  const outsideCount = reopen ? count - 48 : 0;
+  await beginDelete(page, count, outsideCount);
   await button(page, "Cancel").click();
   await expect(more(page)).toBeFocused();
   assert.equal((await readIssue(s, g)).occurrenceCount, count);
-  const confirm = await beginDelete(page, count);
+  const confirm = await beginDelete(page, count, outsideCount);
   await confirm.click();
   const heading = page.getByRole("heading", { name: "Issues", exact: true });
   await expect(heading).toBeFocused();

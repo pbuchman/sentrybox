@@ -41,7 +41,7 @@ import type {
   WebhookDelivery,
 } from "../api/client.js";
 import { ApiRequestError } from "../api/client.js";
-import { statusProblem } from "../issue-query.js";
+import { outsideFilterNotice, statusProblem } from "../issue-query.js";
 import { useOccurrence } from "../use-occurrence.js";
 import { AppShell } from "../components/app-shell.js";
 import { ConfirmDeleteDialog } from "../components/confirm-delete-dialog.js";
@@ -272,6 +272,9 @@ function VerifiedIssue({
   );
   const readOnly = !canAct(scope, state.issue.project, true, preview);
   const validator = occurrence.page?.validator;
+  const outsideCount = occurrence.page
+    ? occurrence.page.retainedCount - occurrence.page.matchingCount
+    : 0;
   const blocked =
     readOnly ||
     !occurrence.settled ||
@@ -746,14 +749,11 @@ function VerifiedIssue({
           </header>
           {!readOnly ? (
             <div id="group-impact" className="group-impact">
-              {issue.status === "unresolved" ? "Resolve" : "Reopen"} affects all{" "}
-              {String(issue.occurrenceCount)}{" "}
-              {issue.occurrenceCount === 1 ? "event" : "events"} in this group
-              {occurrence.page &&
-              occurrence.page.matchingCount < issue.occurrenceCount
-                ? ", including events outside the filters"
-                : ""}
-              .
+              {issue.status === "unresolved" ? "Resolve" : "Reopen"} affects{" "}
+              {issue.occurrenceCount === 1
+                ? "the only event"
+                : `all ${String(issue.occurrenceCount)} events`}{" "}
+              in this group. {outsideFilterNotice(outsideCount)}
             </div>
           ) : null}
           {notice ? (
@@ -795,6 +795,7 @@ function VerifiedIssue({
       {deleteOpen ? (
         <ConfirmDeleteDialog
           eventCount={state.issue.occurrenceCount}
+          outsideCount={outsideCount}
           owner={issue.project.slug}
           issueId={issue.id}
           pending={pendingAction === "delete"}

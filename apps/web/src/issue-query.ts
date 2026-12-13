@@ -17,6 +17,13 @@ export const statusOptions = [
   ["all", "All"],
   ["archived", "Archived here"],
 ] as const;
+export function outsideFilterNotice(count: number): string {
+  if (count === 0) return "";
+  return count === 1
+    ? "1 event is outside the current filters."
+    : String(count) + " events are outside the current filters.";
+}
+
 export function statusProblem(params: URLSearchParams): string | null {
   const statuses = params.getAll("status");
   if (

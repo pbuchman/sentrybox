@@ -79,6 +79,13 @@ const EMPTY_FACETS: Facets = {
   status: [],
 };
 
+function outsideCount(rows: readonly OperatorRow[]) {
+  return rows.reduce(
+    (sum, row) => sum + (row.occurrenceCount - row.matchingCount),
+    0,
+  );
+}
+
 export function IssueList({
   listMessage,
   api,
@@ -859,6 +866,7 @@ export function IssueList({
             {confirmation !== null && projectName !== null ? (
               <ConfirmDeleteDialog
                 owner={activeProjectSlug ?? ""}
+                outsideCount={outsideCount(confirmation)}
                 eventCount={confirmation.reduce(
                   (sum, target) => sum + target.occurrenceCount,
                   0,
@@ -978,6 +986,9 @@ export function IssueList({
                   displayed={eligible.length}
                   selected={targets.length}
                   resolvable={resolvable}
+                  reopenOutsideCount={outsideCount(
+                    targets.filter((row) => row.status === "resolved"),
+                  )}
                   archivable={
                     targets.filter(
                       (row) =>

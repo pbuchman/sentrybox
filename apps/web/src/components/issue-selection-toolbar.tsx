@@ -1,4 +1,5 @@
 import { useLayoutEffect, useRef, useState } from "react";
+import { outsideFilterNotice } from "../issue-query.js";
 
 interface IssueSelectionToolbarProps {
   readonly mobile: boolean;
@@ -7,6 +8,7 @@ interface IssueSelectionToolbarProps {
   readonly displayed: number;
   readonly selected: number;
   readonly resolvable: number;
+  readonly reopenOutsideCount: number;
   readonly disabled: boolean;
   readonly onToggleAll: () => void;
   readonly onClear: () => void;
@@ -31,6 +33,7 @@ export function IssueSelectionToolbar({
   displayed,
   selected,
   resolvable,
+  reopenOutsideCount,
   disabled,
   onToggleAll,
   onClear,
@@ -173,7 +176,7 @@ export function IssueSelectionToolbar({
             </span>
             <span>
               {eventCount === matchingCount
-                ? "Full groups · " +
+                ? (selected === 1 ? "Full group · " : "Full groups · ") +
                   String(eventCount) +
                   (eventCount === 1 ? " event" : " events")
                 : "All " +
@@ -236,9 +239,11 @@ export function IssueSelectionToolbar({
                 {selected > resolvable ? (
                   <>
                     <p>
-                      Reopen whole groups, including events outside the current
-                      filters. {String(resolvable)} already open will be
-                      skipped.
+                      {selected - resolvable === 1
+                        ? "Reopen the whole group."
+                        : "Reopen whole groups."}{" "}
+                      {outsideFilterNotice(reopenOutsideCount)}{" "}
+                      {String(resolvable)} already open will be skipped.
                     </p>
                     <button
                       className="button"

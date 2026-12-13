@@ -1,8 +1,10 @@
 import { useId, useLayoutEffect, useRef } from "react";
 import type { KeyboardEvent as ReactKeyboardEvent } from "react";
+import { outsideFilterNotice } from "../issue-query.js";
 
 interface ConfirmDeleteDialogProps {
   readonly eventCount: number;
+  readonly outsideCount: number;
   readonly owner: string;
   readonly issueId?: number;
   readonly batch?: { readonly count: number; readonly project: string };
@@ -14,6 +16,7 @@ interface ConfirmDeleteDialogProps {
 
 export function ConfirmDeleteDialog({
   eventCount,
+  outsideCount,
   owner,
   issueId,
   batch,
@@ -72,19 +75,21 @@ export function ConfirmDeleteDialog({
             <>
               Project {owner} · Issue #{issueId}. This removes{" "}
               {String(eventCount)} {eventCount === 1 ? "event" : "events"},
-              including events outside the current filters, every facet, and
-              delivery history.
+              every facet, and delivery history.
             </>
           ) : (
             <>
-              This permanently removes the selected {issueLabel} in{" "}
-              {batch.project} ({owner}), all their events ({String(eventCount)}{" "}
-              retained, including events outside the current filters), facets
-              and delivery history.
+              This permanently removes {issueLabel} in {batch.project} ({owner}
+              ),{" "}
+              {eventCount === 1
+                ? "1 retained event"
+                : `all ${batch.count === 1 ? "its" : "their"} events (${String(eventCount)} retained)`}
+              , facets and delivery history.
             </>
           )}{" "}
-          Deletion cancels pending deliveries. Requests already in flight may
-          still arrive. This operation has no undo.
+          {outsideFilterNotice(outsideCount)} Deletion cancels pending
+          deliveries. Requests already in flight may still arrive. This
+          operation has no undo.
         </p>
         <div className="dialog-actions">
           <button

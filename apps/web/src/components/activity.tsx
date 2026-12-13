@@ -11,7 +11,8 @@ export function Activity({ bins, from, to }: ActivityProps): ReactElement {
   const count = bins.reduce((sum, value) => sum + value, 0);
   const label =
     String(count) +
-    " retained events in 24 intervals from " +
+    (count === 1 ? " retained event" : " retained events") +
+    " in 24 intervals from " +
     from +
     " to " +
     to +

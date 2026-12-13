@@ -125,8 +125,11 @@ export function EventDetails({
           <>
             <div className="event-controls">
               <span>
-                {String(page.matchingCount)} of {String(page.retainedCount)}{" "}
-                retained events match
+                {page.retainedCount === 1
+                  ? page.matchingCount === 1
+                    ? "1 retained event · 1 match"
+                    : "1 retained event · 0 matches"
+                  : `${String(page.matchingCount)} of ${String(page.retainedCount)} retained events ${page.matchingCount === 1 ? "matches" : "match"}`}
               </span>
               {page.membership === "outside" ? (
                 <strong>Outside the current filters</strong>

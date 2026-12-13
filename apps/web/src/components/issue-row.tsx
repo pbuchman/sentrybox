@@ -229,12 +229,16 @@ export function IssueRow({
         {subset ? (
           <span className="match-count">
             {count} of {issue.occurrenceCount}
-            <span className="sr-only"> events match</span>
+            <span className="sr-only">
+              {count === 1 ? " events matches" : " events match"}
+            </span>
           </span>
         ) : (
           <>
             {count}
-            <span className="sr-only"> retained events</span>
+            <span className="sr-only">
+              {count === 1 ? " retained event" : " retained events"}
+            </span>
           </>
         )}
       </span>
