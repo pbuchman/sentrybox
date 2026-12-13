@@ -1,0 +1,127 @@
+x-identity: &identity
+  org.sentrybox.preview.owner: "${SB_OWNER:?}"
+  org.sentrybox.preview.run: "${SB_RUN:?}"
+  org.sentrybox.preview.commit: "${SB_REVISION:?}"
+  org.sentrybox.preview.tree: "${SB_TREE:?}"
+
+x-limits: &limits
+  init: true
+  user: "1000:1000"
+  read_only: true
+  pull_policy: never
+  restart: "no"
+  cap_drop: [ALL]
+  security_opt: [no-new-privileges:true]
+  tmpfs: ["/tmp:rw,nosuid,nodev,noexec,size=64m,mode=1777"]
+  labels: *identity
+  mem_limit: 768m
+  pids_limit: 128
+  logging:
+    driver: none
+
+services:
+  app:
+    <<: *limits
+    container_name: "${SB_PROJECT:?}-app"
+    image: "${SB_IMAGE:?}"
+    platform: linux/amd64
+    networks: [only]
+    environment:
+      ERROR_HUB_ENV_FILE: /data/private/destinations.env
+      ERROR_HUB_REQUIRED_SECRET_REFERENCES: "${SB_RECEIVER_REF-}"
+      ERROR_HUB_PROJECT_CONFIG_FILE: /run/config/projects.json
+      ERROR_HUB_PROJECT_PROVISION_SECRETS_FILE: /data/private/provision.env
+      ERROR_HUB_DATABASE_PATH: /data/sqlite/error-hub.sqlite
+      ERROR_HUB_PUBLIC_HOST: 0.0.0.0
+      ERROR_HUB_PUBLIC_PORT: "8080"
+      ERROR_HUB_PRIVATE_HOST: 0.0.0.0
+      ERROR_HUB_PRIVATE_PORT: "8081"
+      ERROR_HUB_PRIVATE_ORIGIN: "https://${SB_OPERATOR_NAME:?}:${SB_OPERATOR_PORT:?}"
+      ERROR_HUB_PUBLIC_INGEST_HOSTS: "${SB_INGEST_NAME:?}:${SB_INGEST_PORT:?}"
+      ERROR_HUB_ORGANIZATION_SLUG: synthetic
+      NODE_EXTRA_CA_CERTS: /run/config/preview.crt
+    command:
+      - sh
+      - -ec
+      - |
+        umask 077
+        node -e '
+          const fs = require("node:fs");
+          const random = () => require("node:crypto").randomBytes(32).toString("hex");
+          fs.mkdirSync("/data/sqlite", {recursive:true, mode:0o700});
+          fs.mkdirSync("/data/private", {recursive:true, mode:0o700});
+          const write = (name, content) => {
+            const path = "/data/private/" + name;
+            if (!fs.existsSync(path)) fs.writeFileSync(path, content, {flag:"wx",mode:0o600});
+          };
+          write("provision.env", "SENTRYBOX_PROJECT_PROVISION_TOKEN=" + random() + "\nSENTRYBOX_PROJECT_RECEIPT_SEED_V1=" + random() + "\n");
+          write("destinations.env", process.env.ERROR_HUB_REQUIRED_SECRET_REFERENCES === "SYNTHETIC_RECEIVER" ? "SYNTHETIC_RECEIVER=" + random() + "\n" : "");
+        '
+        exec node dist/src/main.js
+    volumes:
+      - events:/data
+      - type: bind
+        source: "${SB_ROOT:?}/projects.json"
+        target: /run/config/projects.json
+        read_only: true
+        bind: { create_host_path: false }
+      - type: bind
+        source: "${SB_ROOT:?}/preview.crt"
+        target: /run/config/preview.crt
+        read_only: true
+        bind: { create_host_path: false }
+  proxy:
+    <<: *limits
+    container_name: "${SB_PROJECT:?}-proxy"
+    image: "${SB_PROXY_IMAGE:?}"
+    platform: linux/amd64
+    networks:
+      only: { aliases: [receiver.invalid] }
+      ingress: {}
+    environment:
+      XDG_CONFIG_HOME: /tmp/config
+      XDG_DATA_HOME: /tmp/data
+      SB_INGEST_NAME: "${SB_INGEST_NAME:?}"
+      SB_OPERATOR_NAME: "${SB_OPERATOR_NAME:?}"
+      SB_PROFILE: "${SB_PROFILE:?}"
+    ports:
+      - "127.0.0.1:${SB_INGEST_PORT:?}:8443"
+      - "127.0.0.1:${SB_OPERATOR_PORT:?}:8444"
+    command:
+      - sh
+      - -ec
+      - |
+        umask 077
+        until test -s /tmp/preview.key; do sleep 1; done
+        exec caddy run --config /etc/caddy/Caddyfile --adapter caddyfile
+    volumes:
+      - type: bind
+        source: ./Caddyfile
+        target: /etc/caddy/Caddyfile
+        read_only: true
+        bind: { create_host_path: false }
+      - type: bind
+        source: "${SB_ROOT:?}/preview.crt"
+        target: /run/config/preview.crt
+        read_only: true
+        bind: { create_host_path: false }
+
+volumes:
+  events:
+    name: "${SB_PROJECT:?}-events"
+    labels: *identity
+
+networks:
+  only:
+    name: "${SB_PROJECT:?}-only"
+    internal: true
+    labels: *identity
+  # Only the fixed TLS proxy may publish ports. The app has no default route.
+  ingress:
+    name: "${SB_PROJECT:?}-ingress"
+    driver: bridge
+    driver_opts:
+      com.docker.network.bridge.enable_ip_masquerade: "false"
+      com.docker.network.bridge.enable_icc: "false"
+      com.docker.network.bridge.host_binding_ipv4: "127.0.0.1"
+    labels: *identity
