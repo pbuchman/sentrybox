@@ -1,4 +1,6 @@
 import {
+  act,
+  fireEvent,
   cleanup,
   render,
   screen,
@@ -346,5 +348,126 @@ describe("explicit project scopes", () => {
       screen.queryByRole("checkbox", { name: /Select issue 41/ }),
     ).toBeNull();
     expect(mutateIssue).not.toHaveBeenCalled();
+  });
+});
+describe("pending text and applied filters", () => {
+  afterEach(() => {
+    vi.useRealTimers();
+    cleanup();
+    localStorage.clear();
+    vi.restoreAllMocks();
+  });
+  async function open() {
+    window.history.replaceState(
+      {},
+      "",
+      "/?project=intexuraos&status=unresolved",
+    );
+    const api = createFixtureApi(),
+      operatorIssues = vi.fn(api.operatorIssues),
+      listIssues = vi.fn(api.listIssues);
+    render(<App api={{ ...api, listIssues, operatorIssues }} />);
+    await typeErrorLink(41);
+    const input = screen.getByRole<HTMLInputElement>("searchbox", {
+      name: "Search issues",
+    });
+    return { input, listIssues, operatorIssues };
+  }
+  it.each([0, 300, 349, 351, 600])(
+    "commits the same pending search before opening Filters at %i ms",
+    async (ms) => {
+      const { input } = await open();
+      vi.useFakeTimers();
+      fireEvent.change(input, { target: { value: "absent-needle" } });
+      await act(() => vi.advanceTimersByTimeAsync(ms));
+      fireEvent.click(screen.getByRole("button", { name: "Filters" }));
+      fireEvent.change(screen.getByRole("combobox", { name: "Time range" }), {
+        target: { value: "30d" },
+      });
+      fireEvent.click(screen.getByRole("button", { name: "Show issues" }));
+      vi.useRealTimers();
+      const query = new URLSearchParams(window.location.search);
+      expect(query.get("query")).toBe("absent-needle");
+      expect(query.get("window")).toBe("30d");
+      expect(input.value).toBe("absent-needle");
+      expect(
+        await screen.findByRole("heading", {
+          name: "No issues match these filters",
+        }),
+      ).not.toBeNull();
+      expect(document.querySelector('a[href*="issue="]')).toBeNull();
+    },
+  );
+  it.each([0, 300, 349, 351, 600])(
+    "keeps a single matching issue at %i ms",
+    async (ms) => {
+      const { input } = await open();
+      vi.useFakeTimers();
+      fireEvent.change(input, { target: { value: "TimeoutError" } });
+      await act(() => vi.advanceTimersByTimeAsync(ms));
+      fireEvent.click(screen.getByRole("button", { name: "Filters" }));
+      fireEvent.change(screen.getByRole("combobox", { name: "Time range" }), {
+        target: { value: "30d" },
+      });
+      fireEvent.click(screen.getByRole("button", { name: "Show issues" }));
+      vi.useRealTimers();
+      expect(new URLSearchParams(window.location.search).get("query")).toBe(
+        "TimeoutError",
+      );
+      expect(input.value).toBe("TimeoutError");
+      await screen.findByRole("link", { name: /TimeoutError/ });
+      expect(
+        [
+          ...document.querySelectorAll<HTMLAnchorElement>('a[href*="issue="]'),
+        ].map((a) => new URL(a.href).searchParams.get("issue")),
+      ).toEqual(["42"]);
+    },
+  );
+  it.each([70, 400])(
+    "never carries old text across projects after %i ms",
+    async (ms) => {
+      const { input, listIssues, operatorIssues } = await open();
+      vi.useFakeTimers();
+      fireEvent.change(input, { target: { value: "absent-needle" } });
+      await act(() => vi.advanceTimersByTimeAsync(ms));
+      fireEvent.click(screen.getByRole("button", { name: "Billing Portal" }));
+      await act(() => vi.advanceTimersByTimeAsync(700));
+      vi.useRealTimers();
+      await screen.findByRole("link", { name: /Invoice export failed/ });
+      const calls = [...listIssues.mock.calls, ...operatorIssues.mock.calls]
+        .map(([p]) => p)
+        .filter((q) => q.get("project") === "billing-portal");
+      expect(calls.length).toBeGreaterThan(0);
+      expect(calls.every((q) => !q.has("query"))).toBe(true);
+      expect(new URLSearchParams(window.location.search).has("query")).toBe(
+        false,
+      );
+    },
+  );
+  it("commits tokens once, blocks invalid input and supports Escape, removing a chip and Clear all", async () => {
+    const { input } = await open();
+    fireEvent.change(input, {
+      target: { value: "service:checkout-worker level:error TypeError" },
+    });
+    fireEvent.keyDown(input, { key: "Enter" });
+    await waitFor(() =>
+      expect(document.querySelectorAll('a[href*="issue="]')).toHaveLength(1),
+    );
+    expect(document.querySelector('a[href*="issue=45"]')).not.toBeNull();
+    expect(input.value).toBe("TypeError");
+    fireEvent.change(input, { target: { value: "is:bad" } });
+    expect(screen.getByRole("alert").textContent).toMatch(/status/i);
+    expect(
+      screen.queryByRole("checkbox", { name: /Select issue 45/ }),
+    ).toBeNull();
+    fireEvent.keyDown(input, { key: "Escape" });
+    expect(input.value).toBe("TypeError");
+    fireEvent.click(screen.getByRole("button", { name: /Remove service/i }));
+    await typeErrorLink(41);
+    fireEvent.click(screen.getByRole("button", { name: "Clear all" }));
+    expect(input.value).toBe("");
+    expect(window.location.search).toBe(
+      "?project=intexuraos&status=unresolved",
+    );
   });
 });

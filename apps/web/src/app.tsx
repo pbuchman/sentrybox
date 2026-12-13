@@ -51,6 +51,9 @@ function Application({
   const { invalidate } = batchGate;
   const api = useMemo(() => suppliedApi ?? createApiClient(), [suppliedApi]);
   const [location, setLocation] = useState(readLocation);
+  // Route transitions invalidate timers even when navigating back to a URL
+  // equal to the initial URL of this mounted list. Applying a filter stays local.
+  const [navigationId, setNavigationId] = useState(0);
   const [projectTrigger, setProjectTrigger] =
     useState<HTMLButtonElement | null>(null);
   const catalogue = useProjectCatalogue(api);
@@ -98,6 +101,7 @@ function Application({
       invalidate();
       focusOnRoute.current = true;
       setLocation(readLocation());
+      setNavigationId((id) => id + 1);
     };
     const clearBeforePageCache = (): void => {
       // A cached document can otherwise restore the still-mounted dialog.
@@ -117,6 +121,7 @@ function Application({
     window.history.pushState(returnTo ? { returnTo } : {}, "", next);
     focusOnRoute.current = true;
     setLocation(readLocation());
+    setNavigationId((id) => id + 1);
     if (!navigator.userAgent.includes("jsdom")) {
       window.scrollTo({ top: 0, behavior: "instant" });
     }
@@ -130,7 +135,7 @@ function Application({
       </a>
       {route === null ? (
         <IssueList
-          key={location.search}
+          key={navigationId}
           api={api}
           projectNavigation={projectNavigation}
           batchGate={batchGate}

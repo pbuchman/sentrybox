@@ -1,3 +1,5 @@
+import { SavedViews } from "../components/saved-views.js";
+import { operatorParams, dateProblem, viewParams } from "../issue-query.js";
 import { usePreferences } from "../preferences.js";
 import {
   resolveScope,
@@ -51,6 +53,7 @@ interface IssueListProps {
 
 interface ListState {
   readonly asOf?: string;
+  readonly bounds?: { from: string | null; to: string | null };
   readonly items: readonly IssueListItem[];
   readonly facets: Facets;
   readonly nextCursor: string | null;
@@ -75,6 +78,7 @@ export function IssueList({
 }: IssueListProps) {
   const mobile = useMedia("(max-width: 760px)");
   const [filters, setFilters] = useState(defaultFilters);
+  const [editing, setEditing] = useState(false);
   const [system, setSystem] = useState<SystemStatus | null>(null);
   const [state, setState] = useState<ListState | null>(null);
   const [error, setError] = useState(false);
@@ -114,10 +118,14 @@ export function IssueList({
   );
   const activeProjectSlug =
     context.scope?.kind === "single" ? context.scope.slug : null;
-  const hasActiveProject = context.scope !== null && filters.size > 0;
-  const multi = context.scope !== null && context.scope.kind !== "single";
+  const hasActiveProject =
+    context.scope !== null && filters.size > 0 && dateProblem(filters) === null;
+  const multi =
+    (context.scope !== null && context.scope.kind !== "single") ||
+    filters.has("window") ||
+    filters.has("issueId");
   const readOnly =
-    !context.owner || !canAct(context, context.owner, true, preview);
+    !context.owner || !canAct(context, context.owner, !editing, preview);
   const authorization = context.owner?.id;
   const query = useMemo(() => {
     const params = new URLSearchParams(filters);
@@ -226,7 +234,7 @@ export function IssueList({
       return;
     setLoadingMore(true);
     setLoadMoreError(false);
-    const next = apiFiltersFor(query);
+    const next = multi ? operatorParams(query) : apiFiltersFor(query);
     next.set("cursor", state.nextCursor);
     try {
       if (state.asOf) next.set("asOf", state.asOf);
@@ -342,7 +350,7 @@ export function IssueList({
     setRefreshFailed(false);
     setState(null);
     const sort = issueSort(query.get("sort"));
-    const apiFilters = apiFiltersFor(query);
+    const apiFilters = multi ? operatorParams(query) : apiFiltersFor(query);
     if (multi) {
       const controller = new AbortController();
       void api
@@ -354,6 +362,7 @@ export function IssueList({
             facets: page.facets ?? EMPTY_FACETS,
             nextCursor: page.nextCursor,
             asOf: page.asOf,
+            bounds: { from: page.from, to: page.to },
           });
         })
         .catch(() => {
@@ -554,8 +563,25 @@ export function IssueList({
               <h1 ref={headingRef} tabIndex={-1}>
                 Issues
               </h1>
+              <SavedViews
+                applied={filters}
+                open={(next) => onNavigate("/?" + next.toString())}
+              />
             </header>
             <FilterBar
+              projects={projects}
+              bounds={state?.bounds}
+              onEditing={setEditing}
+              onSwitch={(slug, id) =>
+                onNavigate(
+                  "/?" +
+                    new URLSearchParams({
+                      project: slug,
+                      status: "all",
+                      issueId: id,
+                    }).toString(),
+                )
+              }
               facets={state?.facets ?? EMPTY_FACETS}
               filters={filters}
               onApply={applyFilters}
@@ -584,7 +610,10 @@ export function IssueList({
                 onConfirm={() => void startBatch("delete")}
               />
             ) : null}
-            {state === null && !error && !refreshFailed ? (
+            {state === null &&
+            !error &&
+            !refreshFailed &&
+            !dateProblem(filters) ? (
               <IssueSkeleton
                 label={
                   filters.has("sort")
@@ -903,7 +932,7 @@ function sortIssues(items: readonly IssueListItem[], sort: IssueSort) {
 }
 
 function defaultFilters(): URLSearchParams {
-  const filters = new URLSearchParams(window.location.search);
+  const filters = viewParams(new URLSearchParams(window.location.search), true);
   if (filters.size === 0) return filters;
   if (!isIssueStatus(filters.get("status"))) {
     filters.set("status", "unresolved");
