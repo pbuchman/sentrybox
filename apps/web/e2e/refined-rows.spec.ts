@@ -278,6 +278,60 @@ test("F06 focus, Escape, deliberate touch, copy and a single direct navigation",
   await expect(page).toHaveURL(/issue=1(&|$)/);
 });
 
+test("F06 dismissing a preview must not open the row under a stationary mouse", async ({
+  page,
+}) => {
+  await page.clock.install();
+  await page.setViewportSize({ width: 390, height: 844 });
+  const { requests } = await installSeed(page);
+  await ready(page, eightFilters);
+  const trigger = page.getByRole("button", {
+    name: "Preview shop-api#2",
+    exact: true,
+  });
+  const title = page.getByRole("link", { name: /^shop-api#1 ·/ });
+  const panel = page.getByRole("region", { name: "Quick look" });
+  const previews = () => requests.filter((u) => u.pathname.endsWith("by-id"));
+  for (const dismiss of ["Escape", "Close"]) {
+    await page.mouse.move(2, 2);
+    await trigger.evaluate((el) => el.scrollIntoView({ block: "center" }));
+    await trigger.focus();
+    await page.keyboard.press("Enter");
+    await expect(panel).toContainText("checkout-worker");
+    await expect(panel).toContainText("run1");
+    const row = (await title.boundingBox())!;
+    const x = row.x + row.width / 2;
+    const y = row.y + row.height / 2;
+    await page.mouse.move(x, y);
+    expect(await panel.evaluate((el) => el.matches(":hover"))).toBe(true);
+    // Chrome retargets the pointer when the panel disappears. Wait for
+    // that event, rather than racing the display update with the test clock.
+    const events = await title.evaluateHandle((el) => {
+      const seen: string[] = [];
+      for (const kind of ["pointerover", "pointermove"])
+        el.addEventListener(kind, () => seen.push(kind), { once: true });
+      return seen;
+    });
+    const reads = previews().length;
+    if (dismiss === "Escape") await page.keyboard.press("Escape");
+    else {
+      await panel.getByRole("button", { name: "Close quick look" }).focus();
+      await page.keyboard.press("Enter");
+    }
+    await expect(trigger).toBeFocused();
+    await expect.poll(() => events.jsonValue()).toEqual(["pointerover"]);
+    await page.clock.runFor(700);
+    expect(await panel.count()).toBe(0);
+    expect(previews()).toHaveLength(reads);
+    await expect(page).not.toHaveURL(/issue=/);
+    // An intentional movement, even within that link, still requests a preview.
+    await page.mouse.move(x + 2, y);
+    await expect(panel).toContainText("whatsapp-service");
+    await page.keyboard.press("Escape");
+    await expect(panel).toHaveCount(0);
+  }
+});
+
 test("V05 V06 long filters and rotation keep selection, focus, sort and controls inside the page", async ({
   page,
 }) => {

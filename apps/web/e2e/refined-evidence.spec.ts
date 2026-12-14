@@ -232,6 +232,58 @@ test.describe("phone evidence", () => {
   });
 });
 
+test("V08 outside-filter counts still fit when a 390px viewport reserves a scrollbar", async ({
+  page,
+}) => {
+  // 390 CSS pixels minus a classic 15px scrollbar. Headless browsers
+  // normally hide the scrollbar, so exercise the actual available width.
+  await page.setViewportSize({ width: 375, height: 844 });
+  const { facts } = await installSeed(
+    page,
+    "queue",
+    new Date("2026-07-30T12:00:00.485Z"),
+  );
+  const events = facts.groups.find((group) => group.id === 1)!.events;
+  const latest = events[0]!;
+  const match = events[1]!;
+  const period = (from: string) =>
+    new URLSearchParams({ window: "custom", from, to: match.occurredAt });
+  const button = (name: string) =>
+    page.getByRole("button", { name, exact: true });
+  for (const [filters, count] of [
+    ["environment=staging", 48],
+    [period(match.occurredAt), 1],
+    [period(events.at(-1)!.occurredAt), 142],
+  ] as const) {
+    await page.goto("/?project=shop-api&issue=1&" + filters.toString());
+    await expect(selected(page)).toContainText(match.id);
+    await button("All events").click();
+    await button("Latest").click();
+    await expect(selected(page)).toContainText(latest.id);
+    await expect(
+      page.getByText("Outside the current filters"),
+    ).toBeInViewport();
+    await expect(
+      page.getByText(
+        `${count} of 143 retained events ${count === 1 ? "matches" : "match"}`,
+        { exact: true },
+      ),
+    ).toBeInViewport();
+    const first = frames(page).getByRole("listitem").first();
+    await expect(first).toContainText("handleWebhook");
+    await page.evaluate(() => document.fonts.ready);
+    expect(await page.evaluate(() => window.scrollY)).toBe(0);
+    expect
+      .soft((await first.boundingBox())!.y, `${count} matches`)
+      .toBeLessThanOrEqual(700);
+    const back = await button("Return to matches").boundingBox();
+    expect(Math.min(back!.width, back!.height)).toBeGreaterThanOrEqual(44);
+    await button("Return to matches").click();
+    await expect(selected(page)).toContainText(match.id);
+    await expect(page.getByText("Outside the current filters")).toHaveCount(0);
+  }
+});
+
 test("V02 before the split leaves 240px for a path, move the full source and line below", async ({
   page,
 }) => {

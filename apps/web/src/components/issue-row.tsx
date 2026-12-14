@@ -1,4 +1,4 @@
-import { useState, type MouseEvent as ReactMouseEvent } from "react";
+import { useRef, useState, type MouseEvent as ReactMouseEvent } from "react";
 import type { OperatorRow } from "../api/operator-contract.js";
 import { Icon } from "./icons.js";
 import { TimeValue } from "./time-value.js";
@@ -57,6 +57,7 @@ export function IssueRow({
   chartTo,
 }: IssueRowProps) {
   const [copy, setCopy] = useState<"Copied" | "Copy failed" | null>(null);
+  const hoverRequested = useRef(false);
   const name = issue.project.slug + "#" + String(issue.id);
   const next = new URLSearchParams(filters);
   next.set("issue", String(issue.id));
@@ -172,15 +173,21 @@ export function IssueRow({
           className="issue-table-link"
           aria-label={name + " · " + label + " · " + text}
           onClick={navigate}
-          onPointerEnter={(e) => {
-            if (e.pointerType === "mouse")
-              onPreview({
-                row: issue,
-                anchor: e.currentTarget,
-                explicit: false,
-              });
+          onPointerMove={(e) => {
+            // Removing a preview can fire pointerenter on the row underneath
+            // without any mouse movement. Start the delay on the first move.
+            if (e.pointerType !== "mouse" || hoverRequested.current) return;
+            hoverRequested.current = true;
+            onPreview({
+              row: issue,
+              anchor: e.currentTarget,
+              explicit: false,
+            });
           }}
-          onPointerLeave={onLeave}
+          onPointerLeave={() => {
+            hoverRequested.current = false;
+            onLeave();
+          }}
           onFocus={(e) => {
             if (e.currentTarget.matches(":focus-visible"))
               onPreview({

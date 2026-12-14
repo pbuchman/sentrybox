@@ -3211,6 +3211,9 @@ kbd {
   .event-controls:has(> strong) {
     display: grid;
     grid-template-columns: minmax(0, 1fr) auto;
+    /* Leave room for the event count even with a classic scrollbar. */
+    column-gap: 4px;
+    padding-inline: 2px;
   }
   .event-controls > strong + button {
     grid-area: 1 / 2 / 3;
