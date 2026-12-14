@@ -327,3 +327,73 @@ for (const direction of ["newer", "older"] as const) {
     });
   }
 }
+
+for (const direction of ["newer", "older"] as const) {
+  test(
+    "history " + direction + " respects a scroll when the error footer grows",
+    async ({ page }) => {
+      const { facts } = await installSeed(page);
+      const events = facts.groups
+        .find((group) => group.id === 1)!
+        .events.toSorted(
+          (a, b) =>
+            b.occurredAt.localeCompare(a.occurredAt) ||
+            b.id.localeCompare(a.id),
+        );
+      const id = events[74]!.id;
+      const list = page.getByRole("listbox");
+      const options = list.getByRole("option");
+      const active = options.and(page.locator('[data-active="true"]'));
+      await page.setViewportSize({ width: 320, height: 640 });
+      await page.goto("/?" + queueQuery + "&issue=1&event=" + id);
+      await expect(metadata(page)).toContainText(id);
+      // Exercise a real line break without relying on the runner's installed fonts.
+      await page.addStyleTag({
+        content: '.history-dialog footer [role="alert"] { flex: 0 0 100%; }',
+      });
+      await go(page, "History");
+      await expect(options).toHaveCount(30);
+      await page.keyboard.press("ArrowDown");
+      const height = () => list.evaluate((el) => el.clientHeight);
+      const before = await height();
+      const requested = Promise.withResolvers<void>();
+      const reply = Promise.withResolvers<void>();
+      await page.route(
+        (url) =>
+          url.pathname.endsWith("/history") &&
+          url.searchParams.get("direction") === direction,
+        async (route) => {
+          requested.resolve();
+          await reply.promise;
+          await route.fulfill({ status: 503, json: {} });
+        },
+        { times: 1 },
+      );
+      try {
+        await go(page, "Load " + direction);
+        await requested.promise;
+        await expect(list).toBeFocused();
+        await list.hover();
+        await page.mouse.wheel(
+          0,
+          await list.evaluate((el) => -el.scrollHeight),
+        );
+        await expect(options.first()).toBeInViewport({ ratio: 1 });
+        await expect(active).not.toBeInViewport();
+      } finally {
+        reply.resolve();
+      }
+      await expect(page.getByRole("alert")).toBeInViewport({ ratio: 1 });
+      await expect.poll(height).toBeLessThan(before);
+      await expect(list).toBeFocused();
+      await expect(options.first()).toBeInViewport({ ratio: 1 });
+      await expect(active).toContainText(events[75]!.id);
+      await page.keyboard.press("ArrowDown");
+      await expect(active).toContainText(events[76]!.id);
+      await expect(active).toBeInViewport({ ratio: 1 });
+      await page.setViewportSize({ width: 320, height: 480 });
+      await expect(active).toBeInViewport({ ratio: 1 });
+      await expect(list).toBeFocused();
+    },
+  );
+}

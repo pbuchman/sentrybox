@@ -21,6 +21,7 @@ export function EventHistory({ state, select, close }: HistoryProps) {
   const dialog = useRef<HTMLDialogElement>(null);
   const list = useRef<HTMLDivElement>(null);
   const first = useRef<Element | null>(null);
+  const alignedTop = useRef(0);
   const [active, setActive] = useState(page.selectedId);
   const index = page.items.findIndex((e) => e.id === active);
   const optionId = (i: number) => id + "-" + String(i);
@@ -38,8 +39,10 @@ export function EventHistory({ state, select, close }: HistoryProps) {
     const next = container.firstElementChild;
     // Keep the user's current viewport, including a scroll made during the request.
     if (previous?.parentElement === container && next && previous !== next) {
+      const following = container.scrollTop === alignedTop.current;
       container.scrollTop +=
         previous.getBoundingClientRect().top - next.getBoundingClientRect().top;
+      if (following) alignedTop.current = container.scrollTop;
     }
     first.current = next;
   }, [page.items]);
@@ -47,9 +50,20 @@ export function EventHistory({ state, select, close }: HistoryProps) {
     const container = list.current!;
     // A prepend changes the index, not the keyed option or the user's scroll intent.
     const row = container.querySelector('[data-active="true"]');
-    const align = () => row?.scrollIntoView({ block: "nearest" });
+    const align = () => {
+      row?.scrollIntoView({ block: "nearest" });
+      alignedTop.current = container.scrollTop;
+    };
     align();
-    const observer = new ResizeObserver(align);
+    const observer = new ResizeObserver((changes) => {
+      // A growing footer resizes just the list. Don't undo a reader's scroll.
+      if (
+        container.scrollTop === alignedTop.current ||
+        changes.some(({ target }) => target !== container)
+      )
+        align();
+    });
+    observer.observe(dialog.current!);
     observer.observe(container);
     if (row) observer.observe(row);
     return () => observer.disconnect();
