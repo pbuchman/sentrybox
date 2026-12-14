@@ -203,3 +203,127 @@ test("U03 browser fixture keeps late production evidence separate from 48 stagin
   await expect(page.getByText("48 of 143 retained events match")).toBeVisible();
   expect(apiCalls).toEqual([]);
 });
+
+async function historyAnchor(page: Page) {
+  return page.locator('[role="option"][data-active="true"]').evaluate((row) => {
+    const list = row.parentElement!;
+    return {
+      id: row.querySelector("code")!.textContent,
+      active: list.getAttribute("aria-activedescendant") === row.id,
+      // Prepending changes scrollTop. Compare the rendered pixel, not the scroll range.
+      offset: Math.round(
+        row.getBoundingClientRect().top - list.getBoundingClientRect().top,
+      ),
+      outer: scrollY,
+    };
+  });
+}
+
+for (const direction of ["newer", "older"] as const) {
+  for (const intent of ["stay", "leave", "scroll"] as const) {
+    const behavior = {
+      stay: "preserves the keyboard cursor through paging",
+      leave: "respects focus moved during loading",
+      scroll: "keeps user scrolling after a late failure",
+    }[intent];
+    test("history " + direction + " " + behavior, async ({ page }) => {
+      const { facts } = await installSeed(page);
+      const events = facts.groups
+        .find((g) => g.id === 1)!
+        .events.toSorted(
+          (a, b) =>
+            b.occurredAt.localeCompare(a.occurredAt) ||
+            b.id.localeCompare(a.id),
+        );
+      const list = page.getByRole("listbox");
+      const options = list.getByRole("option");
+      const close = page.getByRole("button", { name: "Close history" });
+      const button = page.getByRole("button", { name: "Load " + direction });
+      const step = direction === "older" ? 1 : -1;
+      const arrow = step === 1 ? "ArrowDown" : "ArrowUp";
+      for (const colorScheme of ["light", "dark"] as const) {
+        await page.emulateMedia({ colorScheme });
+        for (const [width, height] of [
+          [320, 640],
+          [390, 844],
+          [1280, 800],
+        ] as const) {
+          const id = events[74]!.id;
+          await page.setViewportSize({ width, height });
+          await page.goto("/?" + queueQuery + "&issue=1&event=" + id);
+          await expect(metadata(page)).toContainText(id);
+          await go(page, "History");
+          await expect(list).toBeFocused();
+          await expect(options).toHaveCount(30);
+          await page.keyboard.press(arrow);
+          const before = await historyAnchor(page);
+          expect(before).toMatchObject({
+            id: events[74 + step]!.id,
+            active: true,
+          });
+
+          const reply = Promise.withResolvers<void>();
+          await page.route(
+            (url) =>
+              url.pathname.endsWith("/history") &&
+              url.searchParams.get("direction") === direction,
+            async (route) => {
+              await reply.promise;
+              if (intent === "scroll") {
+                await route.fulfill({ status: 503, json: {} });
+              } else {
+                await route.fallback();
+              }
+            },
+            { times: 1 },
+          );
+          try {
+            await page.keyboard.press("Tab");
+            if (direction === "older") await page.keyboard.press("Tab");
+            await expect(button).toBeFocused();
+            await page.keyboard.press("Enter");
+            await expect(button).toBeDisabled();
+            if (intent === "leave") await close.focus();
+            if (intent === "scroll") {
+              await list.hover();
+              await page.mouse.wheel(
+                0,
+                await list.evaluate((el) => -el.scrollHeight),
+              );
+              await expect(options.first()).toBeInViewport({ ratio: 1 });
+            }
+          } finally {
+            reply.resolve();
+          }
+          if (intent === "scroll") {
+            const alert = page.getByRole("alert");
+            await expect(alert).toContainText(
+              "Could not load more events. Try again.",
+            );
+            await expect(alert).toBeInViewport({ ratio: 1 });
+            await expect(list).toBeFocused();
+            await expect(options.first()).toBeInViewport({ ratio: 1 });
+            await expect(options).toHaveCount(30);
+            continue;
+          }
+          await expect(options).toHaveCount(60);
+          await expect(
+            list.getByRole("option", { selected: true }),
+          ).toContainText(id);
+          await expect(list.locator('[data-active="true"]')).toBeInViewport({
+            ratio: 1,
+          });
+          expect(await historyAnchor(page)).toEqual(before);
+          await expect(intent === "leave" ? close : list).toBeFocused();
+          if (intent === "stay") {
+            await expect(list).toHaveCSS("outline-style", "solid");
+            await page.keyboard.press(arrow);
+            expect((await historyAnchor(page)).id).toBe(
+              events[74 + step * 2]!.id,
+            );
+          }
+        }
+      }
+    });
+  }
+}

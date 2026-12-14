@@ -821,6 +821,9 @@ h3 {
   min-height: 62px;
   scroll-margin-block: 56px;
 }
+.queue-row :focus-visible {
+  scroll-margin-block-start: 56px;
+}
 .queue-row + .queue-row {
   border-top: 1px solid var(--border);
 }
@@ -1299,7 +1302,9 @@ h3 {
 @media (max-width: 760px) {
   .product-main .issues-page {
     width: 100%;
-    padding: 8px 12px 96px;
+    --selection-clearance: calc(var(--selection-height, 0px) + 8px);
+    /* Leave room for one more wrapped feedback line even at the last row. */
+    padding: 8px 12px max(96px, calc(var(--selection-clearance) + 48px));
   }
   .issues-heading .views-trigger {
     padding-inline: 7px;
@@ -1315,8 +1320,12 @@ h3 {
   .queue-header .queue-identity {
     padding-left: 0;
   }
-  .queue-row {
-    scroll-margin-block: 54px 135px;
+  /* Tab scrolls the focused control, not the row that contains it. */
+  .queue-row,
+  .issues-page:has(.queue-signal, .issue-selection-actions)
+    .queue-row
+    :focus-visible {
+    scroll-margin-block: 54px max(135px, var(--selection-clearance));
   }
   .issue-selection-actions {
     position: fixed;
@@ -1870,8 +1879,8 @@ h3 {
     position: fixed;
     right: 8px;
     top: auto;
-    bottom: calc(152px + env(safe-area-inset-bottom));
-    max-height: calc(100dvh - 172px);
+    bottom: var(--selection-clearance);
+    max-height: calc(100dvh - var(--selection-clearance) - 12px);
     overflow: auto;
   }
 }
@@ -2984,20 +2993,59 @@ kbd {
   }
 }
 .queue-signal {
-  position: sticky;
-  bottom: 10px;
-  width: fit-content;
-  max-width: 100%;
-  z-index: 5;
-  background: var(--surface);
-  border-radius: var(--radius);
-  box-shadow: var(--shadow-small);
-  padding: 4px 6px;
   display: flex;
   align-items: center;
+  justify-content: space-between;
   gap: 8px;
-  margin: 8px 0 0 auto;
+  margin: 0;
   color: var(--muted);
+  font-size: 13px;
+  line-height: 18px;
+}
+.project-rail .queue-signal {
+  flex: none;
+  padding: 6px;
+  margin-block: 4px;
+  background: var(--rail-active);
+  color: white;
+  border-radius: var(--radius);
+}
+.project-rail .queue-signal .button:focus-visible {
+  outline-color: var(--blue);
+  box-shadow: 0 0 0 2px var(--surface);
+}
+.is-collapsed .project-rail .queue-signal {
+  align-self: center;
+  width: 48px;
+  flex-direction: column;
+  gap: 4px;
+  text-align: center;
+  padding: 2px 0;
+  overflow-wrap: anywhere;
+  hyphens: auto;
+  font-size: 12px;
+  line-height: 15px;
+}
+.is-collapsed .project-rail .queue-signal .button {
+  width: 100%;
+  padding-inline: 0;
+  font-size: 11px;
+  font-weight: 550;
+  letter-spacing: -0.02em;
+}
+@media (max-width: 760px) {
+  .issues-page > .queue-signal {
+    position: fixed;
+    z-index: 5;
+    background: var(--surface);
+    inset: auto 0 0;
+    padding: 6px 12px calc(6px + env(safe-area-inset-bottom));
+    border-top: 1px solid var(--border-strong);
+  }
+  /* Share the actual wrapping toolbar instead of guessing its height. */
+  .issue-selection-actions .queue-signal {
+    order: 5;
+  }
 }
 .queue-signal .button {
   min-height: 32px;
@@ -3075,6 +3123,9 @@ kbd {
   }
   .issues-heading .views-trigger {
     margin-inline-start: auto;
+  }
+  .history-dialog footer .button {
+    padding-inline: 4px;
   }
 }
 .event-selector {
@@ -3176,8 +3227,13 @@ kbd {
 .history-dialog header span {
   color: var(--muted);
 }
+.history-dialog footer [role="alert"] {
+  flex: 1;
+}
 .history-dialog [role="listbox"] {
   overflow: auto;
+  overflow-anchor: none;
+  scroll-padding-block: 2px;
   overscroll-behavior: contain;
   border-radius: 4px;
 }

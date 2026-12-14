@@ -13,6 +13,7 @@ interface AppShellProps {
   readonly state: ScopeState;
   readonly system: SystemStatus | null;
   readonly inert?: boolean;
+  readonly queueStatus?: ReactNode;
   readonly children: ReactNode;
 }
 export function AppShell({
@@ -20,6 +21,7 @@ export function AppShell({
   state,
   system,
   inert,
+  queueStatus,
   children,
 }: AppShellProps) {
   const { prefs, change, failed, source } = usePreferences();
@@ -136,6 +138,7 @@ export function AppShell({
             </>
           )}
         </nav>
+        {queueStatus}
         <ShortcutHelp />
         <Appearance />
         <div

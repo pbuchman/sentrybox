@@ -20,6 +20,7 @@ export function EventHistory({ state, select, close }: HistoryProps) {
   const id = useId();
   const dialog = useRef<HTMLDialogElement>(null);
   const list = useRef<HTMLDivElement>(null);
+  const first = useRef<Element | null>(null);
   const [active, setActive] = useState(page.selectedId);
   const index = page.items.findIndex((e) => e.id === active);
   const optionId = (i: number) => id + "-" + String(i);
@@ -33,14 +34,31 @@ export function EventHistory({ state, select, close }: HistoryProps) {
   }, []);
   useLayoutEffect(() => {
     const container = list.current!;
-    const row = container.children[index];
+    const previous = first.current;
+    const next = container.firstElementChild;
+    // Keep the user's current viewport, including a scroll made during the request.
+    if (previous?.parentElement === container && next && previous !== next) {
+      container.scrollTop +=
+        previous.getBoundingClientRect().top - next.getBoundingClientRect().top;
+    }
+    first.current = next;
+  }, [page.items]);
+  useLayoutEffect(() => {
+    const container = list.current!;
+    // A prepend changes the index, not the keyed option or the user's scroll intent.
+    const row = container.querySelector('[data-active="true"]');
     const align = () => row?.scrollIntoView({ block: "nearest" });
     align();
     const observer = new ResizeObserver(align);
     observer.observe(container);
     if (row) observer.observe(row);
     return () => observer.disconnect();
-  }, [index, page.items]);
+  }, [active]);
+  function load(direction: "older" | "newer") {
+    // Both buttons become disabled. Move focus now, never over a later user choice.
+    list.current?.focus({ preventScroll: true });
+    void state.load(direction);
+  }
   function move(e: KeyboardEvent<HTMLDivElement>) {
     if (e.altKey || e.ctrlKey || e.metaKey || e.nativeEvent.isComposing) return;
     let next = index;
@@ -133,7 +151,7 @@ export function EventHistory({ state, select, close }: HistoryProps) {
           type="button"
           className="button"
           disabled={!page.newerCursor || busy}
-          onClick={() => void state.load("newer")}
+          onClick={() => load("newer")}
         >
           Load newer
         </button>
@@ -141,7 +159,7 @@ export function EventHistory({ state, select, close }: HistoryProps) {
           type="button"
           className="button"
           disabled={!page.olderCursor || busy}
-          onClick={() => void state.load("older")}
+          onClick={() => load("older")}
         >
           Load older
         </button>

@@ -890,3 +890,327 @@ test("selects a range in loaded order and clears the anchor after clearing selec
   await forIssue(page, ids[8]!).click({ modifiers: ["Shift"] });
   await expect(page.locator("[data-issue-checkbox]:checked")).toHaveCount(1);
 });
+
+for (const colorScheme of ["light", "dark"] as const) {
+  test(
+    "offline status keeps selection controls clear in " + colorScheme,
+    async ({ page }) => {
+      await installSeed(page);
+      await page.emulateMedia({ colorScheme });
+      const signal = page
+        .getByRole("status")
+        .filter({ hasText: "Offline. Results may be stale." });
+      const actions = page.locator(
+        ".issue-selection-actions > button:visible, .issue-selection-actions summary:visible",
+      );
+      const states = () =>
+        actions.evaluateAll((els) => els.map((el) => el.matches(":disabled")));
+      for (const [width, height] of [
+        [320, 640],
+        [390, 844],
+        [568, 320],
+        [760, 780],
+        [761, 800],
+        [1280, 800],
+        [1440, 900],
+      ] as const) {
+        await page.setViewportSize({ width, height });
+        await ready(page, eightFilters);
+        await master(page).check();
+        await page.evaluate(() => window.scrollTo(0, 0));
+        await expect(actions).toHaveCount(4);
+        const before = await states();
+        const firstY = () =>
+          page
+            .locator(".queue-row")
+            .first()
+            .evaluate((el) => el.getBoundingClientRect().top);
+        const initialY = await firstY();
+        await page.context().setOffline(true);
+        await expect(
+          signal.getByRole("button", { name: "Retry" }),
+        ).toBeDisabled();
+        await expect(master(page)).toBeChecked();
+        expect(await firstY()).toBe(initialY);
+        for (const offset of [0, 300]) {
+          await page.evaluate(
+            (y) => window.scrollTo({ top: y, behavior: "instant" }),
+            offset,
+          );
+          const box = await signal.boundingBox();
+          const where = String(width) + " at y=" + String(offset);
+          expect.soft(await states(), where).toEqual(before);
+          const blocked = await actions.evaluateAll(
+            (els, box) =>
+              els
+                .filter((el) => {
+                  const b = el.getBoundingClientRect();
+                  const top = document.elementFromPoint(
+                    b.x + b.width / 2,
+                    b.y + b.height / 2,
+                  );
+                  return (
+                    !el.contains(top) ||
+                    (b.left < box.x + box.width &&
+                      b.right > box.x &&
+                      b.top < box.y + box.height &&
+                      b.bottom > box.y)
+                  );
+                })
+                .map((el) => el.getAttribute("aria-label") ?? el.textContent),
+            box!,
+          );
+          expect.soft(blocked, where).toEqual([]);
+          const visible = await signal.evaluate((el) =>
+            [el, el.querySelector("button")!].every((e) => {
+              const b = e.getBoundingClientRect();
+              return (
+                b.left >= 0 &&
+                b.right <= innerWidth &&
+                b.top >= 0 &&
+                b.bottom <= innerHeight &&
+                e.contains(
+                  document.elementFromPoint(
+                    b.x + b.width / 2,
+                    b.y + b.height / 2,
+                  ),
+                )
+              );
+            }),
+          );
+          expect.soft(visible, where).toBe(true);
+        }
+        const lastVisible = await page
+          .locator(".queue-row")
+          .last()
+          .evaluate((row) => {
+            window.scrollTo(0, document.documentElement.scrollHeight);
+            const bar = document.querySelector(".issue-selection-actions")!;
+            const bottom =
+              getComputedStyle(bar).position === "fixed"
+                ? bar.getBoundingClientRect().top
+                : innerHeight;
+            return row.getBoundingClientRect().bottom <= bottom;
+          });
+        expect.soft(lastVisible, String(width)).toBe(true);
+        await page.context().setOffline(false);
+        await expect(signal).toHaveCount(0);
+        await expect(master(page)).toBeChecked();
+        expect(await states()).toEqual(before);
+      }
+    },
+  );
+}
+
+for (const [width, height] of [
+  [320, 640],
+  [390, 844],
+  [568, 320],
+  [760, 780],
+  [761, 800],
+  [1280, 800],
+] as const) {
+  test.describe("Offline keyboard path at " + String(width), () => {
+    test.use({ hasTouch: width <= 760, viewport: { width, height } });
+    test("Tab reveals the actual control below the toolbar", async ({
+      page,
+    }) => {
+      await installSeed(page);
+      const signal = page.locator(".queue-signal");
+      for (const select of [false, true]) {
+        await ready(page, eightFilters);
+        if (select) await master(page).check();
+        await page.evaluate(() => window.scrollTo(0, 0));
+        await page.context().setOffline(true);
+        await expect(signal).toContainText("Offline.");
+        await master(page).focus();
+        // Selection contributes four actions before the five controls of each row.
+        for (let i = select ? -4 : 0; i < 10; i++) {
+          await page.keyboard.press("Tab");
+          const target = await page.locator(":focus").evaluate((el) => {
+            const b = el.getBoundingClientRect();
+            const top = document.elementFromPoint(
+              b.x + b.width / 2,
+              b.y + b.height / 2,
+            );
+            const row = el.closest(".queue-row");
+            return {
+              row: row
+                ? [...document.querySelectorAll(".queue-row")].indexOf(row)
+                : -1,
+              visible: el.matches(":focus-visible") && el.contains(top),
+            };
+          });
+          expect
+            .soft(
+              target,
+              "Tab " + String(i) + (select ? " selected" : " unselected"),
+            )
+            .toEqual({
+              row: Math.floor(i / 5),
+              visible: true,
+            });
+        }
+        await page.context().setOffline(false);
+        await expect(signal).toHaveCount(0);
+      }
+    });
+  });
+}
+
+test("Shift+Tab keeps the focused row control below the sticky header", async ({
+  page,
+}) => {
+  await installSeed(page);
+  for (const [width, height] of [
+    [320, 640],
+    [568, 320],
+    [761, 800],
+  ] as const) {
+    await page.setViewportSize({ width, height });
+    await ready(page, eightFilters);
+    const rows = page.locator(".queue-row");
+    await expect(rows).toHaveCount(8);
+    await rows.last().getByRole("button").last().focus();
+    // Walk back through every row. The focused child, not its parent, has to clear the header.
+    for (let i = 0; i < 39; i++) {
+      await page.keyboard.press("Shift+Tab");
+      const clear = await page.locator(":focus").evaluate((el) => {
+        const rect = el.getBoundingClientRect();
+        const header = document
+          .querySelector(".queue-header")!
+          .getBoundingClientRect();
+        const top = document.elementFromPoint(
+          rect.x + rect.width / 2,
+          rect.y + rect.height / 2,
+        );
+        return (
+          el.closest(".queue-row") !== null &&
+          el.matches(":focus-visible") &&
+          rect.top >= header.bottom &&
+          el.contains(top)
+        );
+      });
+      expect
+        .soft(clear, String(width) + " reverse Tab " + String(i))
+        .toBe(true);
+    }
+    await page.keyboard.press("Shift+Tab");
+    await expect(master(page)).toBeFocused();
+  }
+});
+
+function focusContrast(a: string, b: string) {
+  function luminance(rgb: string) {
+    const [r, g, b] = rgb
+      .match(/[0-9.]+/gu)!
+      .slice(0, 3)
+      .map((value) => Number(value) / 255)
+      .map((v) => (v <= 0.04045 ? v / 12.92 : ((v + 0.055) / 1.055) ** 2.4));
+    return 0.2126 * r! + 0.7152 * g! + 0.0722 * b!;
+  }
+  const x = luminance(a),
+    y = luminance(b);
+  return (Math.max(x, y) + 0.05) / (Math.min(x, y) + 0.05);
+}
+
+for (const colorScheme of ["light", "dark"] as const) {
+  test(
+    "V07 refresh controls keep a visible focus ring in " + colorScheme,
+    async ({ page }) => {
+      await installSeed(page);
+      await page.emulateMedia({ colorScheme });
+      const signal = page.locator(".queue-signal");
+      const queue = (url: URL) => url.pathname === "/api/operator/issues";
+      for (const [width, height, collapsed] of [
+        [320, 640, false],
+        [390, 844, false],
+        [761, 800, false],
+        [761, 800, true],
+        [1280, 800, false],
+        [1280, 800, true],
+      ] as const) {
+        await page.setViewportSize({ width, height });
+        for (const name of ["Retry", "Updates available"]) {
+          const response = page.waitForResponse((r) => queue(new URL(r.url())));
+          await ready(page, eightFilters);
+          const first: unknown = await (await response).json();
+          if (!first || typeof first !== "object")
+            throw new Error("Missing queue");
+          if (width > 760) {
+            const toggle = page.getByRole("button", {
+              name: collapsed ? "Collapse navigation" : "Expand navigation",
+            });
+            if (await toggle.isVisible()) await toggle.click();
+            await expect(
+              page.getByRole("button", {
+                name: collapsed ? "Expand navigation" : "Collapse navigation",
+              }),
+            ).toBeVisible();
+          }
+          await page.mouse.move(2, 2);
+          await page.context().setOffline(true);
+          await expect(signal).toContainText("Offline.");
+          await page.route(
+            queue,
+            async (route) => {
+              expect(route.request().method()).toBe("GET");
+              await route.fulfill(
+                name === "Retry"
+                  ? { status: 503, json: {} }
+                  : { json: { ...first, revision: "synthetic-update" } },
+              );
+            },
+            { times: 1 },
+          );
+          await page.context().setOffline(false);
+          const action = signal.getByRole("button", { name });
+          await expect(action).toBeEnabled();
+          const before = await action.boundingBox();
+          await action.focus();
+          await page.keyboard.press("Shift+Tab");
+          await page.keyboard.press("Tab");
+          await expect(action).toBeFocused();
+          const ring = await action.evaluate((el) => {
+            const style = getComputedStyle(el);
+            const rect = el.getBoundingClientRect();
+            // A solid outer band separates an inset outline from the surrounding rail.
+            const outer =
+              style.boxShadow.match(/^(rgb\([^)]+\)) 0px 0px 0px 2px$/u)?.[1] ??
+              getComputedStyle(el.parentElement!).backgroundColor;
+            return {
+              outline: style.outlineColor,
+              inner: style.backgroundColor,
+              outer,
+              foreground: style.color,
+              focus:
+                el.matches(":focus-visible") && style.outlineStyle === "solid",
+              hit: el.contains(
+                document.elementFromPoint(
+                  rect.x + rect.width / 2,
+                  rect.y + rect.height / 2,
+                ),
+              ),
+            };
+          });
+          expect(ring.focus && ring.hit).toBe(true);
+          expect(await action.boundingBox()).toEqual(before);
+          expect(
+            focusContrast(ring.foreground, ring.inner),
+          ).toBeGreaterThanOrEqual(4.5);
+          const label = [
+            name,
+            width,
+            collapsed ? "collapsed" : "expanded",
+          ].join(" ");
+          expect
+            .soft(focusContrast(ring.outline, ring.inner), label + " inside")
+            .toBeGreaterThanOrEqual(3);
+          expect
+            .soft(focusContrast(ring.outline, ring.outer), label + " outside")
+            .toBeGreaterThanOrEqual(3);
+        }
+      }
+    },
+  );
+}

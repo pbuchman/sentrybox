@@ -1,8 +1,9 @@
-import { useLayoutEffect, useRef, useState } from "react";
+import { useLayoutEffect, useRef, useState, type ReactNode } from "react";
 import { outsideFilterNotice } from "../issue-query.js";
 
 interface IssueSelectionToolbarProps {
   readonly mobile: boolean;
+  readonly refreshNotice?: ReactNode;
   readonly readOnly: boolean;
   readonly dateLabel: string;
   readonly displayed: number;
@@ -26,8 +27,27 @@ export function issueCount(count: number): string {
   return `${String(count)} ${count === 1 ? "issue" : "issues"}`;
 }
 
+// Bottom actions can wrap differently when status, selection or viewport changes.
+function reserveActions(bar: HTMLDivElement | null) {
+  const page = bar?.closest<HTMLElement>(".issues-page");
+  if (!bar || !page || typeof ResizeObserver === "undefined") return;
+  const measure = () =>
+    page.style.setProperty(
+      "--selection-height",
+      String(bar.offsetHeight) + "px",
+    );
+  measure();
+  const observer = new ResizeObserver(measure);
+  observer.observe(bar, { box: "border-box" });
+  return () => {
+    observer.disconnect();
+    page.style.removeProperty("--selection-height");
+  };
+}
+
 export function IssueSelectionToolbar({
   mobile,
+  refreshNotice,
   readOnly,
   dateLabel,
   displayed,
@@ -157,6 +177,7 @@ export function IssueSelectionToolbar({
       </span>
       {selected > 0 && !readOnly ? (
         <div
+          ref={mobile ? reserveActions : undefined}
           className="issue-selection-actions"
           role={mobile ? "group" : "columnheader"}
           aria-label="Issue selection"
@@ -284,6 +305,7 @@ export function IssueSelectionToolbar({
               {selected === 1 ? "issue" : "issues"}
             </span>
           </button>
+          {refreshNotice}
         </div>
       ) : null}
     </div>

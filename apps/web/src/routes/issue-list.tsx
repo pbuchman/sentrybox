@@ -716,6 +716,35 @@ export function IssueList({
     };
   }, [prefs.shortcuts, holdPreview]);
 
+  const dockNotice = mobile && !readOnly && targets.length > 0;
+  const refreshNotice =
+    signal.stale || signal.offline ? (
+      <p role="status" className="queue-signal">
+        {signal.offline
+          ? "Offline. Results may be stale."
+          : "Refresh unavailable. Results may be stale."}{" "}
+        <button
+          type="button"
+          className="button"
+          disabled={signal.offline || paused}
+          onClick={() => void signal.check()}
+        >
+          Retry
+        </button>
+      </p>
+    ) : signal.updates ? (
+      <div role="status" className="queue-signal">
+        <button
+          className="button"
+          type="button"
+          disabled={interactionDisabled || editing}
+          onClick={manualRefresh}
+        >
+          Updates available
+        </button>
+      </div>
+    ) : null;
+
   const projectName = scopeLabel(context);
   const resultLabel =
     String(loaded.length) +
@@ -747,7 +776,12 @@ export function IssueList({
   }
 
   return (
-    <AppShell navigation={projectNavigation} state={context} system={system}>
+    <AppShell
+      navigation={projectNavigation}
+      state={context}
+      system={system}
+      queueStatus={!mobile && context.scope ? refreshNotice : null}
+    >
       <main ref={mainRef} id="main-content" className="issues-page">
         {context.reason ? (
           <div className="scope-note" role="status">
@@ -972,6 +1006,7 @@ export function IssueList({
               >
                 <IssueSelectionToolbar
                   mobile={mobile}
+                  refreshNotice={dockNotice ? refreshNotice : null}
                   readOnly={readOnly}
                   dateLabel={
                     (filters.get("sort")?.startsWith("first-")
@@ -1103,33 +1138,7 @@ export function IssueList({
                 </button>
               </div>
             )}
-            {signal.stale || signal.offline ? (
-              <p role="status" className="queue-signal">
-                {signal.offline
-                  ? "Offline. Results may be stale."
-                  : "Refresh unavailable. Results may be stale."}{" "}
-                <button
-                  type="button"
-                  className="button"
-                  disabled={signal.offline || paused}
-                  onClick={() => void signal.check()}
-                >
-                  Retry
-                </button>
-              </p>
-            ) : null}
-            {signal.updates && !signal.offline && !signal.stale ? (
-              <div role="status" className="queue-signal">
-                <button
-                  className="button"
-                  type="button"
-                  disabled={interactionDisabled || editing}
-                  onClick={manualRefresh}
-                >
-                  Updates available
-                </button>
-              </div>
-            ) : null}
+            {mobile && !dockNotice ? refreshNotice : null}
           </>
         )}
       </main>
