@@ -228,6 +228,45 @@ const eventDetail = {
 };
 
 async function json(route: Route, body: unknown, status = 200): Promise<void> {
+  const url = new URL(route.request().url());
+  if (status === 200 && url.pathname === "/api/operator/issues") {
+    const response = body as {
+      items: (typeof listIssue)[];
+      nextCursor: string | null;
+      facets: typeof facets;
+    };
+    const { service, environment, release, exceptionType, culprit } =
+      eventSummary;
+    const asOf = url.searchParams.get("asOf") ?? occurredAt;
+    body = {
+      ...response,
+      v: 1,
+      serverTime: occurredAt,
+      asOf,
+      chartFrom: listIssue.firstSeen,
+      chartTo: asOf,
+      from: null,
+      to: null,
+      revision: "actors-v1",
+      facets: url.searchParams.has("cursor") ? null : response.facets,
+      items: response.items.map((row) => ({
+        ...row,
+        validator: '"' + "a".repeat(43) + '"',
+        matchingLevel: row.highestLevel,
+        firstMatchingAt: row.firstSeen,
+        lastMatchingAt: row.lastSeen,
+        source: {
+          service,
+          environment,
+          release,
+          exceptionType,
+          culprit,
+          title: row.title,
+        },
+        bins: [...Array<number>(23).fill(0), row.matchingCount],
+      })),
+    };
+  }
   await route.fulfill({
     status,
     contentType: "application/json",
@@ -235,11 +274,43 @@ async function json(route: Route, body: unknown, status = 200): Promise<void> {
   });
 }
 
+function eventHistory(url: URL, items = [eventSummary]) {
+  const first = items[0]!;
+  return {
+    v: 1,
+    mode: "matching",
+    asOf: url.searchParams.get("asOf") ?? occurredAt,
+    validator: '"' + "a".repeat(43) + '"',
+    retainedCount: issueDetail.occurrenceCount,
+    matchingCount: items.length,
+    selectedId: first.id,
+    latestId: first.id,
+    firstId: items.at(-1)!.id,
+    olderId: items[1]?.id ?? null,
+    newerId: null,
+    membership: "matching",
+    olderCursor: null,
+    newerCursor: null,
+    items,
+  };
+}
+
 async function installPrivateApi(
   page: Page,
   handle?: (route: Route, url: URL) => boolean | Promise<boolean>,
 ): Promise<void> {
   let status = "unresolved";
+  let queued = false;
+  const receipt = {
+    id: 88,
+    deliveryId: "22222222-2222-4222-8222-222222222222",
+    originalOutboxId: 77,
+    state: "pending",
+    attempts: 0,
+    requestedAt: "2026-07-29T12:00:00.000Z",
+    attemptedAt: null,
+    lastError: null,
+  };
   await page.route(
     (url) => url.pathname.startsWith("/api/"),
     async (route) => {
@@ -265,15 +336,15 @@ async function installPrivateApi(
         });
       }
       if (path === "/api/facets") return json(route, facets);
-      if (path === "/api/issues" && request.method() === "GET") {
+      if (path === "/api/operator/issues" && request.method() === "GET") {
         return json(route, {
           items: [{ ...listIssue, status }],
           nextCursor: null,
           facets,
         });
       }
-      if (path === "/api/issues/41/events") {
-        return json(route, { items: [eventSummary], nextCursor: null });
+      if (path === "/api/operator/issues/41/history") {
+        return json(route, eventHistory(url));
       }
       if (
         path === "/api/issues/41/events/by-id" &&
@@ -285,29 +356,27 @@ async function installPrivateApi(
       if (path === "/api/issues/41/resolve") {
         await expectJsonMutation(request);
         status = "resolved";
-        return json(route, { ...issueDetail, status });
+        return json(route, {
+          ...issueDetail,
+          status,
+          resolvedAt: status === "resolved" ? occurredAt : null,
+        });
       }
       if (path === "/api/issues/41/reopen") {
         await expectJsonMutation(request);
         status = "unresolved";
-        return json(route, { ...issueDetail, status });
+        return json(route, {
+          ...issueDetail,
+          status,
+          resolvedAt: status === "resolved" ? occurredAt : null,
+        });
       }
       if (path === "/api/webhook-deliveries/77/retry") {
         await expectJsonMutation(request);
-        return json(
-          route,
-          {
-            id: 88,
-            deliveryId: "22222222-2222-4222-8222-222222222222",
-            originalOutboxId: 77,
-            state: "pending",
-            attempts: 0,
-            requestedAt: "2026-07-29T12:00:00.000Z",
-            attemptedAt: null,
-            lastError: null,
-          },
-          202,
-        );
+        expect(request.headers()["if-match"]).toBeUndefined();
+        expect(queued).toBe(false);
+        queued = true;
+        return json(route, receipt, 202);
       }
       if (path === "/api/issues/41" && request.method() === "DELETE") {
         await expectPrivateRequest(request);
@@ -316,7 +385,15 @@ async function installPrivateApi(
         return route.fulfill({ status: 204 });
       }
       if (path === "/api/issues/41") {
-        return json(route, { ...issueDetail, status });
+        return json(route, {
+          ...issueDetail,
+          deliveries: issueDetail.deliveries.map((item) => ({
+            ...item,
+            redrives: queued ? [receipt] : [],
+          })),
+          status,
+          resolvedAt: status === "resolved" ? occurredAt : null,
+        });
       }
       return json(
         route,
@@ -381,6 +458,30 @@ async function expectReadableContrast(
   expect(ratio).toBeGreaterThanOrEqual(4.5);
 }
 
+test("one project shortcut per entry stays selected across the compact breakpoint", async ({
+  page,
+}) => {
+  await page.setViewportSize({ width: 761, height: 850 });
+  await installPrivateApi(page);
+  const route = "/?project=intexuraos-backend&status=unresolved";
+  await page.goto(route);
+  const projects = page.getByRole("navigation", { name: "Projects" });
+  const active = projects.getByText(listIssue.project.name, { exact: true });
+  const link = projects.getByRole("button", { name: listIssue.project.name });
+  await expect(link).toHaveAttribute("aria-current", "page");
+  await expect(active).toHaveCount(1);
+
+  await page.setViewportSize({ width: 760, height: 850 });
+  const select = projects.getByRole("combobox", { name: "Active project" });
+  await expect(select).toHaveValue(listIssue.project.slug);
+  await expect(active).toHaveCount(1);
+
+  await page.setViewportSize({ width: 1366, height: 850 });
+  await expect(link).toHaveAttribute("aria-current", "page");
+  await expect(active).toHaveCount(1);
+  await expect(page).toHaveURL(route);
+});
+
 test("desktop operator scopes by project, filters, sorts, and inspects evidence", async ({
   page,
 }) => {
@@ -389,7 +490,7 @@ test("desktop operator scopes by project, filters, sorts, and inspects evidence"
   await page.goto("/?project=intexuraos-backend&status=unresolved");
 
   await expect(page.getByRole("table", { name: "Issues" })).toBeVisible();
-  await expect(page.getByText("1 issue")).toBeVisible();
+  await expect(page.getByText(/1 loaded · 1 visible/)).toBeVisible();
   await expect(page.getByText("1 failed deliveries")).toBeVisible();
   await expect(
     page.getByRole("button", { name: "IntexuraOS backend" }),
@@ -426,9 +527,19 @@ test("desktop operator scopes by project, filters, sorts, and inspects evidence"
   await page.getByText("Delivery", { exact: true }).click();
   await expect(page.getByText("Code Agent returned 403")).toBeVisible();
   await page.getByRole("button", { name: "Retry delivery" }).click();
+  const retry = page.getByRole("dialog", { name: "Retry delivery?" });
+  await expect(retry.getByRole("button", { name: "Cancel" })).toBeFocused();
+  await expect(page.getByText("Delivery retry queued.")).toHaveCount(0);
+  await retry.getByRole("button", { name: "Queue retry" }).click();
   await expect(page.getByText("Delivery retry queued.")).toBeVisible();
+  await page.getByText("Delivery", { exact: true }).click();
+  await expect(page.getByText("Retry pending", { exact: true })).toBeVisible();
+  await expect(
+    page.getByRole("button", { name: "Retry delivery" }),
+  ).toHaveCount(0);
   await page.getByRole("button", { name: "Resolve" }).click();
   await expect(page.getByText("Issue resolved.")).toBeVisible();
+  await page.getByLabel("More issue actions").click();
   await page.getByRole("button", { name: "Reopen" }).click();
   await expect(page.getByText("Issue reopened.")).toBeVisible();
   await expectNoDocumentOverflow(page);
@@ -443,12 +554,15 @@ test("webhook event permalink opens the exact retained occurrence", async ({
   await expect(
     page.getByRole("heading", { name: "TypeError", exact: true }),
   ).toBeVisible();
-  await expect(
-    page
-      .getByRole("complementary", { name: "Occurrences" })
-      .getByRole("button")
-      .first(),
-  ).toHaveAttribute("aria-pressed", "true");
+  await expect(page.getByLabel("Selected occurrence metadata")).toContainText(
+    eventSummary.id,
+  );
+  await expect(page.getByRole("button", { name: "Resolve" })).toBeDisabled();
+  await page.getByRole("button", { name: "Work in this project" }).click();
+  await expect(page).toHaveURL(
+    /project=intexuraos-backend.*event=event-sdk-id/,
+  );
+  await expect(page.getByRole("button", { name: "Resolve" })).toBeEnabled();
   await page.getByLabel("More issue actions").click();
   await page.getByRole("button", { name: "Delete permanently" }).click();
   await page
@@ -504,6 +618,7 @@ for (const staleStatus of [200, 503]) {
   }) => {
     const oldPage = Promise.withResolvers<void>();
     const currentPage = Promise.withResolvers<void>();
+    const staleHandled = Promise.withResolvers<void>();
     const billing = {
       ...listIssue,
       id: 51,
@@ -540,7 +655,7 @@ for (const staleStatus of [200, 503]) {
         await json(route, catalog);
         return true;
       }
-      if (url.pathname !== "/api/issues") return false;
+      if (url.pathname !== "/api/operator/issues") return false;
       const cursor = url.searchParams.get("cursor");
       if (cursor !== null) cursors.push(cursor);
       if (url.searchParams.get("project") === "billing") {
@@ -561,6 +676,7 @@ for (const staleStatus of [200, 503]) {
           },
           cursor === null ? 200 : staleStatus,
         );
+        if (cursor === "old-next") staleHandled.resolve();
       }
       return true;
     });
@@ -572,17 +688,15 @@ for (const staleStatus of [200, 503]) {
     await oldRequest;
     await page.getByRole("button", { name: "Billing Portal" }).click();
     await expect(page.getByRole("link", { name: billing.title })).toBeVisible();
-    await expect(page.getByText("1 issue+")).toBeVisible();
+    await expect(page.getByText(/1 loaded · 1 visible/)).toBeVisible();
     const currentRequest = page.waitForRequest((request) =>
       request.url().includes("cursor=billing-next"),
     );
     await page.getByRole("button", { name: "Load more" }).click();
     await currentRequest;
-    const staleResponse = page.waitForResponse((response) =>
-      response.url().includes("cursor=old-next"),
-    );
+    // A cancelled fetch need not emit a response event in the browser.
     oldPage.resolve();
-    await (await staleResponse).finished();
+    await staleHandled.promise;
     await page.evaluate(
       () =>
         new Promise<void>((resolve) =>
@@ -590,7 +704,7 @@ for (const staleStatus of [200, 503]) {
         ),
     );
     await expect(page.getByRole("button", { name: "Loading…" })).toBeDisabled();
-    await expect(page.getByText("1 issue+")).toBeVisible();
+    await expect(page.getByText(/1 loaded · 1 visible/)).toBeVisible();
     await expect(page.getByRole("link", { name: oldEntry.title })).toHaveCount(
       0,
     );
@@ -599,7 +713,7 @@ for (const staleStatus of [200, 503]) {
     await expect(
       page.getByRole("link", { name: billingNext.title }),
     ).toBeVisible();
-    await expect(page.getByText("2 issues", { exact: true })).toBeVisible();
+    await expect(page.getByText(/2 loaded · 2 visible/)).toBeVisible();
     await expect(page.getByRole("button", { name: "Load more" })).toHaveCount(
       0,
     );
@@ -615,17 +729,14 @@ for (const width of [1440, 390]) {
       const deletion = Promise.withResolvers<void>();
       await page.setViewportSize({ width, height: 844 });
       await installPrivateApi(page, async (route, url) => {
-        if (url.pathname === "/api/issues/41/events") {
-          const older = [1, 2].map((index) => ({
+        if (url.pathname === "/api/operator/issues/41/history") {
+          const older = [1].map((index) => ({
             ...eventSummary,
             id: `event-${String(index)}`,
             rowId: 501 - index,
             occurredAt: `2026-07-29T11:5${String(8 - index)}:00.000Z`,
           }));
-          await json(route, {
-            items: [eventSummary, ...older],
-            nextCursor: null,
-          });
+          await json(route, eventHistory(url, [eventSummary, ...older]));
           return true;
         }
         if (
@@ -647,13 +758,15 @@ for (const width of [1440, 390]) {
         page.getByRole("heading", { name: listIssue.title }),
       ).toBeFocused();
       const rail = page.getByRole("complementary", { name: "Occurrences" });
-      for (const minute of ["58", "57", "56"]) {
-        const occurrence = rail.getByRole("button", {
+      await rail.getByRole("button", { name: "History", exact: true }).click();
+      for (const minute of ["58", "57"]) {
+        const occurrence = page.getByRole("option", {
           name: new RegExp(`11:${minute}:00 UTC`),
         });
         await occurrence.scrollIntoViewIfNeeded();
         await expect(occurrence.locator(".time-exact")).toBeInViewport();
       }
+      await page.keyboard.press("Escape");
       await page.getByLabel("More issue actions").click();
       const trigger = page.getByRole("button", { name: "Delete permanently" });
       await trigger.focus();
@@ -686,10 +799,8 @@ for (const width of [1440, 390]) {
           page.getByRole("heading", { name: "Issues" }),
         ).toBeFocused();
       } else {
-        await expect(
-          page.getByText("Deletion failed", { exact: true }),
-        ).toBeVisible();
-        await expect(trigger).toBeFocused();
+        await expect(page.getByText(/Outcome not confirmed/i)).toBeVisible();
+        await expect(page.getByLabel("More issue actions")).toBeFocused();
       }
       await expectNoDocumentOverflow(page);
     });
@@ -726,7 +837,7 @@ test("reports only acknowledged deletes when one issue is missing and a response
       else await route.abort("connectionreset");
       return true;
     }
-    if (url.pathname !== "/api/issues") return false;
+    if (url.pathname !== "/api/operator/issues") return false;
     readCount += 1;
     if (committed.size > 0 && refreshUnavailable) {
       await json(route, { error: { code: "temporarily_unavailable" } }, 503);
@@ -787,7 +898,7 @@ test("keeps batch controls reachable when selecting a distant mobile row and ret
     return { ...listIssue, id, title: `Synthetic mobile issue ${String(id)}` };
   });
   await installPrivateApi(page, async (route, url) => {
-    if (url.pathname !== "/api/issues") return false;
+    if (url.pathname !== "/api/operator/issues") return false;
     const secondPage = url.searchParams.has("cursor");
     await json(route, {
       items: secondPage ? issues.slice(25) : issues.slice(0, 25),
@@ -816,5 +927,60 @@ test("keeps batch controls reachable when selecting a distant mobile row and ret
   await expect(master).toBeFocused();
   await expect(master).not.toBeChecked();
   await expect(last).not.toBeChecked();
+  await expectNoDocumentOverflow(page);
+});
+test("a bounded project picker preserves a cancelled draft, a saved set and a deliberate narrowing", async ({
+  page,
+}) => {
+  const base = "http://127.0.0.1:4174";
+  await page.goto(base + "/?project=intexuraos&status=resolved");
+  const trigger = page.getByRole("button", { name: "Choose projects" });
+  const picker = page.getByRole("dialog", { name: "Choose projects" });
+  await trigger.click();
+  await expect(picker.getByText("0", { exact: true })).toBeVisible();
+  await picker
+    .getByRole("button", { name: "Favourite Billing Portal" })
+    .click();
+  await picker.getByRole("checkbox", { name: "Billing Portal" }).check();
+  await page.keyboard.press("Escape");
+  await expect(trigger).toBeFocused();
+  await expect(page).toHaveURL(/status=resolved/);
+  await trigger.click();
+  await expect(
+    picker.getByRole("checkbox", { name: "Billing Portal" }),
+  ).not.toBeChecked();
+  await expect(
+    picker.getByRole("button", { name: "Favourite Billing Portal" }),
+  ).toHaveAttribute("aria-pressed", "true");
+  await picker.getByRole("checkbox", { name: "Billing Portal" }).check();
+  await picker.getByRole("button", { name: "Apply" }).click();
+  await expect(page).toHaveURL(
+    /scope=set&project=intexuraos&project=billing-portal&status=unresolved/,
+  );
+  await expect(
+    page.getByRole("link", { name: /Invoice export/ }),
+  ).toBeVisible();
+  await expect(
+    page.getByRole("checkbox", { name: /Select issue/ }),
+  ).toHaveCount(0);
+  await page.goto(base + "/");
+  await expect(page).toHaveURL(/scope=set/);
+  await page.getByRole("link", { name: /Invoice export/ }).click();
+  await page.getByRole("button", { name: "Work in this project" }).click();
+  await expect(page.getByRole("button", { name: "Resolve" })).toBeEnabled();
+  await page
+    .getByRole("navigation", { name: "Breadcrumb" })
+    .getByText("Issues")
+    .click();
+  await expect(page).toHaveURL(/scope=set/);
+  await page.setViewportSize({ width: 390, height: 844 });
+  await trigger.click();
+  const input = picker.getByRole("searchbox");
+  await input.fill("portal");
+  await page.setViewportSize({ width: 844, height: 390 });
+  await expect(input).toBeFocused();
+  await expect(
+    picker.getByRole("checkbox", { name: "Billing Portal" }),
+  ).toBeVisible();
   await expectNoDocumentOverflow(page);
 });

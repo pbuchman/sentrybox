@@ -1,4 +1,12 @@
 import {
+  validValidator,
+  historyPage,
+  issuePage,
+  projectCounts,
+  type IssuePage,
+  type HistoryPage,
+} from "./operator-contract.js";
+import {
   projectCatalogue,
   projectReceipt,
   type ProjectCatalogue,
@@ -221,11 +229,21 @@ export type DownloadSource =
   | { readonly href: string }
   | { readonly filename: string; readonly createBlob: () => Promise<Blob> };
 
-export type IssueMutation = "resolve" | "delete";
+export type IssueMutation = "resolve" | "reopen" | "delete";
 export type IssueMutationResult =
-  "confirmed" | "missing" | "rejected" | "unknown";
+  "confirmed" | "missing" | "stale" | "rejected" | "unknown";
 
 export interface OperatorApi {
+  operatorIssues(
+    params: URLSearchParams,
+    signal: AbortSignal,
+  ): Promise<IssuePage>;
+  operatorHistory(
+    id: number,
+    params: URLSearchParams,
+    signal: AbortSignal,
+  ): Promise<HistoryPage>;
+  projectCounts(signal: AbortSignal): Promise<Record<string, number>>;
   listProjects(signal: AbortSignal): Promise<ProjectCatalogue>;
   createProject(
     form: ProjectForm,
@@ -248,10 +266,11 @@ export interface OperatorApi {
     signal?: AbortSignal,
   ): Promise<EventDetail | null>;
   getEvent(rowId: number, signal?: AbortSignal): Promise<EventDetail>;
-  resolveIssue(id: number): Promise<IssueDetail>;
-  reopenIssue(id: number): Promise<IssueDetail>;
-  deleteIssue(id: number): Promise<void>;
-  mutateIssue(action: IssueMutation, id: number): Promise<IssueMutationResult>;
+  mutateIssue(
+    action: IssueMutation,
+    id: number,
+    validator: string,
+  ): Promise<IssueMutationResult>;
   retryDelivery(id: number): Promise<WebhookRedrive>;
   eventDownload(rowId: number): DownloadSource;
   issueDownload(id: number): DownloadSource;
@@ -272,9 +291,6 @@ export function createReadOnlyApi(api: OperatorApi): OperatorApi {
     async createProject() {
       return { kind: "denied" };
     },
-    resolveIssue: disabled,
-    reopenIssue: disabled,
-    deleteIssue: disabled,
     mutateIssue: disabled,
     retryDelivery: disabled,
   };
@@ -300,7 +316,57 @@ const JSON_MUTATION_OPTIONS: RequestInit = {
 export function createApiClient(
   fetcher: Fetcher = globalThis.fetch.bind(globalThis),
 ): OperatorApi {
+  async function readOperator(
+    path: string,
+    signal: AbortSignal,
+  ): Promise<unknown> {
+    signal.throwIfAborted();
+    const response = await fetcher("/api/operator/" + path, {
+      ...READ_OPTIONS,
+      cache: "no-store",
+      redirect: "error",
+      credentials: "same-origin",
+      mode: "same-origin",
+      signal,
+    });
+    if (response.status !== 200 || response.redirected)
+      throw new ApiRequestError(
+        response.status,
+        "The operator API is unavailable. Try again.",
+      );
+    if (
+      !response.headers
+        .get("Content-Type")
+        ?.toLowerCase()
+        .startsWith("application/json")
+    )
+      throw new Error("Incompatible operator response. Refresh to try again.");
+    const value: unknown = await response.json();
+    signal.throwIfAborted();
+    return value;
+  }
   return {
+    async operatorIssues(params, signal) {
+      const query = new URLSearchParams(params);
+      return issuePage(
+        await readOperator("issues?" + query.toString(), signal),
+        query,
+      );
+    },
+    async operatorHistory(id, params, signal) {
+      const query = new URLSearchParams(params);
+      return historyPage(
+        await readOperator(
+          "issues/" + String(id) + "/history?" + query.toString(),
+          signal,
+        ),
+        id,
+        query,
+      );
+    },
+    async projectCounts(signal) {
+      return projectCounts(await readOperator("project-counts", signal));
+    },
     async listProjects(signal) {
       const response = await fetcher("/api/projects", {
         ...READ_OPTIONS,
@@ -406,62 +472,83 @@ export function createApiClient(
         throw error;
       }
     },
-    async resolveIssue(id) {
-      return requestJson<IssueDetail>(
-        fetcher,
-        `/api/issues/${String(id)}/resolve`,
-        JSON_MUTATION_OPTIONS,
-      );
-    },
-    async reopenIssue(id) {
-      return requestJson<IssueDetail>(
-        fetcher,
-        `/api/issues/${String(id)}/reopen`,
-        JSON_MUTATION_OPTIONS,
-      );
-    },
-    async deleteIssue(id) {
-      await request(fetcher, `/api/issues/${String(id)}`, {
-        method: "DELETE",
-        headers: {
-          Accept: "application/json",
-          "Content-Type": "application/json",
-        },
-        body: "{}",
-      });
-    },
-    async mutateIssue(action, id) {
-      return confirmIssueMutation(fetcher, action, id);
+    async mutateIssue(action, id, validator) {
+      if (!validValidator(validator) || !Number.isSafeInteger(id) || id < 1)
+        return "rejected";
+      return confirmIssueMutation(fetcher, action, id, validator);
     },
     async retryDelivery(id) {
-      return requestJson<WebhookRedrive>(
+      if (!Number.isSafeInteger(id) || id < 1)
+        throw new Error("Invalid delivery.");
+      const response = await request(
         fetcher,
-        `/api/webhook-deliveries/${String(id)}/retry`,
-        JSON_MUTATION_OPTIONS,
+        "/api/webhook-deliveries/" + String(id) + "/retry",
+        {
+          ...JSON_MUTATION_OPTIONS,
+          mode: "same-origin",
+          credentials: "same-origin",
+          cache: "no-store",
+          redirect: "error",
+        },
       );
+      if (
+        response.status !== 202 ||
+        response.redirected ||
+        !response.headers
+          .get("content-type")
+          ?.toLowerCase()
+          .startsWith("application/json")
+      )
+        throw new Error("Unconfirmed delivery retry.");
+      const receipt: unknown = await response.json();
+      if (!isQueueReceipt(receipt, id))
+        throw new Error("Unconfirmed delivery retry.");
+      return receipt;
     },
     eventDownload(rowId) {
       return { href: `/api/events/${String(rowId)}/download` };
     },
     issueDownload(id) {
-      return { href: `/api/issues/${String(id)}/download` };
+      return { href: `/api/issues/${String(id)}/download?archive=gzip` };
     },
   };
+}
+
+function isQueueReceipt(value: unknown, id: number): value is WebhookRedrive {
+  return (
+    isRecord(value) &&
+    !Array.isArray(value) &&
+    typeof value.id === "number" &&
+    Number.isSafeInteger(value.id) &&
+    value.id > 0 &&
+    value.originalOutboxId === id &&
+    typeof value.deliveryId === "string" &&
+    value.deliveryId.trim().length > 0 &&
+    value.state === "pending" &&
+    value.attempts === 0 &&
+    value.attemptedAt === null &&
+    value.lastError === null &&
+    typeof value.requestedAt === "string" &&
+    Number.isFinite(Date.parse(value.requestedAt)) &&
+    new Date(value.requestedAt).toISOString() === value.requestedAt
+  );
 }
 
 async function confirmIssueMutation(
   fetcher: Fetcher,
   action: IssueMutation,
   id: number,
+  validator: string,
 ): Promise<IssueMutationResult> {
   const issue = `/api/issues/${String(id)}`;
   try {
     const response = await fetcher(
-      action === "resolve" ? `${issue}/resolve` : issue,
+      action === "delete" ? issue : issue + "/" + action,
       {
         ...JSON_MUTATION_OPTIONS,
         redirect: "error",
-        method: action === "resolve" ? "POST" : "DELETE",
+        method: action === "delete" ? "DELETE" : "POST",
+        headers: { ...JSON_MUTATION_OPTIONS.headers, "If-Match": validator },
       },
     );
     if (
@@ -470,6 +557,14 @@ async function confirmIssueMutation(
       response.status === 0
     )
       return "unknown";
+    if (response.status === 412) {
+      const body: unknown = await response.json();
+      return isRecord(body) &&
+        isRecord(body.error) &&
+        body.error.code === "stale_issue"
+        ? "stale"
+        : "unknown";
+    }
     if (response.status === 404) {
       const body: unknown = await response.json();
       return isRecord(body) &&
@@ -490,12 +585,15 @@ async function confirmIssueMutation(
     const body: unknown = await response.json();
     return isRecord(body) &&
       body.id === id &&
-      body.status === "resolved" &&
+      body.status === (action === "resolve" ? "resolved" : "unresolved") &&
       typeof body.generation === "number" &&
       Number.isSafeInteger(body.generation) &&
       body.generation >= 1 &&
-      typeof body.resolvedAt === "string" &&
-      Number.isFinite(Date.parse(body.resolvedAt))
+      (action === "reopen"
+        ? body.resolvedAt === null
+        : typeof body.resolvedAt === "string" &&
+          Number.isFinite(Date.parse(body.resolvedAt)) &&
+          new Date(body.resolvedAt).toISOString() === body.resolvedAt)
       ? "confirmed"
       : "unknown";
   } catch {
@@ -508,7 +606,7 @@ function isRecord(value: unknown): value is Record<string, unknown> {
   return typeof value === "object" && value !== null;
 }
 
-class ApiRequestError extends Error {
+export class ApiRequestError extends Error {
   constructor(
     public readonly status: number,
     message: string,
@@ -540,6 +638,10 @@ async function readIssueEvidence<Result>(
   return requestJson<Result>(recoverNetworkRead, path, {
     ...READ_OPTIONS,
     method: "GET",
+    cache: "no-store",
+    redirect: "error",
+    mode: "same-origin",
+    credentials: "same-origin",
     signal: signal ?? null,
   });
 }

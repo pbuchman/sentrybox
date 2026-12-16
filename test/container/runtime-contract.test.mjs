@@ -361,3 +361,24 @@ test("active runtime artifacts do not expose the retired product name", async ()
     }
   }
 });
+
+test("ships licensed local interface and code fonts with a self-contained icon", async () => {
+  for (const [name, license] of [
+    ["Inter-Variable", "Inter"],
+    ["JetBrains-Mono", "JetBrains-Mono"],
+    ["Atkinson-Hyperlegible", "Atkinson-Hyperlegible"],
+  ]) {
+    const font = await readFile(
+      new URL("apps/web/public/fonts/" + name + ".woff2", root),
+    );
+    assert.equal(font.toString("ascii", 0, 4), "wOF2");
+    assert.match(
+      await source("apps/web/public/fonts/" + license + "-OFL.txt"),
+      /SIL OPEN FONT LICENSE/iu,
+    );
+  }
+  assert.match(
+    await source("apps/web/index.html"),
+    /rel="icon"[^>]*href="data:image\/svg\+xml/u,
+  );
+});

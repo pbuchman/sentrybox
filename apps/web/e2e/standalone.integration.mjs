@@ -398,19 +398,28 @@ test(
         // Linux network changes can interrupt the first occurrence GET
         // after successful HTML/assets and issue metadata. Drop exactly one
         // read; the replay must reach the real packaged HTTPS backend.
-        await page.route(/\/api\/events\/[1-9]\d*$/u, async (route) => {
-          assert.equal(route.request().method(), "GET");
-          evidenceRequests += 1;
-          if (evidenceRequests === 1) {
-            await route.abort("internetdisconnected");
-          } else {
-            await route.continue();
-          }
-        });
+        await page.route(
+          (url) =>
+            url.origin === operator &&
+            url.pathname ===
+              "/api/issues/" + String(first.issueId) + "/events/by-id" &&
+            url.searchParams.has("eventId"),
+          async (route) => {
+            assert.equal(route.request().method(), "GET");
+            evidenceRequests += 1;
+            if (evidenceRequests === 1) {
+              await route.abort("internetdisconnected");
+            } else {
+              await route.continue();
+            }
+          },
+        );
       }
       try {
         const response = await page.goto(link);
         assert.equal(response.status(), 200);
+        await page.getByRole("region", { name: "Stack trace" }).waitFor();
+        await page.getByRole("region", { name: "Matching logs" }).waitFor();
         await page
           .getByRole("heading", { name: "Error", exact: true })
           .waitFor();
@@ -426,9 +435,8 @@ test(
       }
       if (link === issueLink) assert.equal(evidenceRequests, 2);
       if (link === eventLink) {
-        const selected = page
-          .locator("li")
-          .filter({ has: page.locator('button[aria-pressed="true"]') });
+        const selected = page.getByLabel("Selected occurrence metadata");
+        await selected.getByText(first.id, { exact: true }).waitFor();
         const download = selected.getByRole("link", {
           name: /Download occurrence/u,
         });

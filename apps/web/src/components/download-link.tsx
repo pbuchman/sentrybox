@@ -1,4 +1,4 @@
-import { useState, type MouseEvent, type ReactNode } from "react";
+import { useRef, useState, type MouseEvent, type ReactNode } from "react";
 import type { DownloadSource } from "../api/client.js";
 
 export function DownloadLink({
@@ -12,13 +12,16 @@ export function DownloadLink({
   readonly className?: string;
   readonly label?: string;
 }) {
+  const anchor = useRef<HTMLAnchorElement>(null);
   const [error, setError] = useState(false);
   const download = async (event: MouseEvent<HTMLAnchorElement>) => {
     if ("href" in source) return;
     event.preventDefault();
     setError(false);
     try {
-      const url = URL.createObjectURL(await source.createBlob());
+      const blob = await source.createBlob();
+      if (!anchor.current?.isConnected) return;
+      const url = URL.createObjectURL(blob);
       const link = document.createElement("a");
       link.href = url;
       link.download = source.filename;
@@ -32,6 +35,8 @@ export function DownloadLink({
   return (
     <>
       <a
+        ref={anchor}
+        title={label}
         href={"href" in source ? source.href : "#"}
         download={"filename" in source ? source.filename : true}
         className={className}

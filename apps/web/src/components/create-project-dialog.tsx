@@ -1,5 +1,7 @@
+import { usePreferences } from "../preferences.js";
 import {
   useId,
+  useEffect,
   useLayoutEffect,
   useRef,
   useState,
@@ -8,6 +10,8 @@ import {
 import type { OperatorApi } from "../api/client.js";
 import {
   canonicalProjectForm,
+  projectFormErrors,
+  projectName,
   type ProjectEntry,
   type ProjectForm,
   type ProjectReceipt,
@@ -33,6 +37,17 @@ export function CreateProjectDialog({
   onDismiss,
   onOpenProject,
 }: CreateProjectDialogProps) {
+  const { source } = usePreferences();
+  const slugInput = useRef<HTMLInputElement>(null);
+  const tokenInput = useRef<HTMLInputElement>(null);
+  const nameHint = useId(),
+    slugHint = useId(),
+    tokenHint = useId();
+  const [submitted, setSubmitted] = useState(false);
+  const [verified, setVerified] = useState<"checking" | "failed" | "ready">(
+    "checking",
+  );
+  const [check, setCheck] = useState(0);
   const heading = useId();
   const description = useId();
   const dialog = useRef<HTMLDialogElement>(null);
@@ -48,6 +63,51 @@ export function CreateProjectDialog({
   const [problem, setProblem] = useState<string | null>(null);
   const [receipt, setReceipt] = useState<ProjectReceipt | null>(null);
   const [copyMessage, setCopyMessage] = useState("");
+  const errors = projectFormErrors(slug, name);
+  const invalidName = Boolean(errors.name && (submitted || name.length > 0));
+  const invalidSlug = Boolean(errors.slug && (submitted || slug.length > 0));
+  const invalidToken =
+    submitted && !pending && !problem && !/^[a-f0-9]{64}$/u.test(token);
+  useEffect(() => {
+    if (!receipt) return;
+    const controller = new AbortController();
+    const signal = AbortSignal.any([
+      controller.signal,
+      AbortSignal.timeout(4000),
+    ]);
+    setVerified("checking");
+    void api
+      .listProjects(signal)
+      .then(({ items }) => {
+        if (!controller.signal.aborted)
+          setVerified(
+            items.some(
+              (item) =>
+                item.enabled &&
+                item.id === receipt.project.id &&
+                item.slug === receipt.project.slug,
+            )
+              ? "ready"
+              : "failed",
+          );
+      })
+      .catch(() => {
+        if (!controller.signal.aborted) setVerified("failed");
+      });
+    return () => controller.abort();
+  }, [api, receipt, check]);
+  useEffect(() => {
+    function reveal() {
+      const target = document.activeElement;
+      if (
+        target instanceof HTMLInputElement &&
+        dialog.current?.contains(target)
+      )
+        target.scrollIntoView({ block: "nearest" });
+    }
+    window.addEventListener("resize", reveal);
+    return () => window.removeEventListener("resize", reveal);
+  }, []);
 
   useLayoutEffect(() => {
     const node = dialog.current;
@@ -72,17 +132,20 @@ export function CreateProjectDialog({
   const submit = async (event: FormEvent<HTMLFormElement>): Promise<void> => {
     event.preventDefault();
     if (active.current !== null || receipt !== null) return;
+
+    setSubmitted(true);
+    setProblem(null);
     const form = canonicalProjectForm(slug, name);
-    if (form === null) {
-      setProblem(
-        "Use a project name of 1–100 characters and a lowercase slug that starts with a letter.",
-      );
+    if (form === null || !/^[a-f0-9]{64}$/u.test(token)) {
+      const first = errors.name
+        ? nameInput
+        : errors.slug
+          ? slugInput
+          : tokenInput;
+      first.current?.focus();
       return;
     }
-    if (!/^[a-f0-9]{64}$/u.test(token)) {
-      setProblem("Enter a valid provisioning token.");
-      return;
-    }
+    setSubmitted(false);
     const controller = new AbortController();
     const requestSignal = AbortSignal.any([
       controller.signal,
@@ -95,7 +158,7 @@ export function CreateProjectDialog({
     try {
       let operationId: string;
       try {
-        operationId = await prepareAttempt(form, controller.signal);
+        operationId = await prepareAttempt(form, controller.signal, source);
       } catch {
         if (!controller.signal.aborted)
           setProblem(
@@ -180,13 +243,15 @@ export function CreateProjectDialog({
         <form
           className="project-create-form"
           autoComplete="off"
+          noValidate
+          onChange={() => setProblem(null)}
           onSubmit={(event) => {
             void submit(event);
           }}
         >
           <p id={description}>
             Creates a project and one backend ingest key for{" "}
-            <strong>staging</strong>.
+            <strong>staging</strong>. External delivery stays off.
           </p>
           <label>
             Project name
@@ -194,11 +259,20 @@ export function CreateProjectDialog({
               ref={nameInput}
               value={name}
               onChange={(event) => setName(event.target.value)}
-              maxLength={200}
+              aria-invalid={invalidName}
+              aria-describedby={nameHint}
               required
               disabled={pending}
             />
           </label>
+          <p
+            id={nameHint}
+            className={invalidName ? "project-hint invalid" : "project-hint"}
+            aria-live="polite"
+          >
+            {[...projectName(name)].length} of 100 characters after trimming and
+            Unicode normalization. {invalidName ? errors.name : ""}
+          </p>
           <label>
             Project slug
             <input
@@ -206,12 +280,21 @@ export function CreateProjectDialog({
               onChange={(event) => setSlug(event.target.value)}
               autoCapitalize="none"
               spellCheck={false}
-              maxLength={63}
+              ref={slugInput}
+              aria-invalid={invalidSlug}
+              aria-describedby={slugHint}
               placeholder="example-backend"
               required
               disabled={pending}
             />
           </label>
+          <p
+            id={slugHint}
+            className={invalidSlug ? "project-hint invalid" : "project-hint"}
+          >
+            {errors.slug ??
+              "Use 1–63 lowercase letters, digits or hyphens. Start with a letter."}
+          </p>
           <label>
             Provisioning token
             <input
@@ -221,11 +304,18 @@ export function CreateProjectDialog({
               autoComplete="off"
               autoCapitalize="none"
               spellCheck={false}
-              maxLength={64}
+              ref={tokenInput}
+              aria-invalid={invalidToken}
+              aria-describedby={invalidToken ? tokenHint : undefined}
               required
               disabled={pending}
             />
           </label>
+          {invalidToken ? (
+            <p className="project-hint invalid" id={tokenHint}>
+              Enter a valid provisioning token.
+            </p>
+          ) : null}
           {problem === null ? null : (
             <p
               ref={errorMessage}
@@ -257,7 +347,9 @@ export function CreateProjectDialog({
           </h3>
           <p id={description}>
             Copy the values into your backend’s protected configuration. Set the
-            SDK environment to <strong>staging</strong>.
+            SDK environment to <strong>staging</strong>. Use the ingestion URL
+            for requests and the private DSN for SDK setup. Save these values
+            before closing. External delivery is off.
           </p>
           <div className="project-copy-field">
             <span>Ingestion URL</span>
@@ -288,6 +380,18 @@ export function CreateProjectDialog({
           <p className="project-copy-status" role="status">
             {copyMessage}
           </p>
+          {verified === "failed" ? (
+            <p role="status">
+              Project access could not be verified.{" "}
+              <button
+                className="button"
+                type="button"
+                onClick={() => setCheck((n) => n + 1)}
+              >
+                Check again
+              </button>
+            </p>
+          ) : null}
           <div className="project-dialog-actions">
             <button className="button" type="button" onClick={onDismiss}>
               Done
@@ -295,6 +399,7 @@ export function CreateProjectDialog({
             <button
               className="button button-primary"
               type="button"
+              disabled={verified !== "ready"}
               onClick={() => onOpenProject(receipt.project.slug)}
             >
               Open project
@@ -309,6 +414,7 @@ export function CreateProjectDialog({
 async function prepareAttempt(
   form: ProjectForm,
   signal: AbortSignal,
+  source: string,
 ): Promise<string> {
   const bytes = new TextEncoder().encode(
     JSON.stringify([form.slug, form.name]),
@@ -320,7 +426,9 @@ async function prepareAttempt(
     .join("");
   // Tab-scoped storage survives dialog closure and reload, but two open tabs
   // cannot replace each other's lost-response receipt. Never evict an attempt.
-  const key = ATTEMPT_PREFIX + fingerprint;
+  // Preserve existing live retry identities across upgrades.
+  const key =
+    ATTEMPT_PREFIX + (source === "fixture" ? "demo." : "") + fingerprint;
   const storage = window.sessionStorage;
   const existing = storage.getItem(key);
   if (existing !== null) {

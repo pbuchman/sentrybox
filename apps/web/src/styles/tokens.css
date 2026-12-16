@@ -1,3 +1,12 @@
+/* Inter 4.1, web/InterVariable.woff2 from https://github.com/rsms/inter/releases/tag/v4.1
+   Unmodified variable Latin including Polish glyphs. SIL OFL in /fonts/Inter-OFL.txt. */
+@font-face {
+  font-family: "Inter";
+  src: url("/fonts/Inter-Variable.woff2") format("woff2");
+  font-style: normal;
+  font-weight: 100 900;
+  font-display: swap;
+}
 @font-face {
   font-family: "Atkinson Hyperlegible";
   src: url("/fonts/Atkinson-Hyperlegible.woff2") format("woff2");
@@ -15,40 +24,43 @@
 }
 
 :root {
-  --canvas: #f7f9fc;
-  --surface: #ffffff;
-  --surface-subtle: #f1f4f8;
-  --surface-hover: #f6f9fe;
-  --ink: #18212f;
-  --ink-strong: #101828;
-  --muted: #667085;
-  --muted-soft: #98a2b3;
-  --border: #e2e7ef;
-  --border-strong: #c8d0dc;
-  --blue: #1769e0;
-  --blue-deep: #0e52b5;
-  --blue-subtle: #eaf2ff;
-  --warn: #b15c00;
-  --warn-subtle: #fff5e8;
-  --error: #d13b36;
-  --error-deep: #a82420;
-  --error-subtle: #fff1f0;
-  --resolved: #16805f;
-  --resolved-subtle: #eaf8f2;
-  --shadow: 0 12px 32px rgb(16 24 40 / 10%);
-  --shadow-small: 0 2px 8px rgb(16 24 40 / 7%);
-  --font-interface: "Atkinson Hyperlegible", Arial, sans-serif;
+  --canvas: light-dark(#f7f8fa, #13151d);
+  --surface: light-dark(#fff, #1b1e29);
+  --surface-subtle: light-dark(#f1f3f7, #232634);
+  --surface-hover: light-dark(#f7f7fd, #282a3a);
+  --ink: light-dark(#18212f, #f1f2f7);
+  --ink-strong: var(--ink);
+  --muted: light-dark(#515e73, #bbc1d3);
+  --muted-soft: light-dark(#606a7b, #a6aec5);
+  --border: light-dark(#e1e5eb, #343847);
+  --border-strong: light-dark(#b7bfcd, #656d84);
+  --blue: light-dark(#5145a6, #b7acff);
+  --blue-deep: light-dark(#403682, #d4ceff);
+  --blue-subtle: light-dark(#f0efff, #312d50);
+  --rail: light-dark(#29263d, #201e32);
+  --rail-active: #49446b;
+  --rail-muted: #d2cde5;
+  --warn: light-dark(#914600, #ffd18b);
+  --warn-subtle: light-dark(#fff5e8, #382916);
+  --error: light-dark(#b52d37, #ff989c);
+  --error-deep: light-dark(#a1212b, #ffb4b9);
+  --error-subtle: light-dark(#fff1f0, #422530);
+  --resolved: light-dark(#116d53, #6de0bb);
+  --resolved-subtle: light-dark(#eaf8f2, #193831);
+  --shadow: 0 12px 32px rgb(10 12 28 / 18%);
+  --shadow-small: 0 2px 8px rgb(10 12 28 / 10%);
+  --font-interface: "Inter", "Atkinson Hyperlegible", Arial, sans-serif;
   --font-code: "JetBrains Mono", ui-monospace, monospace;
-  --radius-small: 8px;
-  --radius: 12px;
-  --radius-large: 18px;
-  --space-1: 0.25rem;
-  --space-2: 0.5rem;
-  --space-3: 0.75rem;
-  --space-4: 1rem;
-  --space-5: 1.5rem;
-  --space-6: 2rem;
-  --space-7: 3rem;
+  --radius-small: 4px;
+  --radius: 5px;
+  --radius-large: 6px;
+  --space-1: 4px;
+  --space-2: 8px;
+  --space-3: 12px;
+  --space-4: 16px;
+  --space-5: 20px;
+  --space-6: 24px;
+  --space-7: 32px;
   color: var(--ink);
   font-family: var(--font-interface);
   font-synthesis: none;

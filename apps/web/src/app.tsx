@@ -1,3 +1,10 @@
+import { readReturnPoint } from "./return-point.js";
+import { scopeParams, scopeSlugs, type Scope } from "./project-scope.js";
+import {
+  PreferencesContext,
+  usePreferenceState,
+  type Source,
+} from "./preferences.js";
 import { flushSync } from "react-dom";
 import { useBatchGate } from "./use-batch-gate.js";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
@@ -14,6 +21,7 @@ import "./styles/app.css";
 
 interface AppProps {
   readonly api?: OperatorApi;
+  readonly source?: Source;
   readonly readOnly?: boolean;
 }
 
@@ -31,11 +39,23 @@ interface IssueRoute {
   readonly returnPath: string | undefined;
 }
 
-export function App({ api: suppliedApi, readOnly = false }: AppProps) {
+export function App(props: AppProps) {
+  return <Application key={props.source ?? "live"} {...props} />;
+}
+function Application({
+  api: suppliedApi,
+  readOnly = false,
+  source = "live",
+}: AppProps) {
+  const preferences = usePreferenceState(source);
   const batchGate = useBatchGate();
   const { invalidate } = batchGate;
   const api = useMemo(() => suppliedApi ?? createApiClient(), [suppliedApi]);
+  const [listMessage, setListMessage] = useState<string | null>(null);
   const [location, setLocation] = useState(readLocation);
+  // Route transitions invalidate timers even when navigating back to a URL
+  // equal to the initial URL of this mounted list. Applying a filter stays local.
+  const [navigationId, setNavigationId] = useState(0);
   const [projectTrigger, setProjectTrigger] =
     useState<HTMLButtonElement | null>(null);
   const catalogue = useProjectCatalogue(api);
@@ -43,7 +63,25 @@ export function App({ api: suppliedApi, readOnly = false }: AppProps) {
   useEffect(() => {
     if (!canCreate) setProjectTrigger(null);
   }, [canCreate]);
+  function applyScope(scope: Scope) {
+    const next = scopeParams(scope);
+    const slugs = scopeSlugs(scope);
+    preferences.change(({ recent }) => ({
+      lastScope: next.toString(),
+      recent: [...new Set([...slugs, ...recent])].slice(0, 12),
+    }));
+    next.set("status", "unresolved");
+    navigate("/?" + next.toString());
+  }
+  const [countRevision, setCountRevision] = useState(0);
+  const invalidateCounts = useCallback(() => {
+    setCountRevision((previous) => previous + 1);
+  }, []);
   const projectNavigation: ProjectNavigation = {
+    countRevision,
+    invalidateCounts,
+    countsFor: api.projectCounts,
+    apply: applyScope,
     items: catalogue.items,
     unavailable: catalogue.unavailable,
     onCreate: canCreate ? setProjectTrigger : undefined,
@@ -64,29 +102,64 @@ export function App({ api: suppliedApi, readOnly = false }: AppProps) {
 
   useEffect(() => {
     const navigate = (): void => {
+      setListMessage(null);
       setProjectTrigger(null);
       invalidate();
       focusOnRoute.current = true;
       setLocation(readLocation());
+      setNavigationId((id) => id + 1);
     };
     const clearBeforePageCache = (): void => {
       // A cached document can otherwise restore the still-mounted dialog.
       flushSync(() => setProjectTrigger(null));
     };
+    const scrollMode = window.history.scrollRestoration;
+    window.history.scrollRestoration = "manual";
     window.addEventListener("popstate", navigate);
     window.addEventListener("pagehide", clearBeforePageCache);
     return () => {
+      window.history.scrollRestoration = scrollMode;
       window.removeEventListener("popstate", navigate);
       window.removeEventListener("pagehide", clearBeforePageCache);
     };
   }, [invalidate]);
 
-  const navigate = (next: string): void => {
+  const navigate = (
+    next: string,
+    returnTo?: string,
+    message?: string,
+  ): void => {
+    setListMessage(message ?? null);
     setProjectTrigger(null);
     invalidate();
-    window.history.pushState({}, "", next);
+    const point = readReturnPoint();
+    const target = new URL(next, window.location.href);
+    const issue = target.searchParams.get("issue");
+    if (issue && point && issue === String(point.id) && !returnTo) {
+      window.history.pushState(
+        {
+          fromQueue: true,
+          asOf: point.asOf,
+          returnTo: window.location.pathname + window.location.search,
+        },
+        "",
+        next,
+      );
+    } else if (
+      issue &&
+      returnTo &&
+      window.history.state?.fromQueue === true &&
+      issue === new URLSearchParams(window.location.search).get("issue")
+    ) {
+      window.history.replaceState(
+        { ...window.history.state, returnTo },
+        "",
+        next,
+      );
+    } else window.history.pushState(returnTo ? { returnTo } : {}, "", next);
     focusOnRoute.current = true;
     setLocation(readLocation());
+    setNavigationId((id) => id + 1);
     if (!navigator.userAgent.includes("jsdom")) {
       window.scrollTo({ top: 0, behavior: "instant" });
     }
@@ -94,13 +167,14 @@ export function App({ api: suppliedApi, readOnly = false }: AppProps) {
 
   const route = issueRoute(location);
   return (
-    <>
+    <PreferencesContext value={preferences}>
       <a className="skip-link" href="#main-content">
         Skip to main content
       </a>
       {route === null ? (
         <IssueList
-          key={location.search}
+          listMessage={listMessage}
+          key={navigationId}
           api={api}
           projectNavigation={projectNavigation}
           batchGate={batchGate}
@@ -110,7 +184,8 @@ export function App({ api: suppliedApi, readOnly = false }: AppProps) {
         />
       ) : (
         <IssueDetail
-          key={`${String(route.issueId)}:${route.eventId ?? ""}`}
+          batchGate={batchGate}
+          key={navigationId}
           api={api}
           projectNavigation={projectNavigation}
           issueId={route.issueId}
@@ -126,14 +201,10 @@ export function App({ api: suppliedApi, readOnly = false }: AppProps) {
           api={api}
           onCreated={catalogue.mergeCreated}
           onDismiss={dismissCreate}
-          onOpenProject={(slug) =>
-            navigate(
-              `/?${new URLSearchParams({ project: slug, status: "unresolved" }).toString()}`,
-            )
-          }
+          onOpenProject={(slug) => applyScope({ kind: "single", slug })}
         />
       ) : null}
-    </>
+    </PreferencesContext>
   );
 }
 
@@ -161,7 +232,14 @@ function issueRoute(location: LocationState): IssueRoute | null {
   query.delete("issue");
   query.delete("event");
   query.delete("cursor");
-  const returnPath = query.has("project") ? `/?${query.toString()}` : undefined;
+  query.delete("asOf");
+  const stored: unknown = window.history.state?.returnTo;
+  const returnPath =
+    typeof stored === "string" && stored.startsWith("/?")
+      ? stored
+      : query.has("project") || query.has("scope")
+        ? "/?" + query.toString()
+        : undefined;
   return { issueId: Number(issueId), eventId, returnPath };
 }
 

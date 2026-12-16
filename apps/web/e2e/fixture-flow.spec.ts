@@ -50,7 +50,7 @@ test("fixture investigations and both download formats stay in the browser", asy
   await expect(page.getByRole("heading", { name: title })).toBeFocused();
   await expect(page).toHaveURL(/event=fixture-41-1/);
   const rail = page.getByRole("complementary", { name: "Occurrences" });
-  await expect(rail.getByRole("button", { pressed: true })).toContainText(
+  await expect(rail.getByLabel("Selected occurrence metadata")).toContainText(
     "11:31:00 UTC",
   );
   await expect(page.getByLabel("Selected occurrence metadata")).toContainText(
@@ -98,7 +98,8 @@ test("fixture investigations and both download formats stay in the browser", asy
     .getByText("Issues")
     .click();
   await expect(page).toHaveURL(`${baseURL}/?${combinedFilters.toString()}`);
-  await expect(page.getByRole("heading", { name: "Issues" })).toBeFocused();
+  await expect(page.getByRole("heading", { name: "Issues" })).toBeVisible();
+  await expect(row).toBeFocused();
   await page.getByRole("button", { name: "Billing Portal" }).click();
   await expect(
     page.getByRole("link", {
@@ -114,33 +115,44 @@ test("ordinary issue links open newest evidence and deep links select a retained
   page,
 }) => {
   await page.goto("/?project=intexuraos&status=unresolved");
-  await page.getByRole("link", { name: title }).click();
+  await expect(page.getByRole("link", { name: title })).toHaveCount(2);
+  await page
+    .getByRole("link", { name: title })
+    .and(page.locator('a[href*="issue=41"]'))
+    .click();
   const rail = page.getByRole("complementary", { name: "Occurrences" });
-  await expect(rail.getByRole("button", { pressed: true })).toContainText(
+  await expect(rail.getByLabel("Selected occurrence metadata")).toContainText(
     "11:56:00 UTC",
   );
-  expect(new URL(page.url()).searchParams.has("event")).toBe(false);
+  expect(new URL(page.url()).searchParams.get("event")).toBe("fixture-41-0");
 
   await page.goto("/organizations/example/issues/41/events/fixture-41-80/");
-  await expect(rail.getByRole("button", { pressed: true })).toContainText(
+  await expect(rail.getByLabel("Selected occurrence metadata")).toContainText(
     "2026-07-29 02:36:00 UTC",
   );
-  await expect(rail.getByRole("button", { name: "Load more" })).toBeVisible();
-  await rail.getByRole("button", { name: "Load more" }).click();
+  await rail.getByRole("button", { name: "History", exact: true }).click();
+  await expect(page.getByRole("option", { selected: true })).toContainText(
+    "fixture-41-80",
+  );
+  await page.getByRole("button", { name: "Load older" }).click();
+  await expect(page.getByRole("listbox").getByRole("option")).toHaveCount(60);
   await expect(
-    rail.getByRole("button", { name: /2026-07-29 02:36:00 UTC/ }),
+    page.getByRole("option", { name: /2026-07-29 02:36:00 UTC/ }),
   ).toHaveCount(1);
+  await page.keyboard.press("Escape");
 
   await page.goto("/organizations/example/issues/41/events/expired/");
   await expect(
     page.getByRole("heading", { name: "Occurrence no longer retained" }),
   ).toBeVisible();
-  await expect(rail.getByRole("button", { pressed: true })).toHaveCount(0);
+  await expect(
+    rail.getByRole("link", { name: /Download occurrence/ }),
+  ).toHaveCount(0);
   await expect(page.getByLabel("Selected occurrence metadata")).toHaveCount(0);
   await page
     .getByRole("button", { name: "Open latest retained occurrence" })
     .click();
-  await expect(rail.getByRole("button", { pressed: true })).toContainText(
+  await expect(rail.getByLabel("Selected occurrence metadata")).toContainText(
     "11:56:00 UTC",
   );
   await expect(page).toHaveURL(/event=fixture-41-0/);
@@ -161,16 +173,16 @@ test("keyboard and mobile batch actions stay on the fixture project", async ({
   await master.focus();
   await page.keyboard.press("Space");
   await expect(page.getByText("1 issue already resolved")).toBeVisible();
-  const resolve = page.getByRole("button", { name: "Resolve 3 issues" });
+  const resolve = page.getByRole("button", { name: "Resolve 4 issues" });
   await resolve.focus();
   await page.keyboard.press("Enter");
   await expect(
     page
       .getByRole("status")
-      .filter({ hasText: "Resolve: 3 confirmed, 1 already resolved." }),
+      .filter({ hasText: "Resolve: 4 confirmed, 1 already resolved." }),
   ).toBeFocused();
   await expect(
-    page.getByRole("button", { name: "Delete 4 issues" }),
+    page.getByRole("button", { name: "Delete 5 issues" }),
   ).toHaveCount(0);
 
   await page.setViewportSize({ width: 390, height: 844 });

@@ -2,9 +2,12 @@ import { describe, expect, it, vi } from "vitest";
 import type { IssueMutationResult, IssueStatus } from "./api/client.js";
 import { runIssueBatch } from "./batch-issues.js";
 
+const validator = '"' + "a".repeat(43) + '"';
 function targets(...ids: number[]) {
   return ids.map((id) => ({
     id,
+    validator,
+    projectSlug: "example",
     title: `Issue ${String(id)}`,
     status: "unresolved" as IssueStatus,
   }));
@@ -13,7 +16,7 @@ function targets(...ids: number[]) {
 function controlledMutation() {
   const held = new Map<number, (outcome: IssueMutationResult) => void>();
   const mutateIssue = vi.fn(
-    (_action: "delete" | "resolve", id: number) =>
+    (_action: "delete" | "resolve" | "reopen", id: number) =>
       new Promise<IssueMutationResult>((done) => held.set(id, done)),
   );
   return {
@@ -24,6 +27,56 @@ function controlledMutation() {
 }
 
 describe("batch runner", () => {
+  it("deduplicates the confirmation snapshot and never retries stale targets", async () => {
+    const mutateIssue = vi.fn().mockResolvedValue("stale");
+    const original = targets(41)[0]!;
+    const output = await runIssueBatch(
+      { mutateIssue },
+      "delete",
+      [original, original],
+      () => true,
+    );
+    expect(mutateIssue).toHaveBeenCalledExactlyOnceWith(
+      "delete",
+      41,
+      validator,
+    );
+    expect(output.map((row) => row.result)).toEqual(["stale"]);
+  });
+  it("only reopens resolved issues and reports skipped targets", async () => {
+    const mutateIssue = vi.fn().mockResolvedValue("confirmed");
+    const [first, second] = targets(41, 44);
+    const output = await runIssueBatch(
+      { mutateIssue },
+      "reopen",
+      [first!, { ...second!, status: "resolved" }],
+      () => true,
+    );
+    expect(mutateIssue).toHaveBeenCalledExactlyOnceWith(
+      "reopen",
+      44,
+      validator,
+    );
+    expect(output.map((row) => row.result)).toEqual(["skipped", "confirmed"]);
+  });
+  it("refuses mixed projects and conflicting conditions before dispatch", async () => {
+    for (const patch of [
+      { projectSlug: "different" },
+      { id: 41, validator: '"' + "b".repeat(43) + '"' },
+    ]) {
+      const [first, second] = targets(41, 42);
+      const mutateIssue = vi.fn().mockResolvedValue("confirmed");
+      const output = await runIssueBatch(
+        { mutateIssue },
+        "resolve",
+        [first!, { ...second!, ...patch }],
+        () => true,
+      );
+      expect(mutateIssue).not.toHaveBeenCalled();
+      expect(output.every((x) => x.result === "not-submitted")).toBe(true);
+    }
+  });
+
   it("deduplicates work, caps dispatch at three and records outcomes in snapshot order", async () => {
     const { api, complete } = controlledMutation();
     const progress = vi.fn();
@@ -94,7 +147,7 @@ describe("batch runner", () => {
       "skipped",
       "unknown",
     ]);
-    expect(mutateIssue.mock.calls).toEqual([["resolve", 2]]);
+    expect(mutateIssue.mock.calls).toEqual([["resolve", 2, validator]]);
     expect(await runIssueBatch(api, "delete", [], () => true)).toEqual([]);
   });
 });

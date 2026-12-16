@@ -5,6 +5,7 @@ import type { ErrorHubDatabase } from "./storage/database.js";
 import { registerEventRoutes } from "./api/events.js";
 import { registerExportRoutes } from "./api/exports.js";
 import { registerFacetRoutes } from "./api/facets.js";
+import { registerOperatorRoutes } from "./api/operator-routes.js";
 import { registerIssueRoutes } from "./api/issues.js";
 import { installPrivateRequestGuard } from "./api/private-request-guard.js";
 import {
@@ -52,6 +53,8 @@ export function createPrivateApp(options: PrivateAppOptions): FastifyInstance {
   });
   app.addHook("onRequest", (request, reply, done) => {
     markProvisionResponse(request, reply);
+    if (request.routeOptions.url?.startsWith("/api/operator/"))
+      reply.header("cache-control", "no-store");
     done();
   });
   installPrivateRequestGuard(app, options);
@@ -106,6 +109,7 @@ export function createPrivateApp(options: PrivateAppOptions): FastifyInstance {
     operations: options.operations,
     ...(options.secrets === undefined ? {} : { secrets: options.secrets }),
   });
+  registerOperatorRoutes(app, options.database, now);
   registerIssueRoutes(app, { database: options.database, now });
   registerEventRoutes(app, options.database, options.grafanaExploreUrl ?? null);
   registerFacetRoutes(app, options.database);
@@ -118,6 +122,21 @@ export function createPrivateApp(options: PrivateAppOptions): FastifyInstance {
     storageMayAccept: () =>
       options.operations.storageSafety.snapshot().acceptingIngest,
     now,
+  });
+  // Browsers transparently decode Content-Encoding before saving a download.
+  // Keep the legacy wire contract unless the UI requests the gzip file itself.
+  app.addHook("onSend", (request, reply, payload, done) => {
+    if (
+      request.routeOptions.url === "/api/issues/:id/download" &&
+      (request.query as { archive?: unknown }).archive === "gzip" &&
+      reply.statusCode === 200 &&
+      reply.getHeader("content-encoding") === "gzip"
+    ) {
+      reply.removeHeader("content-encoding");
+      reply.header("content-type", "application/gzip");
+      reply.header("cache-control", "no-store");
+    }
+    done(null, payload);
   });
   registerExportRoutes(app, {
     database: options.database,

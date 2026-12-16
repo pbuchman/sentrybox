@@ -10,6 +10,16 @@ the example deployments, and historical implementation records.
 - [Product and architecture contract](specification.md) — the stable,
   deployment-neutral scope, data model, behavior, and acceptance invariants.
 
+## SentryBox Refined
+
+This checkout includes the console and the [synthetic webhook investigation](../README.md#investigate-a-failing-webhook).
+Use the [local demo](../README.md#try-the-local-demo) to repeat it. The links
+below record the approved design and delivery process. For the behavior of
+an installed version, use the documentation at its release tag.
+
+- [Approved design](superpowers/specs/2026-12-13-sentrybox-refined-design.md) — operator workflows, data contracts, acceptance criteria and delivery rules.
+- [Implementation plans and audit coverage](superpowers/plans/2026-12-13-sentrybox-refined.md) — API, console, preview, independent review and release.
+
 ## Reference
 
 - [Image build inputs and verification](reference/image-builds.md) — pinned runtime, update procedure and measured clean rebuild results.
@@ -34,6 +44,7 @@ SentryBox deployment.
 - [Backup and recovery](examples/intexuraos-home-dev/runbooks/backup-and-recovery.md)
 - [Credential rotation](examples/intexuraos-home-dev/runbooks/credential-rotation.md)
 - [Automation acceptance](examples/intexuraos-home-dev/runbooks/automation-acceptance.md)
+- [Isolated preview and cleanup](examples/intexuraos-home-dev/runbooks/refined-preview.md)
 
 ## Historical
 

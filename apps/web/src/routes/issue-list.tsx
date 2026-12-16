@@ -1,3 +1,32 @@
+import { validValidator, type OperatorRow } from "../api/operator-contract.js";
+import { useQueueRefresh } from "../use-queue-refresh.js";
+import {
+  readReturnPoint,
+  saveReturnPoint,
+  type ReturnPoint,
+} from "../return-point.js";
+import { ignoresShortcut } from "../components/shortcut-help.js";
+import type { Refresh } from "../preferences.js";
+import { SavedViews } from "../components/saved-views.js";
+import { useIssuePage } from "../use-issue-page.js";
+import {
+  type ArchiveFailure,
+  archiveCheckWarning,
+  archiveKey,
+  visibleRows,
+  type LocalView,
+} from "../local-archive.js";
+import { dateProblem, statusProblem, viewParams } from "../issue-query.js";
+import { usePreferences } from "../preferences.js";
+import {
+  resolveScope,
+  canAct,
+  scopeIncludes,
+  scopeLabel,
+  scopeParams,
+  storedScope,
+  withAvailability,
+} from "../project-scope.js";
 import {
   useCallback,
   useEffect,
@@ -13,7 +42,7 @@ import type {
   OperatorApi,
   SystemStatus,
 } from "../api/client.js";
-import { runIssueBatch } from "../batch-issues.js";
+import { runIssueBatch, issueTarget, currentOwner } from "../batch-issues.js";
 import type { BatchGate } from "../use-batch-gate.js";
 import { ConfirmDeleteDialog } from "../components/confirm-delete-dialog.js";
 import {
@@ -24,25 +53,21 @@ import { IssueSelectionToolbar } from "../components/issue-selection-toolbar.js"
 import { AppShell } from "../components/app-shell.js";
 import { FilterBar } from "../components/filter-bar.js";
 import { Icon } from "../components/icons.js";
-import { IssueRow } from "../components/issue-row.js";
+import { QuickLook } from "../components/quick-look.js";
+import { IssueRow, type PreviewTarget } from "../components/issue-row.js";
 import { useMedia } from "../components/use-media.js";
-import { issueSort, type IssueSort } from "../issue-sort.js";
+import { issueSort } from "../issue-sort.js";
 import type { ProjectEntry } from "../api/project-contract.js";
 import type { ProjectNavigation } from "../use-project-catalogue.js";
 
 interface IssueListProps {
+  readonly listMessage: string | null;
   readonly api: OperatorApi;
   readonly projectNavigation: ProjectNavigation;
   readonly batchGate: BatchGate;
   readonly readOnly: boolean;
   readonly headingRef: (heading: HTMLHeadingElement | null) => void;
   readonly onNavigate: (path: string) => void;
-}
-
-interface ListState {
-  readonly items: readonly IssueListItem[];
-  readonly facets: Facets;
-  readonly nextCursor: string | null;
 }
 
 const EMPTY_FACETS: Facets = {
@@ -54,27 +79,44 @@ const EMPTY_FACETS: Facets = {
   status: [],
 };
 
+function outsideCount(rows: readonly OperatorRow[]) {
+  return rows.reduce(
+    (sum, row) => sum + (row.occurrenceCount - row.matchingCount),
+    0,
+  );
+}
+
 export function IssueList({
+  listMessage,
   api,
   projectNavigation,
   batchGate,
-  readOnly,
+  readOnly: preview,
   headingRef,
   onNavigate,
 }: IssueListProps) {
   const mobile = useMedia("(max-width: 760px)");
+  const [restore, setRestore] = useState(() => readReturnPoint() ?? undefined);
+  const pendingPoint = useRef<{ point: ReturnPoint; focus: boolean } | null>(
+    restore ? { point: restore, focus: true } : null,
+  );
+  const [notice, setNotice] = useState(listMessage);
   const [filters, setFilters] = useState(defaultFilters);
+  const [editing, setEditing] = useState(false);
   const [system, setSystem] = useState<SystemStatus | null>(null);
-  const [state, setState] = useState<ListState | null>(null);
-  const [error, setError] = useState(false);
-  const [retry, setRetry] = useState(0);
-  const [loadingMore, setLoadingMore] = useState(false);
-  const [loadMoreError, setLoadMoreError] = useState(false);
+  const [archiveFailure, setArchiveFailure] = useState<ArchiveFailure | null>(
+    null,
+  );
   const [selected, setSelected] = useState<ReadonlySet<number>>(
     () => new Set(),
   );
   const [unknown, setUnknown] = useState<ReadonlySet<number>>(() => new Set());
-  const [confirmIds, setConfirmIds] = useState<readonly number[] | null>(null);
+  const [confirmation, setConfirmation] = useState<
+    readonly OperatorRow[] | null
+  >(null);
+  const [reopened, setReopened] = useState<ReadonlySet<number>>(
+    () => new Set(),
+  );
   const [progress, setProgress] = useState<{
     action: IssueMutation;
     completed: number;
@@ -83,27 +125,59 @@ export function IssueList({
   const [feedback, setFeedback] = useState<IssueBatchFeedbackState | null>(
     null,
   );
-  const [refreshing, setRefreshing] = useState(false);
-  const [refreshFailed, setRefreshFailed] = useState(false);
   const [scopeNeedsRefresh, setScopeNeedsRefresh] = useState(false);
   const seenAbandonedDrains = useRef(batchGate.abandonedDrains);
   const summaryRef = useRef<HTMLDivElement>(null);
   const mainRef = useRef<HTMLElement>(null);
   const focusRequest = useRef<"delete" | "feedback" | number | null>(null);
-  const previousExtent = useRef(0);
-  const visibleExtent = useRef(0);
   const { invalidate: cancelBatch } = batchGate;
-  const requestScope = useRef<symbol | null>(null);
-  const activeProjectSlug = filters.get("project");
   const projects = projectNavigation.items;
-  const activeProject = projects?.find(
-    (project) => project.slug === activeProjectSlug,
+  const { prefs, change, source, expireArchive, beginResolve } =
+    usePreferences();
+  const context = useMemo(
+    () =>
+      withAvailability(
+        resolveScope(filters, projects, storedScope(prefs.lastScope)),
+        projectNavigation.unavailable,
+      ),
+    [projectNavigation.unavailable, projects, prefs.lastScope, filters],
   );
-  const hasActiveProject = activeProject !== undefined;
-
+  const activeProjectSlug =
+    context.scope?.kind === "single" ? context.scope.slug : null;
+  const queryProblem = statusProblem(filters) ?? dateProblem(filters);
+  const hasActiveProject =
+    context.scope !== null && filters.size > 0 && queryProblem === null;
+  // A draft suspends new actions. Only a change of authority or applied
+  // scope can abandon work that was already submitted.
+  const scopeReadOnly =
+    !context.owner || !canAct(context, context.owner, true, preview);
+  const readOnly = scopeReadOnly || editing || !!queryProblem;
+  const authorization = context.owner?.id;
+  const query = useMemo(() => {
+    const params = new URLSearchParams(filters);
+    if (activeProjectSlug !== null) params.set("project", activeProjectSlug);
+    return params;
+  }, [activeProjectSlug, filters]);
+  const queue = useIssuePage(
+    api,
+    hasActiveProject ? query : new URLSearchParams(),
+    restore,
+  );
+  const { page: state, refresh, loadMore, cancel } = queue;
+  const error = queue.failure === "initial";
+  const refreshing = queue.busy === "refresh";
+  const loadingMore = queue.busy === "more";
+  const refreshFailed = queue.failure === "refresh";
+  const loadMoreError = queue.failure === "more";
+  useLayoutEffect(() => {
+    setSelected(new Set());
+    setConfirmation(null);
+    setProgress(null);
+    setFeedback(null);
+    cancelBatch();
+  }, [authorization, cancelBatch, scopeReadOnly]);
   useLayoutEffect(
     () => () => {
-      requestScope.current = null;
       cancelBatch();
     },
     [cancelBatch],
@@ -111,7 +185,7 @@ export function IssueList({
 
   useLayoutEffect(() => {
     const target = focusRequest.current;
-    if (target === null || confirmIds !== null || progress !== null) return;
+    if (target === null || confirmation !== null || progress !== null) return;
     if (typeof target === "number" && refreshing) {
       summaryRef.current?.focus();
       return;
@@ -125,8 +199,11 @@ export function IssueList({
               ? "[data-issue-delete]"
               : `[data-issue-checkbox="${String(target)}"]`,
           );
-    (element ?? summaryRef.current)?.focus();
-  }, [confirmIds, progress, feedback, refreshing]);
+    (element && !element.hasAttribute("disabled")
+      ? element
+      : summaryRef.current
+    )?.focus();
+  }, [confirmation, progress, feedback, refreshing]);
 
   useEffect(() => {
     let active = true;
@@ -143,312 +220,546 @@ export function IssueList({
 
   const applyFilters = useCallback(
     (next: URLSearchParams): void => {
-      requestScope.current = null;
       cancelBatch();
-      previousExtent.current = 0;
+      setArchiveFailure(null);
+      setNotice(null);
       focusRequest.current = null;
       setSelected(new Set());
       setUnknown(new Set());
-      setConfirmIds(null);
+      setReopened(new Set());
+      setConfirmation(null);
       setProgress(null);
       setFeedback(null);
-      setRefreshing(false);
-      setRefreshFailed(false);
       setScopeNeedsRefresh(false);
-      canonicalizeProject(next);
+      pendingPoint.current = null;
+      setRestore(undefined);
       updateQuery(next);
-      setState(null);
-      setError(false);
-      setLoadingMore(false);
-      setLoadMoreError(false);
       setFilters(new URLSearchParams(next));
     },
     [cancelBatch],
   );
 
-  const selectProject = useCallback(
-    (slug: string): void => {
-      const next = new URLSearchParams();
-      next.set("project", slug);
-      next.set("status", "unresolved");
-      applyFilters(next);
-    },
-    [applyFilters],
-  );
-
-  const clearFilters = useCallback((): void => {
-    if (activeProjectSlug === null) return;
-    const next = new URLSearchParams([
-      ["project", activeProjectSlug],
-      ["status", "unresolved"],
-    ]);
-    applyFilters(next);
-  }, [activeProjectSlug, applyFilters]);
-
-  const loadMore = async (): Promise<void> => {
-    const scope = requestScope.current;
-    if (
-      scope === null ||
-      loadingMore ||
-      batchGate.busy ||
-      refreshing ||
-      refreshFailed ||
-      state === null ||
-      state.nextCursor === null
-    )
-      return;
-    setLoadingMore(true);
-    setLoadMoreError(false);
-    const next = apiFiltersFor(filters);
-    next.set("cursor", state.nextCursor);
-    try {
-      const page = await api.listIssues(next);
-      if (requestScope.current !== scope) return;
-      setState((current) => {
-        if (current === null) return null;
-        return {
-          ...current,
-          items: [...current.items, ...page.items],
-          nextCursor: page.nextCursor,
-        };
-      });
-    } catch {
-      if (requestScope.current === scope) setLoadMoreError(true);
-    } finally {
-      if (requestScope.current === scope) setLoadingMore(false);
-    }
-  };
-
-  const visible = uniqueProjectRows(state?.items ?? [], activeProjectSlug);
+  const auto =
+    context.scope && filters.size === 0
+      ? scopeParams(context.scope).toString()
+      : null;
   useLayoutEffect(() => {
-    visibleExtent.current = visible.length;
-  }, [visible.length]);
-  const eligible = visible.filter((item) => !unknown.has(item.id));
+    if (!auto) return;
+    const next = new URLSearchParams(auto);
+    next.set("status", "unresolved");
+    applyFilters(next);
+  }, [auto, applyFilters]);
+  const clearFilters = () => {
+    const next = new URLSearchParams();
+    for (const [key, value] of filters)
+      if (key === "scope" || key === "project") next.append(key, value);
+    next.set("status", "unresolved");
+    applyFilters(next);
+  };
+  const loaded = useMemo(
+    () =>
+      state?.items
+        .filter((row) => scopeIncludes(context, row.project))
+        .map((row) =>
+          reopened.has(row.id)
+            ? { ...row, status: "unresolved" as const, resolvedAt: null }
+            : row,
+        ) ?? [],
+    [state, context, reopened],
+  );
+  const view: LocalView =
+    filters.get("status") === "unresolved"
+      ? "open"
+      : (filters.get("status") as LocalView);
+  const archive = useMemo(() => new Set(prefs.archive), [prefs.archive]);
+  const visible = useMemo(
+    () => visibleRows(loaded, archive, view),
+    [loaded, archive, view],
+  );
+  const hiddenCount = loaded.filter(
+    (row) => row.status === "unresolved" && archive.has(archiveKey(row)),
+  ).length;
+  useEffect(() => {
+    if (!state) return;
+    const { from, observe } = state.archiveRead;
+    const incoming = state.items
+      .slice(from)
+      .filter((row) => scopeIncludes(context, row.project));
+    if (!observe(incoming)) setArchiveFailure("storage");
+  }, [state, context]);
+  const eligible = visible.filter(
+    (item) =>
+      !unknown.has(item.id) &&
+      validValidator(item.validator) &&
+      canAct(context, item.project, !editing, preview),
+  );
   const targets = eligible.filter((item) => selected.has(item.id));
   const resolvable = targets.filter(
     (item) => item.status === "unresolved",
   ).length;
+  const confirmed =
+    confirmation !== null &&
+    confirmation.length === targets.length &&
+    targets.every((row, index) => {
+      const frozen = confirmation[index];
+      return (
+        frozen?.id === row.id &&
+        frozen.project.slug === row.project.slug &&
+        frozen.createdAt === row.createdAt &&
+        frozen.generation === row.generation &&
+        frozen.validator === row.validator &&
+        frozen.status === row.status
+      );
+    });
+  useLayoutEffect(() => {
+    if (confirmation && !confirmed && !progress) setConfirmation(null);
+  }, [confirmation, confirmed, progress]);
   const abandonedDrain =
     seenAbandonedDrains.current !== batchGate.abandonedDrains;
   const interactionDisabled =
-    batchGate.busy || refreshing || scopeNeedsRefresh || abandonedDrain;
+    batchGate.busy ||
+    refreshing ||
+    refreshFailed ||
+    scopeNeedsRefresh ||
+    abandonedDrain;
   const cancelConfirmation = useCallback(() => {
     focusRequest.current = "delete";
-    setConfirmIds(null);
+    setConfirmation(null);
   }, []);
 
-  const refreshResults = useCallback(async (): Promise<void> => {
-    const generation = Symbol();
-    requestScope.current = generation;
-    setLoadingMore(false);
-    setLoadMoreError(false);
-    setRefreshing(true);
-    setRefreshFailed(false);
-    setError(false);
-    const isCurrent = () => requestScope.current === generation;
-    try {
-      const sort = issueSort(filters.get("sort"));
-      const [page, facets] = await Promise.all([
-        listForSort(
-          api,
-          apiFiltersFor(filters),
-          sort,
-          isCurrent,
-          previousExtent.current,
-        ),
-        api.getFacets(facetCatalogScope(filters)),
-      ]);
-      if (!isCurrent()) return;
-      const items = uniqueProjectRows(
-        sortIssues(page.items, sort),
-        activeProjectSlug,
-      );
-      const currentIds = new Set(items.map((item) => item.id));
-      setSelected(
-        (current) => new Set([...current].filter((id) => currentIds.has(id))),
-      );
-      setUnknown(new Set());
-      setScopeNeedsRefresh(false);
-      setError(false);
-      setState({ items, facets, nextCursor: page.nextCursor });
-    } catch {
-      if (isCurrent()) setRefreshFailed(true);
-    } finally {
-      if (isCurrent()) setRefreshing(false);
-    }
-  }, [activeProjectSlug, api, filters]);
+  function setArchive(hide: boolean) {
+    if (readOnly || interactionDisabled) return;
+    const saved = change(({ archive }) => {
+      const next = new Set(archive);
+      for (const row of targets) {
+        if (
+          row.status !== "unresolved" ||
+          !canAct(context, row.project, !editing, preview)
+        )
+          continue;
+        if (hide) next.add(archiveKey(row));
+        else next.delete(archiveKey(row));
+      }
+      return { archive: [...next] };
+    });
+    setArchiveFailure(saved ? null : "storage");
+    if (saved) setSelected(new Set());
+  }
+
+  const refreshResults = useCallback(async () => {
+    const incoming = await refresh();
+    if (!incoming) return;
+    setUnknown(new Set());
+    setReopened(new Set());
+    setScopeNeedsRefresh(false);
+  }, [refresh]);
 
   useEffect(() => {
-    const mustRevalidate =
-      seenAbandonedDrains.current !== batchGate.abandonedDrains;
+    if (seenAbandonedDrains.current === batchGate.abandonedDrains) return;
     seenAbandonedDrains.current = batchGate.abandonedDrains;
-    if (activeProjectSlug === null || !hasActiveProject) {
-      setState(null);
-      return;
-    }
-    if (mustRevalidate) {
-      // The new route may have read before the previous route's writes settled.
-      // Let this effect own the new generation, including when its catalog
-      // becomes available in the very same commit as the abandoned drain.
-      setScopeNeedsRefresh(true);
-      previousExtent.current = visibleExtent.current;
-      void refreshResults();
-      const scope = requestScope.current;
-      return () => {
-        if (requestScope.current === scope) requestScope.current = null;
-      };
-    }
-    const scope = Symbol();
-    requestScope.current = scope;
-    const isCurrent = () => requestScope.current === scope;
-    setError(false);
-    setRefreshing(false);
-    setRefreshFailed(false);
-    setState(null);
-    const sort = issueSort(filters.get("sort"));
-    const apiFilters = apiFiltersFor(filters);
-    const facetsRequest = api.getFacets(facetCatalogScope(filters));
-    void Promise.all([
-      listForSort(api, apiFilters, sort, isCurrent),
-      facetsRequest,
-    ])
-      .then(([page, facets]) => {
-        if (!isCurrent()) return;
-        setScopeNeedsRefresh(false);
-        setState({
-          items: sortIssues(page.items, sort),
-          facets,
-          nextCursor: page.nextCursor,
-        });
-      })
-      .catch(() => {
-        if (isCurrent()) setError(true);
-      });
-    return () => {
-      if (isCurrent()) requestScope.current = null;
-    };
-  }, [
-    activeProjectSlug,
-    api,
-    batchGate.abandonedDrains,
-    hasActiveProject,
-    filters,
-    refreshResults,
-    retry,
-  ]);
+    if (!hasActiveProject) return;
+    setScopeNeedsRefresh(true);
+    void refreshResults();
+  }, [batchGate.abandonedDrains, hasActiveProject, refreshResults]);
 
   const startBatch = async (action: IssueMutation): Promise<void> => {
     if (readOnly || interactionDisabled || targets.length === 0) return;
-    // Recheck the rendered scope and the exact dialog snapshot before touching the API.
+    const owner = context.owner;
     if (
-      action === "delete" &&
-      (confirmIds?.length !== targets.length ||
-        targets.some((item) => !confirmIds.includes(item.id)))
+      !owner ||
+      targets.some((row) => !canAct(context, row.project, !editing, preview))
     )
       return;
-    if (action === "resolve" && resolvable === 0) return;
+    if (action === "delete" && !confirmed) return;
+    if (action === "resolve" && !resolvable) return;
+    if (action === "reopen" && resolvable === targets.length) return;
+    const submitted = action === "delete" ? confirmation! : targets;
+    const snapshot = submitted.map((row) => issueTarget(row, row.validator));
     const lease = batchGate.acquire();
     if (lease === null) return;
-    previousExtent.current = visible.length;
-    requestScope.current = null; // Includes older same-scope Load more calls.
-    setLoadingMore(false);
-    setLoadMoreError(false);
+    cancel();
     setFeedback(null);
-    setRefreshFailed(false);
     setProgress({ action, completed: 0, total: targets.length });
+    const checkResolve =
+      action === "resolve" ? beginResolve(api, lease.signal) : null;
     try {
+      const permitted = await currentOwner(api, owner, lease.signal);
+      if (!lease.isCurrent()) return;
+      if (!permitted) projectNavigation.onRetry();
       const outcomes = await runIssueBatch(
         api,
         action,
-        targets,
-        lease.isCurrent,
+        snapshot,
+        () => permitted && lease.isCurrent(),
         (completed) => {
           if (lease.isCurrent())
             setProgress({ action, completed, total: targets.length });
         },
       );
       if (!lease.isCurrent()) return;
-      const hidden = new Set(
+      const committed = outcomes
+        .filter(({ result }) => result === "confirmed")
+        .map(({ target }) => target.id);
+      const removed = new Set(
         outcomes
           .filter(
             ({ result }) =>
               result === "missing" ||
-              (result === "confirmed" &&
-                (action === "delete" ||
-                  filters.get("status") === "unresolved")),
+              (result === "confirmed" && action === "delete"),
           )
           .map(({ target }) => target.id),
       );
-      const resolved = new Set(
+      const hidden =
+        view === "all" ? removed : new Set([...removed, ...committed]);
+      const resolved = new Set(action === "resolve" ? committed : []);
+      if (checkResolve && resolved.size) {
+        const problem = await checkResolve(
+          submitted.filter((row) => resolved.has(row.id)),
+        );
+        if (!lease.isCurrent()) return;
+        if (problem) setArchiveFailure(problem);
+      }
+      if (action === "reopen") setReopened(new Set(committed));
+      const rejected = new Set(
         outcomes
-          .filter(
-            ({ result }) => action === "resolve" && result === "confirmed",
-          )
+          .filter(({ result }) => result === "rejected")
           .map(({ target }) => target.id),
       );
-      const rejected = outcomes.filter(({ result }) => result === "rejected");
       setUnknown(
         (current) =>
           new Set([
             ...current,
             ...outcomes
-              .filter(({ result }) => result === "unknown")
+              .filter(
+                ({ result }) => result === "unknown" || result === "stale",
+              )
               .map(({ target }) => target.id),
           ]),
       );
-      setSelected(new Set(rejected.map(({ target }) => target.id)));
-      setState((current) =>
-        current === null
-          ? null
-          : {
-              ...current,
-              items: current.items
-                .filter((item) => !hidden.has(item.id))
-                .map((item) =>
-                  resolved.has(item.id)
-                    ? { ...item, status: "resolved" }
-                    : item,
-                ),
-            },
+      setSelected(
+        (current) => new Set([...current].filter((id) => rejected.has(id))),
       );
+      queue.reconcile(hidden, resolved);
+      // Leaving the Resolved view on Reopen does not expire a new archive.
+      // Match only the identities frozen for this batch against current storage.
+      const expired = submitted.filter((row) => removed.has(row.id));
+      if (expired.length && !expireArchive(expired))
+        setArchiveFailure("storage");
       setFeedback({ action, outcomes });
-      focusRequest.current = rejected[0]?.target.id ?? "feedback";
-      setConfirmIds(null);
+      focusRequest.current =
+        outcomes.find(
+          (o) =>
+            o.result === "rejected" ||
+            o.result === "stale" ||
+            o.result === "unknown",
+        )?.target.id ?? "feedback";
+      setConfirmation(null);
       setProgress(null);
       void refreshResults();
     } finally {
+      // An interrupted batch can still have committed writes. Refresh an open
+      // chooser once when the entire batch drains, even across a route change.
+      projectNavigation.invalidateCounts();
       lease.release();
     }
   };
 
+  const lastSelection = useRef<number | null>(null);
+  useLayoutEffect(() => {
+    // Storage events can hide rows without changing the query. A draft
+    // temporarily disables visible rows and must preserve their selection.
+    if (!selected.size) {
+      lastSelection.current = null;
+      return;
+    }
+    const ids = new Set(visible.map((row) => row.id));
+    if (lastSelection.current !== null && !ids.has(lastSelection.current))
+      lastSelection.current = null;
+    const remaining = [...selected].filter((id) => ids.has(id));
+    if (remaining.length !== selected.size) setSelected(new Set(remaining));
+  }, [selected, visible]);
   function selectionFor(item: IssueListItem) {
     return readOnly
       ? undefined
       : {
           checked: selected.has(item.id),
-          disabled: interactionDisabled || unknown.has(item.id),
-          onToggle() {
+          disabled:
+            interactionDisabled || !eligible.some((row) => row.id === item.id),
+          onToggle(range: boolean) {
             if (
               interactionDisabled ||
               unknown.has(item.id) ||
               item.project.slug !== activeProjectSlug
             )
               return;
+            const anchor = range
+              ? eligible.findIndex((row) => row.id === lastSelection.current)
+              : -1;
+            const end = eligible.findIndex((row) => row.id === item.id);
+            if (end < 0) return;
+            const rangeRows =
+              anchor < 0
+                ? [item]
+                : eligible.slice(
+                    Math.min(anchor, end),
+                    Math.max(anchor, end) + 1,
+                  );
+            lastSelection.current = item.id;
             setSelected((current) => {
               const next = new Set(current);
-              if (next.has(item.id)) next.delete(item.id);
-              else next.add(item.id);
+              for (const row of rangeRows) {
+                if (current.has(item.id)) next.delete(row.id);
+                else next.add(row.id);
+              }
               return next;
             });
           },
         };
   }
 
-  const projectName = activeProject?.name ?? null;
-  const resultLabel = useMemo(() => {
-    if (state === null) return "";
-    return `${String(visible.length)} issue${visible.length === 1 ? "" : "s"}${state.nextCursor === null ? "" : "+"}`;
-  }, [state, visible.length]);
+  const [peek, setPeek] = useState<PreviewTarget | null>(null);
+  const previewTimer = useRef<number | undefined>(undefined);
+  const holdPreview = useCallback(
+    () => window.clearTimeout(previewTimer.current),
+    [],
+  );
+  const dismissPreview = useCallback(() => {
+    holdPreview();
+    if (
+      peek?.explicit &&
+      peek.anchor.isConnected &&
+      document.activeElement?.closest(".quick-look")
+    )
+      peek.anchor.focus({ preventScroll: true });
+    setPeek(null);
+  }, [holdPreview, peek]);
+  const leavePreview = useCallback(() => {
+    holdPreview();
+    if (!peek?.explicit)
+      previewTimer.current = window.setTimeout(() => setPeek(null), 140);
+  }, [holdPreview, peek]);
+  function openPreview(target: PreviewTarget) {
+    holdPreview();
+    if (target.explicit) {
+      setPeek(peek?.explicit && peek.anchor === target.anchor ? null : target);
+    } else if (!peek?.explicit) {
+      if (peek && peek.anchor !== target.anchor) setPeek(null);
+      previewTimer.current = window.setTimeout(() => setPeek(target), 320);
+    }
+  }
+  useLayoutEffect(() => {
+    setPeek(null);
+    return holdPreview;
+  }, [holdPreview, filters, progress, confirmation, editing, state?.asOf]);
+  const paused =
+    editing ||
+    selected.size > 0 ||
+    !!confirmation ||
+    progress !== null ||
+    batchGate.busy ||
+    abandonedDrain ||
+    scopeNeedsRefresh ||
+    projectNavigation.unavailable;
+  const signal = useQueueRefresh(api, queue, paused, prefs.refresh);
+  const detailFilters = useMemo(() => {
+    const next = new URLSearchParams(filters);
+    const period = next.get("window");
+    if (period && period !== "all" && period !== "custom" && state)
+      next.set("asOf", state.asOf);
+    return next;
+  }, [filters, state]);
+  function anchorFor(id?: number): ReturnPoint | null {
+    if (!state) return null;
+    const rows = Array.from(
+      mainRef.current?.querySelectorAll<HTMLElement>("[data-issue-row]") ?? [],
+    );
+    const index =
+      id !== undefined
+        ? rows.findIndex((item) => Number(item.dataset.issueRow) === id)
+        : rows.findIndex((item) => item.getBoundingClientRect().top >= 44);
+    const target = rows[index];
+    return target
+      ? {
+          id: Number(target.dataset.issueRow),
+          index,
+          depth: state.depth,
+          offset: target.getBoundingClientRect().top,
+          asOf: state.asOf,
+        }
+      : null;
+  }
+  function visit(path: string, id: number) {
+    const anchor = anchorFor(id);
+    if (anchor) saveReturnPoint(anchor);
+    onNavigate(path);
+  }
+
+  function manualRefresh() {
+    if (!state || queue.busy || batchGate.busy || editing) return;
+    const anchor = anchorFor();
+    // Preserve a reading position on a scrolled page, without moving focus
+    // from the keyboard user's chosen refresh control.
+    if (anchor && window.scrollY > 0)
+      pendingPoint.current = { point: anchor, focus: false };
+    setSelected(new Set());
+    setConfirmation(null);
+    dismissPreview();
+    void refreshResults();
+  }
+
+  useLayoutEffect(() => {
+    const pending = pendingPoint.current;
+    if (!pending || !state || queue.busy || queue.failure || !mainRef.current)
+      return;
+    pendingPoint.current = null;
+    const { point, focus } = pending;
+    const rows = Array.from(
+      mainRef.current.querySelectorAll<HTMLElement>("[data-issue-row]"),
+    );
+    const row =
+      rows.find((el) => Number(el.dataset.issueRow) === point.id) ??
+      rows[Math.min(point.index, rows.length - 1)];
+    if (focus) {
+      const link = row?.querySelector<HTMLAnchorElement>("a");
+      (link ?? mainRef.current.querySelector("h1"))?.focus({
+        preventScroll: true,
+      });
+    }
+    if (!navigator.userAgent.includes("jsdom")) {
+      const offset = Math.max(
+        44,
+        Math.min(point.offset, innerHeight - (row?.offsetHeight ?? 0) - 4),
+      );
+      window.scrollTo({
+        top: row
+          ? window.scrollY + row.getBoundingClientRect().top - offset
+          : 0,
+        behavior: "instant",
+      });
+    }
+  }, [state, queue.busy, queue.failure]);
+
+  useEffect(() => {
+    function shortcuts(e: KeyboardEvent) {
+      if (e.key === "Escape") holdPreview();
+      if (
+        !prefs.shortcuts ||
+        ignoresShortcut(e) ||
+        e.shiftKey ||
+        (e.repeat && e.key === " ")
+      )
+        return;
+      const main = mainRef.current;
+      if (!main) return;
+      const target = e.target;
+      if (
+        target instanceof HTMLElement &&
+        target !== document.body &&
+        (!main.contains(target) ||
+          target.closest("button,summary,[contenteditable]"))
+      )
+        return;
+      if (e.key === "/") {
+        const input = main.querySelector<HTMLInputElement>(
+          'input[type="search"]',
+        );
+        if (input) {
+          e.preventDefault();
+          input.focus();
+        }
+        return;
+      }
+      const links = Array.from(
+        main.querySelectorAll<HTMLAnchorElement>("[data-issue-row] a"),
+      );
+      const index = links.indexOf(document.activeElement as HTMLAnchorElement);
+      if (e.key === " " && index >= 0) {
+        const box = links[index]
+          ?.closest("[data-issue-row]")
+          ?.querySelector<HTMLInputElement>("[data-issue-checkbox]");
+        if (box && !box.disabled) {
+          e.preventDefault();
+          box.click();
+        }
+      }
+      if ((e.key === "j" || e.key === "k") && links.length) {
+        e.preventDefault();
+        const next =
+          index < 0
+            ? e.key === "j"
+              ? 0
+              : links.length - 1
+            : Math.min(
+                links.length - 1,
+                Math.max(0, index + (e.key === "j" ? 1 : -1)),
+              );
+        const link = links[next]!;
+        link.focus({ preventScroll: true });
+        link
+          .closest("[data-issue-row]")
+          ?.scrollIntoView?.({ block: "nearest", behavior: "instant" });
+      }
+    }
+    function keepFocusedRow() {
+      const target = document.activeElement;
+      if (target instanceof HTMLElement && mainRef.current?.contains(target)) {
+        target
+          .closest("[data-issue-row]")
+          ?.scrollIntoView?.({ block: "nearest", behavior: "instant" });
+      }
+    }
+    window.addEventListener("keydown", shortcuts);
+    window.addEventListener("resize", keepFocusedRow);
+    return () => {
+      window.removeEventListener("keydown", shortcuts);
+      window.removeEventListener("resize", keepFocusedRow);
+    };
+  }, [prefs.shortcuts, holdPreview]);
+
+  const dockNotice = mobile && !readOnly && targets.length > 0;
+  const refreshNotice =
+    signal.stale || signal.offline ? (
+      <p role="status" className="queue-signal">
+        {signal.offline
+          ? "Offline. Results may be stale."
+          : "Refresh unavailable. Results may be stale."}{" "}
+        <button
+          type="button"
+          className="button"
+          disabled={signal.offline || paused}
+          onClick={() => void signal.check()}
+        >
+          Retry
+        </button>
+      </p>
+    ) : signal.updates ? (
+      <div role="status" className="queue-signal">
+        <button
+          className="button"
+          type="button"
+          disabled={interactionDisabled || editing}
+          onClick={manualRefresh}
+        >
+          Updates available
+        </button>
+      </div>
+    ) : null;
+
+  const projectName = scopeLabel(context);
+  const resultLabel =
+    String(loaded.length) +
+    " loaded · " +
+    String(visible.length) +
+    " visible · " +
+    String(hiddenCount) +
+    " archived here";
+  const hiddenPage =
+    loaded.length > 0 && view === "open" && visible.length === 0;
+  const showAll = () => {
+    const next = new URLSearchParams(filters);
+    next.set("status", "all");
+    applyFilters(next);
+  };
 
   if (projects === null && !projectNavigation.unavailable) {
     return <LoadingScreen label="Loading projects…" />;
@@ -466,18 +777,33 @@ export function IssueList({
 
   return (
     <AppShell
-      projects={projects}
-      onNewProject={projectNavigation.onCreate}
-      activeProjectSlug={activeProjectSlug}
+      navigation={projectNavigation}
+      state={context}
       system={system}
-      onSelectProject={selectProject}
+      queueStatus={!mobile && context.scope ? refreshNotice : null}
     >
       <main ref={mainRef} id="main-content" className="issues-page">
-        {activeProject === undefined ? (
+        {context.reason ? (
+          <div className="scope-note" role="status">
+            {context.reason}{" "}
+            {projectNavigation.unavailable ? (
+              <button
+                className="button"
+                type="button"
+                onClick={projectNavigation.onRetry}
+              >
+                Retry
+              </button>
+            ) : null}
+          </div>
+        ) : null}
+        {!context.scope ? (
           <ProjectChooser
             headingRef={headingRef}
             projects={projects}
-            onSelectProject={selectProject}
+            onSelectProject={(slug) =>
+              projectNavigation.apply({ kind: "single", slug })
+            }
           />
         ) : (
           <>
@@ -486,20 +812,84 @@ export function IssueList({
               <h1 ref={headingRef} tabIndex={-1}>
                 Issues
               </h1>
+              {state && visible.length > 0 ? (
+                <p className="result-count" id="result-count">
+                  {resultLabel}
+                </p>
+              ) : null}
+              <div className="queue-refresh">
+                <button
+                  className="button"
+                  title="Refresh issues"
+                  type="button"
+                  disabled={!state || !!queue.busy || batchGate.busy || editing}
+                  aria-label="Refresh issues"
+                  aria-busy={refreshing}
+                  onClick={manualRefresh}
+                >
+                  <svg
+                    width="16"
+                    height="16"
+                    viewBox="0 0 24 24"
+                    fill="none"
+                    stroke="currentColor"
+                    strokeWidth="1.8"
+                    aria-hidden="true"
+                  >
+                    <path d="M20 4v6h-6M4 20v-6h6M20 10a8.5 8.5 0 0 0-15-3M4 14a8.5 8.5 0 0 0 15 3" />
+                  </svg>
+                </button>
+                <select
+                  aria-label="Automatic refresh"
+                  title="Automatic refresh"
+                  value={prefs.refresh}
+                  onChange={(e) =>
+                    change({ refresh: Number(e.target.value) as Refresh })
+                  }
+                >
+                  {[0, 15, 30, 60, 300].map((n) => (
+                    <option key={n} value={n}>
+                      {n ? String(n) + " s" : "Off"}
+                    </option>
+                  ))}
+                </select>
+              </div>
+              <SavedViews
+                applied={filters}
+                open={(next) => onNavigate("/?" + next.toString())}
+              />
             </header>
             <FilterBar
+              projects={projects}
+              bounds={state ? { from: state.from, to: state.to } : undefined}
+              onEditing={setEditing}
+              onSwitch={(slug, id) =>
+                onNavigate(
+                  "/?" +
+                    new URLSearchParams({
+                      project: slug,
+                      status: "all",
+                      issueId: id,
+                    }).toString(),
+                )
+              }
               facets={state?.facets ?? EMPTY_FACETS}
               filters={filters}
               onApply={applyFilters}
               onClear={clearFilters}
             />
+            {notice ? (
+              <p role="status" className="action-feedback">
+                {notice}
+              </p>
+            ) : null}
             <IssueBatchFeedback
               summaryRef={summaryRef}
               feedback={feedback}
               progress={
                 progress === null
                   ? null
-                  : `${progress.action === "resolve" ? "Resolving" : "Deleting"} issues: ${String(progress.completed)} of ${String(progress.total)} processed.`
+                  : `${progress.action === "resolve" ? "Resolving" : progress.action === "reopen" ? "Reopening" : "Deleting"} issues: ${String(progress.completed)} of ${String(progress.total)} processed.`
               }
               refreshFailed={refreshFailed}
               onRefresh={() => void refreshResults()}
@@ -507,16 +897,21 @@ export function IssueList({
             {batchGate.busy && progress === null ? (
               <p role="status">Waiting for the previous batch to finish.</p>
             ) : null}
-            {confirmIds !== null && projectName !== null ? (
+            {confirmation !== null && projectName !== null ? (
               <ConfirmDeleteDialog
-                eventCount={0}
-                batch={{ count: confirmIds.length, project: projectName }}
+                owner={activeProjectSlug ?? ""}
+                outsideCount={outsideCount(confirmation)}
+                eventCount={confirmation.reduce(
+                  (sum, target) => sum + target.occurrenceCount,
+                  0,
+                )}
+                batch={{ count: confirmation.length, project: projectName }}
                 pending={progress !== null}
                 onCancel={cancelConfirmation}
                 onConfirm={() => void startBatch("delete")}
               />
             ) : null}
-            {state === null && !error && !refreshFailed ? (
+            {state === null && !error && !refreshFailed && !queryProblem ? (
               <IssueSkeleton
                 label={
                   filters.has("sort")
@@ -529,103 +924,194 @@ export function IssueList({
               <ErrorPanel
                 title="Issues could not be loaded"
                 message="Check the private deployment connection and try again."
-                onRetry={() => setRetry((value) => value + 1)}
+                onRetry={() => void queue.restart()}
               />
             ) : null}
-            {state !== null && visible.length === 0 ? (
+            {archiveFailure ? (
+              <p role="alert">
+                {archiveFailure === "unverified"
+                  ? archiveCheckWarning
+                  : "Archive not saved. Check browser storage and try again."}
+              </p>
+            ) : null}
+            {hiddenCount > 0 ? (
+              <p className="archive-note">
+                Hidden on this browser. Events and notifications continue.
+              </p>
+            ) : null}
+            {state !== null &&
+            !visible.length &&
+            !refreshing &&
+            !refreshFailed ? (
               <div className="empty-state">
-                <h2>No issues match these filters</h2>
-                <p>
-                  Clear the current filters to return to open issues in this
-                  project.
-                </p>
-                <button
-                  className="button button-primary"
-                  type="button"
-                  onClick={clearFilters}
-                >
-                  Clear filters
-                </button>
+                <p>{resultLabel}</p>
+                {hiddenPage ? (
+                  <>
+                    <h2>Loaded issues are archived here</h2>
+                    <button type="button" className="button" onClick={showAll}>
+                      Show all
+                    </button>
+                  </>
+                ) : state.empty === "retention" ? (
+                  <>
+                    <h2>No retained events</h2>
+                    <p>Check your integration or choose a different project.</p>
+                    <button
+                      className="button"
+                      type="button"
+                      onClick={() => void refreshResults()}
+                    >
+                      Check again
+                    </button>
+                  </>
+                ) : state.empty === "resolved" ? (
+                  <>
+                    <h2>Only resolved issues</h2>
+                    <button type="button" className="button" onClick={showAll}>
+                      Show all
+                    </button>
+                  </>
+                ) : view === "archived" && loaded.length ? (
+                  <>
+                    <h2>No archived issues in these results</h2>
+                    <button
+                      type="button"
+                      className="button"
+                      onClick={clearFilters}
+                    >
+                      Show open issues
+                    </button>
+                  </>
+                ) : (
+                  <>
+                    <h2>No issues match these filters</h2>
+                    <p>Clear filters to return to open issues.</p>
+                    <button
+                      className="button button-primary"
+                      type="button"
+                      onClick={clearFilters}
+                    >
+                      Clear filters
+                    </button>
+                  </>
+                )}
               </div>
             ) : null}
             {state !== null && visible.length > 0 ? (
-              <section className="issue-results" aria-labelledby="result-count">
-                <p id="result-count" className="result-count">
-                  {resultLabel}
-                </p>
-                {!readOnly ? (
-                  <IssueSelectionToolbar
-                    displayed={eligible.length}
-                    selected={targets.length}
-                    resolvable={resolvable}
-                    disabled={interactionDisabled}
-                    onToggleAll={() =>
-                      setSelected(
-                        targets.length === eligible.length
-                          ? new Set()
-                          : new Set(eligible.map((item) => item.id)),
-                      )
-                    }
-                    onClear={() => setSelected(new Set())}
-                    onResolve={() => void startBatch("resolve")}
-                    onDelete={() =>
-                      setConfirmIds(targets.map((item) => item.id))
+              <div
+                role={mobile ? "region" : "table"}
+                className={"issue-results" + (readOnly ? " read-only" : "")}
+                aria-label="Issues"
+                aria-describedby="result-count"
+              >
+                <IssueSelectionToolbar
+                  mobile={mobile}
+                  refreshNotice={dockNotice ? refreshNotice : null}
+                  readOnly={readOnly}
+                  dateLabel={
+                    (filters.get("sort")?.startsWith("first-")
+                      ? "First seen"
+                      : "Last seen") +
+                    (loaded.some(
+                      (item) => item.matchingCount !== item.occurrenceCount,
+                    )
+                      ? " · matching"
+                      : "")
+                  }
+                  displayed={eligible.length}
+                  selected={targets.length}
+                  resolvable={resolvable}
+                  reopenOutsideCount={outsideCount(
+                    targets.filter((row) => row.status === "resolved"),
+                  )}
+                  archivable={
+                    targets.filter(
+                      (row) =>
+                        row.status === "unresolved" &&
+                        !archive.has(archiveKey(row)),
+                    ).length
+                  }
+                  restorable={
+                    targets.filter(
+                      (row) =>
+                        row.status === "unresolved" &&
+                        archive.has(archiveKey(row)),
+                    ).length
+                  }
+                  onArchive={setArchive}
+                  disabled={interactionDisabled}
+                  onToggleAll={() =>
+                    setSelected(
+                      targets.length === eligible.length
+                        ? new Set()
+                        : new Set(eligible.map((item) => item.id)),
+                    )
+                  }
+                  onClear={() => setSelected(new Set())}
+                  onResolve={() => void startBatch("resolve")}
+                  onReopen={() => void startBatch("reopen")}
+                  matchingCount={targets.reduce(
+                    (sum, row) => sum + row.matchingCount,
+                    0,
+                  )}
+                  eventCount={targets.reduce(
+                    (sum, row) => sum + row.occurrenceCount,
+                    0,
+                  )}
+                  onDelete={() => setConfirmation(targets)}
+                />
+                {visible.map((issue) => (
+                  <IssueRow
+                    key={issue.id}
+                    issue={issue}
+                    variant={mobile ? "card" : "table"}
+                    selection={selectionFor(issue)}
+                    filters={detailFilters}
+                    onNavigate={(path) => visit(path, issue.id)}
+                    onPreview={openPreview}
+                    onLeave={leavePreview}
+                    archived={archive.has(archiveKey(issue))}
+                    chartFrom={state.chartFrom}
+                    chartTo={state.chartTo}
+                    serverTime={
+                      source === "fixture"
+                        ? state.first.serverTime
+                        : (signal.serverTime ?? state.serverTime)
                     }
                   />
+                ))}
+                {peek && visible.includes(peek.row) ? (
+                  <QuickLook
+                    key={String(peek.row.id) + peek.row.matchingEventId}
+                    api={api}
+                    row={peek.row}
+                    anchor={peek.anchor}
+                    dismiss={dismissPreview}
+                    hold={holdPreview}
+                    leave={leavePreview}
+                  />
                 ) : null}
-                {!mobile ? (
-                  <table
-                    aria-label="Issues"
-                    className={readOnly ? undefined : "issues-selectable-table"}
-                  >
-                    <thead>
-                      <tr>
-                        {readOnly ? null : (
-                          <th className="issue-selection-cell">
-                            <span className="sr-only">Select</span>
-                          </th>
-                        )}
-                        <th className="severity-cell">
-                          <span className="sr-only">Severity</span>
-                        </th>
-                        <th>Issue</th>
-                        <th>Events</th>
-                        <th>Last activity</th>
-                        <th className="row-action-cell">
-                          <span className="sr-only">Open</span>
-                        </th>
-                      </tr>
-                    </thead>
-                    <tbody>
-                      {visible.map((issue) => (
-                        <IssueRow
-                          key={issue.id}
-                          issue={issue}
-                          filters={filters}
-                          selection={selectionFor(issue)}
-                          variant="table"
-                          onNavigate={onNavigate}
-                        />
-                      ))}
-                    </tbody>
-                  </table>
-                ) : (
-                  <div className="issue-card-list" aria-label="Issues">
-                    {visible.map((issue) => (
-                      <IssueRow
-                        key={issue.id}
-                        issue={issue}
-                        filters={filters}
-                        selection={selectionFor(issue)}
-                        variant="card"
-                        onNavigate={onNavigate}
-                      />
-                    ))}
-                  </div>
-                )}
-              </section>
+              </div>
             ) : null}
-            {loadMoreError ? (
+            {queue.failure === "restart" ? (
+              <div className="pagination-error" role="alert">
+                <p>
+                  These results have changed. Restart to load the current queue.
+                </p>
+                <button
+                  className="button"
+                  disabled={interactionDisabled}
+                  type="button"
+                  onClick={() => {
+                    setSelected(new Set());
+                    setConfirmation(null);
+                    void queue.restart();
+                  }}
+                >
+                  Restart
+                </button>
+              </div>
+            ) : loadMoreError ? (
               <div className="pagination-error" role="alert">
                 <p>
                   More issues could not be loaded. Current results remain
@@ -652,6 +1138,7 @@ export function IssueList({
                 </button>
               </div>
             )}
+            {mobile && !dockNotice ? refreshNotice : null}
           </>
         )}
       </main>
@@ -674,7 +1161,9 @@ function ProjectChooser({
       <h1 ref={headingRef} tabIndex={-1}>
         Choose a project
       </h1>
-      <p>Issues, filters and releases are always scoped to one project.</p>
+      <p>
+        Select one project to work on issues, or choose several to compare them.
+      </p>
       {projects.length === 0 ? (
         <div className="empty-state">
           <h2>No projects yet</h2>
@@ -767,75 +1256,14 @@ function ErrorPanel({
   );
 }
 
-async function listForSort(
-  api: OperatorApi,
-  filters: URLSearchParams,
-  sort: IssueSort,
-  isCurrent: () => boolean,
-  previousExtent = 0,
-) {
-  const first = await api.listIssues(filters);
-  const project = filters.get("project");
-  const countable = new Set<number>();
-  const tally = (items: readonly IssueListItem[]) => {
-    for (const item of items) {
-      if (item.project.slug === project) countable.add(item.id);
-    }
-  };
-  tally(first.items);
-  if (
-    first.nextCursor === null ||
-    (sort === "last-desc" && countable.size >= previousExtent)
-  )
-    return first;
-  const items = [...first.items];
-  let cursor: string | null = first.nextCursor;
-  const seen = new Set<string>();
-  while (isCurrent() && cursor !== null && !seen.has(cursor)) {
-    seen.add(cursor);
-    const next = new URLSearchParams(filters);
-    next.set("cursor", cursor);
-    const page = await api.listIssues(next);
-    items.push(...page.items);
-    tally(page.items);
-    cursor = page.nextCursor;
-    if (sort === "last-desc" && countable.size >= previousExtent) break;
-  }
-  return {
-    ...first,
-    items,
-    nextCursor:
-      sort === "last-desc" && cursor !== null && !seen.has(cursor)
-        ? cursor
-        : null,
-  };
-}
-
-function sortIssues(items: readonly IssueListItem[], sort: IssueSort) {
-  if (sort === "last-desc") return items;
-  const severity = { warn: 1, error: 2, fatal: 3 } as const;
-  return items.toSorted((left, right) => {
-    if (sort === "last-asc") return left.lastSeen.localeCompare(right.lastSeen);
-    if (sort === "first-desc")
-      return right.firstSeen.localeCompare(left.firstSeen);
-    if (sort === "first-asc")
-      return left.firstSeen.localeCompare(right.firstSeen);
-    if (sort === "events-desc") return right.matchingCount - left.matchingCount;
-    if (sort === "events-asc") return left.matchingCount - right.matchingCount;
-    if (sort === "severity-desc") {
-      return (
-        severity[right.highestLevel] - severity[left.highestLevel] ||
-        right.lastSeen.localeCompare(left.lastSeen)
-      );
-    }
-    return 0;
-  });
-}
-
 function defaultFilters(): URLSearchParams {
-  const filters = new URLSearchParams(window.location.search);
-  canonicalizeProject(filters);
-  if (!isIssueStatus(filters.get("status"))) {
+  const filters = viewParams(new URLSearchParams(window.location.search), true);
+  if (filters.size === 0) return filters;
+  // Keep the legacy single-value fallback without collapsing repeated keys.
+  if (
+    !filters.has("status") ||
+    (filters.getAll("status").length === 1 && statusProblem(filters))
+  ) {
     filters.set("status", "unresolved");
   }
   const sort = filters.get("sort");
@@ -845,55 +1273,14 @@ function defaultFilters(): URLSearchParams {
   filters.delete("cursor");
   filters.delete("issue");
   filters.delete("event");
-  updateQuery(filters);
+  updateQuery(filters, true);
   return filters;
 }
 
-function uniqueProjectRows(
-  items: readonly IssueListItem[],
-  slug: string | null,
-): IssueListItem[] {
-  return [
-    ...new Map(
-      items
-        .filter((item) => item.project.slug === slug)
-        .map((item) => [item.id, item]),
-    ).values(),
-  ];
-}
-
-function canonicalizeProject(filters: URLSearchParams): void {
-  const project = filters.get("project");
-  if (project !== null) filters.set("project", project);
-}
-
-function apiFiltersFor(filters: URLSearchParams): URLSearchParams {
-  const next = new URLSearchParams(filters);
-  canonicalizeProject(next);
-  next.delete("sort");
-  next.delete("cursor");
-  if (next.get("status") === "all") next.delete("status");
-  if (issueSort(filters.get("sort")) !== "last-desc") next.set("limit", "100");
-  return next;
-}
-
-function isIssueStatus(value: string | null): boolean {
-  return value === "all" || value === "unresolved" || value === "resolved";
-}
-
-function facetCatalogScope(filters: URLSearchParams): URLSearchParams {
-  const scope = new URLSearchParams();
-  const project = filters.get("project");
-  const status = filters.get("status");
-  if (project !== null) scope.set("project", project);
-  if (status !== null && status !== "all") scope.set("status", status);
-  return scope;
-}
-
-function updateQuery(filters: URLSearchParams): void {
+function updateQuery(filters: URLSearchParams, preserve = false): void {
   const query = filters.toString();
   window.history.replaceState(
-    {},
+    preserve ? window.history.state : {},
     "",
     `${window.location.pathname}${query.length === 0 ? "" : `?${query}`}`,
   );

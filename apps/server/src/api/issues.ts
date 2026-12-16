@@ -1,5 +1,6 @@
 import type { FastifyInstance } from "fastify";
 import type { ErrorHubDatabase } from "../storage/database.js";
+import { withIssueMatch } from "./issue-validator.js";
 import { IssueRepository } from "../storage/issue-repository.js";
 import {
   decodeCursor,
@@ -48,34 +49,34 @@ export function registerIssueRoutes(
     ),
   );
 
-  app.post<IssueParams>("/api/issues/:id/resolve", async (request) => {
-    const id = positiveId(request.params.id, "issue id");
-    const issue = new IssueRepository(options.database).resolve(
-      id,
-      canonicalNow(options.now),
-    );
-    if (issue === null) throw notFound("Issue not found");
-    return getIssueDetail(options.database, id);
-  });
-
-  app.post<IssueParams>("/api/issues/:id/reopen", async (request) => {
-    const id = positiveId(request.params.id, "issue id");
-    const issue = new IssueRepository(options.database).reopen(
-      id,
-      canonicalNow(options.now),
-    );
-    if (issue === null) throw notFound("Issue not found");
-    return getIssueDetail(options.database, id);
-  });
+  for (const action of ["resolve", "reopen"] as const) {
+    app.post<IssueParams>(`/api/issues/:id/${action}`, async (request) => {
+      const id = positiveId(request.params.id, "issue id");
+      return withIssueMatch(
+        options.database,
+        id,
+        request.headers["if-match"],
+        () => {
+          const issue = new IssueRepository(options.database)[action](
+            id,
+            canonicalNow(options.now),
+          );
+          if (issue === null) throw notFound("Issue not found");
+          return getIssueDetail(options.database, id);
+        },
+      );
+    });
+  }
 
   app.delete<IssueParams>("/api/issues/:id", async (request, reply) => {
-    const deleted = new IssueRepository(options.database).delete(
-      positiveId(request.params.id, "issue id"),
+    const id = positiveId(request.params.id, "issue id");
+    const deleted = withIssueMatch(
+      options.database,
+      id,
+      request.headers["if-match"],
+      () => new IssueRepository(options.database).delete(id),
     );
-    if (!deleted)
-      return reply
-        .code(404)
-        .send({ error: { code: "not_found", message: "Issue not found" } });
+    if (!deleted) throw notFound("Issue not found");
     return reply.code(204).send();
   });
 }

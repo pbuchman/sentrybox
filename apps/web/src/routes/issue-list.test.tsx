@@ -1,4 +1,7 @@
+import { ApiRequestError } from "../api/client.js";
 import {
+  act,
+  fireEvent,
   cleanup,
   render,
   screen,
@@ -9,6 +12,31 @@ import userEvent from "@testing-library/user-event";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { createFixtureApi } from "../api/fixture-api.js";
 import { App } from "../app.js";
+import { archiveKey } from "../local-archive.js";
+import {
+  preferenceKey,
+  readPreferences,
+  savePreferences,
+} from "../preferences.js";
+
+function updateArchive(archive: readonly string[]) {
+  storeArchive(archive)();
+}
+
+function storeArchive(archive: readonly string[]) {
+  const key = preferenceKey("live");
+  const oldValue = localStorage.getItem(key);
+  expect(savePreferences("live", { ...readPreferences("live"), archive })).toBe(
+    true,
+  );
+  const event = new StorageEvent("storage", {
+    key,
+    oldValue,
+    newValue: localStorage.getItem(key),
+    storageArea: localStorage,
+  });
+  return () => fireEvent(window, event);
+}
 
 describe("project-first issue list", () => {
   beforeEach(() => {
@@ -18,9 +46,56 @@ describe("project-first issue list", () => {
 
   afterEach(() => {
     cleanup();
+    localStorage.clear();
     vi.useRealTimers();
     vi.restoreAllMocks();
   });
+
+  it.each([
+    "all&status=resolved",
+    "resolved&status=all",
+    "archived&status=all",
+    "all&status=archived",
+    "archived&status=unresolved",
+    "unresolved&status=archived",
+    "resolved&status=resolved",
+    "unknown&status=all",
+  ])(
+    "blocks ambiguous status %s before reading or enabling actions until the operator corrects it",
+    async (raw) => {
+      const base = createFixtureApi();
+      const operatorIssues = vi.fn(base.operatorIssues);
+      const mutateIssue = vi.fn(base.mutateIssue);
+      const query = "?project=intexuraos&status=" + raw;
+      window.history.replaceState({}, "", "/" + query);
+      render(<App api={{ ...base, operatorIssues, mutateIssue }} />);
+      await screen.findByRole("heading", { name: "Issues" });
+      expect(operatorIssues).not.toHaveBeenCalled();
+      expect(location.search).toBe(query);
+      expect(screen.getByRole("alert").textContent).toMatch(
+        /Choose one issue status/,
+      );
+      const choices = within(
+        screen.getByRole("group", { name: "Issue status" }),
+      );
+      expect(choices.queryByRole("button", { pressed: true })).toBeNull();
+      expect(
+        screen.queryByRole("checkbox", { name: /Select issue/ }),
+      ).toBeNull();
+      expect(screen.queryByRole("button", { name: /^Resolve \d/ })).toBeNull();
+      await userEvent.click(choices.getByRole("button", { name: "Open" }));
+      await typeErrorLink(41);
+      expect(operatorIssues).toHaveBeenCalledTimes(1);
+      expect(operatorIssues.mock.calls[0]![0].getAll("status")).toEqual([
+        "unresolved",
+      ]);
+      expect(new URLSearchParams(location.search).getAll("status")).toEqual([
+        "unresolved",
+      ]);
+      expect(screen.queryByRole("alert")).toBeNull();
+      expect(mutateIssue).not.toHaveBeenCalled();
+    },
+  );
 
   it("requires a project before showing issues and stores the scope in the URL", async () => {
     render(<App api={createFixtureApi()} />);
@@ -37,11 +112,7 @@ describe("project-first issue list", () => {
     expect(
       await screen.findByRole("heading", { name: "Issues" }),
     ).not.toBeNull();
-    expect(
-      screen.getByRole("link", {
-        name: "TypeError: Cannot read properties of undefined",
-      }),
-    ).not.toBeNull();
+    expect(await typeErrorLink(41)).not.toBeNull();
     expect(window.location.search).toBe(
       "?project=intexuraos&status=unresolved",
     );
@@ -70,7 +141,7 @@ describe("project-first issue list", () => {
     );
     expect(
       await screen.findByRole("link", {
-        name: "Invoice export failed during PDF rendering",
+        name: /Invoice export failed during PDF rendering$/,
       }),
     ).not.toBeNull();
   });
@@ -82,11 +153,9 @@ describe("project-first issue list", () => {
       "/?project=intexuraos&status=unresolved",
     );
     const base = createFixtureApi();
-    const listIssues = vi.fn(base.listIssues);
-    render(<App api={{ ...base, listIssues }} />);
-    await screen.findByRole("link", {
-      name: "TypeError: Cannot read properties of undefined",
-    });
+    const operatorIssues = vi.fn(base.operatorIssues);
+    render(<App api={{ ...base, operatorIssues }} />);
+    await typeErrorLink(41);
 
     await userEvent.click(screen.getByRole("button", { name: "Filters" }));
     await userEvent.click(screen.getByRole("checkbox", { name: /warn/i }));
@@ -94,7 +163,7 @@ describe("project-first issue list", () => {
     await userEvent.click(screen.getByRole("button", { name: "Show issues" }));
 
     await waitFor(() => {
-      const query = listIssues.mock.calls.at(-1)?.[0];
+      const query = operatorIssues.mock.calls.at(-1)?.[0];
       expect(query?.get("project")).toBe("intexuraos");
       expect(query?.get("level")).toBe("warn");
     });
@@ -102,7 +171,7 @@ describe("project-first issue list", () => {
     expect(screen.getByRole("button", { name: /warn/i })).not.toBeNull();
     expect(
       await screen.findByRole("link", {
-        name: "Message delivery returned an invalid response",
+        name: /Message delivery returned an invalid response$/,
       }),
     ).not.toBeNull();
   });
@@ -114,9 +183,7 @@ describe("project-first issue list", () => {
       "/?project=intexuraos&status=unresolved",
     );
     render(<App api={createFixtureApi()} />);
-    await screen.findByRole("link", {
-      name: "TypeError: Cannot read properties of undefined",
-    });
+    await typeErrorLink(41);
 
     await userEvent.selectOptions(
       screen.getByRole("combobox", { name: "Sort issues" }),
@@ -129,7 +196,9 @@ describe("project-first issue list", () => {
       expect(links[0]?.textContent).toContain(
         "Message delivery returned an invalid response",
       );
-      expect(links[2]?.textContent).toContain(
+      expect(links[1]?.href).toContain("issue=45");
+      expect(links[3]?.href).toContain("issue=41");
+      expect(links[3]?.textContent).toContain(
         "TypeError: Cannot read properties of undefined",
       );
     });
@@ -143,26 +212,22 @@ describe("project-first issue list", () => {
       "/?project=intexuraos&status=unresolved",
     );
     const base = createFixtureApi();
-    const listIssues = vi.fn(base.listIssues);
-    const view = render(<App api={{ ...base, listIssues }} />);
-    await screen.findByRole("link", {
-      name: "TypeError: Cannot read properties of undefined",
-    });
+    const operatorIssues = vi.fn(base.operatorIssues);
+    const view = render(<App api={{ ...base, operatorIssues }} />);
+    await typeErrorLink(41);
 
     await userEvent.click(screen.getByRole("button", { name: "All" }));
 
     await waitFor(() =>
       expect(window.location.search).toBe("?project=intexuraos&status=all"),
     );
-    expect(listIssues.mock.calls.at(-1)?.[0].has("status")).toBe(false);
+    expect(operatorIssues.mock.calls.at(-1)?.[0].has("status")).toBe(false);
 
     view.unmount();
     const reloaded = createFixtureApi();
-    const reloadedListIssues = vi.fn(reloaded.listIssues);
-    render(<App api={{ ...reloaded, listIssues: reloadedListIssues }} />);
-    await screen.findByRole("link", {
-      name: "TypeError: Cannot read properties of undefined",
-    });
+    const reloadedListIssues = vi.fn(reloaded.operatorIssues);
+    render(<App api={{ ...reloaded, operatorIssues: reloadedListIssues }} />);
+    await typeErrorLink(41);
     expect(
       screen.getByRole("button", { name: "All" }).getAttribute("aria-pressed"),
     ).toBe("true");
@@ -176,12 +241,10 @@ describe("project-first issue list", () => {
       "/?project=intexuraos&status=broken&sort=unknown&cursor=stale",
     );
     const base = createFixtureApi();
-    const listIssues = vi.fn(base.listIssues);
-    render(<App api={{ ...base, listIssues }} />);
+    const operatorIssues = vi.fn(base.operatorIssues);
+    render(<App api={{ ...base, operatorIssues }} />);
 
-    await screen.findByRole("link", {
-      name: "TypeError: Cannot read properties of undefined",
-    });
+    await typeErrorLink(41);
 
     expect(window.location.search).toBe(
       "?project=intexuraos&status=unresolved",
@@ -191,7 +254,7 @@ describe("project-first issue list", () => {
         name: "Sort issues",
       }).value,
     ).toBe("last-desc");
-    expect(listIssues.mock.calls.at(-1)?.[0].has("limit")).toBe(false);
+    expect(operatorIssues.mock.calls.at(-1)?.[0].has("limit")).toBe(false);
   });
 
   it("debounces search and keeps the project constraint", async () => {
@@ -201,11 +264,9 @@ describe("project-first issue list", () => {
       "/?project=intexuraos&status=unresolved",
     );
     const base = createFixtureApi();
-    const listIssues = vi.fn(base.listIssues);
-    render(<App api={{ ...base, listIssues }} />);
-    await screen.findByRole("link", {
-      name: "TypeError: Cannot read properties of undefined",
-    });
+    const operatorIssues = vi.fn(base.operatorIssues);
+    render(<App api={{ ...base, operatorIssues }} />);
+    await typeErrorLink(41);
 
     await userEvent.type(
       screen.getByRole("searchbox", { name: "Search issues" }),
@@ -217,10 +278,10 @@ describe("project-first issue list", () => {
     );
     expect(
       await screen.findByRole("link", {
-        name: "TimeoutError: upstream request exceeded 10s",
+        name: /TimeoutError: upstream request exceeded 10s$/,
       }),
     ).not.toBeNull();
-    const query = listIssues.mock.calls.at(-1)?.[0];
+    const query = operatorIssues.mock.calls.at(-1)?.[0];
     expect(query?.get("project")).toBe("intexuraos");
   });
 
@@ -241,11 +302,7 @@ describe("project-first issue list", () => {
       screen.getByRole("button", { name: "Clear filters" }),
     );
 
-    expect(
-      await screen.findByRole("link", {
-        name: "TypeError: Cannot read properties of undefined",
-      }),
-    ).not.toBeNull();
+    expect(await typeErrorLink(41)).not.toBeNull();
     expect(window.location.search).toBe(
       "?project=intexuraos&status=unresolved",
     );
@@ -269,5 +326,1196 @@ describe("project-first issue list", () => {
       await screen.findByRole("heading", { name: "Choose a project" }),
     ).not.toBeNull();
     expect(listProjects).toHaveBeenCalledTimes(2);
+  });
+});
+
+async function typeErrorLink(id: number) {
+  const links = await screen.findAllByRole("link", {
+    name: /TypeError: Cannot read properties of undefined$/,
+  });
+  const link = links.find(
+    (el) =>
+      new URL((el as HTMLAnchorElement).href).searchParams.get("issue") ===
+      String(id),
+  );
+  if (!link) throw new Error("Expected stable TypeError identity");
+  return link;
+}
+describe("explicit project scopes", () => {
+  afterEach(() => {
+    cleanup();
+    localStorage.clear();
+  });
+  it("shows a legacy duplicate read-only and requires deliberate re-selection", async () => {
+    window.history.replaceState(
+      {},
+      "",
+      "/?project=missing&project=intexuraos&project=billing-portal",
+    );
+    render(<App api={createFixtureApi()} />);
+    expect(await screen.findByText(/reselect/i)).not.toBeNull();
+    await typeErrorLink(41);
+    expect(
+      new URLSearchParams(window.location.search).getAll("project"),
+    ).toHaveLength(3);
+    expect(
+      screen.queryByRole("checkbox", { name: /Select issue 41/ }),
+    ).toBeNull();
+    await userEvent.click(screen.getByRole("button", { name: "IntexuraOS" }));
+    await waitFor(() =>
+      expect(
+        new URLSearchParams(window.location.search).getAll("project"),
+      ).toEqual(["intexuraos"]),
+    );
+    expect(
+      await screen.findByRole("checkbox", { name: /Select issue 41/ }),
+    ).not.toBeNull();
+  });
+  it("keeps a lone result in All read-only, and discards a picker draft", async () => {
+    window.history.replaceState({}, "", "/?scope=all&query=timeout");
+    const base = createFixtureApi(),
+      projectCounts = vi.fn(base.projectCounts);
+    render(<App api={{ ...base, projectCounts }} />);
+    await screen.findByRole("link", { name: /TimeoutError/ });
+    expect(screen.queryByRole("checkbox", { name: /Select issue/ })).toBeNull();
+    expect(projectCounts).not.toHaveBeenCalled();
+    await userEvent.click(
+      screen.getByRole("button", { name: "Choose projects" }),
+    );
+    const dialog = screen.getByRole("dialog", { name: "Choose projects" });
+    await userEvent.type(
+      within(dialog).getByRole("searchbox"),
+      "billing-portal",
+    );
+    await userEvent.click(
+      within(dialog).getByRole("checkbox", { name: "Billing Portal" }),
+    );
+    await userEvent.click(
+      within(dialog).getByRole("button", { name: "Cancel" }),
+    );
+    expect(window.location.search).toContain("scope=all");
+    expect(projectCounts).toHaveBeenCalledTimes(1);
+  });
+  it("revokes an active selection and confirmation on a conflicting catalogue refresh", async () => {
+    window.history.replaceState({}, "", "/?project=intexuraos");
+    const base = createFixtureApi(),
+      mutateIssue = vi.fn(base.mutateIssue);
+    const data = await base.listProjects(new AbortController().signal);
+    const listProjects = vi.fn(async () => data);
+    render(<App api={{ ...base, listProjects, mutateIssue }} />);
+    await userEvent.click(
+      await screen.findByRole("checkbox", { name: /Select issue 41/ }),
+    );
+    await userEvent.click(
+      screen.getByRole("button", { name: "Delete 1 issue" }),
+    );
+    expect(screen.getByRole("dialog")).not.toBeNull();
+    listProjects.mockResolvedValue({
+      ...data,
+      items: data.items.map((p) => ({ ...p, enabled: false })),
+    });
+    document.dispatchEvent(new Event("visibilitychange"));
+    await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+    expect(
+      screen.queryByRole("checkbox", { name: /Select issue 41/ }),
+    ).toBeNull();
+    expect(mutateIssue).not.toHaveBeenCalled();
+  });
+});
+describe("pending text and applied filters", () => {
+  afterEach(() => {
+    vi.useRealTimers();
+    cleanup();
+    localStorage.clear();
+    vi.restoreAllMocks();
+  });
+  async function open() {
+    window.history.replaceState(
+      {},
+      "",
+      "/?project=intexuraos&status=unresolved",
+    );
+    const api = createFixtureApi(),
+      operatorIssues = vi.fn(api.operatorIssues),
+      listIssues = vi.fn(api.listIssues);
+    render(<App api={{ ...api, listIssues, operatorIssues }} />);
+    await typeErrorLink(41);
+    const input = screen.getByRole<HTMLInputElement>("searchbox", {
+      name: "Search issues",
+    });
+    return { input, listIssues, operatorIssues };
+  }
+  it.each([0, 300, 349, 351, 600])(
+    "commits the same pending search before opening Filters at %i ms",
+    async (ms) => {
+      const { input } = await open();
+      vi.useFakeTimers();
+      fireEvent.change(input, { target: { value: "absent-needle" } });
+      await act(() => vi.advanceTimersByTimeAsync(ms));
+      fireEvent.click(screen.getByRole("button", { name: "Filters" }));
+      fireEvent.change(screen.getByRole("combobox", { name: "Time range" }), {
+        target: { value: "30d" },
+      });
+      fireEvent.click(screen.getByRole("button", { name: "Show issues" }));
+      vi.useRealTimers();
+      const query = new URLSearchParams(window.location.search);
+      expect(query.get("query")).toBe("absent-needle");
+      expect(query.get("window")).toBe("30d");
+      expect(input.value).toBe("absent-needle");
+      expect(
+        await screen.findByRole("heading", {
+          name: "No issues match these filters",
+        }),
+      ).not.toBeNull();
+      expect(document.querySelector('a[href*="issue="]')).toBeNull();
+    },
+  );
+  it.each([0, 300, 349, 351, 600])(
+    "keeps a single matching issue at %i ms",
+    async (ms) => {
+      const { input } = await open();
+      vi.useFakeTimers();
+      fireEvent.change(input, { target: { value: "TimeoutError" } });
+      await act(() => vi.advanceTimersByTimeAsync(ms));
+      fireEvent.click(screen.getByRole("button", { name: "Filters" }));
+      fireEvent.change(screen.getByRole("combobox", { name: "Time range" }), {
+        target: { value: "30d" },
+      });
+      fireEvent.click(screen.getByRole("button", { name: "Show issues" }));
+      vi.useRealTimers();
+      expect(new URLSearchParams(window.location.search).get("query")).toBe(
+        "TimeoutError",
+      );
+      expect(input.value).toBe("TimeoutError");
+      await screen.findByRole("link", { name: /TimeoutError/ });
+      expect(
+        [
+          ...document.querySelectorAll<HTMLAnchorElement>('a[href*="issue="]'),
+        ].map((a) => new URL(a.href).searchParams.get("issue")),
+      ).toEqual(["42"]);
+    },
+  );
+  it.each([70, 400])(
+    "never carries old text across projects after %i ms",
+    async (ms) => {
+      const { input, listIssues, operatorIssues } = await open();
+      vi.useFakeTimers();
+      fireEvent.change(input, { target: { value: "absent-needle" } });
+      await act(() => vi.advanceTimersByTimeAsync(ms));
+      fireEvent.click(screen.getByRole("button", { name: "Billing Portal" }));
+      await act(() => vi.advanceTimersByTimeAsync(700));
+      vi.useRealTimers();
+      await screen.findByRole("link", { name: /Invoice export failed/ });
+      const calls = [...listIssues.mock.calls, ...operatorIssues.mock.calls]
+        .map(([p]) => p)
+        .filter((q) => q.get("project") === "billing-portal");
+      expect(calls.length).toBeGreaterThan(0);
+      expect(calls.every((q) => !q.has("query"))).toBe(true);
+      expect(new URLSearchParams(window.location.search).has("query")).toBe(
+        false,
+      );
+    },
+  );
+  it("commits tokens once, blocks invalid input and supports Escape, removing a chip and Clear all", async () => {
+    const { input } = await open();
+    fireEvent.change(input, {
+      target: { value: "service:checkout-worker level:error TypeError" },
+    });
+    fireEvent.keyDown(input, { key: "Enter" });
+    await waitFor(() =>
+      expect(document.querySelectorAll('a[href*="issue="]')).toHaveLength(1),
+    );
+    expect(document.querySelector('a[href*="issue=45"]')).not.toBeNull();
+    expect(input.value).toBe("TypeError");
+    fireEvent.change(input, { target: { value: "is:bad" } });
+    expect(screen.getByRole("alert").textContent).toMatch(/status/i);
+    expect(
+      screen.queryByRole("checkbox", { name: /Select issue 45/ }),
+    ).toBeNull();
+    fireEvent.keyDown(input, { key: "Escape" });
+    expect(input.value).toBe("TypeError");
+    fireEvent.click(screen.getByRole("button", { name: /Remove service/i }));
+    await typeErrorLink(41);
+    fireEvent.click(screen.getByRole("button", { name: "Clear all" }));
+    expect(input.value).toBe("");
+    expect(window.location.search).toBe(
+      "?project=intexuraos&status=unresolved",
+    );
+  });
+});
+describe("bounded queue", () => {
+  afterEach(() => {
+    cleanup();
+    localStorage.clear();
+    vi.restoreAllMocks();
+  });
+  async function synthetic() {
+    const api = createFixtureApi();
+    const page = await api.operatorIssues(
+      new URLSearchParams("project=intexuraos"),
+      new AbortController().signal,
+    );
+    const rows = Array.from({ length: 101 }, (_, i) => ({
+      ...page.items[0]!,
+      id: 1000 + i,
+      title: "Item " + String(i),
+      source: {
+        ...page.items[0]!.source,
+        title: "Item " + String(i),
+        exceptionType: null,
+      },
+    }));
+    window.history.replaceState(
+      {},
+      "",
+      "/?project=intexuraos&status=unresolved&sort=events-asc",
+    );
+    return { api, page, rows };
+  }
+  it("uses server time and generation for state and explains counts beyond the chart", async () => {
+    const { api, page, rows } = await synthetic();
+    const ages = [-1, 0, 86399999, 86400000, 5, 5, 5];
+    const items = ages.map((age, i) => ({
+      ...rows[i]!,
+      generation: i === 4 || i === 5 ? 2 : 1,
+      createdAt: new Date(Date.parse(page.serverTime) - age).toISOString(),
+      bins: [...Array<number>(23).fill(0), 1],
+      status: i === 5 ? ("resolved" as const) : ("unresolved" as const),
+    }));
+    window.history.replaceState({}, "", "/?project=intexuraos&status=all");
+    render(
+      <App
+        api={{ ...api, operatorIssues: async () => ({ ...page, items }) }}
+      />,
+    );
+    await screen.findByRole("link", { name: /Item 0/ });
+    const states = Array.from(
+      document.querySelectorAll("[data-issue-row]"),
+      (row) => row.querySelector(".queue-state")?.textContent?.split(". ")[0],
+    );
+    expect(states).toEqual([
+      "Open",
+      "Open · New",
+      "Open · New",
+      "Open",
+      "Open · Regressed",
+      "Resolved",
+      "Open · New",
+    ]);
+    expect(screen.getByText(/manual reopen alone/)).not.toBeNull();
+    expect(screen.getAllByText(/outside chart/)).toHaveLength(items.length);
+    const first = document.querySelector(
+      "[data-issue-row] a",
+    ) as HTMLAnchorElement;
+    expect(new URL(first.href).searchParams.get("event")).toBe(
+      items[0]!.matchingEventId,
+    );
+  });
+  it("distinguishes no projects from unavailable results and permits an explicit restart after an invalid cursor", async () => {
+    const { api, page, rows } = await synthetic();
+    window.history.replaceState({}, "", "/");
+    const view = render(
+      <App
+        api={{
+          ...api,
+          listProjects: async () => ({ items: [], canCreate: false }),
+        }}
+      />,
+    );
+    await screen.findByRole("heading", { name: "No projects yet" });
+    view.unmount();
+    window.history.replaceState({}, "", "/?project=intexuraos");
+    const operatorIssues = vi
+      .fn(async (params: URLSearchParams) => {
+        if (params.has("cursor"))
+          throw new ApiRequestError(400, "Invalid cursor");
+        return { ...page, items: rows.slice(0, 1), nextCursor: "old" };
+      })
+      .mockRejectedValueOnce(Error("offline"));
+    render(<App api={{ ...api, operatorIssues }} />);
+    await screen.findByRole("heading", { name: "Issues could not be loaded" });
+    await userEvent.click(screen.getByRole("button", { name: "Try again" }));
+    await userEvent.click(
+      await screen.findByRole("button", { name: "Load more" }),
+    );
+    await userEvent.click(
+      await screen.findByRole("button", { name: "Restart" }),
+    );
+    await screen.findByRole("link", { name: /Item 0/ });
+    expect(operatorIssues.mock.calls.at(-1)?.[0].has("cursor")).toBe(false);
+    expect(operatorIssues).toHaveBeenCalledTimes(4);
+  });
+  it("requests one page per action, pins asOf and handles duplicate arrivals without substituting a selected row", async () => {
+    const { api, page, rows } = await synthetic();
+    const operatorIssues = vi.fn(async (params: URLSearchParams) => {
+      const cursor = params.get("cursor");
+      if (!cursor)
+        return { ...page, items: rows.slice(0, 50), nextCursor: "one" };
+      if (cursor === "one")
+        return {
+          ...page,
+          items: [
+            {
+              ...rows[0]!,
+              title: "Changed",
+              source: { ...rows[0]!.source, title: "Changed" },
+            },
+            ...rows.slice(50, 99),
+          ],
+          nextCursor: "two",
+          facets: null,
+        };
+      return { ...page, items: rows.slice(99), nextCursor: null, facets: null };
+    });
+    render(<App api={{ ...api, operatorIssues }} />);
+    const master = await screen.findByRole("checkbox", {
+      name: /Select displayed/,
+    });
+    await userEvent.click(master);
+    expect(operatorIssues).toHaveBeenCalledTimes(1);
+    expect(operatorIssues.mock.calls[0]![0].get("sort")).toBe("events-asc");
+    await userEvent.click(screen.getByRole("button", { name: "Load more" }));
+    await screen.findByText(/Updates available/i);
+    expect(operatorIssues.mock.calls[1]![0].get("asOf")).toBe(page.asOf);
+    expect(screen.queryByText("Changed")).toBeNull();
+    expect(
+      screen.getAllByRole("checkbox", { name: /Select issue / }),
+    ).toHaveLength(99);
+    expect(
+      screen.getByRole<HTMLInputElement>("checkbox", {
+        name: /Select issue 1050/,
+      }).checked,
+    ).toBe(false);
+    await userEvent.click(screen.getByRole("button", { name: "Load more" }));
+    expect(
+      await screen.findByRole("link", { name: /Item 100/ }),
+    ).not.toBeNull();
+    expect(operatorIssues).toHaveBeenCalledTimes(3);
+  });
+  it.each(["list", "detail"] as const)(
+    "a late resolved %s cannot expire a newly added or replaced marker",
+    async (route) => {
+      const api = createFixtureApi();
+      const read = () =>
+        api.operatorIssues(
+          new URLSearchParams("project=intexuraos"),
+          new AbortController().signal,
+        );
+      const initial = (await read()).items.find((row) => row.id === 41)!;
+      expect(await api.mutateIssue("resolve", 41, initial.validator)).toBe(
+        "confirmed",
+      );
+      const page = await read();
+      const resolved = page.items.find((row) => row.id === 41)!;
+      const detail = await api.getIssue(41, new AbortController().signal);
+      const marker = archiveKey(resolved);
+      const unrelated = archiveKey(page.items.find((row) => row.id === 45)!);
+      const held = Promise.withResolvers<void>();
+      const operatorIssues = vi.fn(async () => {
+        await held.promise;
+        return page;
+      });
+      const getIssue = vi.fn(async () => {
+        await held.promise;
+        return detail;
+      });
+      const path =
+        "/?project=intexuraos&" +
+        (route === "list" ? "status=all" : "issue=41");
+      window.history.replaceState({}, "", path);
+      if (route === "detail") updateArchive([marker]);
+      const view = render(<App api={{ ...api, operatorIssues, getIssue }} />);
+      await waitFor(() =>
+        expect(
+          route === "list" ? operatorIssues : getIssue,
+        ).toHaveBeenCalledTimes(1),
+      );
+      if (route === "detail") updateArchive([]);
+      expect(await api.mutateIssue("reopen", 41, resolved.validator)).toBe(
+        "confirmed",
+      );
+      const reopened = (await read()).items.find((row) => row.id === 41)!;
+      expect(archiveKey(reopened)).toBe(marker);
+      updateArchive([marker, unrelated]);
+      await act(async () => held.resolve());
+      if (route === "list") await typeErrorLink(41);
+      else await screen.findByLabelText("Selected occurrence metadata");
+      expect(readPreferences("live").archive).toEqual([marker, unrelated]);
+      view.unmount();
+
+      // A new read after a real resolution still expires its exact marker.
+      expect(await api.mutateIssue("resolve", 41, reopened.validator)).toBe(
+        "confirmed",
+      );
+      window.history.replaceState({}, "", path);
+      render(<App api={api} />);
+      await waitFor(() =>
+        expect(readPreferences("live").archive).toEqual([unrelated]),
+      );
+    },
+  );
+
+  it("distinguishes a re-added marker from an unchanged one across queued storage events", async () => {
+    const { api, page } = await synthetic();
+    const items = page.items
+      .slice(0, 2)
+      .map((row) => ({ ...row, status: "resolved" as const }));
+    const markers = items.map(archiveKey);
+    const pending = Promise.withResolvers<void>();
+    const operatorIssues = vi.fn(async () => {
+      await pending.promise;
+      return { ...page, items };
+    });
+    window.history.replaceState({}, "", "/?project=intexuraos&status=all");
+    updateArchive(markers);
+    render(<App api={{ ...api, operatorIssues }} />);
+    await waitFor(() => expect(operatorIssues).toHaveBeenCalledTimes(1));
+    const unarchived = storeArchive(markers.slice(1));
+    const archived = storeArchive(markers);
+    // Both notifications arrive after the second edit has reached storage.
+    unarchived();
+    archived();
+    await act(async () => pending.resolve());
+    await screen.findAllByRole("checkbox", { name: /^Select issue / });
+    expect(readPreferences("live").archive).toEqual([markers[0]]);
+  });
+
+  it("does not apply an old resolved row again when appending a different page", async () => {
+    const { api, page } = await synthetic();
+    const resolved = page.items.find((row) => row.status === "resolved")!;
+    const marker = archiveKey(resolved);
+    const operatorIssues = vi.fn(async (params: URLSearchParams) =>
+      params.has("cursor")
+        ? {
+            ...page,
+            items: page.items.filter((row) => row !== resolved),
+            facets: null,
+          }
+        : { ...page, items: [resolved], nextCursor: "next" },
+    );
+    window.history.replaceState({}, "", "/?project=intexuraos&status=all");
+    render(<App api={{ ...api, operatorIssues }} />);
+    const more = await screen.findByRole("button", { name: "Load more" });
+    updateArchive([marker]);
+    expect(readPreferences("live").archive).toEqual([marker]);
+    fireEvent.click(more);
+    await typeErrorLink(41);
+    expect(readPreferences("live").archive).toEqual([marker]);
+    expect(operatorIssues).toHaveBeenCalledTimes(2);
+  });
+  it.each([
+    ["resolve", "confirmed", "before"],
+    ["resolve", "confirmed", "after"],
+    ["delete", "confirmed", "before"],
+    ["delete", "confirmed", "after"],
+    ["resolve", "unknown", "before"],
+    ["delete", "unknown", "after"],
+    ["resolve", "rejected", "before"],
+    ["delete", "stale", "before"],
+  ] as const)(
+    "handles %s (%s) with storage delivered %s the acknowledgement",
+    async (action, result, timing) => {
+      const { api, page } = await synthetic();
+      const row = page.items.find((item) => item.id === 41)!;
+      const other = [
+        archiveKey({ ...row, generation: row.generation + 1 }),
+        archiveKey({ ...row, createdAt: row.lastSeen }),
+        archiveKey({ ...row, project: { ...row.project, slug: "other" } }),
+        archiveKey(page.items.find((item) => item.id === 45)!),
+      ];
+      const markers = [archiveKey(row), ...other];
+      const held = Promise.withResolvers<void>();
+      const mutateIssue = vi.fn<typeof api.mutateIssue>(async (...args) => {
+        await held.promise;
+        return result === "confirmed" ? api.mutateIssue(...args) : result;
+      });
+      const operatorIssues = vi.fn(api.operatorIssues);
+      render(<App api={{ ...api, operatorIssues, mutateIssue }} />);
+      const checkbox = await screen.findByRole("checkbox", {
+        name: /^Select issue 41:/,
+      });
+      fireEvent.click(checkbox);
+      if (action === "delete") {
+        fireEvent.click(screen.getByRole("button", { name: "Delete 1 issue" }));
+        fireEvent.click(
+          screen.getByRole("button", { name: "Delete 1 issue permanently" }),
+        );
+      } else
+        fireEvent.click(
+          screen.getByRole("button", { name: "Resolve 1 issue" }),
+        );
+      await waitFor(() => expect(mutateIssue).toHaveBeenCalledTimes(1));
+      const deliver = storeArchive(markers);
+      if (timing === "before") {
+        deliver();
+        if (action === "delete")
+          expect(screen.getByRole("dialog").textContent).toContain(
+            "143 retained",
+          );
+      }
+      expect(readPreferences("live").archive).toEqual(markers);
+      await act(async () => {
+        held.resolve();
+        expect(await mutateIssue.mock.results[0]!.value).toBe(result);
+      });
+      await waitFor(() => expect(operatorIssues).toHaveBeenCalledTimes(2));
+      await act(async () => {
+        await operatorIssues.mock.results[1]!.value;
+      });
+      const expected = result === "confirmed" ? other : markers;
+      expect(readPreferences("live").archive).toEqual(expected);
+      if (timing === "after") deliver();
+      expect(readPreferences("live").archive).toEqual(expected);
+      expect(mutateIssue).toHaveBeenCalledExactlyOnceWith(
+        action,
+        41,
+        row.validator,
+      );
+    },
+  );
+
+  it.each(["confirmed", "unknown"] as const)(
+    "keeps only the post-reopen marker while the last Resolve is pending and the first outcome is %s",
+    async (outcome) => {
+      const { api, page } = await synthetic();
+      const markers = [41, 45].map((id) =>
+        archiveKey(page.items.find((item) => item.id === id)!),
+      );
+      window.history.replaceState({}, "", "/?project=intexuraos&status=all");
+      updateArchive(markers);
+      const committed = Promise.withResolvers<void>();
+      const last = Promise.withResolvers<void>();
+      const mutateIssue = vi.fn<typeof api.mutateIssue>(async (...args) => {
+        const result = await api.mutateIssue(...args);
+        if (args[1] === 45) {
+          committed.resolve();
+          await last.promise;
+        }
+        return args[1] === 41 && result === "confirmed" ? outcome : result;
+      });
+      const getIssue = vi.fn(api.getIssue);
+      const operatorIssues = vi.fn(api.operatorIssues);
+      render(<App api={{ ...api, mutateIssue, operatorIssues, getIssue }} />);
+      for (const id of [41, 45])
+        fireEvent.click(
+          await screen.findByRole("checkbox", {
+            name: new RegExp("^Select issue " + String(id) + ":"),
+          }),
+        );
+      fireEvent.click(screen.getByRole("button", { name: "Resolve 2 issues" }));
+      await screen.findByText(/Resolving issues: 1 of 2 processed/);
+      await committed.promise;
+      const resolved = await api.operatorIssues(
+        new URLSearchParams("project=intexuraos&status=resolved"),
+        new AbortController().signal,
+      );
+      // Another tab observes resolution for 41. Both issues reopen, but only
+      // 41 is archived anew. The old marker on 45 must still expire.
+      updateArchive([markers[1]!]);
+      for (const id of [41, 45]) {
+        const row = resolved.items.find((item) => item.id === id)!;
+        expect(await api.mutateIssue("reopen", id, row.validator)).toBe(
+          "confirmed",
+        );
+      }
+      updateArchive(markers);
+      await act(async () => last.resolve());
+      await screen.findByText(
+        outcome === "confirmed"
+          ? "Resolve: 2 confirmed."
+          : "Resolve: 1 confirmed, 1 unconfirmed.",
+      );
+      expect(readPreferences("live").archive).toEqual([markers[0]]);
+      expect(mutateIssue).toHaveBeenCalledTimes(2);
+      expect(operatorIssues).toHaveBeenCalledTimes(2);
+      expect(getIssue.mock.calls.map(([id]) => id)).toEqual(
+        outcome === "confirmed" ? [41] : [],
+      );
+    },
+  );
+
+  it.each([
+    "unavailable",
+    "for a different project",
+    "replaced",
+    "abandoned",
+  ] as const)(
+    "protects a changed marker when the post-Resolve check is %s",
+    async (mode) => {
+      const { api, page } = await synthetic();
+      const row = page.items.find((item) => item.id === 41)!;
+      const marker = archiveKey(row);
+      const unrelated = archiveKey(page.items.find((item) => item.id === 45)!);
+      const reply = Promise.withResolvers<void>();
+      const read = Promise.withResolvers<void>();
+      const mutateIssue = vi.fn<typeof api.mutateIssue>(async (...args) => {
+        await reply.promise;
+        return api.mutateIssue(...args);
+      });
+      const getIssue = vi.fn<typeof api.getIssue>(async (id, signal) => {
+        const latest = await api.getIssue(id, signal);
+        await read.promise;
+        if (mode === "unavailable") throw Error("Read unavailable");
+        return mode === "for a different project"
+          ? { ...latest, project: { ...latest.project, id: "other" } }
+          : latest;
+      });
+      const operatorIssues = vi.fn(api.operatorIssues);
+      const view = render(
+        <App api={{ ...api, getIssue, mutateIssue, operatorIssues }} />,
+      );
+      fireEvent.click(
+        await screen.findByRole("checkbox", { name: /^Select issue 41:/ }),
+      );
+      fireEvent.click(screen.getByRole("button", { name: "Resolve 1 issue" }));
+      await waitFor(() => expect(mutateIssue).toHaveBeenCalledTimes(1));
+      updateArchive([marker, unrelated]);
+      await act(async () => reply.resolve());
+      await waitFor(() => expect(getIssue).toHaveBeenCalledTimes(1));
+      expect(readPreferences("live").archive).toEqual([marker, unrelated]);
+      if (mode === "replaced") {
+        const resolved = await api.operatorIssues(
+          new URLSearchParams("project=intexuraos&status=resolved"),
+          new AbortController().signal,
+        );
+        const current = resolved.items.find((item) => item.id === 41)!;
+        updateArchive([unrelated]);
+        expect(await api.mutateIssue("reopen", 41, current.validator)).toBe(
+          "confirmed",
+        );
+        updateArchive([marker, unrelated]);
+      }
+      if (mode === "abandoned") view.unmount();
+      await act(async () => read.resolve());
+      if (mode === "abandoned") {
+        expect(getIssue.mock.calls[0]![1]?.aborted).toBe(true);
+        expect(operatorIssues).toHaveBeenCalledTimes(1);
+      } else {
+        await screen.findByText("Resolve: 1 confirmed.");
+        expect(operatorIssues).toHaveBeenCalledTimes(2);
+        if (mode !== "replaced")
+          expect(
+            screen.getByText(/Could not verify the local archive/),
+          ).toBeTruthy();
+      }
+      expect(readPreferences("live").archive).toEqual([marker, unrelated]);
+      expect(mutateIssue).toHaveBeenCalledExactlyOnceWith(
+        "resolve",
+        41,
+        row.validator,
+      );
+    },
+  );
+
+  it("cleans a confirmed detail deletion even before notification from another tab", async () => {
+    const { api, page } = await synthetic();
+    const marker = archiveKey(page.items.find((item) => item.id === 41)!);
+    window.history.replaceState({}, "", "/?project=intexuraos&issue=41");
+    const held = Promise.withResolvers<void>();
+    const mutateIssue = vi.fn<typeof api.mutateIssue>(async (...args) => {
+      await held.promise;
+      return api.mutateIssue(...args);
+    });
+    render(<App api={{ ...api, mutateIssue }} />);
+    await screen.findByLabelText("Selected occurrence metadata");
+    fireEvent.click(screen.getByLabelText("More issue actions"));
+    fireEvent.click(screen.getByRole("button", { name: "Delete permanently" }));
+    fireEvent.click(
+      screen.getByRole("button", { name: "Delete 143 events permanently" }),
+    );
+    await waitFor(() => expect(mutateIssue).toHaveBeenCalledTimes(1));
+    const deliver = storeArchive([marker]);
+    await act(async () => held.resolve());
+    await screen.findByText("Issue deleted permanently.");
+    expect(readPreferences("live").archive).toEqual([]);
+    deliver();
+    expect(readPreferences("live").archive).toEqual([]);
+    expect(mutateIssue).toHaveBeenCalledTimes(1);
+  });
+  it("keeps a post-reopen archive created before the Reopen response arrives", async () => {
+    const { api, page } = await synthetic();
+    const row = page.items.find((item) => item.status === "resolved")!;
+    const marker = archiveKey(row);
+    const committed = Promise.withResolvers<void>();
+    const response = Promise.withResolvers<void>();
+    const mutateIssue = vi.fn<typeof api.mutateIssue>(async (...args) => {
+      const result = await api.mutateIssue(...args);
+      committed.resolve();
+      await response.promise;
+      return result;
+    });
+    window.history.replaceState({}, "", "/?project=intexuraos&status=resolved");
+    render(<App api={{ ...api, mutateIssue }} />);
+    fireEvent.click(
+      await screen.findByRole("checkbox", { name: /^Select issue 44:/ }),
+    );
+    fireEvent.click(screen.getByLabelText("More group actions"));
+    fireEvent.click(screen.getByRole("button", { name: "Reopen 1 issue" }));
+    await committed.promise;
+    const fresh = await api.getIssue(row.id, new AbortController().signal);
+    expect(fresh.status).toBe("unresolved");
+    expect(archiveKey(fresh)).toBe(marker);
+    updateArchive([marker]);
+    await act(async () => response.resolve());
+    await screen.findByText("Reopen: 1 confirmed.");
+    expect(readPreferences("live").archive).toEqual([marker]);
+    expect(mutateIssue).toHaveBeenCalledExactlyOnceWith(
+      "reopen",
+      row.id,
+      row.validator,
+    );
+  });
+  it.each(["getItem", "setItem"] as const)(
+    "reports failed local cleanup (%s) separately from a confirmed Resolve and never retries the write",
+    async (method) => {
+      const { api, page } = await synthetic();
+      const marker = archiveKey(page.items.find((item) => item.id === 41)!);
+      const held = Promise.withResolvers<void>();
+      const mutateIssue = vi.fn<typeof api.mutateIssue>(async (...args) => {
+        await held.promise;
+        return api.mutateIssue(...args);
+      });
+      render(<App api={{ ...api, mutateIssue }} />);
+      fireEvent.click(
+        await screen.findByRole("checkbox", { name: /^Select issue 41:/ }),
+      );
+      fireEvent.click(screen.getByRole("button", { name: "Resolve 1 issue" }));
+      await waitFor(() => expect(mutateIssue).toHaveBeenCalledTimes(1));
+      updateArchive([marker]);
+      const unavailable = vi
+        .spyOn(Storage.prototype, method)
+        .mockImplementation(() => {
+          throw Error("unavailable");
+        });
+      await act(async () => held.resolve());
+      await screen.findByText("Resolve: 1 confirmed.");
+      expect(screen.getByText(/Archive not saved/)).toBeTruthy();
+      unavailable.mockRestore();
+      expect(readPreferences("live").archive).toEqual([marker]);
+      expect(mutateIssue).toHaveBeenCalledTimes(1);
+    },
+  );
+  it("keeps an in-flight target but drops its selection after it was hidden and restored", async () => {
+    const { api, page } = await synthetic();
+    const marker = archiveKey(page.items.find((row) => row.id === 41)!);
+    const pending = Promise.withResolvers<"rejected">();
+    const mutateIssue = vi.fn(() => pending.promise);
+    render(<App api={{ ...api, mutateIssue }} />);
+    const issue = () =>
+      screen.queryByRole<HTMLInputElement>("checkbox", {
+        name: /Select issue 41:/,
+      });
+    await typeErrorLink(41);
+    fireEvent.click(issue()!);
+    fireEvent.click(screen.getByRole("button", { name: "Resolve 1 issue" }));
+    await waitFor(() => expect(mutateIssue).toHaveBeenCalledTimes(1));
+    updateArchive([marker]);
+    expect(issue()).toBeNull();
+    updateArchive([]);
+    await act(async () => pending.resolve("rejected"));
+    await screen.findByText(/1 rejected/i);
+    await waitFor(() => expect(issue()?.disabled).toBe(false));
+    expect(issue()?.checked).toBe(false);
+    expect(mutateIssue).toHaveBeenCalledTimes(1);
+  });
+  it("keeps paging available after archiving an entire page without lifecycle mutations", async () => {
+    const { api, page, rows } = await synthetic();
+    const mutateIssue = vi.fn(api.mutateIssue);
+    const operatorIssues = vi.fn(async (params: URLSearchParams) =>
+      params.has("cursor")
+        ? { ...page, items: rows.slice(2, 3), nextCursor: null, facets: null }
+        : { ...page, items: rows.slice(0, 2), nextCursor: "next" },
+    );
+    render(<App api={{ ...api, operatorIssues, mutateIssue }} />);
+    await userEvent.click(
+      await screen.findByRole("checkbox", { name: /Select displayed/ }),
+    );
+    await userEvent.click(screen.getByRole("button", { name: "Archive here" }));
+    await screen.findByText(
+      /Hidden on this browser. Events and notifications continue/,
+    );
+    expect(screen.queryByRole("link", { name: /Item 0/ })).toBeNull();
+    await userEvent.click(screen.getByRole("button", { name: "Load more" }));
+    await screen.findByRole("link", { name: /Item 2/ });
+    await userEvent.click(
+      screen.getByRole("button", { name: "Archived here" }),
+    );
+    await screen.findByRole("link", { name: /Item 0/ });
+    await userEvent.click(
+      screen.getByRole("checkbox", { name: /Select displayed/ }),
+    );
+    await userEvent.click(screen.getByRole("button", { name: "Unarchive" }));
+    expect(screen.queryByRole("link", { name: /Item 0/ })).toBeNull();
+    expect(mutateIssue).not.toHaveBeenCalled();
+  });
+  it("explains a failed archive and repeated cursor without losing loaded results", async () => {
+    const { api, page, rows } = await synthetic();
+    const operatorIssues = vi.fn(async (params: URLSearchParams) => ({
+      ...page,
+      items: params.has("cursor") ? rows.slice(1, 2) : rows.slice(0, 1),
+      nextCursor: "loop",
+    }));
+    render(<App api={{ ...api, operatorIssues }} />);
+    await userEvent.click(
+      await screen.findByRole("checkbox", { name: /Select displayed/ }),
+    );
+    vi.spyOn(Storage.prototype, "setItem").mockImplementation(() => {
+      throw Error("denied");
+    });
+    await userEvent.click(screen.getByRole("button", { name: "Archive here" }));
+    expect(screen.getByText(/Archive not saved/i)).not.toBeNull();
+    expect(screen.getByRole("link", { name: /Item 0/ })).not.toBeNull();
+    await userEvent.click(screen.getByRole("button", { name: "Load more" }));
+    expect(
+      await screen.findByRole("button", { name: /Restart/ }),
+    ).not.toBeNull();
+    expect(operatorIssues).toHaveBeenCalledTimes(2);
+  });
+});
+describe("polling and keyboard navigation", () => {
+  afterEach(() => {
+    cleanup();
+    localStorage.clear();
+    vi.useRealTimers();
+    vi.restoreAllMocks();
+  });
+  async function queue(
+    seconds: number,
+    query = "project=intexuraos&status=unresolved&window=30d&sort=events-desc",
+  ) {
+    const api = createFixtureApi();
+    const page = await api.operatorIssues(
+      new URLSearchParams("project=intexuraos&status=unresolved"),
+      new AbortController().signal,
+    );
+    const operatorIssues = vi.fn<typeof api.operatorIssues>(async () => page);
+    window.history.replaceState({}, "", "/?" + query);
+    render(<App api={{ ...api, operatorIssues }} />);
+    await typeErrorLink(41);
+    const interval = screen.getByRole<HTMLSelectElement>("combobox", {
+      name: "Automatic refresh",
+    });
+    expect(interval.value).toBe("30");
+    fireEvent.change(interval, { target: { value: "0" } });
+    vi.useFakeTimers();
+    if (seconds)
+      fireEvent.change(interval, { target: { value: String(seconds) } });
+    const advance = (ms: number) =>
+      act(async () => {
+        await vi.advanceTimersByTimeAsync(ms);
+      });
+    return { operatorIssues, advance, page };
+  }
+  it.each(["live", "fixture"] as const)(
+    "uses the %s display clock across the 24-hour boundary without changing the loaded snapshot",
+    async (source) => {
+      const api = createFixtureApi();
+      const params = new URLSearchParams(
+        "project=intexuraos&status=unresolved&window=30d",
+      );
+      const page = await api.operatorIssues(
+        params,
+        new AbortController().signal,
+      );
+      const time = (offset: number) =>
+        new Date(Date.parse(page.serverTime) + offset).toISOString();
+      const issue = {
+        ...page.items.find((item) => item.id === 41)!,
+        generation: 1,
+        createdAt: time(-86400000 + 10000),
+        lastMatchingAt: time(-20000),
+      };
+      const others = page.items.filter((item) => item.id !== 41);
+      const displayed = {
+        ...page,
+        items: [issue, others[0]!],
+        nextCursor: "original-cursor",
+      };
+      const poll = {
+        ...displayed,
+        serverTime: time(15000),
+        asOf: time(15000),
+        nextCursor: "changed-cursor",
+      };
+      const operatorIssues = vi
+        .fn<typeof api.operatorIssues>()
+        .mockResolvedValueOnce(displayed)
+        .mockResolvedValueOnce(poll)
+        .mockRejectedValueOnce(Error("temporarily unavailable"))
+        .mockResolvedValueOnce({
+          ...poll,
+          revision: "changed",
+          items: [...displayed.items].reverse(),
+          serverTime: time(45000),
+        })
+        .mockResolvedValueOnce({
+          ...displayed,
+          items: others.slice(1),
+          nextCursor: null,
+          serverTime: time(75000),
+        });
+      window.history.replaceState({}, "", "/?" + params.toString());
+      render(<App api={{ ...api, operatorIssues }} source={source} />);
+      const link = await typeErrorLink(41);
+      const href = link.getAttribute("href");
+      const rows = () => [...document.querySelectorAll("[data-issue-row]")];
+      const initial = rows();
+      const row = within(initial[0] as HTMLElement);
+      const selected = row.getByRole<HTMLInputElement>("checkbox");
+      const interval = screen.getByRole("combobox", {
+        name: "Automatic refresh",
+      });
+      fireEvent.change(interval, { target: { value: "0" } });
+      vi.useFakeTimers();
+      fireEvent.change(interval, { target: { value: "15" } });
+      const advance = (ms: number) =>
+        act(async () => {
+          await vi.advanceTimersByTimeAsync(ms);
+        });
+      expect(row.getByText("New")).not.toBeNull();
+      expect(row.getByText("just now")).not.toBeNull();
+      await advance(15000);
+      expect(operatorIssues).toHaveBeenCalledTimes(2);
+      expect(Boolean(row.queryByText("New"))).toBe(source === "fixture");
+      const age = source === "fixture" ? "just now" : "35 seconds ago";
+      expect(row.getByText(age)).not.toBeNull();
+      expect(screen.queryByText("Updates available")).toBeNull();
+      await advance(15000);
+      expect(row.getByText(age)).not.toBeNull();
+      await advance(15000);
+      expect(screen.getByText("Updates available")).not.toBeNull();
+      expect(
+        row.getByText(source === "fixture" ? "just now" : "1 minute ago"),
+      ).not.toBeNull();
+      expect(rows()).toEqual(initial);
+      expect(link.getAttribute("href")).toBe(href);
+      expect(
+        new URL((link as HTMLAnchorElement).href).searchParams.get("asOf"),
+      ).toBe(displayed.asOf);
+      expect(location.search).toBe("?" + params.toString());
+      expect(selected.checked).toBe(false);
+      fireEvent.click(selected);
+      await advance(30000);
+      expect(operatorIssues).toHaveBeenCalledTimes(4);
+      fireEvent.click(screen.getByRole("button", { name: "Load more" }));
+      await advance(0);
+      const more = operatorIssues.mock.calls[4]![0];
+      expect(more.get("cursor")).toBe("original-cursor");
+      expect(more.get("asOf")).toBe(displayed.asOf);
+      expect(selected.checked).toBe(true);
+      expect(
+        row.getByText(source === "fixture" ? "just now" : "2 minutes ago"),
+      ).not.toBeNull();
+      expect(rows().slice(0, 2)).toEqual(initial);
+      expect(rows()).toHaveLength(page.items.length);
+    },
+  );
+  it.each(["15m", "custom"])(
+    "compares actual occurrence bounds for %s when one expires and another arrives",
+    async (windowKey) => {
+      let now = "2026-07-30T11:54:00.000Z";
+      const api = createFixtureApi(() => new Date(now));
+      const params = new URLSearchParams(
+        "project=intexuraos&status=unresolved&window=" + windowKey,
+      );
+      if (windowKey === "custom") {
+        params.set("from", "2026-07-30T11:39:00.000Z");
+        params.set("to", now);
+      }
+      const initial = await api.operatorIssues(
+        params,
+        new AbortController().signal,
+      );
+      now = "2026-07-30T12:06:00.000Z";
+      const later = await api.operatorIssues(
+        params,
+        new AbortController().signal,
+      );
+      expect(initial.items.map((row) => row.id)).toEqual([45]);
+      expect(later.items.map((row) => row.id)).toEqual([
+        windowKey === "custom" ? 45 : 41,
+      ]);
+      const operatorIssues = vi
+        .fn<typeof api.operatorIssues>()
+        .mockResolvedValueOnce(initial)
+        .mockResolvedValue(later);
+      window.history.replaceState({}, "", "/?" + params.toString());
+      render(<App api={{ ...api, operatorIssues }} />);
+      const link = await typeErrorLink(45);
+      const href = link.getAttribute("href");
+      const interval = screen.getByRole("combobox", {
+        name: "Automatic refresh",
+      });
+      fireEvent.change(interval, { target: { value: "0" } });
+      vi.useFakeTimers();
+      fireEvent.change(interval, { target: { value: "15" } });
+      await act(() => vi.advanceTimersByTimeAsync(15000));
+      expect(operatorIssues).toHaveBeenCalledTimes(2);
+      expect(link.getAttribute("href")).toBe(href);
+      expect(link.isConnected).toBe(true);
+      expect(!!screen.queryByText("Updates available")).toBe(
+        windowKey !== "custom",
+      );
+      expect(operatorIssues.mock.calls.at(-1)?.[0].toString()).toBe(
+        params.toString(),
+      );
+    },
+  );
+  it.each([0, 15, 30, 60, 300])(
+    "checks at %i seconds without pinning the previous window or moving rows",
+    async (seconds) => {
+      const { operatorIssues, advance, page } = await queue(seconds);
+      operatorIssues
+        .mockResolvedValueOnce({
+          ...page,
+          nextCursor: "new-token",
+          chartTo: "2026-07-30T12:00:30.000Z",
+        })
+        .mockResolvedValueOnce({
+          ...page,
+          revision: "arrival-and-expiry",
+          items: page.items.slice().reverse(),
+        });
+      const ids = () =>
+        Array.from(document.querySelectorAll("[data-issue-row]"), (el) =>
+          el.getAttribute("data-issue-row"),
+        );
+      const initial = ids();
+      const step = (seconds || 600) * 1000;
+      await advance(step - 1);
+      expect(operatorIssues).toHaveBeenCalledTimes(1);
+      await advance(1);
+      expect(operatorIssues).toHaveBeenCalledTimes(seconds ? 2 : 1);
+      expect(screen.queryByText("Updates available")).toBeNull();
+      if (!seconds) return;
+      const query = operatorIssues.mock.calls[1]![0];
+      expect(query.has("asOf") || query.has("cursor")).toBe(false);
+      expect(query.get("window")).toBe("30d");
+      expect(query.get("sort")).toBe("events-desc");
+      await advance(step);
+      expect(screen.getByText("Updates available")).not.toBeNull();
+      expect(ids()).toEqual(initial);
+      operatorIssues.mockResolvedValueOnce({
+        ...page,
+        revision: "arrival-and-expiry",
+        items: page.items.slice().reverse(),
+      });
+      fireEvent.click(screen.getByText("Updates available"));
+      await advance(0);
+      expect(ids()).toEqual(initial.reverse());
+      expect(screen.queryByText("Updates available")).toBeNull();
+    },
+  );
+  it("resumes once when a second tab hides the last selection and never restores it", async () => {
+    const { operatorIssues, page, advance } = await queue(15);
+    const marker = archiveKey(page.items.find((row) => row.id === 41)!);
+    const issue = () =>
+      screen.queryByRole<HTMLInputElement>("checkbox", {
+        name: /Select issue 41:/,
+      });
+    fireEvent.click(issue()!);
+    fireEvent.click(screen.getByRole("button", { name: "Delete 1 issue" }));
+    await advance(15000);
+    expect(operatorIssues).toHaveBeenCalledTimes(1);
+    updateArchive([marker]);
+    expect(screen.queryByRole("dialog")).toBeNull();
+    expect(issue()).toBeNull();
+    expect(
+      screen.queryByRole("button", { name: "Clear selection" }),
+    ).toBeNull();
+    await advance(0);
+    expect(operatorIssues).toHaveBeenCalledTimes(2);
+    await advance(45000);
+    expect(operatorIssues).toHaveBeenCalledTimes(5);
+    updateArchive([]);
+    expect(issue()?.checked).toBe(false);
+    expect(
+      screen.queryByRole("button", { name: "Resolve 1 issue" }),
+    ).toBeNull();
+  });
+
+  it("drops a hidden range anchor and preserves the other explicit selections", async () => {
+    const { operatorIssues, page, advance } = await queue(15);
+    const boxes = () =>
+      screen.getAllByRole<HTMLInputElement>("checkbox", {
+        name: /^Select issue /,
+      });
+    const last = page.items.at(-1)!;
+    expect(boxes()).toHaveLength(4);
+    fireEvent.click(boxes()[0]!);
+    fireEvent.click(boxes()[3]!);
+    updateArchive([archiveKey(last)]);
+    expect(boxes()).toHaveLength(3);
+    await advance(30000);
+    expect(operatorIssues).toHaveBeenCalledTimes(1);
+    updateArchive([]);
+    fireEvent.click(boxes()[1]!, { shiftKey: true });
+    expect(boxes().map((box) => box.checked)).toEqual([
+      true,
+      true,
+      false,
+      false,
+    ]);
+    expect(
+      screen.getByRole("button", { name: "Resolve 2 issues" }),
+    ).toBeTruthy();
+  });
+  it("pauses for selection, a hidden page and offline, resumes once and prevents overlap", async () => {
+    const { operatorIssues, advance, page } = await queue(15);
+    const pending = Promise.withResolvers<typeof page>();
+    operatorIssues.mockReturnValueOnce(pending.promise);
+    await advance(60000);
+    expect(operatorIssues).toHaveBeenCalledTimes(2);
+    const checkbox = screen.getByRole("checkbox", { name: /Select issue 41:/ });
+    fireEvent.click(checkbox);
+    expect(operatorIssues.mock.calls[1]![1].aborted).toBe(true);
+    pending.resolve({ ...page, revision: "late" });
+    await advance(30000);
+    expect(operatorIssues).toHaveBeenCalledTimes(2);
+    expect(screen.queryByText("Updates available")).toBeNull();
+    fireEvent.click(checkbox);
+    await advance(0);
+    expect(operatorIssues).toHaveBeenCalledTimes(3);
+    const state = vi
+      .spyOn(document, "visibilityState", "get")
+      .mockReturnValue("hidden");
+    fireEvent(document, new Event("visibilitychange"));
+    await advance(30000);
+    expect(operatorIssues).toHaveBeenCalledTimes(3);
+    state.mockReturnValue("visible");
+    fireEvent(document, new Event("visibilitychange"));
+    fireEvent(document, new Event("visibilitychange"));
+    await advance(0);
+    expect(operatorIssues).toHaveBeenCalledTimes(4);
+    fireEvent(window, new Event("offline"));
+    await advance(30000);
+    expect(operatorIssues).toHaveBeenCalledTimes(4);
+    expect(screen.getByText(/Offline/)).not.toBeNull();
+    operatorIssues.mockRejectedValueOnce(new Error("offline"));
+    fireEvent(window, new Event("online"));
+    await advance(0);
+    expect(screen.getByText(/results may be stale/i)).not.toBeNull();
+    fireEvent.click(screen.getByRole("button", { name: "Retry" }));
+    await advance(0);
+    expect(operatorIssues).toHaveBeenCalledTimes(6);
+    expect(screen.queryByText(/results may be stale/i)).toBeNull();
+  });
+  it("preserves custom endpoints and clears selection on deliberate refresh", async () => {
+    const query =
+      "project=intexuraos&status=unresolved&window=custom&from=2026-07-28T00:00:00.000Z&to=2026-07-30T12:00:00.000Z";
+    const { operatorIssues, advance } = await queue(15, query);
+    await advance(15000);
+    const params = operatorIssues.mock.calls[1]![0];
+    expect(params.get("from")).toBe("2026-07-28T00:00:00.000Z");
+    expect(params.get("to")).toBe("2026-07-30T12:00:00.000Z");
+    fireEvent.click(screen.getByRole("checkbox", { name: /Select issue 41:/ }));
+    fireEvent.click(screen.getByRole("button", { name: "Refresh issues" }));
+    await advance(0);
+    expect(operatorIssues).toHaveBeenCalledTimes(3);
+    expect(
+      screen.getByRole<HTMLInputElement>("checkbox", {
+        name: /Select issue 41:/,
+      }).checked,
+    ).toBe(false);
   });
 });

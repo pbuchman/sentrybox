@@ -1,3 +1,10 @@
+import { ApiRequestError } from "./client.js";
+import { validValidator } from "./operator-contract.js";
+import {
+  demoClock,
+  fixtureReads,
+  fixtureValidator,
+} from "./fixture-operator.js";
 import type {
   ProjectEntry,
   ProjectForm,
@@ -28,6 +35,14 @@ const seedIssues: readonly IssueListItem[] = [
     "TypeError: Cannot read properties of undefined",
     "error",
     143,
+  ),
+  makeIssue(
+    45,
+    0,
+    "TypeError: Cannot read properties of undefined",
+    "error",
+    21,
+    8,
   ),
   makeIssue(
     42,
@@ -70,7 +85,7 @@ const seedOccurrences = new Map(
   seedIssues.map((issue) => [issue.id, makeOccurrences(issue)]),
 );
 
-export function createFixtureApi(): OperatorApi {
+export function createFixtureApi(clock = demoClock): OperatorApi {
   let issues = [...seedIssues];
   const catalogue: ProjectEntry[] = [
     ...projects.map((project) => ({ ...project, enabled: true })),
@@ -81,6 +96,7 @@ export function createFixtureApi(): OperatorApi {
     { form: ProjectForm; receipt: ProjectReceipt }
   >();
 
+  const redrives = new Map<number, WebhookRedrive>();
   const detailFor = (id: number): IssueDetail => {
     const issue = requiredIssue(issues, id);
     return {
@@ -113,7 +129,7 @@ export function createFixtureApi(): OperatorApi {
                 lastError: "Destination returned 503",
                 createdAt: issue.createdAt,
                 deliveredAt: null,
-                redrives: [],
+                redrives: redrives.has(7042) ? [redrives.get(7042)!] : [],
               },
             ]
           : [],
@@ -121,6 +137,14 @@ export function createFixtureApi(): OperatorApi {
   };
 
   return {
+    ...fixtureReads({
+      projects: catalogue,
+      issues: () => issues,
+      events: occurrencesFor,
+      filter: filterOccurrences,
+      facets: facetsFor,
+      clock,
+    }),
     async listProjects(signal) {
       signal.throwIfAborted();
       return {
@@ -215,37 +239,48 @@ export function createFixtureApi(): OperatorApi {
       const issue = requiredIssue(issues, Math.floor(rowId / 1_000));
       return eventFor(issue, occurrenceFor(issue.id, rowId));
     },
-    async resolveIssue(id) {
-      issues = updateStatus(issues, id, "resolved");
-      return detailFor(id);
-    },
-    async reopenIssue(id) {
-      issues = updateStatus(issues, id, "unresolved");
-      return detailFor(id);
-    },
-    async deleteIssue(id) {
-      requiredIssue(issues, id);
-      issues = issues.filter((issue) => issue.id !== id);
-    },
-    async mutateIssue(action, id) {
-      if (!issues.some((issue) => issue.id === id)) return "missing";
+    async mutateIssue(action, id, validator) {
+      if (!validValidator(validator)) return "rejected";
+      const original = issues.find((issue) => issue.id === id);
+      if (!original) return "missing";
+      const expected = await fixtureValidator(original, occurrencesFor(id));
+      // WebCrypto can yield to another gesture. Compare the immutable entry
+      // again in the same turn as the update, just like the SQLite transaction.
+      const current = issues.find((issue) => issue.id === id);
+      if (!current) return "missing";
+      if (original !== current || expected !== validator) return "stale";
       issues =
-        action === "resolve"
-          ? updateStatus(issues, id, "resolved")
-          : issues.filter((issue) => issue.id !== id);
+        action === "delete"
+          ? issues.filter((issue) => issue.id !== id)
+          : updateStatus(
+              issues,
+              id,
+              action === "resolve" ? "resolved" : "unresolved",
+            );
       return "confirmed";
     },
     async retryDelivery(id): Promise<WebhookRedrive> {
-      return {
+      const entry = issues.some((item) => item.id === 42)
+        ? detailFor(42).deliveries.find((item) => item.id === id)
+        : undefined;
+      if (!entry) throw new ApiRequestError(404, "Delivery not found");
+      if (
+        entry.state !== "dead_letter" ||
+        entry.redrives.some((item) => item.state === "pending")
+      )
+        throw new ApiRequestError(409, "Delivery cannot be retried");
+      const receipt: WebhookRedrive = {
         id: id + 1,
         deliveryId: `fixture-redrive-${String(id)}`,
         originalOutboxId: id,
         state: "pending",
         attempts: 0,
-        requestedAt: new Date().toISOString(),
+        requestedAt: demoClock().toISOString(),
         attemptedAt: null,
         lastError: null,
       };
+      redrives.set(id, receipt);
+      return receipt;
     },
     eventDownload(rowId) {
       const issue = requiredIssue(issues, Math.floor(rowId / 1_000));
@@ -333,6 +368,7 @@ function filterOccurrences(
   const query = filters.get("query")?.trim().toLowerCase() ?? "";
   return issues.flatMap((issue) => {
     if (
+      (filters.has("issueId") && String(issue.id) !== filters.get("issueId")) ||
       (projects.length > 0 &&
         !projects.includes(issue.project.slug) &&
         !projects.includes(issue.project.id)) ||
@@ -459,6 +495,7 @@ function paginate<T>(
 function serviceFor(issue: Pick<IssueListItem, "project" | "id">): string {
   if (issue.project.slug === "billing-portal") return "billing-api";
   if (issue.project.slug === "website") return "web-app";
+  if (issue.id === 45) return "checkout-worker";
   return issue.id === 42 ? "gateway-service" : "whatsapp-service";
 }
 
@@ -498,7 +535,7 @@ function makeOccurrences(issue: IssueListItem): readonly EventSummary[] {
       title: issue.title,
       message: "The operation did not complete successfully.",
       exceptionType: issue.title.split(":")[0] ?? "Error",
-      culprit: "processRequest",
+      culprit: issue.id === 45 ? "settleInvoice" : "processRequest",
       occurredAt,
       receivedAt: new Date(Date.parse(occurredAt) + 1_000).toISOString(),
       requestId: `req-${String(issue.id)}-${String(offset)}`,
@@ -556,8 +593,11 @@ function eventFor(issue: IssueListItem, occurrence: EventSummary): EventDetail {
             in_app: true,
           },
           {
-            filename: "src/routes/webhook.ts",
-            function: "handleWebhook",
+            filename:
+              issue.id === 45
+                ? "src/checkout/settle.ts"
+                : "src/routes/webhook.ts",
+            function: issue.id === 45 ? "settleInvoice" : "handleWebhook",
             lineno: 119,
             colno: 9,
             in_app: true,
@@ -602,7 +642,10 @@ function updateStatus(
       ? {
           ...issue,
           status,
-          resolvedAt: status === "resolved" ? new Date().toISOString() : null,
+          updatedAt: new Date(
+            Math.max(demoClock().getTime(), Date.parse(issue.updatedAt) + 1),
+          ).toISOString(),
+          resolvedAt: status === "resolved" ? demoClock().toISOString() : null,
         }
       : issue,
   );
@@ -610,6 +653,6 @@ function updateStatus(
 
 function requiredIssue(items: readonly IssueListItem[], id: number) {
   const issue = items.find((item) => item.id === id);
-  if (issue === undefined) throw new Error("Fixture issue not found");
+  if (issue === undefined) throw new ApiRequestError(404, "Issue not found");
   return issue;
 }

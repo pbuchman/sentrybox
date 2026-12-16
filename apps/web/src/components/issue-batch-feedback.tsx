@@ -9,6 +9,7 @@ export interface IssueBatchFeedbackState {
 
 const DETAILS = {
   missing: "Issue no longer available",
+  stale: "Issue changed before submission",
   rejected: "Action rejected",
   unknown: "Outcome not confirmed",
   "not-submitted": "Not submitted",
@@ -38,7 +39,9 @@ export function IssueBatchFeedback({
       : [
           `${String(count("confirmed"))} confirmed`,
           ...(count("skipped") > 0
-            ? [`${String(count("skipped"))} already resolved`]
+            ? [
+                `${String(count("skipped"))} already ${feedback.action === "reopen" ? "open" : "resolved"}`,
+              ]
             : []),
           ...(count("missing") > 0
             ? [`${String(count("missing"))} not found`]
@@ -46,6 +49,7 @@ export function IssueBatchFeedback({
           ...(count("rejected") > 0
             ? [`${String(count("rejected"))} rejected`]
             : []),
+          ...(count("stale") > 0 ? [String(count("stale")) + " stale"] : []),
           ...(count("unknown") > 0
             ? [`${String(count("unknown"))} unconfirmed`]
             : []),
@@ -62,11 +66,17 @@ export function IssueBatchFeedback({
       }
     >
       <div role="status" tabIndex={-1} ref={summaryRef}>
-        {progress ??
-          (feedback === null
-            ? ""
-            : `${feedback.action === "resolve" ? "Resolve" : "Delete"}: ${summary}.`)}
+        {feedback === null
+          ? ""
+          : `${feedback.action === "resolve" ? "Resolve" : feedback.action === "reopen" ? "Reopen" : "Delete"}: ${summary}.`}
       </div>
+      {progress ? <p aria-live="off">{progress}</p> : null}
+      {count("stale") > 0 ? (
+        <p>
+          Some issues changed. Review the refreshed issues before selecting them
+          again.
+        </p>
+      ) : null}
       {attention.length === 0 ? null : (
         <details>
           <summary>Issues needing attention ({attention.length})</summary>

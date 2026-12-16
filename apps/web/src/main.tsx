@@ -9,15 +9,18 @@ import {
 const root = document.getElementById("root");
 if (root === null) throw new Error("SentryBox root element is missing");
 
+const fixture = import.meta.env.VITE_SENTRYBOX_FIXTURES === "1";
 void apiForEnvironment().then(({ api, readOnly }) => {
-  createRoot(root).render(<App api={api} readOnly={readOnly} />);
+  createRoot(root).render(
+    <App source={fixture ? "fixture" : "live"} api={api} readOnly={readOnly} />,
+  );
 });
 
 async function apiForEnvironment(): Promise<{
   readonly api: OperatorApi;
   readonly readOnly: boolean;
 }> {
-  if (import.meta.env.VITE_SENTRYBOX_FIXTURES === "1") {
+  if (fixture) {
     const { createFixtureApi } = await import("./api/fixture-api.js");
     return { api: createFixtureApi(), readOnly: false };
   }

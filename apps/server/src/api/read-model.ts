@@ -20,7 +20,7 @@ import {
   type LogLocatorOptions,
 } from "../logs/query-builder.js";
 
-interface IssueListRow {
+export interface IssueListRow {
   id: number;
   project_id: number;
   project_slug: string;
@@ -40,7 +40,7 @@ interface IssueListRow {
   updated_at: string;
 }
 
-interface EventSummaryRow {
+export interface EventSummaryRow {
   id: number;
   event_id: string;
   issue_id: number;
@@ -182,6 +182,12 @@ export function getIssueDetail(database: ErrorHubDatabase, issueId: number) {
   };
 }
 
+export const eventSummaryColumns = `e.id, e.event_id, e.issue_id, e.project_id, p.slug AS project_slug,
+              e.issue_generation, e.environment, e.release, e.service, e.level,
+              e.platform, e.title, e.message, e.exception_type, e.culprit,
+              e.occurred_at, e.received_at, e.request_id, e.trace_id, e.task_id,
+              e.truncated`;
+
 export function listIssueEvents(
   database: ErrorHubDatabase,
   issueId: number,
@@ -203,11 +209,7 @@ export function listIssueEvents(
   parameters.push(limit + 1);
   const rows = database
     .prepare(
-      `SELECT e.id, e.event_id, e.issue_id, e.project_id, p.slug AS project_slug,
-              e.issue_generation, e.environment, e.release, e.service, e.level,
-              e.platform, e.title, e.message, e.exception_type, e.culprit,
-              e.occurred_at, e.received_at, e.request_id, e.trace_id, e.task_id,
-              e.truncated
+      `SELECT ${eventSummaryColumns}
        FROM events AS e
        INNER JOIN projects AS p ON p.id = e.project_id
        WHERE e.issue_id = ? ${cursorSql}
@@ -363,7 +365,7 @@ function issueFacets(database: ErrorHubDatabase, issueId: number) {
   return grouped;
 }
 
-function scalarFacet(
+export function scalarFacet(
   database: ErrorHubDatabase,
   column: string,
   common: string,
@@ -390,7 +392,7 @@ function scalarFacet(
   });
 }
 
-function mapIssueListRow(row: IssueListRow) {
+export function mapIssueListRow(row: IssueListRow) {
   return {
     id: row.id,
     project: {
@@ -433,7 +435,7 @@ function mapStoredIssue(issue: StoredIssue) {
   };
 }
 
-function mapEventSummary(row: EventSummaryRow) {
+export function mapEventSummary(row: EventSummaryRow) {
   return {
     id: row.event_id,
     rowId: row.id,
@@ -473,4 +475,29 @@ function safeOperationalError(value: string | null): string | null {
     .replaceAll(/https?:\/\/\S+/giu, "[REDACTED_URL]")
     .replaceAll(/\b(?:bearer|token|secret)\s*[:=]?\s*\S+/giu, "[REDACTED]")
     .slice(0, 256);
+}
+
+// The private v1 API also accepts a numeric project locator. The operator
+// projection only accepts exact catalogue slugs, including for facets.
+export function operatorPredicate(
+  filters: PrivateFilters,
+  issueId: number | null,
+) {
+  const base = eventFilterPredicate(
+    { ...filters, project: [] },
+    { event: "e", issue: "i", project: "p" },
+  );
+  const clauses = [base.sql];
+  const parameters = [...base.parameters];
+  if (filters.project.length) {
+    clauses.push(
+      "p.slug IN (" + filters.project.map(() => "?").join(",") + ")",
+    );
+    parameters.push(...filters.project);
+  }
+  if (issueId !== null) {
+    clauses.push("i.id = ?");
+    parameters.push(issueId);
+  }
+  return { sql: clauses.join(" AND "), parameters };
 }

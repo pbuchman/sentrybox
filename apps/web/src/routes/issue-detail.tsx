@@ -1,4 +1,32 @@
 import {
+  RetryDeliveryDialog,
+  eligibleDelivery,
+  unchangedDelivery,
+} from "../components/retry-delivery-dialog.js";
+import {
+  type ArchiveFailure,
+  archiveCheckWarning,
+  archiveKey,
+  type ObserveArchive,
+} from "../local-archive.js";
+import { usePreferences } from "../preferences.js";
+import {
+  currentOwner,
+  issueTarget,
+  runIssueBatch,
+  sameGroup,
+  type BatchOutcome,
+} from "../batch-issues.js";
+import { validValidator } from "../api/operator-contract.js";
+import type { BatchGate } from "../use-batch-gate.js";
+import { returnToIssueList } from "../return-point.js";
+import {
+  canAct,
+  scopeIncludes,
+  withAvailability,
+  resolveScope,
+} from "../project-scope.js";
+import {
   useCallback,
   useEffect,
   useLayoutEffect,
@@ -6,13 +34,15 @@ import {
   useState,
 } from "react";
 import type {
-  EventDetail,
-  EventSummary,
   IssueDetail as IssueDetailModel,
   OperatorApi,
+  IssueMutation,
   SystemStatus,
   WebhookDelivery,
 } from "../api/client.js";
+import { ApiRequestError } from "../api/client.js";
+import { statusProblem } from "../issue-query.js";
+import { useOccurrence } from "../use-occurrence.js";
 import { AppShell } from "../components/app-shell.js";
 import { ConfirmDeleteDialog } from "../components/confirm-delete-dialog.js";
 import { DownloadLink } from "../components/download-link.js";
@@ -21,27 +51,196 @@ import { Icon } from "../components/icons.js";
 import { TimeValue } from "../components/time-value.js";
 import type { ProjectNavigation } from "../use-project-catalogue.js";
 
+interface DetailNotice {
+  message: string;
+  focusMore: boolean;
+}
 interface IssueDetailProps {
+  readonly batchGate: BatchGate;
   readonly api: OperatorApi;
   readonly projectNavigation: ProjectNavigation;
   readonly issueId: number;
   readonly requestedEventId: string | undefined;
   readonly returnPath: string | undefined;
   readonly headingRef: (heading: HTMLHeadingElement | null) => void;
-  readonly onNavigate: (path: string) => void;
+  readonly onNavigate: (
+    path: string,
+    returnTo?: string,
+    message?: string,
+  ) => void;
   readonly readOnly?: boolean;
 }
 
 interface DetailState {
+  readonly observeArchive: ObserveArchive;
   readonly issue: IssueDetailModel;
-  readonly events: readonly EventSummary[];
-  readonly event: EventDetail | null;
-  readonly nextEventCursor: string | null;
-  readonly requestedEventMissing: boolean;
   readonly system: SystemStatus | null;
 }
 
-export function IssueDetail({
+export function IssueDetail(props: IssueDetailProps) {
+  const {
+    api,
+    projectNavigation,
+    issueId,
+    headingRef,
+    onNavigate,
+    returnPath,
+  } = props;
+  const [notice, setNotice] = useState<DetailNotice | null>(null);
+  const [state, setState] = useState<DetailState | null>(null);
+  const { beginArchiveRead } = usePreferences();
+  const [error, setError] = useState<"missing" | "unavailable" | null>(null);
+  const [retry, setRetry] = useState(0);
+  const [attempted, setAttempted] = useState(false);
+  const params = new URLSearchParams(
+    window.location.pathname === "/" ? window.location.search : "",
+  );
+  const predicates = params.getAll("issueId");
+  const linkProblem =
+    !Number.isSafeInteger(issueId) ||
+    params.getAll("issue").length > 1 ||
+    predicates.length > 1 ||
+    (predicates.length === 1 && predicates[0] !== String(issueId))
+      ? "The link must identify one issue and its filter must match that issue."
+      : statusProblem(params);
+  params.set("issue", String(issueId));
+  const scope = withAvailability(
+    resolveScope(params, projectNavigation.items, null),
+    projectNavigation.unavailable,
+  );
+  const owner = state?.issue.project;
+  const selected =
+    owner &&
+    scope.items?.find((p) => p.id === owner.id && p.slug === owner.slug);
+  const explicit = params.has("scope") || params.has("project");
+  const exit = () => returnToIssueList(() => onNavigate(returnPath ?? "/"));
+  const reload = useCallback((automatic = false) => {
+    setAttempted(automatic);
+    setError(null);
+    setState(null);
+    setRetry((n) => n + 1);
+  }, []);
+  const drain = useRef(props.batchGate.abandonedDrains);
+  useLayoutEffect(() => {
+    if (drain.current === props.batchGate.abandonedDrains) return;
+    drain.current = props.batchGate.abandonedDrains;
+    reload();
+  }, [props.batchGate.abandonedDrains, reload]);
+  useEffect(() => {
+    if (linkProblem) return;
+    const controller = new AbortController();
+    const { signal } = controller;
+    const observeArchive = beginArchiveRead();
+    void Promise.all([
+      api.getIssue(issueId, signal),
+      safeRead(() => api.getSystemStatus()),
+    ])
+      .then(([issue, system]) => {
+        if (!signal.aborted) setState({ issue, system, observeArchive });
+      })
+      .catch((reason: unknown) => {
+        if (!signal.aborted)
+          setError(
+            reason instanceof ApiRequestError && reason.status === 404
+              ? "missing"
+              : "unavailable",
+          );
+      });
+    return () => controller.abort();
+  }, [api, issueId, retry, linkProblem, beginArchiveRead]);
+  if (linkProblem) {
+    return (
+      <main id="main-content" className="standalone-state" role="alert">
+        <h1 ref={headingRef} tabIndex={-1}>
+          Check the issue link
+        </h1>
+        <p>{linkProblem}</p>
+        <button type="button" className="button" onClick={exit}>
+          Back to issues
+        </button>
+      </main>
+    );
+  }
+  if (error || (state && !scope.items && projectNavigation.unavailable)) {
+    const missing = error === "missing";
+    return (
+      <main id="main-content" className="standalone-state" role="alert">
+        <Icon name="error" size={34} />
+        <h1 ref={headingRef} tabIndex={-1}>
+          {missing
+            ? "Issue no longer available"
+            : "Issue details could not be loaded"}
+        </h1>
+        <p>
+          {missing
+            ? "The requested issue could not be found."
+            : "Check the private deployment connection and try again."}
+        </p>
+        {notice ? <p>{notice.message}</p> : null}
+        {!missing ? (
+          <button
+            className="button button-primary"
+            type="button"
+            onClick={() => {
+              if (!scope.items) projectNavigation.onRetry();
+              reload();
+            }}
+          >
+            Try again
+          </button>
+        ) : null}
+        <button type="button" className="button" onClick={exit}>
+          Back to issues
+        </button>
+      </main>
+    );
+  }
+  if (!state || !scope.items)
+    return <StandaloneState label="Loading issue evidence…" />;
+  if (
+    !selected ||
+    state.issue.id !== issueId ||
+    (explicit && !scopeIncludes(scope, state.issue.project))
+  )
+    return (
+      <main id="main-content" className="detail-page">
+        <h1 ref={headingRef} tabIndex={-1}>
+          Issue outside this project selection
+        </h1>
+        <button type="button" className="button" onClick={exit}>
+          Back to issues
+        </button>
+      </main>
+    );
+  return (
+    <VerifiedIssue
+      {...props}
+      state={state}
+      notice={notice}
+      notify={setNotice}
+      scope={scope}
+      params={params}
+      requestedEventId={params.get("event") ?? props.requestedEventId}
+      attempted={attempted}
+      reload={reload}
+    />
+  );
+}
+
+interface VerifiedProps extends IssueDetailProps {
+  readonly notice: DetailNotice | null;
+  readonly notify: (message: DetailNotice | null) => void;
+  readonly state: DetailState;
+  readonly params: URLSearchParams;
+  readonly scope: ReturnType<typeof withAvailability>;
+  readonly attempted: boolean;
+  readonly reload: (automatic?: boolean) => void;
+}
+
+function VerifiedIssue({
+  batchGate,
+  notice,
+  notify,
   api,
   projectNavigation,
   issueId,
@@ -49,250 +248,361 @@ export function IssueDetail({
   returnPath,
   headingRef,
   onNavigate,
-  readOnly = false,
-}: IssueDetailProps) {
-  const [state, setState] = useState<DetailState | null>(null);
-  const [error, setError] = useState(false);
-  const [retry, setRetry] = useState(0);
+  readOnly: preview = false,
+  state,
+  scope,
+  params,
+  attempted,
+  reload,
+}: VerifiedProps) {
+  const heading = useRef<HTMLHeadingElement>(null);
+  const original = useRef(params);
+  const occurrence = useOccurrence(
+    api,
+    state.issue,
+    original.current,
+    requestedEventId ?? null,
+  );
+  useLayoutEffect(() => {
+    if (occurrence.problem === "changed" && !attempted) reload(true);
+  }, [attempted, occurrence.problem, reload]);
+  const selected = scope.items?.find(
+    (p) =>
+      p.id === state.issue.project.id && p.slug === state.issue.project.slug,
+  );
+  const readOnly = !canAct(scope, state.issue.project, true, preview);
+  const validator = occurrence.page?.validator;
+  const outsideCount = occurrence.page
+    ? occurrence.page.retainedCount - occurrence.page.matchingCount
+    : 0;
+  const blocked =
+    readOnly ||
+    !occurrence.settled ||
+    !validValidator(validator) ||
+    batchGate.busy;
+  const { prefs, change, expireArchive, beginResolve } = usePreferences();
+  const { issue } = state;
+  const marker = archiveKey(issue);
+  const archived = prefs.archive.includes(marker);
+  const menu = useRef<HTMLDetailsElement>(null);
+  const menuTrigger = useRef<HTMLElement>(null);
+  const focusHeading = () => {
+    heading.current?.focus({ preventScroll: true });
+    if (!navigator.userAgent.includes("jsdom"))
+      window.scrollTo({ top: 0, behavior: "instant" });
+  };
   const [feedback, setFeedback] = useState<string | null>(null);
   const [actionError, setActionError] = useState<string | null>(null);
-  const [pendingAction, setPendingAction] = useState<string | null>(null);
-  const [deleteOpen, setDeleteOpen] = useState(false);
-  const deleteButton = useRef<HTMLButtonElement>(null);
-  const wasDeleteOpen = useRef(false);
+  const [pendingAction, setPendingAction] = useState<IssueMutation | null>(
+    null,
+  );
+  const [deleteVersion, setDeleteVersion] = useState<string | null>(null);
+  const deleteOpen = deleteVersion !== null;
   const [retryingDelivery, setRetryingDelivery] = useState<number | null>(null);
-  const [loadingMoreEvents, setLoadingMoreEvents] = useState(false);
-  const [occurrenceError, setOccurrenceError] = useState(false);
-  const selectionRequest = useRef(0);
+  const { invalidate } = batchGate;
+  useLayoutEffect(() => {
+    if (readOnly || !occurrence.settled || deleteVersion !== validator)
+      setDeleteVersion(null);
+    if (readOnly) {
+      invalidate();
+      setPendingAction(null);
+    }
+  }, [readOnly, occurrence.settled, deleteVersion, validator, invalidate]);
+  useLayoutEffect(() => () => invalidate(), [invalidate]);
 
   useLayoutEffect(() => {
-    if (wasDeleteOpen.current && !deleteOpen) deleteButton.current?.focus();
-    wasDeleteOpen.current = deleteOpen;
-  }, [deleteOpen]);
-
+    if (notice)
+      (notice.focusMore ? menuTrigger.current : heading.current)?.focus();
+  }, [notice]);
   useEffect(() => {
-    const controller = new AbortController();
-    const { signal } = controller;
-    selectionRequest.current += 1;
-    setError(false);
-    setState(null);
-    void Promise.all([
-      api.getIssue(issueId, signal),
-      api.listIssueEvents(issueId, undefined, signal),
-      safeRead(() => api.getSystemStatus()),
-      requestedEventId === undefined
-        ? null
-        : api.getIssueEvent(issueId, requestedEventId, signal),
-    ])
-      .then(async ([issue, firstPage, system, requestedEvent]) => {
-        if (signal.aborted) return;
-        const latest = firstPage.items[0];
-        const event =
-          requestedEventId === undefined && latest !== undefined
-            ? await api.getEvent(latest.rowId, signal)
-            : requestedEvent;
-        if (signal.aborted) return;
-        const events =
-          event !== null &&
-          !firstPage.items.some((item) => item.rowId === event.id)
-            ? [...firstPage.items, summaryFromDetail(event, issue.project.slug)]
-            : firstPage.items;
-        setState({
-          issue,
-          events,
-          event,
-          nextEventCursor: firstPage.nextCursor,
-          requestedEventMissing:
-            requestedEventId !== undefined && event === null,
-          system,
-        });
-      })
-      .catch(() => {
-        if (!signal.aborted) setError(true);
-      });
-    return () => {
-      controller.abort();
-      selectionRequest.current += 1;
+    const close = (event: Event) => {
+      if (
+        menu.current?.open &&
+        event.target instanceof Node &&
+        !menu.current.contains(event.target)
+      )
+        menu.current.open = false;
     };
-  }, [api, issueId, requestedEventId, retry]);
+    function escape(event: KeyboardEvent) {
+      if (event.key === "Escape" && menu.current?.open) {
+        menu.current.open = false;
+        menuTrigger.current?.focus();
+      }
+    }
+    document.addEventListener("pointerdown", close);
+    document.addEventListener("focusin", close);
+    document.addEventListener("keydown", escape);
+    return () => {
+      document.removeEventListener("pointerdown", close);
+      document.removeEventListener("focusin", close);
+      document.removeEventListener("keydown", escape);
+    };
+  }, []);
+  useEffect(() => {
+    if (!state.observeArchive([state.issue]))
+      setActionError("Archive not saved. Check browser storage and try again.");
+  }, [state]);
 
-  const mutateStatus = async (
-    target: "resolved" | "unresolved",
-  ): Promise<void> => {
-    if (readOnly) return;
-    setPendingAction(target);
-    setActionError(null);
-    setFeedback(null);
-    try {
-      const issue =
-        target === "resolved"
-          ? await api.resolveIssue(issueId)
-          : await api.reopenIssue(issueId);
-      setState((current) => (current === null ? null : { ...current, issue }));
+  const closeMenu = () => {
+    if (menu.current) menu.current.open = false;
+  };
+  const archiveHere = () => {
+    if (blocked || issue.status !== "unresolved") return;
+    closeMenu();
+    if (
+      change(({ archive }) => ({
+        archive: archived
+          ? archive.filter((k) => k !== marker)
+          : [...new Set([...archive, marker])],
+      }))
+    )
       setFeedback(
-        target === "resolved" ? "Issue resolved." : "Issue reopened.",
+        archived
+          ? "Restored to Open on this browser."
+          : "Hidden on this browser. Events and notifications continue.",
       );
-    } catch (cause) {
-      setActionError(
-        cause instanceof Error
-          ? cause.message
-          : "The status could not be changed.",
-      );
-    } finally {
-      setPendingAction(null);
-    }
+    else
+      setActionError("Archive not saved. Check browser storage and try again.");
+    menuTrigger.current?.focus();
   };
-
-  const selectEvent = async (rowId: number): Promise<void> => {
-    const request = selectionRequest.current + 1;
-    selectionRequest.current = request;
-    setPendingAction(`event-${String(rowId)}`);
+  const mutate = async (action: IssueMutation) => {
+    if (
+      blocked ||
+      pendingAction ||
+      !validator ||
+      (action === "delete" && deleteVersion !== validator)
+    )
+      return;
+    const lease = batchGate.acquire();
+    if (!lease) return;
+    closeMenu();
+    setPendingAction(action);
+    setFeedback(null);
     setActionError(null);
+    notify(null);
+    const target = issueTarget(issue, validator);
+    const checkResolve =
+      action === "resolve" ? beginResolve(api, lease.signal) : null;
+    let archiveProblem: ArchiveFailure | null = null;
+    let result: BatchOutcome["result"] = "not-submitted";
     try {
-      const event = await api.getEvent(rowId);
-      if (selectionRequest.current !== request) return;
-      setState((current) =>
-        current === null
-          ? null
-          : { ...current, event, requestedEventMissing: false },
-      );
-      const query = new URLSearchParams(window.location.search);
-      query.set("issue", String(issueId));
-      query.set("event", event.eventId);
-      window.history.replaceState(
-        window.history.state,
-        "",
-        `/?${query.toString()}`,
-      );
-    } catch {
-      if (selectionRequest.current === request)
-        setActionError("Occurrence details could not be loaded. Try again.");
+      const [permitted, latest] = await Promise.all([
+        currentOwner(api, issue.project, lease.signal),
+        api.getIssue(
+          issue.id,
+          AbortSignal.any([lease.signal, AbortSignal.timeout(4000)]),
+        ),
+      ]);
+      if (!lease.isCurrent()) return;
+      if (!permitted) projectNavigation.onRetry();
+      else if (!sameGroup(issue, latest)) result = "stale";
+      else {
+        const outcomes = await runIssueBatch(
+          api,
+          action,
+          [target],
+          lease.isCurrent,
+        );
+        result = outcomes[0]!.result;
+        if (checkResolve && result === "confirmed" && lease.isCurrent())
+          archiveProblem = await checkResolve([issue]);
+      }
+    } catch (error) {
+      if (
+        error instanceof ApiRequestError &&
+        error.status === 404 &&
+        error.message === "Issue not found"
+      )
+        result = "missing";
     } finally {
-      if (selectionRequest.current === request) setPendingAction(null);
+      projectNavigation.invalidateCounts();
+      if (lease.isCurrent()) {
+        const removed =
+          result === "missing" ||
+          (result === "confirmed" && action === "delete");
+        let message = outcomeMessage(action, result);
+        if (
+          archiveProblem === "storage" ||
+          (removed && !expireArchive([issue]))
+        )
+          message += " Local archive cleanup failed.";
+        else if (archiveProblem === "unverified")
+          message += " " + archiveCheckWarning;
+        setDeleteVersion(null);
+        setPendingAction(null);
+        lease.release();
+        if (removed)
+          onNavigate(
+            issueListPath(issue.project.slug, returnPath),
+            undefined,
+            message,
+          );
+        else {
+          notify({ message, focusMore: action === "delete" });
+          reload();
+        }
+      } else lease.release();
     }
   };
 
-  const loadMoreEvents = async (): Promise<void> => {
-    const cursor = state?.nextEventCursor;
-    if (state === null || cursor === null) return;
-    setLoadingMoreEvents(true);
-    setOccurrenceError(false);
-    try {
-      const page = await api.listIssueEvents(issueId, cursor);
-      setState((current) =>
-        current === null
-          ? null
-          : {
-              ...current,
-              events: mergeOccurrences(current.events, page.items),
-              nextEventCursor: page.nextCursor,
-            },
-      );
-    } catch {
-      setOccurrenceError(true);
-    } finally {
-      setLoadingMoreEvents(false);
-    }
-  };
-
-  const retryDelivery = async (delivery: WebhookDelivery): Promise<void> => {
-    if (readOnly) return;
-    setRetryingDelivery(delivery.id);
-    setActionError(null);
-    try {
-      const redrive = await api.retryDelivery(delivery.id);
-      setState((current) =>
-        current === null
-          ? null
-          : {
-              ...current,
-              issue: {
-                ...current.issue,
-                deliveries: current.issue.deliveries.map((item) =>
-                  item.id === delivery.id
-                    ? { ...item, redrives: [...item.redrives, redrive] }
-                    : item,
-                ),
-              },
-            },
-      );
-      setFeedback("Delivery retry queued.");
-    } catch (cause) {
-      setActionError(
-        cause instanceof Error ? cause.message : "Delivery retry failed.",
-      );
-    } finally {
+  // Confirmation is bound to the original delivery and its full retry history.
+  // Re-read twice. The project can change while the prompt is open.
+  const [prompt, setPrompt] = useState<{
+    delivery: WebhookDelivery;
+    location: string;
+  } | null>(null);
+  const retryTrigger = useRef<HTMLElement | null>(null);
+  const deliveryBlocked = readOnly || batchGate.busy;
+  useLayoutEffect(() => {
+    if (readOnly) {
+      setPrompt(null);
       setRetryingDelivery(null);
     }
+  }, [readOnly]);
+  const returnToRetry = useRef(false);
+  useLayoutEffect(() => {
+    if (prompt === null && returnToRetry.current) {
+      returnToRetry.current = false;
+      retryTrigger.current?.focus();
+    }
+  }, [prompt]);
+  const cancelRetry = () => {
+    if (retryingDelivery !== null) return;
+    returnToRetry.current = true;
+    setPrompt(null);
   };
-
-  const cancelDelete = useCallback((): void => {
-    setDeleteOpen(false);
-  }, []);
-
-  const deleteIssue = async (): Promise<void> => {
-    if (readOnly || state === null || pendingAction !== null) return;
-    setPendingAction("delete");
+  const reviewDelivery = async (
+    delivery: WebhookDelivery,
+    confirmed: boolean,
+  ): Promise<void> => {
+    if (
+      deliveryBlocked ||
+      retryingDelivery !== null ||
+      !eligibleDelivery(delivery)
+    )
+      return;
+    if (confirmed && delivery !== prompt?.delivery) return;
+    const lease = batchGate.acquire();
+    if (!lease) return;
+    const location = prompt?.location ?? window.location.href;
+    if (!confirmed)
+      retryTrigger.current =
+        document.activeElement instanceof HTMLElement
+          ? document.activeElement
+          : null;
+    setRetryingDelivery(delivery.id);
+    setFeedback(null);
     setActionError(null);
+    notify(null);
+    let message: string | null = null;
+    let sent = false;
     try {
-      await api.deleteIssue(issueId);
-      onNavigate(issueListPath(state.issue.project.slug, returnPath));
-    } catch (cause) {
-      setDeleteOpen(false);
-      setActionError(
-        cause instanceof Error
-          ? cause.message
-          : "Delete failed. No data was removed.",
-      );
+      const [permitted, latest] = await Promise.all([
+        currentOwner(api, issue.project, lease.signal),
+        api.getIssue(
+          issue.id,
+          AbortSignal.any([lease.signal, AbortSignal.timeout(4000)]),
+        ),
+      ]);
+      if (!lease.isCurrent()) return;
+      if (!permitted) {
+        message = "Project could not be verified. No retry submitted.";
+        projectNavigation.onRetry();
+      } else if (
+        location !== window.location.href ||
+        !sameGroup(issue, latest) ||
+        !unchangedDelivery(delivery, latest)
+      ) {
+        message = "Delivery changed. Review the current issue before retrying.";
+      } else if (!confirmed) {
+        setPrompt({ delivery, location });
+      } else {
+        sent = true;
+        const receipt = await api.retryDelivery(delivery.id);
+        if (
+          receipt.originalOutboxId !== delivery.id ||
+          receipt.state !== "pending" ||
+          receipt.deliveryId === delivery.deliveryId ||
+          delivery.redrives.some(
+            (item) =>
+              item.id === receipt.id || item.deliveryId === receipt.deliveryId,
+          )
+        )
+          throw new Error("Unconfirmed receipt.");
+        message = "Delivery retry queued.";
+      }
+    } catch (error) {
+      const status = error instanceof ApiRequestError ? error.status : null;
+      message = !sent
+        ? "Could not verify delivery. No retry submitted."
+        : status === 404
+          ? "Delivery no longer available. Review the current issue."
+          : status === 409
+            ? "Delivery retry rejected. Review the current delivery state."
+            : "Retry outcome unknown. Check delivery history before any further action.";
     } finally {
-      setPendingAction(null);
+      if (lease.isCurrent()) {
+        setRetryingDelivery(null);
+        if (message) {
+          setPrompt(null);
+          notify({ message, focusMore: false });
+          reload();
+        }
+      }
+      lease.release();
     }
   };
-
-  if (state === null && !error)
-    return <StandaloneState label="Loading issue evidence…" />;
-  if (error) {
-    return (
-      <main id="main-content" className="standalone-state" role="alert">
-        <Icon name="error" size={34} />
-        <h1 ref={headingRef} tabIndex={-1}>
-          Issue details could not be loaded
-        </h1>
-        <p>Check the private deployment connection and try again.</p>
-        <button
-          className="button button-primary"
-          type="button"
-          onClick={() => setRetry((value) => value + 1)}
-        >
-          Try again
-        </button>
-      </main>
-    );
-  }
-  if (state === null) return null;
-
+  const cancelDelete = useCallback(() => {
+    setDeleteVersion(null);
+    requestAnimationFrame(() => menuTrigger.current?.focus());
+  }, []);
   const listPath = issueListPath(state.issue.project.slug, returnPath);
-  const navigateList = (): void => onNavigate(listPath);
-  const latestOccurrence = state.events[0];
+  const navigateList = (): void =>
+    returnToIssueList(() => onNavigate(listPath));
 
   return (
     <>
       <AppShell
         inert={deleteOpen}
-        projects={
-          projectNavigation.items ?? [{ ...state.issue.project, enabled: true }]
-        }
-        onNewProject={projectNavigation.onCreate}
-        activeProjectSlug={state.issue.project.slug}
+        navigation={projectNavigation}
+        state={scope}
         system={state.system}
-        onSelectProject={(slug) =>
-          onNavigate(
-            `/?${new URLSearchParams({ project: slug, status: "unresolved" }).toString()}`,
-          )
-        }
       >
         <main id="main-content" className="detail-page">
-          {readOnly ? (
+          {readOnly && !preview ? (
+            <div role="status" className="scope-note">
+              {scope.reason ?? "Read only"}
+              {selected?.enabled && !projectNavigation.unavailable ? (
+                <button
+                  className="button"
+                  type="button"
+                  onClick={() => {
+                    const next = new URLSearchParams(params);
+                    next.delete("scope");
+                    next.delete("issue");
+                    next.delete("event");
+                    next.set("project", selected.slug);
+                    next.set("issue", String(issueId));
+                    const event = occurrence.event?.eventId ?? requestedEventId;
+                    if (event) next.set("event", event);
+                    onNavigate("/?" + next.toString(), listPath);
+                  }}
+                >
+                  Work in this project
+                </button>
+              ) : null}
+              {projectNavigation.unavailable ? (
+                <button
+                  type="button"
+                  className="button"
+                  onClick={projectNavigation.onRetry}
+                >
+                  Retry
+                </button>
+              ) : null}
+            </div>
+          ) : null}
+          {preview ? (
             <p className="read-only-note" role="status">
               Live deployment preview · destructive actions are disabled
               locally.
@@ -303,81 +613,133 @@ export function IssueDetail({
               <Icon name="back" size={18} /> Issues
             </button>
             <span aria-hidden="true">/</span>
-            <span>{state.issue.project.name}</span>
+            <span title={state.issue.project.name}>
+              {state.issue.project.slug}
+            </span>
             <span aria-hidden="true">/</span>
             <span>Issue #{String(state.issue.id)}</span>
+            <div className="detail-state-line">
+              <span className={`status status-${state.issue.status}`}>
+                {state.issue.status === "resolved" ? "Resolved" : "Open"}
+              </span>
+              <span className={`severity severity-${state.issue.highestLevel}`}>
+                <Icon
+                  name={
+                    state.issue.highestLevel === "warn" ? "warning" : "error"
+                  }
+                  size={14}
+                />{" "}
+                {severityLabel(state.issue.highestLevel)}
+              </span>
+            </div>
           </nav>
           <header className="issue-detail-header">
             <div className="detail-title-block">
-              <div className="detail-state-line">
-                <span className={`status status-${state.issue.status}`}>
-                  {state.issue.status === "resolved" ? "Resolved" : "Open"}
-                </span>
-                <span
-                  className={`severity severity-${state.issue.highestLevel}`}
-                >
-                  {severityLabel(state.issue.highestLevel)}
-                </span>
-              </div>
-              <h1 ref={headingRef} tabIndex={-1}>
+              <h1
+                ref={(el) => {
+                  heading.current = el;
+                  headingRef(el);
+                }}
+                tabIndex={-1}
+              >
                 {state.issue.title}
               </h1>
-              <dl className="detail-summary">
-                <div>
-                  <dt>Events</dt>
-                  <dd>{String(state.issue.occurrenceCount)}</dd>
-                </div>
-                <div>
-                  <dt>First seen</dt>
-                  <dd>
-                    <TimeValue value={state.issue.firstSeen} compact />
-                  </dd>
-                </div>
-                <div>
-                  <dt>Last seen</dt>
-                  <dd>
-                    <TimeValue value={state.issue.lastSeen} compact />
-                  </dd>
-                </div>
-              </dl>
+              <div className="detail-totals">
+                <button
+                  type="button"
+                  className="stack-jump"
+                  disabled={!occurrence.event}
+                  onClick={() => {
+                    const stack = document.getElementById("stack-evidence");
+                    stack?.focus({ preventScroll: true });
+                    stack?.scrollIntoView?.({ block: "nearest" });
+                  }}
+                >
+                  Jump to stack
+                </button>
+                <dl className="detail-summary">
+                  <div>
+                    <dt>Retained events</dt>
+                    <dd>{String(state.issue.occurrenceCount)}</dd>
+                  </div>
+                  <div>
+                    <dt>First seen</dt>
+                    <dd>
+                      <TimeValue value={state.issue.firstSeen} precise />
+                    </dd>
+                  </div>
+                  <div>
+                    <dt>Last seen</dt>
+                    <dd>
+                      <TimeValue value={state.issue.lastSeen} precise />
+                    </dd>
+                  </div>
+                </dl>
+              </div>
             </div>
-            <div className="detail-actions" aria-label="Issue actions">
-              <button
-                className="button button-primary"
-                type="button"
-                disabled={pendingAction !== null || readOnly}
-                onClick={() =>
-                  void mutateStatus(
-                    state.issue.status === "unresolved"
-                      ? "resolved"
-                      : "unresolved",
-                  )
-                }
-              >
-                {pendingAction === "resolved"
-                  ? "Resolving…"
-                  : pendingAction === "unresolved"
-                    ? "Reopening…"
-                    : state.issue.status === "unresolved"
-                      ? "Resolve"
-                      : "Reopen"}
-              </button>
-              <details className="action-menu">
+            <div
+              className="detail-actions"
+              aria-label="Issue actions"
+              onKeyDown={(e) => {
+                if (e.repeat && (e.key === "Enter" || e.key === " "))
+                  e.preventDefault();
+              }}
+            >
+              {issue.status === "unresolved" ? (
+                <button
+                  className="button button-primary"
+                  type="button"
+                  disabled={blocked}
+                  aria-describedby="group-impact"
+                  onClick={(e) => {
+                    if (e.detail < 2) void mutate("resolve");
+                  }}
+                >
+                  {pendingAction === "resolve" ? "Resolving…" : "Resolve"}
+                </button>
+              ) : null}
+              <details className="action-menu" ref={menu}>
                 <summary
                   className="icon-button"
                   aria-label="More issue actions"
+                  ref={menuTrigger}
                 >
                   <Icon name="more" size={20} />
                 </summary>
                 <div className="action-menu-panel">
+                  {issue.status === "resolved" ? (
+                    <button
+                      type="button"
+                      disabled={blocked}
+                      aria-describedby="group-impact"
+                      onClick={(e) => {
+                        if (e.detail < 2) void mutate("reopen");
+                      }}
+                    >
+                      Reopen
+                    </button>
+                  ) : (
+                    <button
+                      type="button"
+                      disabled={blocked}
+                      onClick={archiveHere}
+                    >
+                      {archived ? "Unarchive" : "Archive here"}
+                    </button>
+                  )}
                   <DownloadLink source={api.issueDownload(issueId)}>
                     <Icon name="download" size={17} /> Download issue
                   </DownloadLink>
                   <button
-                    ref={deleteButton}
+                    className="permanent"
                     type="button"
-                    disabled={readOnly || pendingAction !== null}
-                    onClick={() => setDeleteOpen(true)}
+                    disabled={blocked}
+                    onClick={() => {
+                      if (!blocked && validator) {
+                        closeMenu();
+                        setDeleteVersion(validator);
+                      }
+                    }}
                   >
                     <Icon name="error" size={17} /> Delete permanently
                   </button>
@@ -385,6 +747,22 @@ export function IssueDetail({
               </details>
             </div>
           </header>
+          {!readOnly ? (
+            <div id="group-impact" className="group-impact">
+              {issue.status === "unresolved" ? "Resolve" : "Reopen"} affects{" "}
+              {issue.occurrenceCount === 1
+                ? "the only event"
+                : `all ${String(issue.occurrenceCount)} events`}{" "}
+              in this group.
+              {outsideCount > 0 &&
+                ` ${String(outsideCount)} ${outsideCount === 1 ? "event does" : "events do"} not match the filters.`}
+            </div>
+          ) : null}
+          {notice ? (
+            <p className="action-feedback" role="status">
+              {notice.message}
+            </p>
+          ) : null}
           {feedback === null ? null : (
             <p className="action-feedback" role="status">
               {feedback}
@@ -395,61 +773,63 @@ export function IssueDetail({
               {actionError}
             </p>
           )}
-          {state.requestedEventMissing ? (
-            <div className="state-panel state-error" role="alert">
-              <h2>Occurrence no longer retained</h2>
-              <p>
-                This event is unavailable in the retained history for this
-                issue.
-              </p>
-              {latestOccurrence === undefined ? null : (
-                <button
-                  className="button"
-                  type="button"
-                  disabled={pendingAction !== null}
-                  onClick={() => void selectEvent(latestOccurrence.rowId)}
-                >
-                  Open latest retained occurrence
-                </button>
-              )}
-            </div>
-          ) : null}
-          {state.event === null && state.events.length === 0 ? (
-            <div className="state-panel">
-              <h2>No retained evidence</h2>
-              <p>
-                Issue metadata remains available, but every occurrence has
-                expired.
-              </p>
-            </div>
-          ) : (
-            <EventDetails
-              api={api}
-              issue={state.issue}
-              event={state.event}
-              events={state.events}
-              onSelectEvent={(rowId) => void selectEvent(rowId)}
-              nextEventCursor={state.nextEventCursor}
-              loadingMoreEvents={loadingMoreEvents}
-              occurrenceError={occurrenceError}
-              onLoadMoreEvents={() => void loadMoreEvents()}
-              onRetryDelivery={retryDelivery}
-              retryingDelivery={retryingDelivery}
-              readOnly={readOnly}
-            />
-          )}
+          <EventDetails
+            api={api}
+            issue={state.issue}
+            state={occurrence}
+            retry={() => reload()}
+            onChoose={focusHeading}
+            onRetryDelivery={(delivery) => reviewDelivery(delivery, false)}
+            retryingDelivery={retryingDelivery}
+            readOnly={deliveryBlocked}
+          />
         </main>
       </AppShell>
+      {prompt && !readOnly ? (
+        <RetryDeliveryDialog
+          issue={issue}
+          delivery={prompt.delivery}
+          confirm={() => void reviewDelivery(prompt.delivery, true)}
+          cancel={cancelRetry}
+          pending={retryingDelivery !== null}
+        />
+      ) : null}
       {deleteOpen ? (
         <ConfirmDeleteDialog
           eventCount={state.issue.occurrenceCount}
+          outsideCount={outsideCount}
+          owner={issue.project.slug}
+          issueId={issue.id}
           pending={pendingAction === "delete"}
           onCancel={cancelDelete}
-          onConfirm={() => void deleteIssue()}
+          onConfirm={() => void mutate("delete")}
         />
       ) : null}
     </>
   );
+}
+
+function outcomeMessage(action: IssueMutation, result: BatchOutcome["result"]) {
+  switch (result) {
+    case "confirmed":
+      return action === "delete"
+        ? "Issue deleted permanently."
+        : action === "resolve"
+          ? "Issue resolved."
+          : "Issue reopened.";
+    case "stale":
+      return "Issue changed. Review the current group before trying again.";
+    case "missing":
+      return "Issue no longer available. Deletion was not confirmed.";
+    case "unknown":
+      return "Outcome not confirmed. The change may have been applied. Review the current group.";
+    case "rejected":
+      return "Action rejected. Review the current group.";
+    case "skipped":
+      return "Issue already in the requested state.";
+    case "not-submitted":
+      return "No change submitted. Verify the project and issue before trying again.";
+  }
 }
 
 function issueListPath(
@@ -458,27 +838,6 @@ function issueListPath(
 ): string {
   const defaults = new URLSearchParams({ project, status: "unresolved" });
   return returnPath ?? `/?${defaults.toString()}`;
-}
-
-function summaryFromDetail(
-  event: EventDetail,
-  projectSlug: string,
-): EventSummary {
-  return { ...event, id: event.eventId, rowId: event.id, projectSlug };
-}
-
-function mergeOccurrences(
-  current: readonly EventSummary[],
-  page: readonly EventSummary[],
-) {
-  const byId = new Map(
-    [...current, ...page].map((event) => [event.rowId, event]),
-  );
-  return [...byId.values()].sort(
-    (left, right) =>
-      right.occurredAt.localeCompare(left.occurredAt) ||
-      right.id.localeCompare(left.id),
-  );
 }
 
 function StandaloneState({ label }: { readonly label: string }) {

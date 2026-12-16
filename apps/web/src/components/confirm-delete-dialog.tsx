@@ -1,8 +1,12 @@
 import { useId, useLayoutEffect, useRef } from "react";
 import type { KeyboardEvent as ReactKeyboardEvent } from "react";
+import { outsideFilterNotice } from "../issue-query.js";
 
 interface ConfirmDeleteDialogProps {
   readonly eventCount: number;
+  readonly outsideCount: number;
+  readonly owner: string;
+  readonly issueId?: number;
   readonly batch?: { readonly count: number; readonly project: string };
 
   readonly pending: boolean;
@@ -12,6 +16,9 @@ interface ConfirmDeleteDialogProps {
 
 export function ConfirmDeleteDialog({
   eventCount,
+  outsideCount,
+  owner,
+  issueId,
   batch,
   pending,
   onCancel,
@@ -66,18 +73,23 @@ export function ConfirmDeleteDialog({
         <p id={descriptionId}>
           {batch === undefined ? (
             <>
-              This removes {String(eventCount)}{" "}
-              {eventCount === 1 ? "event" : "events"}, every facet, and pending
-              delivery evidence. This operation has no undo.
+              Project {owner} · Issue #{issueId}. This removes{" "}
+              {String(eventCount)} {eventCount === 1 ? "event" : "events"},
+              every facet, and delivery history.
             </>
           ) : (
             <>
-              This permanently removes the selected {issueLabel} in{" "}
-              {batch.project}, all their events (including events outside the
-              current filters), facets and pending delivery evidence. This
-              operation has no undo.
+              This permanently removes {issueLabel} in {batch.project} ({owner}
+              ),{" "}
+              {eventCount === 1
+                ? "1 retained event"
+                : `all ${batch.count === 1 ? "its" : "their"} events (${String(eventCount)} retained)`}
+              , facets and delivery history.
             </>
-          )}
+          )}{" "}
+          {outsideFilterNotice(outsideCount)} Deletion cancels pending
+          deliveries. Requests already in flight may still arrive. This
+          operation has no undo.
         </p>
         <div className="dialog-actions">
           <button
@@ -90,10 +102,15 @@ export function ConfirmDeleteDialog({
             Cancel
           </button>
           <button
+            onKeyDown={(event) => {
+              if (event.repeat) event.preventDefault();
+            }}
             className="button button-danger"
             type="button"
             disabled={pending}
-            onClick={onConfirm}
+            onClick={(e) => {
+              if (e.detail < 2) onConfirm();
+            }}
           >
             {pending
               ? "Deleting…"

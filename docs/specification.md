@@ -320,9 +320,53 @@ Native private API categories are:
 | System              | Detailed status, readiness/liveness, Prometheus metrics, and webhook redrive.                                       |
 | Compatibility reads | The narrow, read-only Sentry-shaped facade defined by the compatibility matrix.                                     |
 
-Repeated values within one facet are ORed; different facets are ANDed. Stable
-cursors are based on `(last_seen, issue_id)` for issues and
-`(occurred_at, event_id)` for events. Filters remain shareable in the URL.
+Repeated values within one facet are ORed. Different facets are ANDed.
+The original `/api/issues` list and issue event routes retain their
+`(last_seen, issue_id)` and `(occurred_at, event_id)` cursors.
+
+### Investigating a matching event
+
+The private [operator read routes](../apps/server/src/api/operator-routes.ts)
+serve the console. They are separate from the Sentry compatibility facade.
+
+- `GET /api/operator/project-counts` counts retained unresolved issues per
+  project, including those archived in a browser.
+- `GET /api/operator/issues` requires one project, a set of 2–20 distinct
+  projects or explicit All. Each row identifies the latest matching event,
+  its service and available culprit. Counts, activity and sorting describe
+  matches. Retained totals describe the group. The cursor is bound to the
+  ordering, scope, predicates and time window. An explicit refresh can move
+  a relative window. Empty chart intervals cannot prove complete coverage.
+- `GET /api/operator/issues/:id/history` takes the owning project. The
+  selector follows matches by default and can compare all retained events.
+  An exact link identifies an occurrence within its issue. A selection outside
+  the filters is labelled. If the event has expired, the operator chooses
+  whether to open the latest retained event.
+
+The selected ID, UTC time, release, environment, service and application
+frames describe one event. Library frames expand separately. A log query
+is a search for the operator to run in an external system. The console
+does not retrieve log lines. **Download occurrence** returns one redacted
+JSON record. **Download issue** streams the retained group as gzipped
+NDJSON regardless of the active filters. For a subset, use the filtered
+export API. [Streaming and retention rules](#8-storage-and-retention)
+
+### Local and shared actions
+
+Applied filters and search text are visible in the URL. Theme, saved views,
+recent projects and archive markers are local to the browser profile, origin
+and data source. Saving a view with free text requires explicit consent.
+**Archive here** hides the current generation from the local Open list.
+**All** and **Archived here** keep it accessible. Resolution clears the
+marker when observed. A later generation surfaces again. Archiving has
+no effect on delivery, retention or shared status.
+
+The console requires one unambiguous, enabled project for shared issue
+changes. Resolve, Reopen and Delete affect whole groups, including events
+outside a filter. Each request from the console carries the group's
+`If-Match` validator. A stale validator returns `412` without applying the
+change. Existing API callers can omit the header. Batch results report
+individual outcomes. Recheck uncertain outcomes before trying again.
 
 The UI must remain keyboard-operable, use visible focus and semantic structures,
 communicate severity without color alone, expose exact textual timestamps, and
