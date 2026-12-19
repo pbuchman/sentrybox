@@ -25,7 +25,7 @@ describe("issue lifecycle", () => {
     expect(decideOccurrence(null)).toEqual({
       outcome: "created",
       next: { status: "unresolved", generation: 1, resolvedAt: null },
-      webhookRequired: true,
+      outbox: "record-transition",
     });
   });
 
@@ -33,7 +33,7 @@ describe("issue lifecycle", () => {
     expect(decideOccurrence(unresolved)).toEqual({
       outcome: "repeated",
       next: unresolved,
-      webhookRequired: false,
+      outbox: null,
     });
   });
 
@@ -45,7 +45,6 @@ describe("issue lifecycle", () => {
         generation: 3,
         resolvedAt: "2026-07-28T11:00:00.000Z",
       },
-      webhookRequired: false,
     });
   });
 
@@ -53,7 +52,6 @@ describe("issue lifecycle", () => {
     expect(decideManualReopen(resolved)).toEqual({
       outcome: "manually_reopened",
       next: { status: "unresolved", generation: 3, resolvedAt: null },
-      webhookRequired: false,
     });
   });
 
@@ -61,7 +59,7 @@ describe("issue lifecycle", () => {
     expect(decideOccurrence(resolved)).toEqual({
       outcome: "regressed",
       next: { status: "unresolved", generation: 4, resolvedAt: null },
-      webhookRequired: true,
+      outbox: "record-transition",
     });
   });
 
@@ -72,7 +70,7 @@ describe("issue lifecycle", () => {
     expect(decideOccurrence(deleted.next)).toEqual({
       outcome: "created",
       next: { status: "unresolved", generation: 1, resolvedAt: null },
-      webhookRequired: true,
+      outbox: "record-transition",
     });
   });
 

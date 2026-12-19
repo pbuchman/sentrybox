@@ -222,6 +222,47 @@ describe("IssueRepository.recordOccurrence", () => {
     ]);
   });
 
+  it("does not create a transition for resolve, manual reopen, or repetition after manual reopen", () => {
+    const buildOutbox = vi.fn(liveOutbox);
+    const first = issues.recordOccurrence({
+      projectId: 1,
+      event: normalizedEvent("event-before-reopen"),
+      fingerprint: FINGERPRINT,
+      buildOutbox,
+    });
+    expect(
+      issues.resolve(first.issueId, "2026-07-28T10:01:00.000Z"),
+    ).toMatchObject({
+      status: "resolved",
+      generation: 1,
+    });
+    expect(
+      issues.reopen(first.issueId, "2026-07-28T10:02:00.000Z"),
+    ).toMatchObject({
+      status: "unresolved",
+      generation: 1,
+    });
+    const later = issues.recordOccurrence({
+      projectId: 1,
+      event: normalizedEvent("event-after-reopen", {
+        occurredAt: "2026-07-28T10:03:00.000Z",
+        receivedAt: "2026-07-28T10:03:01.000Z",
+      }),
+      fingerprint: FINGERPRINT,
+      buildOutbox,
+    });
+    expect(later).toMatchObject({
+      outcome: "repeated",
+      generation: 1,
+      outboxId: null,
+    });
+    expect(outbox.listByIssue(first.issueId)).toMatchObject([
+      { cause: "created", generation: 1, state: "pending" },
+    ]);
+    expect(buildOutbox).toHaveBeenCalledTimes(1);
+    expect(issues.getById(first.issueId)?.occurrenceCount).toBe(2);
+  });
+
   it("persists deterministic compressed redacted normalized JSON after indexes", () => {
     const event = normalizedEvent("event-1");
     const encodedA = encodeNormalizedPayload(event);

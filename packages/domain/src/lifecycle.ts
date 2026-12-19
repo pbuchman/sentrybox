@@ -13,22 +13,26 @@ export interface ResolvedIssueSnapshot {
 export type IssueSnapshot = UnresolvedIssueSnapshot | ResolvedIssueSnapshot;
 export type IssueStatus = IssueSnapshot["status"];
 
-export interface OccurrenceDecision {
-  readonly outcome: "created" | "repeated" | "regressed";
-  readonly next: IssueSnapshot;
-  readonly webhookRequired: boolean;
-}
+export type OccurrenceDecision =
+  | {
+      readonly outcome: "repeated";
+      readonly next: UnresolvedIssueSnapshot;
+      readonly outbox: null;
+    }
+  | {
+      readonly outcome: "created" | "regressed";
+      readonly next: UnresolvedIssueSnapshot;
+      readonly outbox: "record-transition";
+    };
 
 export interface ResolveDecision {
   readonly outcome: "resolved";
   readonly next: IssueSnapshot;
-  readonly webhookRequired: false;
 }
 
 export interface ManualReopenDecision {
   readonly outcome: "manually_reopened";
   readonly next: IssueSnapshot;
-  readonly webhookRequired: false;
 }
 
 export interface DeleteDecision {
@@ -43,12 +47,12 @@ export function decideOccurrence(
     return {
       outcome: "created",
       next: { status: "unresolved", generation: 1, resolvedAt: null },
-      webhookRequired: true,
+      outbox: "record-transition",
     };
   }
   assertValidGeneration(current);
   if (current.status === "unresolved") {
-    return { outcome: "repeated", next: current, webhookRequired: false };
+    return { outcome: "repeated", next: current, outbox: null };
   }
   if (current.generation === Number.MAX_SAFE_INTEGER) {
     throw new RangeError(
@@ -62,7 +66,7 @@ export function decideOccurrence(
       generation: current.generation + 1,
       resolvedAt: null,
     },
-    webhookRequired: true,
+    outbox: "record-transition",
   };
 }
 
@@ -74,7 +78,6 @@ export function decideResolve(
   return {
     outcome: "resolved",
     next: { status: "resolved", generation: current.generation, resolvedAt },
-    webhookRequired: false,
   };
 }
 
@@ -89,7 +92,6 @@ export function decideManualReopen(
       generation: current.generation,
       resolvedAt: null,
     },
-    webhookRequired: false,
   };
 }
 
