@@ -337,11 +337,22 @@ serve the console. They are separate from the Sentry compatibility facade.
   matches. Retained totals describe the group. The cursor is bound to the
   ordering, scope, predicates and time window. An explicit refresh can move
   a relative window. Empty chart intervals cannot prove complete coverage.
+- `GET /api/issues/:id?view=operator` is an opt-in private read. Its
+  `{ issue, groupValidator }` response is assembled in one SQLite read
+  transaction and uses `Cache-Control: no-store`. The detail shape without
+  `view=operator` is unchanged. The validator describes the issue group,
+  not all response fields (such as delivery history), and is not an HTTP ETag.
 - `GET /api/operator/issues/:id/history` takes the owning project. The
   selector follows matches by default and can compare all retained events.
   An exact link identifies an occurrence within its issue. A selection outside
   the filters is labelled. If the event has expired, the operator chooses
   whether to open the latest retained event.
+
+The console verifies that the issue and the history have the same group
+validator before showing occurrence evidence or enabling actions that depend
+on the group. If the group changes between reads, the console refreshes the
+full detail once without losing the selection. If it changes again, the
+operator can refresh manually.
 
 The selected ID, UTC time, release, environment, service and application
 frames describe one event. Library frames expand separately. A log query

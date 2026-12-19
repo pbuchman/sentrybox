@@ -74,6 +74,7 @@ interface IssueDetailProps {
 interface DetailState {
   readonly observeArchive: ObserveArchive;
   readonly issue: IssueDetailModel;
+  readonly groupValidator: string;
   readonly system: SystemStatus | null;
 }
 
@@ -114,7 +115,21 @@ export function IssueDetail(props: IssueDetailProps) {
     scope.items?.find((p) => p.id === owner.id && p.slug === owner.slug);
   const explicit = params.has("scope") || params.has("project");
   const exit = () => returnToIssueList(() => onNavigate(returnPath ?? "/"));
+  const restoreDetailFocus = useRef(false);
+  const detailHeadingRef = useCallback(
+    (node: HTMLHeadingElement | null) => {
+      headingRef(node);
+      if (node !== null && restoreDetailFocus.current) {
+        restoreDetailFocus.current = false;
+        if (document.activeElement === document.body)
+          node.focus({ preventScroll: true });
+      }
+    },
+    [headingRef],
+  );
   const reload = useCallback((automatic = false) => {
+    restoreDetailFocus.current =
+      !!document.activeElement?.closest("main.detail-page");
     setAttempted(automatic);
     setError(null);
     setState(null);
@@ -132,11 +147,11 @@ export function IssueDetail(props: IssueDetailProps) {
     const { signal } = controller;
     const observeArchive = beginArchiveRead();
     void Promise.all([
-      api.getIssue(issueId, signal),
+      api.getOperatorIssue(issueId, signal),
       safeRead(() => api.getSystemStatus()),
     ])
-      .then(([issue, system]) => {
-        if (!signal.aborted) setState({ issue, system, observeArchive });
+      .then(([snapshot, system]) => {
+        if (!signal.aborted) setState({ ...snapshot, system, observeArchive });
       })
       .catch((reason: unknown) => {
         if (!signal.aborted)
@@ -151,7 +166,7 @@ export function IssueDetail(props: IssueDetailProps) {
   if (linkProblem) {
     return (
       <main id="main-content" className="standalone-state" role="alert">
-        <h1 ref={headingRef} tabIndex={-1}>
+        <h1 ref={detailHeadingRef} tabIndex={-1}>
           Check the issue link
         </h1>
         <p>{linkProblem}</p>
@@ -166,7 +181,7 @@ export function IssueDetail(props: IssueDetailProps) {
     return (
       <main id="main-content" className="standalone-state" role="alert">
         <Icon name="error" size={34} />
-        <h1 ref={headingRef} tabIndex={-1}>
+        <h1 ref={detailHeadingRef} tabIndex={-1}>
           {missing
             ? "Issue no longer available"
             : "Issue details could not be loaded"}
@@ -204,7 +219,7 @@ export function IssueDetail(props: IssueDetailProps) {
   )
     return (
       <main id="main-content" className="detail-page">
-        <h1 ref={headingRef} tabIndex={-1}>
+        <h1 ref={detailHeadingRef} tabIndex={-1}>
           Issue outside this project selection
         </h1>
         <button type="button" className="button" onClick={exit}>
@@ -215,6 +230,7 @@ export function IssueDetail(props: IssueDetailProps) {
   return (
     <VerifiedIssue
       {...props}
+      headingRef={detailHeadingRef}
       state={state}
       notice={notice}
       notify={setNotice}
@@ -260,6 +276,7 @@ function VerifiedIssue({
   const occurrence = useOccurrence(
     api,
     state.issue,
+    state.groupValidator,
     original.current,
     requestedEventId ?? null,
   );
@@ -338,10 +355,14 @@ function VerifiedIssue({
       document.removeEventListener("keydown", escape);
     };
   }, []);
+  const observed = useRef<DetailState | null>(null);
+  const hasVerifiedHistory = occurrence.page !== undefined;
   useEffect(() => {
+    if (!hasVerifiedHistory || observed.current === state) return;
+    observed.current = state;
     if (!state.observeArchive([state.issue]))
       setActionError("Archive not saved. Check browser storage and try again.");
-  }, [state]);
+  }, [hasVerifiedHistory, state]);
 
   const closeMenu = () => {
     if (menu.current) menu.current.open = false;
@@ -452,13 +473,14 @@ function VerifiedIssue({
     location: string;
   } | null>(null);
   const retryTrigger = useRef<HTMLElement | null>(null);
-  const deliveryBlocked = readOnly || batchGate.busy;
+  const canReviewDelivery = !readOnly && hasVerifiedHistory;
+  const deliveryBlocked = !canReviewDelivery || batchGate.busy;
   useLayoutEffect(() => {
-    if (readOnly) {
+    if (!canReviewDelivery) {
       setPrompt(null);
       setRetryingDelivery(null);
     }
-  }, [readOnly]);
+  }, [canReviewDelivery]);
   const returnToRetry = useRef(false);
   useLayoutEffect(() => {
     if (prompt === null && returnToRetry.current) {
@@ -785,7 +807,7 @@ function VerifiedIssue({
           />
         </main>
       </AppShell>
-      {prompt && !readOnly ? (
+      {prompt && canReviewDelivery ? (
         <RetryDeliveryDialog
           issue={issue}
           delivery={prompt.delivery}

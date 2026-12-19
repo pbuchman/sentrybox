@@ -177,7 +177,10 @@ async function digest(value: unknown) {
     .replace(/=+$/u, "");
 }
 export async function fixtureValidator(
-  i: IssueListItem,
+  i: Pick<
+    IssueListItem,
+    "project" | "id" | "generation" | "status" | "updatedAt" | "occurrenceCount"
+  >,
   events: readonly EventSummary[],
 ) {
   return (

@@ -2,8 +2,14 @@ import type {
   ErrorLevel,
   EventSummary,
   Facets,
+  IssueDetail,
   IssueListItem,
 } from "./client.js";
+
+export interface OperatorIssue {
+  readonly issue: IssueDetail;
+  readonly groupValidator: string;
+}
 
 export interface OperatorRow extends IssueListItem {
   readonly matchingEventId: string;
@@ -88,6 +94,87 @@ function date(n: unknown): n is string {
 export function validValidator(value: unknown): value is string {
   return nonempty(value) && /^"[A-Za-z0-9_-]{43}"$/u.test(value);
 }
+function issueFacet(value: unknown) {
+  return (
+    record(value) &&
+    text(value.value) &&
+    text(value.label) &&
+    typeof value.queryValue === "string" &&
+    positive(value.count) &&
+    date(value.lastSeen)
+  );
+}
+
+function delivery(value: unknown) {
+  return (
+    record(value) &&
+    positive(value.id) &&
+    nonempty(value.deliveryId) &&
+    positive(value.generation) &&
+    (value.cause === "created" || value.cause === "regressed") &&
+    ["pending", "retry", "delivered", "dead_letter", "suppressed"].some(
+      (state) => state === value.state,
+    ) &&
+    natural(value.attempts) &&
+    (value.nextAttempt === null || date(value.nextAttempt)) &&
+    text(value.lastError) &&
+    date(value.createdAt) &&
+    (value.deliveredAt === null || date(value.deliveredAt)) &&
+    Array.isArray(value.redrives) &&
+    value.redrives.every(
+      (redrive: unknown) =>
+        record(redrive) &&
+        positive(redrive.id) &&
+        nonempty(redrive.deliveryId) &&
+        redrive.originalOutboxId === value.id &&
+        ["pending", "delivered", "dead_letter"].some(
+          (state) => state === redrive.state,
+        ) &&
+        natural(redrive.attempts) &&
+        date(redrive.requestedAt) &&
+        (redrive.attemptedAt === null || date(redrive.attemptedAt)) &&
+        text(redrive.lastError),
+    )
+  );
+}
+
+export function operatorIssue(value: unknown, id: number): OperatorIssue {
+  check(record(value) && validValidator(value.groupValidator));
+  const { issue } = value;
+  check(record(issue));
+  const { project, facets } = issue;
+  check(
+    positive(issue.id) &&
+      issue.id === id &&
+      record(project) &&
+      nonempty(project.id) &&
+      /^[1-9]\d*$/u.test(project.id) &&
+      positive(Number(project.id)) &&
+      nonempty(project.name) &&
+      nonempty(project.slug) &&
+      typeof issue.title === "string" &&
+      (issue.status === "unresolved" || issue.status === "resolved") &&
+      positive(issue.generation) &&
+      positive(issue.occurrenceCount) &&
+      issue.count === issue.occurrenceCount &&
+      level(issue.highestLevel) &&
+      date(issue.firstSeen) &&
+      date(issue.lastSeen) &&
+      date(issue.lastReceivedAt) &&
+      date(issue.createdAt) &&
+      date(issue.updatedAt) &&
+      (issue.resolvedAt === null || date(issue.resolvedAt)) &&
+      record(facets) &&
+      ["environment", "release", "service", "level"].every((key) => {
+        const items = facets[key];
+        return Array.isArray(items) && items.every(issueFacet);
+      }) &&
+      Array.isArray(issue.deliveries) &&
+      issue.deliveries.every(delivery),
+  );
+  return value as unknown as OperatorIssue;
+}
+
 function source(s: unknown) {
   return (
     record(s) &&

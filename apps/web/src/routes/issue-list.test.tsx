@@ -707,7 +707,10 @@ describe("bounded queue", () => {
       );
       const page = await read();
       const resolved = page.items.find((row) => row.id === 41)!;
-      const detail = await api.getIssue(41, new AbortController().signal);
+      const snapshot = await api.getOperatorIssue(
+        41,
+        new AbortController().signal,
+      );
       const marker = archiveKey(resolved);
       const unrelated = archiveKey(page.items.find((row) => row.id === 45)!);
       const held = Promise.withResolvers<void>();
@@ -715,19 +718,23 @@ describe("bounded queue", () => {
         await held.promise;
         return page;
       });
-      const getIssue = vi.fn(async () => {
-        await held.promise;
-        return detail;
-      });
+      const getOperatorIssue = vi
+        .fn(api.getOperatorIssue)
+        .mockImplementationOnce(async () => {
+          await held.promise;
+          return snapshot;
+        });
       const path =
         "/?project=intexuraos&" +
         (route === "list" ? "status=all" : "issue=41");
       window.history.replaceState({}, "", path);
       if (route === "detail") updateArchive([marker]);
-      const view = render(<App api={{ ...api, operatorIssues, getIssue }} />);
+      const view = render(
+        <App api={{ ...api, operatorIssues, getOperatorIssue }} />,
+      );
       await waitFor(() =>
         expect(
-          route === "list" ? operatorIssues : getIssue,
+          route === "list" ? operatorIssues : getOperatorIssue,
         ).toHaveBeenCalledTimes(1),
       );
       if (route === "detail") updateArchive([]);
@@ -739,7 +746,11 @@ describe("bounded queue", () => {
       updateArchive([marker, unrelated]);
       await act(async () => held.resolve());
       if (route === "list") await typeErrorLink(41);
-      else await screen.findByLabelText("Selected occurrence metadata");
+      else {
+        await screen.findByLabelText("Selected occurrence metadata");
+        expect(getOperatorIssue).toHaveBeenCalledTimes(2);
+        expect(screen.getByRole("button", { name: "Resolve" })).not.toBeNull();
+      }
       expect(readPreferences("live").archive).toEqual([marker, unrelated]);
       view.unmount();
 

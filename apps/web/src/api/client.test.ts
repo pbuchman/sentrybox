@@ -1,5 +1,6 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { createApiClient, createReadOnlyApi } from "./client.js";
+import { createFixtureApi } from "./fixture-api.js";
 
 const validator = '"' + "a".repeat(43) + '"';
 describe("private API client", () => {
@@ -104,6 +105,46 @@ describe("private API client", () => {
     ).rejects.toMatchObject({ status });
     expect(fetcher).toHaveBeenCalledTimes(1);
   });
+  it("reads a valid operator issue without a cache or redirect", async () => {
+    const issue = await createFixtureApi().getIssue(41);
+    const snapshot = { issue, groupValidator: validator };
+    const fetcher = vi.fn(async () => Response.json(snapshot));
+    const signal = new AbortController().signal;
+    await expect(
+      createApiClient(fetcher).getOperatorIssue(41, signal),
+    ).resolves.toEqual(snapshot);
+    expect(fetcher).toHaveBeenCalledExactlyOnceWith(
+      "/api/issues/41?view=operator",
+      expect.objectContaining({
+        method: "GET",
+        signal,
+        cache: "no-store",
+        redirect: "error",
+      }),
+    );
+  });
+
+  it("rejects malformed or foreign operator snapshots before publishing details", async () => {
+    const issue = await createFixtureApi().getIssue(42);
+    for (const snapshot of [
+      issue,
+      { issue, groupValidator: "not-an-issue-validator" },
+      { issue: { ...issue, id: 41 }, groupValidator: validator },
+      { issue: { ...issue, occurrenceCount: 0 }, groupValidator: validator },
+      {
+        issue: { ...issue, project: { ...issue.project, id: "?" } },
+        groupValidator: validator,
+      },
+      { issue: { ...issue, deliveries: [null] }, groupValidator: validator },
+    ]) {
+      const fetcher = vi.fn(async () => Response.json(snapshot));
+      await expect(
+        createApiClient(fetcher).getOperatorIssue(42),
+      ).rejects.toThrow("Incompatible operator response");
+      expect(fetcher).toHaveBeenCalledTimes(1);
+    }
+  });
+
   it("requests fresh issue evidence for a delivery review", async () => {
     const fetcher = vi.fn(async () => Response.json({ id: 41 }));
     await createApiClient(fetcher).getIssue(41);
