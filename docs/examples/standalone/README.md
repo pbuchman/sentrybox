@@ -4,34 +4,59 @@ This starter runs one SentryBox process, SQLite and a Caddy HTTPS proxy on a Lin
 
 ## Start the two containers
 
-Use a checked-out SentryBox release, Docker Engine with Compose v2 or later, Bash, curl, jq, and Node.js 22 with npm for the sample client. Run these commands from the repository root. Choose a tagged preview and check out its matching source before running Compose. The release notes list the exact Linux amd64 image. Download its small JSON manifest to select the same index without copying a digest by hand. [GitHub Releases](https://github.com/pbuchman/sentrybox/releases)
+Use Docker Engine with Compose v2 or later, Bash, curl, jq, and Node.js 22 with
+npm for the sample client. Run the following shared setup from the repository
+root, before either image option.
 
 ```bash
 umask 077
 state="${XDG_STATE_HOME:-$HOME/.local/state}/sentrybox-starter"
 mkdir -p "$state"
-preview_tag="$(git describe --tags --exact-match HEAD)"
-curl --fail --silent --show-error --location \
-  "https://github.com/pbuchman/sentrybox/releases/download/$preview_tag/release-manifest.json" \
-  --output "$state/release-manifest.json"
-SENTRYBOX_IMAGE="$(jq -er --arg sha "$(git rev-parse HEAD)" --arg tag "$preview_tag" '
-  select(.commit == $sha and .tag == $tag and .platform == "linux/amd64") |
-  .image | select(test("^ghcr[.]io/pbuchman/sentrybox@sha256:[0-9a-f]{64}$"))
-' "$state/release-manifest.json")"
-export SENTRYBOX_IMAGE
-docker pull --platform linux/amd64 "$SENTRYBOX_IMAGE"
-docker image inspect "$SENTRYBOX_IMAGE" --format '{{.Os}}/{{.Architecture}}'
 ```
 
-For an unpublished checkout, build its Dockerfile locally and use its immutable local image ID. This also works on a fresh host with access to the build dependencies.
+Choose one of the two image options below. Stop if a command fails; continue
+to **Start Compose** only after the selected option succeeds.
+
+### Option A: Use a tagged preview
+
+Check out the matching source for a tagged preview listed in
+[GitHub Releases](https://github.com/pbuchman/sentrybox/releases). The manifest
+selects the exact Linux amd64 image for the checkout.
 
 ```bash
-docker buildx build --platform linux/amd64 --load \
-  --tag sentrybox-starter:local --iidfile "$state/image.id" .
-export SENTRYBOX_IMAGE="$(cat "$state/image.id")"
+SENTRYBOX_IMAGE="$(
+  preview_tag="$(git describe --tags --exact-match HEAD)" || exit
+  head_sha="$(git rev-parse HEAD)" || exit
+  curl --fail --silent --show-error --location \
+    "https://github.com/pbuchman/sentrybox/releases/download/$preview_tag/release-manifest.json" \
+    --output "$state/release-manifest.json" || exit
+  image="$(jq -er --arg sha "$head_sha" --arg tag "$preview_tag" '
+    select(.commit == $sha and .tag == $tag and .platform == "linux/amd64") |
+    .image | select(test("^ghcr[.]io/pbuchman/sentrybox@sha256:[0-9a-f]{64}$"))
+  ' "$state/release-manifest.json")" || exit
+  docker pull --platform linux/amd64 "$image" >&2 || exit
+  docker image inspect "$image" --format '{{.Os}}/{{.Architecture}}' >&2 || exit
+  printf '%s\n' "$image"
+)" && export SENTRYBOX_IMAGE
 ```
 
-Choose either image path, then save its reference for future sessions. Copy the editable project configuration once. Its public metadata must be readable by container UID 1000. The official image owns `/data` as UID/GID 1000 and initializes the named volume with that ownership.
+### Option B: Build the checkout locally
+
+For a checkout without a matching tagged release, build its Dockerfile with
+Docker Buildx and use its immutable local image ID. A fresh host needs access
+to the build dependencies.
+
+```bash
+SENTRYBOX_IMAGE="$(
+  docker buildx build --platform linux/amd64 --load \
+    --tag sentrybox-starter:local --iidfile "$state/image.id" . >&2 || exit
+  cat "$state/image.id"
+)" && export SENTRYBOX_IMAGE
+```
+
+### Start Compose
+
+Save the selected image reference for future sessions. Copy the editable project configuration once. Its public metadata must be readable by container UID 1000. The official image owns `/data` as UID/GID 1000 and initializes the named volume with that ownership.
 
 ```bash
 printf '%s\n' "$SENTRYBOX_IMAGE" > "$state/image.ref"
@@ -43,12 +68,16 @@ box up -d
 box ps
 until box cp proxy:/data/caddy/pki/authorities/local/root.crt "$state/root.crt"; do sleep 1; done
 private() { curl --fail --silent --show-error --cacert "$state/root.crt" "https://localhost:8444$1"; }
-private /health/ready | jq -e '.status == "ready"'
+ready() {
+  curl --fail --silent --show-error --retry 10 --retry-all-errors --retry-delay 1 \
+    --cacert "$state/root.crt" https://localhost:8444/health/ready | jq -e '.status == "ready"'
+}
+ready
 ```
 
-A newly starting server can briefly return 502 or 503. Repeat the readiness command after startup. The application exposes neither internal port on the host. Caddy publishes HTTPS ingest on `127.0.0.1:8443` and the operator on `127.0.0.1:8444`. The ingest listener routes only Envelope POSTs and preflights. The `events` volume holds SQLite, WAL and SHM. The separate `tls` volume holds the local certification authority. The copied `root.crt` is its public certificate.
+A newly starting server can briefly return 502 or 503. The readiness check retries while it starts. Caddy publishes HTTPS ingest on `127.0.0.1:8443` and the operator on `127.0.0.1:8444`. Both application ports stay inside the Compose network. The ingest listener routes only Envelope POSTs and preflights. The `events` volume holds SQLite, WAL and SHM. The separate `tls` volume holds the local certification authority. The copied `root.crt` is its public certificate.
 
-Set `SENTRYBOX_ORGANIZATION` before `box up -d` to choose another organization slug (lowercase letters, digits, hyphens and underscores, starting with a letter or digit). Keep it stable so saved links keep working. To change the ingest port, set `SENTRYBOX_INGEST_PORT` and update `publicBaseUrl` in the project configuration before generating DSNs. Change `SENTRYBOX_OPERATOR_PORT` and the operator URLs together. In a new shell, restore `state`, the two exported settings and the `box` and `private` functions above. Read `SENTRYBOX_IMAGE` from `$state/image.ref`.
+Set `SENTRYBOX_ORGANIZATION` before `box up -d` to choose another organization slug (lowercase letters, digits, hyphens and underscores, starting with a letter or digit). Keep it stable so saved links keep working. To change the ingest port, set `SENTRYBOX_INGEST_PORT` and update `publicBaseUrl` in the project configuration before generating DSNs. Change `SENTRYBOX_OPERATOR_PORT` and the operator URLs together. In a new shell, restore `state`, the two exported settings, and the `box`, `private` and `ready` functions above. Read `SENTRYBOX_IMAGE` from `$state/image.ref`.
 
 ## Generate a DSN and send an error
 
@@ -82,8 +111,7 @@ row_id="$(private "/api/issues/$issue_id/events" | jq -er --arg id "$event_id" '
 private "/api/events/$row_id/download" > "$state/event.json"
 jq -e --arg id "$event_id" '.id == $id and .exception.value == "Checkout example for [REDACTED]"' "$state/event.json"
 box up -d --force-recreate app
-curl --fail --silent --show-error --retry 10 --retry-all-errors --retry-delay 1 \
-  --cacert "$state/root.crt" https://localhost:8444/health/ready | jq -e '.status == "ready"'
+ready
 private "/api/events/$row_id" | jq -e --arg id "$event_id" '.eventId == $id'
 private "/api/0/organizations/${SENTRYBOX_ORGANIZATION:-example}/issues/$issue_id/events/$event_id/" | jq -er '.permalink'
 ```

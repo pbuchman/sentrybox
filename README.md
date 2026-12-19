@@ -1,70 +1,103 @@
 # ![Purple cube](docs/images/sentrybox-mark.svg) SentryBox
 
-SentryBox groups repeated errors from Sentry SDKs into issues and keeps redacted
-evidence in SQLite on your infrastructure. Open an issue in the private console
-to see which release failed and where to start reading the code.
+SentryBox is a self-hosted error tracker for applications that use Sentry SDKs.
+It groups repeated exceptions into issues and stores redacted events in SQLite.
+The private console shows the release that reported the error, stack frames
+and request ID when the application supplies them.
 
-[Try the demo](#try-the-local-demo) · [Install](#run-it-with-your-own-application) · [SDK support](docs/reference/sentry-compatibility.md)
+[Run the local demo](#try-the-local-demo) · [Install](#run-it-with-your-own-application) · [SDK support](docs/reference/sentry-compatibility.md) · [How it works](#how-it-works)
 
 ## Investigate a failing webhook
 
-Two services in the synthetic **IntexuraOS** project report the same
-`TypeError: Cannot read properties of undefined`. For the webhook,
-follow **`intexuraos#41`** in `whatsapp-service`, with 143 events.
-**`intexuraos#45`** has 21 events in `checkout-worker` and points to
-`settleInvoice`.
+A production webhook failed in the **synthetic IntexuraOS demo**. Two
+open issues show the same `TypeError`. Look at the service and function
+below each title to decide where to start.
 
-![Open issues with identical TypeErrors on #41 in whatsapp-service and #45 in checkout-worker, with separate activity charts and event counts.](docs/images/fixture-issues.png)
+![The first two open issues have identical TypeError titles. Their service names and functions distinguish the webhook from invoice processing.](docs/images/fixture-queue.png)
 
-_Light · [Full queue at 1440 × 900](docs/images/fixture-issues.png). Read the service and function below each title._
+Follow **`intexuraos#41`** in `whatsapp-service` (143 events).
+**`intexuraos#45`** points to `settleInvoice` in `checkout-worker` (21 events).
 
 ### Find the failing call
 
-Open the title for **`#41`**. The selected event, `fixture-41-0`, occurred on
-30 July 2026 at **11:56 UTC** in **production**, release **`2026.07.30-a`**.
-Start with `processRequest` at `src/workflows/process-request.ts:42:17`.
-The next application frame leads back to `handleWebhook` at
-`src/routes/webhook.ts:119:9`.
+Open **`#41`**. Release `2026.07.30-a` reported the latest event,
+`fixture-41-0`, in **production** at **11:56 UTC** on 30 July 2026.
 
-![Production event fixture-41-0 showing processRequest above handleWebhook, with the release, time and matching request query alongside.](docs/images/fixture-occurrence.png)
+![Production event fixture-41-0 with both application frames and a log query for request req-41-0.](docs/images/fixture-stack.png)
 
-_Light · [Full detail at 1440 × 900](docs/images/fixture-occurrence.png). The frames and query belong to the selected event._
+Start at `processRequest` in `src/workflows/process-request.ts:42:17`.
+Its caller, `handleWebhook` in `src/routes/webhook.ts:119:9`, is where to
+check what the webhook passed in. The stack alone cannot explain why
+the value was undefined.
 
-The stack identifies where to inspect the request. To look for related
-log lines, choose **Copy query** under **Matching logs**. It copies the
-following LogQL expression for `fixture-41-0`.
+Under **Matching logs**, choose **Copy query**. For this event the console
+builds a LogQL query using the request ID.
 
 ```logql
 {environment="production",service="whatsapp-service"} |= "req-41-0"
 ```
 
-SentryBox prepares the search. Run it yourself in a compatible log store
-over the displayed **11:54–11:58 UTC** window. The demo reads no logs.
+With a compatible log store, run the query over **11:54–11:58 UTC**.
+SentryBox does not fetch logs. The demo has no log store.
 
-### Compare staging with production
+### Check the scope before you act
 
-Choose **Issues** to return to the list. Open **Filters**, select **staging**
-under **Environment** and choose **Show issues**. Open **`#41`** again.
-**48 of 143** retained events match. The latest match is `fixture-41-1` at
-**11:31 UTC**, release **`2026.07.29-b`**, in `worker-service`.
+Return to **Issues**, open **Filters**, select **staging** under
+**Environment** and choose **Show issues**. Open **`#41`** again.
+**48 of 143** retained events match. The latest match is `fixture-41-1`
+at **11:31 UTC** in `worker-service`, release `2026.07.29-b`.
 
-![Dark detail for staging showing 48 of 143 matches, event fixture-41-1 and a warning that 95 events fall outside the filters.](docs/images/fixture-dark.png)
+Choose **All events** and then **Latest** to compare the production event
+from 25 minutes later. The console flags it as **Outside the current
+filters**. Treat the release, service and environment as clues when
+investigating a possible regression.
 
-_Dark · [Staging at 1440 × 900](docs/images/fixture-dark.png). Resolve affects all 143 events, including 95 outside the filter._
+![The staging filter still has 48 matches. The selected production event falls outside it, and Resolve would affect all 143 events.](docs/images/fixture-comparison.png)
 
-Choose **All events** and then **Latest** to compare the later production
-event. It is marked **Outside the current filters**. **Return to matches**
-brings back the staging event. On a phone, tap **Jump to stack** to keep
-both file locations in view.
+Leave the issue open while you investigate production. **Resolve** changes
+the whole issue, including the 95 events outside the staging filter.
+Choose **Return to matches** to go back to the staging event.
 
-![Phone view of fixture-41-1 in worker-service with the selected release and both application frames after Jump to stack.](docs/images/fixture-mobile.png)
+Compare the two downloads with the staging filter still active.
 
-_Light · [Phone at 390 × 844](docs/images/fixture-mobile.png). Jump to stack keeps the event above both frames._
+- **Download occurrence** next to the selected event gives you
+  `event-fixture-41-1.json`, a single staging record.
+- **More issue actions → Download issue** gives you `issue-41.ndjson.gz`.
+  It contains all 143 retained events, including the production failure.
+  On a server, use the [filtered export API](docs/specification.md#investigating-a-matching-event)
+  for a subset.
 
-The browser demo deliberately varies the service within `#41` to make a
-change of occurrence easy to spot. On a real server, issues belong to one
-project and the [grouping fingerprint](docs/specification.md#6-grouping-and-issue-lifecycle)
+The demo deliberately varies the service within one issue to make the
+selection change visible. On a server the [grouping fingerprint](docs/specification.md#6-grouping-and-issue-lifecycle)
 includes the service. Releases and environments can vary within an issue.
+
+<details>
+<summary>Full desktop views in light and dark mode</summary>
+
+![Open issues with the same TypeError on #41 in whatsapp-service and #45 in checkout-worker, with separate activity charts and event counts.](docs/images/fixture-issues.png)
+
+_Light · [Issue list at 1440 × 900](docs/images/fixture-issues.png)_
+
+![Production event fixture-41-0 showing processRequest above handleWebhook, with the release, request query and breadcrumbs.](docs/images/fixture-occurrence.png)
+
+_Light · [Production at 1440 × 900](docs/images/fixture-occurrence.png)_
+
+![Dark view of staging with 48 of 143 matches, the selected event fixture-41-1 and a query for req-41-1.](docs/images/fixture-dark.png)
+
+_Dark · [Staging at 1440 × 900](docs/images/fixture-dark.png)_
+
+</details>
+
+<details>
+<summary>Phone view after Jump to stack</summary>
+
+Tap **Jump to stack** to see the selected event and both application frames together.
+
+![Phone view of fixture-41-1 in worker-service with the selected release and both application frames.](docs/images/fixture-mobile.png)
+
+_Light · [Phone at 390 × 844](docs/images/fixture-mobile.png)_
+
+</details>
 
 ## Try the local demo
 
@@ -81,7 +114,7 @@ Open [the local console](http://127.0.0.1:4173/) in a fresh browser profile
 and choose **IntexuraOS**. Start in **Open** with **All retained**.
 The clock stays at 12:00 UTC on 30 July 2026. Use **Appearance** to switch
 between **Light** and **Dark**. Follow [the webhook investigation](#investigate-a-failing-webhook)
-above. Each caption links to the full-size image.
+above. Expand the desktop and phone views for full screenshots.
 
 The demo runs on synthetic data in the browser without an API, database or
 SDK credentials. Reload to reset issue changes. **Appearance** →
@@ -91,8 +124,9 @@ the current data source. Stop the development server with Ctrl+C.
 ## Run it with your own application
 
 Follow the [standalone installation and first error](docs/examples/standalone/README.md)
-on a Linux amd64 host with Docker Compose. Use the image for your checked-out
-release or build the same revision locally. The starter creates a backend
+on a Linux amd64 host with Docker Compose. For a [tagged preview](https://github.com/pbuchman/sentrybox/releases),
+use the source and image manifest from the same tag. To run the console
+shown here, build this checkout locally. The starter creates a backend
 project with a staging key, HTTPS intake, a loopback console and a persistent
 SQLite volume.
 
@@ -110,10 +144,8 @@ choose **New project** and follow the [project creation contract](docs/specifica
 - **Storage.** Budget for a writable SQLite volume, backups and restore tests.
   Events age out after 30 days from receipt. Storage pressure can evict them
   sooner or pause intake. Monitor disk usage and [retention thresholds](docs/specification.md#8-storage-and-retention).
-- **Evidence.** Download the selected occurrence as redacted JSON or the
-  whole issue as compressed NDJSON. A staging filter leaves the whole-issue
-  download intact. Use the private filtered export for a subset. Protect
-  downloaded files and backups separately.
+- **Evidence.** Protect downloaded files and backups separately. Redacted
+  events can still contain application details and correlation IDs.
 - **Browser state.** Saved views, appearance and **Archive here** belong to
   the current browser profile and data source. Archiving hides an issue from
   **Open** locally. Events and notifications continue. Search text is visible
@@ -129,17 +161,35 @@ accepts the test certificate and checks allowed and denied origins.
 SentryBox supports a bounded subset of Sentry error events. It keeps a
 redacted diagnostic record. Tracing, replay, attachments, symbolication and
 source-map processing are outside its scope. See the [compatibility matrix](docs/reference/sentry-compatibility.md)
-for event fidelity, the two supported MCP investigations and protocol tests.
+for event fidelity, the two tested reads through an external MCP server
+and protocol tests.
 
 ## How it works
 
-The intake validates and redacts events before grouping them. When an issue
-opens or regresses, the [issue and its notification](apps/server/src/storage/issue-repository.ts)
-commit in one SQLite transaction. An optional receiver gets signed notifications
-after commit. The receiver controls what actions to authorize.
-[Transaction tests](apps/server/src/storage/issue-repository.test.ts) and
-[populated upgrade tests](apps/server/src/storage/migration-upgrade.test.ts)
-verify transaction rollback and preservation of existing records.
+The server validates and redacts incoming events before grouping them.
+The first occurrence opens an issue. If the same failure returns after
+resolution, the next occurrence reopens it.
+
+With webhooks enabled, a new issue or regression queues one notification
+for delivery. Repeated errors in an open issue update its counts without
+sending another alert.
+The server writes the [issue and its notification](apps/server/src/storage/issue-repository.ts)
+in one SQLite transaction. If building the notification fails, the
+[rollback test](apps/server/src/storage/issue-repository.test.ts) checks
+that no partial issue, event, facet or notification remains.
+
+The dispatcher sends the signed notification after commit. If the receiver
+returns HTTP 503, the event and issue remain available in the console.
+The dispatcher [retries transient delivery failures](docs/specification.md#7-automation-delivery)
+for up to seven days. Operators can inspect failed deliveries and explicitly
+retry eligible deliveries after correcting the problem. The
+[receiver](docs/reference/sentry-compatibility.md#webhook-event-alert-contract)
+decides what to do with the alert.
+
+In the reference deployment, a [runtime rollback](docs/examples/intexuraos-home-dev/runbooks/backup-and-recovery.md#pre-deployment-snapshot)
+retains the live database. The procedure stops if compatibility with the live
+schema cannot be verified. [Upgrade tests](apps/server/src/storage/migration-upgrade.test.ts)
+check that migrations preserve existing records.
 
 ## Documentation
 
