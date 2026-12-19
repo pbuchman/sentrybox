@@ -2,9 +2,11 @@ import {
   validValidator,
   historyPage,
   issuePage,
+  operatorIssue,
   projectCounts,
   type IssuePage,
   type HistoryPage,
+  type OperatorIssue,
 } from "./operator-contract.js";
 import {
   projectCatalogue,
@@ -255,6 +257,7 @@ export interface OperatorApi {
   getFacets(filters: URLSearchParams): Promise<Facets>;
   getSystemStatus(): Promise<SystemStatus>;
   getIssue(id: number, signal?: AbortSignal): Promise<IssueDetail>;
+  getOperatorIssue(id: number, signal?: AbortSignal): Promise<OperatorIssue>;
   listIssueEvents(
     id: number,
     cursor?: string,
@@ -442,6 +445,14 @@ export function createApiClient(
         `/api/issues/${String(id)}`,
         signal,
       );
+    },
+    async getOperatorIssue(id, signal) {
+      const result = await readIssueEvidence<unknown>(
+        fetcher,
+        `/api/issues/${String(id)}?view=operator`,
+        signal,
+      );
+      return operatorIssue(result, id);
     },
     async listIssueEvents(id, cursor, signal) {
       const query =

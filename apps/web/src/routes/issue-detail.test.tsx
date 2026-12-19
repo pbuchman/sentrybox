@@ -124,6 +124,7 @@ function historyFor(
 
 function makeApi(overrides: Partial<OperatorApi> = {}): OperatorApi {
   let current = issue;
+  const getIssue = overrides.getIssue ?? vi.fn(async () => current);
   return {
     listProjects: async () => ({
       items: [{ ...issue.project, enabled: true }],
@@ -143,7 +144,13 @@ function makeApi(overrides: Partial<OperatorApi> = {}): OperatorApi {
       ingest: { accepting: true },
       outbox: { deadLetter: 0 },
     })),
-    getIssue: vi.fn(async () => current),
+    getIssue,
+    async getOperatorIssue(id, signal) {
+      return {
+        issue: await getIssue(id, signal),
+        groupValidator: historyFor(new URLSearchParams()).validator,
+      };
+    },
     listIssueEvents: vi.fn(async () => ({
       items: [latest, older],
       nextCursor: null,

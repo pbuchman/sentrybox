@@ -18,9 +18,11 @@ export async function installSeed(
   page: Page,
   size: "queue" | "large" = "queue",
   clock = seedClock,
+  beforeRead?: (url: URL, issues: IssueRepository) => void,
 ) {
   const database = openDatabase(":memory:");
   const facts = seedOperatorDatabase(database, clock, size);
+  const issues = new IssueRepository(database);
   const app = createPrivateApp({
     database,
     operations: createOperationsContext(),
@@ -45,6 +47,7 @@ export async function installSeed(
       if (route.request().method() !== "GET")
         throw new Error("Unexpected write in read-only fixture");
       if (url.pathname === "/api/operator/issues") reads.push(url.searchParams);
+      beforeRead?.(url, issues);
       const result = await app.inject({
         method: "GET",
         url: url.pathname + url.search,
@@ -57,7 +60,7 @@ export async function installSeed(
       });
     },
   );
-  return { facts, reads, requests, issues: new IssueRepository(database) };
+  return { facts, reads, requests, issues };
 }
 
 // Independent expected order from the raw occurrences, without using the list query.

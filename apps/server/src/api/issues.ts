@@ -1,6 +1,6 @@
 import type { FastifyInstance } from "fastify";
 import type { ErrorHubDatabase } from "../storage/database.js";
-import { withIssueMatch } from "./issue-validator.js";
+import { issueValidator, withIssueMatch } from "./issue-validator.js";
 import { IssueRepository } from "../storage/issue-repository.js";
 import {
   decodeCursor,
@@ -36,9 +36,19 @@ export function registerIssueRoutes(
     return { ...page, facets: facetsForFilters(options.database, filters) };
   });
 
-  app.get<IssueParams>("/api/issues/:id", async (request) =>
-    getIssueDetail(options.database, positiveId(request.params.id, "issue id")),
-  );
+  app.get<IssueParams>("/api/issues/:id", async (request, reply) => {
+    const operator = optionalQueryValue(request.query, "view") === "operator";
+    if (operator) reply.header("cache-control", "no-store");
+    const id = positiveId(request.params.id, "issue id");
+    const { database } = options;
+    if (!operator) return getIssueDetail(database, id);
+    return database.transaction(() => {
+      const issue = getIssueDetail(database, id);
+      const groupValidator = issueValidator(database, id);
+      if (groupValidator === null) throw notFound("Issue not found");
+      return { issue, groupValidator };
+    })();
+  });
 
   app.get<IssueParams>("/api/issues/:id/events", async (request) =>
     listIssueEvents(

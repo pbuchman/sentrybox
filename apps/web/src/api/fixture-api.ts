@@ -226,6 +226,13 @@ export function createFixtureApi(clock = demoClock): OperatorApi {
     async getIssue(id) {
       return detailFor(id);
     },
+    async getOperatorIssue(id, signal) {
+      signal?.throwIfAborted();
+      const issue = detailFor(id);
+      const groupValidator = await fixtureValidator(issue, occurrencesFor(id));
+      signal?.throwIfAborted();
+      return { issue, groupValidator };
+    },
     async listIssueEvents(id, cursor) {
       requiredIssue(issues, id);
       return paginate(occurrencesFor(id), cursor ?? null, 50);

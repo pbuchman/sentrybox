@@ -385,7 +385,7 @@ async function installPrivateApi(
         return route.fulfill({ status: 204 });
       }
       if (path === "/api/issues/41") {
-        return json(route, {
+        const issue = {
           ...issueDetail,
           deliveries: issueDetail.deliveries.map((item) => ({
             ...item,
@@ -393,7 +393,13 @@ async function installPrivateApi(
           })),
           status,
           resolvedAt: status === "resolved" ? occurredAt : null,
-        });
+        };
+        return json(
+          route,
+          url.searchParams.get("view") === "operator"
+            ? { issue, groupValidator: eventHistory(url).validator }
+            : issue,
+        );
       }
       return json(
         route,

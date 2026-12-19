@@ -59,8 +59,13 @@ function remember(
   );
 }
 
-function consistent(issue: IssueDetail, page: HistoryPage) {
+function consistent(
+  issue: IssueDetail,
+  groupValidator: string,
+  page: HistoryPage,
+) {
   return (
+    page.validator === groupValidator &&
     page.retainedCount === issue.occurrenceCount &&
     page.items.every(
       (item) =>
@@ -74,6 +79,7 @@ function consistent(issue: IssueDetail, page: HistoryPage) {
 export function useOccurrence(
   api: OperatorApi,
   issue: IssueDetail,
+  groupValidator: string,
   query: URLSearchParams,
   anchor: string | null,
 ) {
@@ -86,7 +92,6 @@ export function useOccurrence(
     };
   });
   const [snapshot, publish] = useState<Snapshot | null>(null);
-  const previous = useRef<string | null>(null);
   const paging = useRef<AbortController | null>(null);
   const current = snapshot?.for === selection ? snapshot : null;
   const page = current?.page;
@@ -103,14 +108,10 @@ export function useOccurrence(
         signal,
       );
       if (signal.aborted) return;
-      if (
-        !consistent(issue, response) ||
-        (previous.current && response.validator !== previous.current)
-      ) {
+      if (!consistent(issue, groupValidator, response)) {
         publish({ for: selection, problem: "changed" });
         return;
       }
-      previous.current = response.validator;
       const snapshot: Snapshot = { for: selection, page: response };
       const id = response.selectedId;
       if (!id) {
@@ -163,7 +164,7 @@ export function useOccurrence(
       paging.current?.abort();
       paging.current = null;
     };
-  }, [api, issue, params, selection]);
+  }, [api, groupValidator, issue, params, selection]);
 
   function select(id: string | null, mode: Mode) {
     if (!page) return;
@@ -190,8 +191,7 @@ export function useOccurrence(
       );
       if (controller.signal.aborted) return;
       if (
-        !consistent(issue, result) ||
-        result.validator !== page.validator ||
+        !consistent(issue, groupValidator, result) ||
         result.selectedId !== page.selectedId ||
         result.mode !== page.mode ||
         result.asOf !== page.asOf ||

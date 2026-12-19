@@ -156,3 +156,25 @@ it("streams a browser attachment as gzip while preserving legacy content coding"
   expect(missing.statusCode).toBe(404);
   expect(missing.headers["content-type"]).toContain("application/json");
 });
+
+it("serves a versioned operator detail without changing the legacy detail", async () => {
+  const path = "/api/issues/" + String(facts.webhookId);
+  const legacy = await get(path);
+  const operator = await get(path + "?view=operator");
+  const sameHistory = await get(history);
+  expect(legacy.statusCode).toBe(200);
+  expect(legacy.json()).not.toHaveProperty("groupValidator");
+  expect(operator.statusCode).toBe(200);
+  expect(operator.headers["cache-control"]).toBe("no-store");
+  expect(operator.headers.etag).toBeUndefined();
+  expect(operator.json()).toEqual({
+    issue: legacy.json(),
+    groupValidator: sameHistory.json().validator,
+  });
+  expect((await get(path + "?view=operator", worker)).statusCode).toBe(404);
+  expect(
+    (await get(path + "?view=operator", ingest, { host: "ingest.test" }))
+      .statusCode,
+  ).toBe(404);
+  expect((await get("/api/issues/99999?view=operator")).statusCode).toBe(404);
+});
