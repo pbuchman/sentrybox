@@ -317,7 +317,7 @@ export class IssueRepository {
     this.incrementFacets(issueId, event);
 
     let outboxId: number | null = null;
-    if (decision.outcome === "created" || decision.outcome === "regressed") {
+    if (decision.outbox === "record-transition") {
       const transition: OutboxTransition = {
         issueId,
         projectId: input.projectId,
