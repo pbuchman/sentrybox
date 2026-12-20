@@ -9,7 +9,7 @@ import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { describe, expect, it } from "vitest";
 import { loadAuth } from "./auth/config.js";
-import { loadPublicServerConfig } from "./config.js";
+import { loadPrivateOrigin, loadPublicServerConfig } from "./config.js";
 import { runMain } from "./main.js";
 
 const googleCredentials = {
@@ -57,6 +57,15 @@ describe("operator authentication configuration", () => {
     }
   });
 
+  it("accepts the explicit default HTTPS port used by the standalone starter", () => {
+    expect(
+      loadPrivateOrigin(
+        { ERROR_HUB_PRIVATE_ORIGIN: "https://localhost:443" },
+        "local",
+      ).origin,
+    ).toBe("https://localhost");
+  });
+
   it("loads Google credentials from the protected file", () => {
     withGoogleConfig((environment) => {
       expect(loadAuth(environment)).toEqual({
@@ -87,6 +96,7 @@ describe("operator authentication configuration", () => {
     "https://hub.example.ts.net:8443?",
     "https://hub.example.ts.net:0",
     "https://hub.example.ts.net:99999",
+    "https://hub.example.ts.net:443",
     " https://hub.example.ts.net:8443 ",
     "https://credentials@hub.example.ts.net:8443",
     "invalid-origin-containing-private-value",

@@ -841,6 +841,9 @@ EOF
 }
 
 @test "install creates only the canonical Home Dev application paths with restrictive permissions" {
+  # This install runs before the protected authentication directories are provisioned.
+  rmdir "${fixture_root}/var/lib/sentrybox/auth" "${fixture_root}/var/lib/sentrybox/sessions"
+
   run "${repository_root}/deploy/home-dev/install.sh" \
     --private-origin "${ERROR_HUB_PRIVATE_ORIGIN}"
 

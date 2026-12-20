@@ -92,7 +92,9 @@ export function loadPrivateOrigin(
 ): URL {
   const raw = requiredText(environment, "ERROR_HUB_PRIVATE_ORIGIN");
   const invalidOrigin = new Error(
-    `ERROR_HUB_PRIVATE_ORIGIN must be an exact ${mode === "google" ? "HTTPS" : "HTTP or HTTPS"} origin`,
+    mode === "google"
+      ? "ERROR_HUB_PRIVATE_ORIGIN must be an exact HTTPS origin"
+      : "ERROR_HUB_PRIVATE_ORIGIN must be a valid URL",
   );
   let url: URL;
   try {
@@ -101,11 +103,11 @@ export function loadPrivateOrigin(
     throw invalidOrigin;
   }
   if (
-    raw !== url.origin ||
-    (mode === "google" && raw !== environment.ERROR_HUB_PRIVATE_ORIGIN) ||
-    (url.protocol !== "https:" &&
-      (mode !== "local" || url.protocol !== "http:")) ||
-    url.port === "0"
+    mode === "google" &&
+    (raw !== url.origin ||
+      raw !== environment.ERROR_HUB_PRIVATE_ORIGIN ||
+      url.protocol !== "https:" ||
+      url.port === "0")
   ) {
     throw invalidOrigin;
   }
