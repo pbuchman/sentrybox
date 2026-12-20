@@ -37,7 +37,8 @@ class EventsTest(unittest.TestCase):
             return json.dumps(dict(items=[issue] if self.open else [], asOf="now", nextCursor=None))
         if route.startswith("export?"):
             self.assertIn("environment=prod", route)
-            return gzip.compress(b'{"environment":"prod"}\n')
+            raw = b'{"environment":"prod"}\n'
+            return raw if getattr(self, "plain", False) else gzip.compress(raw)
         if route == "issues/7":
             return json.dumps(issue)
         self.assertEqual(route, "issues/7/resolve")
@@ -53,6 +54,12 @@ class EventsTest(unittest.TestCase):
 
     def apply(self, plan):
         events.resolve(self.origin, self.repo, self.scopes, plan, None)
+
+    def test_plain_export_has_the_same_local_format(self):
+        self.plain = True
+        self.read()
+        content = gzip.decompress((self.folder / "0.ndjson.gz").read_bytes())
+        self.assertEqual(json.loads(content), {"environment": "prod"})
 
     def test_repeat_is_read_only(self):
         plan = self.read()

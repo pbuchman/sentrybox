@@ -87,6 +87,9 @@ def snapshot(origin, repo, scopes, since, until, folder):
             if value:
                 params[key] = value
         data = request(origin, "export?" + urlencode(params))
+        # Some operator versions return plain NDJSON. Store one portable format.
+        if not data.startswith(b"\x1f\x8b"):
+            data = gzip.compress(data)
         rows = [json.loads(line) for line in gzip.decompress(data).splitlines() if line]
         if label and any(e["environment"] != label for e in rows):
             raise ValueError("Export crossed environment boundary")
