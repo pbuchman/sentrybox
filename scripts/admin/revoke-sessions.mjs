@@ -1,6 +1,10 @@
-// On Home Dev, run inside the live container as its runtime user. From an
-// authorized deployment shell with Compose pointing at the running service:
-// docker compose exec -T sentrybox node --input-type=module - < scripts/admin/revoke-sessions.mjs
+// On Home Dev, run as an authorized operator. Replace /path/to/sentrybox
+// with the absolute path to the checkout containing this script.
+// sudo docker compose \
+//   --file /opt/sentrybox-control/current/deploy/home-dev/compose.yaml \
+//   --env-file /var/lib/sentrybox-deploy/current.env \
+//   exec -T sentrybox node --input-type=module - \
+//   < /path/to/sentrybox/scripts/admin/revoke-sessions.mjs
 import process from "node:process";
 import { isAbsolute, resolve } from "node:path";
 import { pathToFileURL } from "node:url";
