@@ -1,30 +1,96 @@
 """Private operator API client. Requires Python 3.9+ and curl."""
 import argparse
 import collections
+from contextlib import contextmanager
 import gzip
 import json
 import os
 from pathlib import Path
 import re
+import stat
 import subprocess
 import sys
 from urllib.parse import urlencode
 
 CONFIG = Path.home() / ".config/sentrybox-events/config.json"
+# Match the server's canonical unpadded base64url encoding of 32 bytes.
+TOKEN_PATTERN = rb"[A-Za-z0-9_-]{42}[AEIMQUYcgkosw048]\n?"
+
+
+@contextmanager
+def open_private_file(path, *, exact_mode=None):
+    directory = path.parent
+    if directory.resolve(strict=True) != directory:
+        raise PermissionError("Expected a configuration directory without symlinks")
+    owner = os.geteuid()
+    directory_fd = os.open(directory, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW)
+    try:
+        directory_info = os.fstat(directory_fd)
+        if directory_info.st_uid != owner or stat.S_IMODE(directory_info.st_mode) != 0o700:
+            raise PermissionError("Expected an owner-only configuration directory")
+        flags = os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK
+        fd = os.open(path.name, flags, dir_fd=directory_fd)
+        try:
+            info = os.fstat(fd)
+            mode = stat.S_IMODE(info.st_mode)
+            if (not stat.S_ISREG(info.st_mode) or info.st_uid != owner or info.st_nlink != 1
+                    or mode & 0o077 or (exact_mode is not None and mode != exact_mode)):
+                raise PermissionError("Expected an owner-only configuration file")
+            with os.fdopen(fd, "rb", closefd=False) as file:
+                yield file
+        finally:
+            os.close(fd)
+    finally:
+        os.close(directory_fd)
+
+
+def read_token() -> str:
+    try:
+        with open_private_file(CONFIG.with_name("token"), exact_mode=0o600) as file:
+            # Read one byte beyond the maximum length including a final LF.
+            token = file.read(45)
+    except (OSError, RuntimeError):
+        raise ValueError("Cannot read the private SentryBox token file") from None
+    if not re.fullmatch(TOKEN_PATTERN, token):
+        raise ValueError("Invalid SentryBox token format")
+    return token.rstrip(b"\n").decode("ascii")
+
+
+def read_config():
+    try:
+        with open_private_file(CONFIG) as file:
+            config = json.load(file)
+        origin = config["origin"]
+        if not isinstance(origin, str) or not re.fullmatch(r"https://[a-zA-Z0-9.-]+(:[0-9]+)?", origin):
+            raise ValueError("Expected trusted HTTPS origin")
+        return config
+    except (KeyError, OSError, RuntimeError, TypeError, ValueError):
+        raise ValueError("Cannot read the private SentryBox configuration with an HTTPS origin") from None
 
 
 def request(origin, route, validator=None):
-    cmd = ["curl", "-q", "--silent", "--show-error", "--max-time", "90",
-           "--proto", "=https", "--write-out", "\\n%{http_code}"]
+    if origin != read_config()["origin"]:
+        raise ValueError("Request origin differs from the configured SentryBox origin")
+    cmd = ["curl", "-q", "--silent", "--max-time", "90", "--globoff",
+           "--proto", "=https", "--header", "@-", "--write-out", "\\n%{http_code}"]
     if validator is not None:
         if not re.fullmatch(r'"[a-zA-Z0-9_-]+"', validator):
             raise ValueError("Invalid issue validator")
         cmd += ["-H", "Origin: " + origin, "-H", "Content-Type: application/json",
                 "-H", "If-Match: " + validator, "--data", "{}"]
-    raw = subprocess.check_output(cmd + [origin + "/api/" + route])
-    data, _, code = raw.rpartition(b"\n")
+    header = f"Authorization: Bearer {read_token()}\n".encode("ascii")
+    try:
+        result = subprocess.run(cmd + ["--", origin + "/api/" + route], input=header,
+                                stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, check=True)
+    except (OSError, subprocess.CalledProcessError):
+        raise RuntimeError("SentryBox request failed. Check connectivity and current issue state.") from None
+    data, separator, code = result.stdout.rpartition(b"\n")
+    if not separator or not re.fullmatch(rb"[1-5][0-9]{2}", code):
+        raise RuntimeError("Invalid SentryBox HTTP response")
+    if code.startswith(b"3"):
+        raise RuntimeError("SentryBox redirect refused")
     if code != b"200":
-        raise RuntimeError("HTTP " + code.decode() + ". Check current issue state before retrying.")
+        raise RuntimeError(f"HTTP {code.decode('ascii')}. Check current issue state before retrying.")
     return data
 
 
@@ -171,12 +237,8 @@ def main():
     selection.add_argument("--all-in-snapshot", action="store_true")
     selection.add_argument("--issue", action="append", type=int)
     args = parser.parse_args()
-    if CONFIG.is_symlink() or CONFIG.stat().st_uid != os.getuid() or CONFIG.stat().st_mode & 0o077:
-        parser.error("Use an owner-only configuration file")
-    cfg = json.loads(CONFIG.read_text())
+    cfg = read_config()
     origin = cfg["origin"]
-    if not re.fullmatch(r"https://[a-zA-Z0-9.-]+(:[0-9]+)?", origin):
-        parser.error("Expected trusted HTTPS origin")
     catalog = json.loads(request(origin, "projects"))["items"]
     if args.action == "projects":
         for project in catalog:
