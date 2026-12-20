@@ -42,6 +42,9 @@ async function installApi(context: BrowserContext) {
     posts: [] as string[],
     reads: 0,
   };
+  await context.route("**/auth/session", (route) =>
+    route.fulfill({ json: { mode: "local" } }),
+  );
   await context.route(
     (url) => url.pathname.startsWith("/api/"),
     async (route) => {

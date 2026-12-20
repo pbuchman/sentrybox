@@ -7,9 +7,12 @@ import { registerExportRoutes } from "./api/exports.js";
 import { registerFacetRoutes } from "./api/facets.js";
 import { registerOperatorRoutes } from "./api/operator-routes.js";
 import { registerIssueRoutes } from "./api/issues.js";
-import { installPrivateRequestGuard } from "./api/private-request-guard.js";
+import { installAuth, type AuthServices } from "./auth/guard.js";
 import {
-  markProvisionResponse,
+  installPrivateRequestGuard,
+  installMutationGuard,
+} from "./api/private-request-guard.js";
+import {
   registerProjectRoutes,
   type ProjectProvisionAuthority,
 } from "./api/projects.js";
@@ -26,6 +29,7 @@ import { HealthStatusService } from "./health/status.js";
 import type { OperationsContext } from "./operations.js";
 
 export interface PrivateAppOptions {
+  readonly auth: AuthServices;
   readonly database: ErrorHubDatabase;
   readonly projectProvisioning?: ProjectProvisionAuthority;
   readonly operations: OperationsContext;
@@ -51,13 +55,13 @@ export function createPrivateApp(options: PrivateAppOptions): FastifyInstance {
     logController: new LogController({ disableRequestLogging: true }),
     exposeHeadRoutes: false,
   });
-  app.addHook("onRequest", (request, reply, done) => {
-    markProvisionResponse(request, reply);
-    if (request.routeOptions.url?.startsWith("/api/operator/"))
-      reply.header("cache-control", "no-store");
-    done();
-  });
   installPrivateRequestGuard(app, options);
+  installAuth(app, {
+    ...options.auth,
+    listener: options.workerScope === undefined ? "operator" : "worker",
+    origin: options.privateOrigin.origin,
+  });
+  installMutationGuard(app);
   app.setErrorHandler((error: unknown, _request, reply) => {
     if (error instanceof PrivateApiError) {
       return reply.code(error.statusCode).send({
@@ -98,6 +102,7 @@ export function createPrivateApp(options: PrivateAppOptions): FastifyInstance {
   app.all("/api/0", async (_request, reply) => sentryNotFound(reply));
   app.all("/api/0/*", async (_request, reply) => sentryNotFound(reply));
   if (options.workerScope !== undefined) {
+    app.get("/health/live", async () => ({ role: "worker", status: "live" }));
     app.get("/health/ready", async () => {
       options.database.prepare("SELECT 1").get();
       return { role: "worker", status: "ready" };

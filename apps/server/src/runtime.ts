@@ -3,6 +3,9 @@ import { lookup } from "node:dns/promises";
 import type { AddressInfo } from "node:net";
 import type { FastifyInstance } from "fastify";
 import type { ProjectProvisionAuthority } from "./api/projects.js";
+import { createGoogle } from "./auth/google.js";
+import { openRegistry } from "./auth/machines.js";
+import { openSessions, type Sessions } from "./auth/sessions.js";
 import type { AuthConfig } from "./auth/config.js";
 import type { SecretStore } from "./secrets.js";
 import { createShadowForwarder } from "./ingest/shadow-forwarder.js";
@@ -98,8 +101,7 @@ const DEFAULT_SHUTDOWN_TIMEOUT_MS = 10_000;
 export async function startRuntime(
   options: StartRuntimeOptions,
 ): Promise<ErrorHubRuntime> {
-  // Keep the Google profile closed until the authentication boundary is wired.
-  if (options.auth?.mode !== "local") {
+  if (options.auth?.mode !== "local" && options.auth?.mode !== "google") {
     throw new Error(
       "Runtime startup requires a supported authentication profile",
     );
@@ -122,12 +124,23 @@ export async function startRuntime(
     "shutdown timeout",
   );
   const database = openDatabase(options.databasePath);
+  let sessions: Sessions | null = null;
   let publicApp: FastifyInstance | null = null;
   let privateApp: FastifyInstance | null = null;
   let workerApp: FastifyInstance | null = null;
   const abortController = new AbortController();
   const loops: RuntimeLoop[] = [];
   try {
+    const auth =
+      options.auth.mode === "local"
+        ? options.auth
+        : {
+            mode: "google" as const,
+            registry: openRegistry(options.auth.registryPath),
+            google: createGoogle(options.auth, options.privateOrigin),
+            sessions: openSessions(options.auth.sessionPath, Date.now),
+          };
+    if (auth.mode === "google") sessions = auth.sessions;
     const grouping = migrateDatabase(database);
     if (grouping !== null && grouping.deletedIssues > 0) {
       process.stderr.write(
@@ -190,6 +203,7 @@ export async function startRuntime(
         : { limits: options.publicLimits }),
     });
     const privateOptions = {
+      auth,
       database,
       operations,
       privateOrigin: options.privateOrigin,
@@ -248,6 +262,7 @@ export async function startRuntime(
           publicApp: requireApp(publicApp),
           privateApp: requireApp(privateApp),
           workerApp,
+          sessions,
           database,
           dispatcher,
           shadowForwarder,
@@ -272,12 +287,17 @@ export async function startRuntime(
     await closeApp(publicApp);
     await closeApp(privateApp);
     await closeApp(workerApp);
-    closeDatabase(database);
+    try {
+      sessions?.close();
+    } finally {
+      closeDatabase(database);
+    }
     throw error;
   }
 }
 
 interface CloseRuntimeOptions {
+  readonly sessions: Sessions | null;
   readonly publicApp: FastifyInstance;
   readonly privateApp: FastifyInstance;
   readonly workerApp: FastifyInstance | null;
@@ -315,6 +335,7 @@ async function closeRuntime(
         options.privateApp.server.closeAllConnections();
         options.workerApp?.server.closeAllConnections();
       },
+      closeSessions: () => options.sessions?.close(),
       closeDatabase: () => closeDatabase(options.database),
     },
     timeoutMs,

@@ -98,6 +98,7 @@ async function isolated(
   }
   let tick = 0;
   const app = createPrivateApp({
+    auth: { mode: "local" },
     database,
     operations,
     ...(retryMode ? { secrets } : {}),
@@ -113,6 +114,11 @@ async function isolated(
   page.on("close", () => {
     void app.close().then(() => database.close());
   });
+  await page
+    .context()
+    .route("**/auth/session", (route) =>
+      route.fulfill({ json: { mode: "local" } }),
+    );
   await page.context().route(
     (url) => url.pathname.startsWith("/api/"),
     async (route) => {

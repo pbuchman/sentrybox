@@ -11,6 +11,7 @@ import {
 
 const database = openDatabase(":memory:");
 const options = {
+  auth: { mode: "local" as const },
   database,
   operations: createOperationsContext(),
   privateOrigin: new URL("https://operator.test"),

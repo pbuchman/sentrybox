@@ -1,6 +1,7 @@
 import { afterEach, expect, it } from "vitest";
 import type { FastifyInstance } from "fastify";
 import { createPrivateApp, type PrivateAppOptions } from "../private-app.js";
+import { openSessions } from "../auth/sessions.js";
 import { createShadowForwarder } from "../ingest/shadow-forwarder.js";
 import { createPublicApp } from "../public-app.js";
 import { createOperationsContext } from "../operations.js";
@@ -73,6 +74,7 @@ function fixture({
   );
   operations.storageSafety.markSuccess(new Date(), { age: 0, budget: 0 });
   const options = {
+    auth: { mode: "local" as const },
     database,
     operations,
     privateOrigin: new URL(ORIGIN),
@@ -474,3 +476,65 @@ it.each(["staging", "prod"] as const)(
     ).toBe(0);
   },
 );
+
+it("requires a Google session and an independent provisioning grant without echoing either", async () => {
+  const { options } = fixture();
+  const sessions = openSessions(":memory:", Date.now);
+  const app = createPrivateApp({
+    ...options,
+    auth: {
+      mode: "google",
+      sessions,
+      registry: { verify: () => null, reload: () => {} },
+      google: {
+        async begin() {
+          throw new Error();
+        },
+        async finish() {
+          throw new Error();
+        },
+      },
+    },
+  });
+  apps.push(app);
+  try {
+    const cookie = "__Host-sentrybox=" + sessions.issue("issuer", "subject");
+    const { csrf } = (
+      await app.inject({
+        url: "/auth/session",
+        headers: { host: HOST, cookie },
+      })
+    ).json<{ csrf: string }>();
+    const authorized = {
+      host: HOST,
+      origin: ORIGIN,
+      cookie,
+      "x-csrf-token": csrf,
+      "content-type": "application/json",
+      "idempotency-key": OP,
+      "x-sentrybox-provision-token": TOKEN,
+    };
+    const post = (values: Record<string, string>) =>
+      app.inject({
+        method: "POST",
+        url: "/api/projects",
+        headers: values,
+        payload: PAYLOAD,
+      });
+    expect((await post(headers)).statusCode).toBe(401);
+    expect(
+      (await post({ ...authorized, authorization: headers.authorization }))
+        .statusCode,
+    ).toBe(401);
+    const denied = await post({
+      ...authorized,
+      "x-sentrybox-provision-token": PROD_TOKEN,
+    });
+    expect(denied.statusCode).toBe(403);
+    expect(denied.body).not.toContain(PROD_TOKEN);
+    expect(denied.body).not.toContain(cookie);
+    expect((await post(authorized)).statusCode).toBe(201);
+  } finally {
+    sessions.close();
+  }
+});

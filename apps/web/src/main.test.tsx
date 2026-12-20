@@ -1,4 +1,15 @@
-import { expect, it } from "vitest";
+import { afterEach, expect, it, vi } from "vitest";
+import {
+  cleanup,
+  fireEvent,
+  render,
+  screen,
+  waitFor,
+} from "@testing-library/react";
+import { App } from "./app.js";
+import { createApiClient } from "./api/client.js";
+import { createSessionFetch } from "./api/session.js";
+import { createFixtureApi } from "./api/fixture-api.js";
 
 it("identifies a missing SentryBox root element", async () => {
   document.body.innerHTML = "";
@@ -11,4 +22,284 @@ it("identifies a missing SentryBox root element", async () => {
 it("keeps the versioned demo and live appearance keys separate", async () => {
   const { preferenceKey } = await import("./preferences.js");
   expect(preferenceKey("live")).not.toBe(preferenceKey("fixture"));
+});
+
+const csrf = "a".repeat(43);
+const transports: ReturnType<typeof createSessionFetch>[] = [];
+function browser(onExpired = vi.fn()) {
+  const transport = createSessionFetch(onExpired);
+  transports.push(transport);
+  return transport;
+}
+afterEach(() => {
+  cleanup();
+  for (const transport of transports.splice(0)) transport.dispose();
+  vi.unstubAllGlobals();
+  vi.restoreAllMocks();
+  localStorage.clear();
+  sessionStorage.clear();
+});
+const bootstrap = () => Response.json({ mode: "google", csrf });
+const noContent = () => new Response(null, { status: 204 });
+
+it("requires a real bootstrap response before API access and keeps local mode explicit", async () => {
+  const send = vi
+    .fn<typeof fetch>()
+    .mockResolvedValueOnce(new Response("<html>"))
+    .mockResolvedValueOnce(Response.json({ mode: "local" }))
+    .mockResolvedValueOnce(noContent());
+  vi.stubGlobal("fetch", send);
+  await expect(browser().bootstrap()).rejects.toThrow();
+  const local = browser();
+  expect(await local.bootstrap()).toBe("local");
+  await local("/api/issues/1", { method: "DELETE" });
+  expect(new Headers(send.mock.calls[2]![1]?.headers).has("x-csrf-token")).toBe(
+    false,
+  );
+  expect(send.mock.calls.map(([url]) => url)).toEqual([
+    "/auth/session",
+    "/auth/session",
+    "/api/issues/1",
+  ]);
+});
+
+it("sends CSRF only for same-origin writes, retaining If-Match and the distinct project grant", async () => {
+  const send = vi
+    .fn<typeof fetch>()
+    .mockResolvedValueOnce(bootstrap())
+    .mockResolvedValueOnce(noContent())
+    .mockResolvedValueOnce(new Response(null, { status: 403 }))
+    .mockResolvedValueOnce(Response.json({}));
+  vi.stubGlobal("fetch", send);
+  const transport = browser();
+  expect(await transport.bootstrap()).toBe("google");
+  const api = createApiClient(transport, "google");
+  const match = '"' + "d".repeat(43) + '"';
+  expect(await api.mutateIssue("delete", 7, match)).toBe("confirmed");
+  await api.createProject(
+    { slug: "demo", name: "Demo" },
+    "f".repeat(64),
+    "attempt",
+    new AbortController().signal,
+  );
+  await transport("/api/operator/issues");
+  await expect(
+    transport("https://other.test/", { method: "POST" }),
+  ).rejects.toThrow();
+  expect(send).toHaveBeenCalledTimes(4);
+  for (const [, init] of send.mock.calls)
+    expect(init).toMatchObject({
+      mode: "same-origin",
+      credentials: "same-origin",
+      cache: "no-store",
+      redirect: "error",
+    });
+  const [, del, project, read] = send.mock.calls.map(
+    ([, init]) => new Headers(init?.headers),
+  );
+  expect(del!.get("if-match")).toBe(match);
+  expect(del!.get("x-csrf-token")).toBe(csrf);
+  expect(project!.get("x-sentrybox-provision-token")).toBe("f".repeat(64));
+  expect(project!.has("authorization")).toBe(false);
+  expect(read!.has("x-csrf-token")).toBe(false);
+  expect(localStorage.length).toBe(0);
+  expect(sessionStorage.length).toBe(0);
+});
+it("refreshes stale CSRF for the next deliberate action without replaying the first write", async () => {
+  const replacement = "b".repeat(43);
+  const send = vi
+    .fn<typeof fetch>()
+    .mockResolvedValueOnce(bootstrap())
+    .mockResolvedValueOnce(
+      new Response(null, {
+        status: 403,
+        headers: { "x-csrf-refresh": "required" },
+      }),
+    )
+    .mockResolvedValueOnce(Response.json({ mode: "google", csrf: replacement }))
+    .mockResolvedValueOnce(noContent());
+  vi.stubGlobal("fetch", send);
+  const onExpired = vi.fn();
+  const transport = browser(onExpired);
+  await transport.bootstrap();
+  expect((await transport("/api/issues/1", { method: "DELETE" })).status).toBe(
+    403,
+  );
+  expect(send.mock.calls.map(([url]) => url)).toEqual([
+    "/auth/session",
+    "/api/issues/1",
+    "/auth/session",
+  ]);
+  await transport("/auth/activity", { method: "POST" });
+  expect(new Headers(send.mock.calls[3]![1]?.headers).get("x-csrf-token")).toBe(
+    replacement,
+  );
+  expect(onExpired).not.toHaveBeenCalled();
+});
+it("aborts pending downloads, clears private data and stops late reads after a polling 401", async () => {
+  const late = Promise.withResolvers<Response>();
+  const send = vi
+    .fn<typeof fetch>()
+    .mockResolvedValueOnce(bootstrap())
+    .mockReturnValueOnce(late.promise)
+    .mockResolvedValueOnce(new Response(null, { status: 401 }));
+  vi.stubGlobal("fetch", send);
+  const expired = vi.fn();
+  const transport = browser(expired);
+  await transport.bootstrap();
+  localStorage.setItem("sentrybox.v1.live", "private");
+  localStorage.setItem("sentrybox.v1.fixture", "demo");
+  sessionStorage.setItem("sentrybox.project-create.v1.pending", "pending");
+  const download = createApiClient(transport, "google").issueDownload(7);
+  if (!("createBlob" in download)) throw new Error("Unmanaged download");
+  const result = download.createBlob();
+  await waitFor(() => expect(send).toHaveBeenCalledTimes(2));
+  await expect(transport("/api/operator/issues")).rejects.toThrow();
+  expect(send.mock.calls[1]![1]?.signal?.aborted).toBe(true);
+  late.resolve(new Response("private"));
+  await expect(result).rejects.toThrow();
+  await expect(transport("/api/projects")).rejects.toThrow();
+  expect(send).toHaveBeenCalledTimes(3);
+  expect(expired).toHaveBeenCalledOnce();
+  expect(localStorage.getItem("sentrybox.v1.live")).toBeNull();
+  expect(localStorage.getItem("sentrybox.v1.fixture")).toBe("demo");
+  expect(
+    sessionStorage.getItem("sentrybox.project-create.v1.pending"),
+  ).toBeNull();
+});
+
+it.each([
+  ["Log out", "/auth/logout"],
+  ["Log out everywhere", "/auth/logout-all"],
+])(
+  "wires %s to session revocation and closes other tabs",
+  async (label, path) => {
+    const send = vi
+      .fn<typeof fetch>()
+      .mockResolvedValueOnce(bootstrap())
+      .mockResolvedValueOnce(bootstrap())
+      .mockResolvedValueOnce(noContent());
+    vi.stubGlobal("fetch", send);
+    const first = vi.fn(),
+      other = vi.fn();
+    const transport = browser(first);
+    await transport.bootstrap();
+    await browser(other).bootstrap();
+    render(<App api={createFixtureApi()} logout={transport.logout} />);
+    fireEvent.click(screen.getByRole("button", { name: label }));
+    await waitFor(() => expect(first).toHaveBeenCalledOnce());
+    await waitFor(() => expect(other).toHaveBeenCalledOnce());
+    expect(send.mock.calls[2]![0]).toBe(path);
+    const init = send.mock.calls[2]![1]!;
+    expect(init.method).toBe("POST");
+    expect(init.body).toBe("{}");
+    expect(new Headers(init.headers).get("x-csrf-token")).toBe(csrf);
+  },
+);
+
+it("ignores polling and synthetic or hidden interactions and throttles trusted activity", async () => {
+  const send = vi
+    .fn<typeof fetch>()
+    .mockResolvedValueOnce(bootstrap())
+    .mockImplementation(async () => noContent());
+  vi.stubGlobal("fetch", send);
+  const listeners = vi.spyOn(window, "addEventListener");
+  const transport = browser();
+  await transport.bootstrap();
+  await transport("/api/operator/issues");
+  window.dispatchEvent(new Event("pointerdown"));
+  const activity = listeners.mock.calls.find(
+    ([key]) => key === "pointerdown",
+  )?.[1] as EventListener;
+  const time = vi.spyOn(Date, "now").mockReturnValue(120000);
+  const visibility = vi
+    .spyOn(document, "visibilityState", "get")
+    .mockReturnValue("hidden");
+  const interact = () => activity({ isTrusted: true } as Event);
+  interact();
+  visibility.mockReturnValue("visible");
+  interact();
+  interact();
+  await waitFor(() => expect(send).toHaveBeenCalledTimes(3));
+  time.mockReturnValue(180000);
+  interact();
+  await waitFor(() => expect(send).toHaveBeenCalledTimes(4));
+  expect(send.mock.calls.map(([path]) => path)).toEqual([
+    "/auth/session",
+    "/api/operator/issues",
+    "/auth/activity",
+    "/auth/activity",
+  ]);
+});
+
+it("keeps sign-out available for an explicit retry after a failed POST", async () => {
+  const send = vi
+    .fn<typeof fetch>()
+    .mockResolvedValueOnce(bootstrap())
+    .mockRejectedValueOnce(new Error("offline"))
+    .mockResolvedValueOnce(noContent());
+  vi.stubGlobal("fetch", send);
+  const expired = vi.fn();
+  const transport = browser(expired);
+  await transport.bootstrap();
+  render(<App api={createFixtureApi()} logout={transport.logout} />);
+  const logout = () => screen.getByRole("button", { name: "Log out" });
+  fireEvent.click(logout());
+  const alert = await screen.findByRole("alert");
+  expect(alert.textContent).toContain("Try again");
+  expect(
+    screen.queryByRole("link", { name: "Skip to main content" }),
+  ).toBeNull();
+  expect(expired).not.toHaveBeenCalled();
+  expect(send).toHaveBeenCalledTimes(2);
+  fireEvent.click(logout());
+  await waitFor(() => expect(expired).toHaveBeenCalledOnce());
+  expect(send).toHaveBeenCalledTimes(3);
+});
+
+it("cancels a stalled logout so the operator can retry", async () => {
+  const timeout = new AbortController();
+  const send = vi
+    .fn<typeof fetch>()
+    .mockResolvedValueOnce(bootstrap())
+    .mockImplementationOnce(
+      async (_input, options) =>
+        new Promise((_, reject) => {
+          options!.signal!.addEventListener("abort", () =>
+            reject(new Error("timeout")),
+          );
+        }),
+    )
+    .mockResolvedValueOnce(noContent());
+  vi.stubGlobal("fetch", send);
+  const expired = vi.fn();
+  const transport = browser(expired);
+  await transport.bootstrap();
+  vi.spyOn(AbortSignal, "timeout").mockReturnValueOnce(timeout.signal);
+  const pending = transport.logout(false);
+  await waitFor(() => expect(send).toHaveBeenCalledTimes(2));
+  timeout.abort();
+  expect(send.mock.calls[1]![1]?.signal?.aborted).toBe(true);
+  await expect(pending).rejects.toThrow();
+  await transport.logout(false);
+  expect(expired).toHaveBeenCalledOnce();
+});
+
+it("discards a session bootstrap racing logout in another tab", async () => {
+  const late = Promise.withResolvers<Response>();
+  const send = vi
+    .fn<typeof fetch>()
+    .mockResolvedValueOnce(bootstrap())
+    .mockReturnValueOnce(late.promise)
+    .mockResolvedValueOnce(noContent());
+  vi.stubGlobal("fetch", send);
+  const expired = vi.fn();
+  const first = browser();
+  await first.bootstrap();
+  const second = browser(expired);
+  const pending = second.bootstrap();
+  await first.logout(false);
+  await waitFor(() => expect(expired).toHaveBeenCalledOnce());
+  late.resolve(bootstrap());
+  await expect(pending).rejects.toThrow();
 });

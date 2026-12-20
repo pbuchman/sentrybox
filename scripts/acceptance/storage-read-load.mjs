@@ -64,6 +64,7 @@ const app = createPublicApp({
   }),
 });
 const privateApp = createPrivateApp({
+  auth: { mode: "local" },
   database,
   operations,
   now,

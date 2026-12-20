@@ -24,6 +24,7 @@ export async function installSeed(
   const facts = seedOperatorDatabase(database, clock, size);
   const issues = new IssueRepository(database);
   const app = createPrivateApp({
+    auth: { mode: "local" },
     database,
     operations: createOperationsContext(),
     privateOrigin: new URL("https://operator.test"),
@@ -39,6 +40,9 @@ export async function installSeed(
   page.on("close", () => {
     void app.close().then(() => database.close());
   });
+  await page.route("**/auth/session", (route) =>
+    route.fulfill({ json: { mode: "local" } }),
+  );
   await page.route(
     (url) => url.pathname.startsWith("/api/"),
     async (route) => {

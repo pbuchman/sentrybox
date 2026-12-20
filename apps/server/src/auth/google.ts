@@ -189,7 +189,7 @@ function isOutage(error: unknown): boolean {
 // Only the HTML entry points served by static-ui can be login destinations.
 const CONSOLE =
   /^\/(?:organizations\/[a-z0-9][a-z0-9_-]*\/issues\/[1-9]\d*\/(?:events\/[\w-]+\/)?)?(?:\?[^#]*)?$/u;
-function consoleDestination(value: string): string {
+export function consoleDestination(value: string): string {
   if (
     value.length > 4096 ||
     /[^!-~]|\\|%(?:25)*(?:2f|5c|0a|0d)/iu.test(value) ||

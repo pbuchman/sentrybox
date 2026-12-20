@@ -20,6 +20,7 @@ import "./styles/tokens.css";
 import "./styles/app.css";
 
 interface AppProps {
+  readonly logout?: (all: boolean) => Promise<void>;
   readonly api?: OperatorApi;
   readonly source?: Source;
   readonly readOnly?: boolean;
@@ -40,7 +41,51 @@ interface IssueRoute {
 }
 
 export function App(props: AppProps) {
-  return <Application key={props.source ?? "live"} {...props} />;
+  const [leaving, setLeaving] = useState<"pending" | "failed" | null>(null);
+  const logout = (all: boolean) => {
+    if (!props.logout || leaving === "pending") return;
+    setLeaving("pending");
+    void props.logout(all).catch(() => setLeaving("failed"));
+  };
+  return (
+    <>
+      {props.logout ? (
+        <nav
+          className="toolbar-actions"
+          aria-label="Session"
+          style={{
+            justifyContent: "flex-end",
+            flexWrap: "wrap",
+            padding: "6px 12px",
+          }}
+        >
+          <button
+            className="button button-quiet"
+            type="button"
+            disabled={leaving === "pending"}
+            onClick={() => logout(false)}
+          >
+            Log out
+          </button>
+          <button
+            className="button button-quiet"
+            type="button"
+            disabled={leaving === "pending"}
+            onClick={() => logout(true)}
+          >
+            Log out everywhere
+          </button>
+        </nav>
+      ) : null}
+      {leaving === null ? (
+        <Application key={props.source ?? "live"} {...props} />
+      ) : leaving === "pending" ? (
+        <p role="status">Signing out…</p>
+      ) : (
+        <p role="alert">Sign-out could not be confirmed. Try again.</p>
+      )}
+    </>
+  );
 }
 function Application({
   api: suppliedApi,

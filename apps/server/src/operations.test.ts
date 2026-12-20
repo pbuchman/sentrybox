@@ -77,6 +77,7 @@ describe("shared operations composition", () => {
       now: () => new Date(NOW),
     });
     const privateApp = createPrivateApp({
+      auth: { mode: "local" },
       database,
       operations,
       privateOrigin: new URL(PRIVATE_ORIGIN),
@@ -251,6 +252,7 @@ describe("shared operations composition", () => {
       now: () => new Date(NOW),
     });
     const privateApp = createPrivateApp({
+      auth: { mode: "local" },
       database,
       operations,
       privateOrigin: new URL(PRIVATE_ORIGIN),

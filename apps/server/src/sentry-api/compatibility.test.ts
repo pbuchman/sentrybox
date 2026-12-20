@@ -33,6 +33,7 @@ describe("Sentry worker evidence API", () => {
     migrateDatabase(database, "2026-07-28T00:00:00.000Z");
     issueId = seedEvidence(database);
     app = createPrivateApp({
+      auth: { mode: "local" },
       database,
       workerScope: { projectSlug: PROJECT_SLUG },
       operations: createOperationsContext(),
@@ -373,6 +374,7 @@ describe("Sentry worker evidence API", () => {
       ).toBe(404);
     }
     const unassigned = createPrivateApp({
+      auth: { mode: "local" },
       database,
       operations: createOperationsContext(),
       privateOrigin: new URL(PRIVATE_ORIGIN),
@@ -529,6 +531,7 @@ describe("pinned official Sentry MCP compatibility", () => {
       migrateDatabase(activeDatabase, "2026-07-28T00:00:00.000Z");
       const issueId = seedEvidence(activeDatabase);
       const activeApp = createPrivateApp({
+        auth: { mode: "local" },
         database: activeDatabase,
         workerScope: { projectSlug: PROJECT_SLUG },
         operations: createOperationsContext(),

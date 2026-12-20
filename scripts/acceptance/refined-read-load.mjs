@@ -81,6 +81,7 @@ async function fixture(root, kind, groups, repeats) {
     }),
   });
   const app = createPrivateApp({
+    auth: { mode: "local" },
     database: reader,
     operations,
     now,

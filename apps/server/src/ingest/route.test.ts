@@ -753,6 +753,7 @@ describe("public Sentry envelope ingest", () => {
       const fixture = createFixture();
       const privateOrigin = new URL("https://hub.test");
       const privateApp = createPrivateApp({
+        auth: { mode: "local" },
         database: fixture.database,
         operations: fixture.operations,
         privateOrigin,

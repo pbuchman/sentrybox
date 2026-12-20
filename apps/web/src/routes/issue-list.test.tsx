@@ -1490,6 +1490,9 @@ describe("polling and keyboard navigation", () => {
     const state = vi
       .spyOn(document, "visibilityState", "get")
       .mockReturnValue("hidden");
+    // A timer can run before the queued visibilitychange handler.
+    await advance(15000);
+    expect(operatorIssues).toHaveBeenCalledTimes(3);
     fireEvent(document, new Event("visibilitychange"));
     await advance(30000);
     expect(operatorIssues).toHaveBeenCalledTimes(3);
