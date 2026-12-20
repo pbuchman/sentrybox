@@ -105,7 +105,7 @@ describe("fingerprintEvent", () => {
     expect(mixed.digest).toBe(meaningful.digest);
   });
 
-  it("keeps identical exceptions together across releases and environments", () => {
+  it("keeps the v1 base digest independent of release and environment", () => {
     const production = fingerprintEvent(exceptionEvent());
     const development = fingerprintEvent(
       exceptionEvent({ environment: "development", release: "next-build" }),
@@ -530,6 +530,22 @@ describe("fingerprintEvent", () => {
     );
     expect(directService.digest).toBe(fingerprintEvent(tagService).digest);
     expect(serverNameWins.digest).not.toBe(fingerprintEvent(tagService).digest);
+  });
+
+  it.each([
+    { message: "retry failed" },
+    exceptionEvent(),
+    { fingerprint: ["invoice"] },
+  ])("scopes the v2 key to an exact environment across releases", (input) => {
+    const key = (environment: string, release: string) =>
+      scopedIssueKey({
+        projectId: 1,
+        event: { ...input, environment, release },
+      });
+    expect(key("prod", "v1")).toEqual(key("prod", "v2"));
+    expect(key("prod", "v1").fingerprintVersion).toBe(2);
+    expect(key("prod", "v1")).not.toEqual(key("staging", "v1"));
+    expect(key("prod", "v1")).not.toEqual(key("Prod", "v1"));
   });
 
   it("keeps scoped issue keys separate across trusted projects", () => {

@@ -75,18 +75,19 @@ it.each([list, counts, history])(
   },
 );
 it("exposes the same scoped validator and matching ID without changing legacy shapes", async () => {
-  const params = "&environment=staging&issueId=" + facts.webhookId;
+  const params =
+    "&environment=staging&release=rev-0&issueId=" + facts.webhookId;
   const r = (await get(list + params)).json().items[0];
   expect(r).toMatchObject({
     matchingCount: 48,
     occurrenceCount: 143,
-    matchingEventId: facts.lastStagingId,
+    matchingEventId: facts.lastMatchId,
     source: { environment: "staging", service: "whatsapp-service" },
   });
   expect(r.bins).toHaveLength(24);
   const h = (await get(history + params)).json();
   expect(h).toMatchObject({
-    selectedId: facts.lastStagingId,
+    selectedId: facts.lastMatchId,
     validator: r.validator,
     retainedCount: 143,
     matchingCount: 48,

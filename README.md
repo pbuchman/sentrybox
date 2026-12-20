@@ -42,26 +42,26 @@ SentryBox does not fetch logs. The demo has no log store.
 
 ### Check the scope before you act
 
-Return to **Issues**, open **Filters**, select **staging** under
-**Environment** and choose **Show issues**. Open **`#41`** again.
+Return to **Issues**, open **Filters**, select **2026.07.29-b** under
+**Release** and choose **Show issues**. Open **`#41`** again.
 **48 of 143** retained events match. The latest match is `fixture-41-1`
 at **11:31 UTC** in `worker-service`, release `2026.07.29-b`.
 
-Choose **All events** and then **Latest** to compare the production event
+Choose **All events** and then **Latest** to compare the event
 from 25 minutes later. The console flags it as **Outside the current
-filters**. Treat the release, service and environment as clues when
+filters**. Treat the release and service as clues when
 investigating a possible regression.
 
-![The staging filter still has 48 matches. The selected production event falls outside it, and Resolve would affect all 143 events.](docs/images/fixture-comparison.png)
+![The release filter still has 48 matches. The selected production event falls outside it, and Resolve would affect all 143 events.](docs/images/fixture-comparison.png)
 
 Leave the issue open while you investigate production. **Resolve** changes
-the whole issue, including the 95 events outside the staging filter.
-Choose **Return to matches** to go back to the staging event.
+the whole issue, including the 95 events outside the release filter.
+Choose **Return to matches** to go back to the matching event.
 
-Compare the two downloads with the staging filter still active.
+Compare the two downloads with the release filter still active.
 
 - **Download occurrence** next to the selected event gives you
-  `event-fixture-41-1.json`, a single staging record.
+  `event-fixture-41-1.json`, a single matching record.
 - **More issue actions → Download issue** gives you `issue-41.ndjson.gz`.
   It contains all 143 retained events, including the production failure.
   On a server, use the [filtered export API](docs/specification.md#investigating-a-matching-event)
@@ -69,7 +69,7 @@ Compare the two downloads with the staging filter still active.
 
 The demo deliberately varies the service within one issue to make the
 selection change visible. On a server the [grouping fingerprint](docs/specification.md#6-grouping-and-issue-lifecycle)
-includes the service. Releases and environments can vary within an issue.
+includes the service. Releases can vary within an issue. Each environment has its own issues.
 
 <details>
 <summary>Full desktop views in light and dark mode</summary>
@@ -82,9 +82,9 @@ _Light · [Issue list at 1440 × 900](docs/images/fixture-issues.png)_
 
 _Light · [Production at 1440 × 900](docs/images/fixture-occurrence.png)_
 
-![Dark view of staging with 48 of 143 matches, the selected event fixture-41-1 and a query for req-41-1.](docs/images/fixture-dark.png)
+![Dark view of release 2026.07.29-b with 48 of 143 matches, the selected event fixture-41-1 and a query for req-41-1.](docs/images/fixture-dark.png)
 
-_Dark · [Staging at 1440 × 900](docs/images/fixture-dark.png)_
+_Dark · [Release filter at 1440 × 900](docs/images/fixture-dark.png)_
 
 </details>
 
@@ -164,10 +164,18 @@ source-map processing are outside its scope. See the [compatibility matrix](docs
 for event fidelity, the two tested reads through an external MCP server
 and protocol tests.
 
+## Upgrading to schema 11
+
+Back up SQLite before starting the new version. **The upgrade deletes any
+issue spanning multiple retained environments**, including all its events
+and webhook history. Single-environment issues keep their IDs and status.
+See [migration details](docs/specification.md#6-grouping-and-issue-lifecycle).
+
 ## How it works
 
 The server validates and redacts incoming events before grouping them.
-The first occurrence opens an issue. If the same failure returns after
+Each project groups failures separately for each environment. The first
+occurrence opens an issue. If the same failure returns after
 resolution, the next occurrence reopens it.
 
 With webhooks enabled, a new issue or regression queues one notification

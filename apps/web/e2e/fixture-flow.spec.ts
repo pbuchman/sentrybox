@@ -9,7 +9,7 @@ const combinedFilters = new URLSearchParams({
   status: "all",
   service: "worker-service",
   release: "2026.07.29-b",
-  environment: "staging",
+  environment: "production",
   from: "2026-07-30T11:30:00.000Z",
   to: "2026-07-30T11:32:00.000Z",
   query: "undefined",
@@ -71,7 +71,7 @@ test("fixture investigations and both download formats stay in the browser", asy
   expect(parsed).toMatchObject({
     id: "fixture-41-1",
     release: "2026.07.29-b",
-    environment: "staging",
+    environment: "production",
     serverName: "worker-service",
   });
 
@@ -86,6 +86,9 @@ test("fixture investigations and both download formats stay in the browser", asy
     .split("\n")
     .map((line) => JSON.parse(line) as Record<string, unknown>);
   expect(records).toHaveLength(143);
+  expect(records.every((event) => event.environment === "production")).toBe(
+    true,
+  );
   expect(new Set(records.map((item) => item.id)).size).toBe(143);
   expect(records.at(-1)).toMatchObject({
     id: "fixture-41-0",

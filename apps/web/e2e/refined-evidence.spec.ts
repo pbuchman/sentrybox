@@ -148,12 +148,12 @@ test.describe("touch laptops", () => {
   }) => {
     await page.setViewportSize({ width: 1280, height: 800 });
     await installSeed(page);
-    await page.goto("/?project=shop-api&environment=staging");
+    await page.goto("/?project=shop-api&environment=staging&release=rev-0");
     await page.getByRole("link", { name: /^shop-api#1 ·/ }).tap();
     await page.getByRole("button", { name: "All events", exact: true }).tap();
     await page.getByRole("button", { name: "Latest", exact: true }).tap();
     await expect(page.getByText("Outside the current filters")).toBeVisible();
-    await expect(selected(page)).toContainText("production");
+    await expect(selected(page)).toContainText("later");
     await page.evaluate(() => document.fonts.ready);
     const first = frames(page).getByRole("listitem").first();
     await expect(first).toContainText("handleWebhook");
@@ -161,7 +161,7 @@ test.describe("touch laptops", () => {
       await first.evaluate((el) => el.getBoundingClientRect().top),
     ).toBeLessThanOrEqual(340);
     await page.getByRole("button", { name: "Return to matches" }).tap();
-    await expect(selected(page)).toContainText("staging");
+    await expect(selected(page)).toContainText("rev-0");
   });
 });
 
@@ -193,7 +193,7 @@ test.describe("phone evidence", () => {
       page.getByRole("button", { name, exact: true });
     const checkOutside = async () => {
       await expect(selected(page)).toContainText(latest!.id);
-      await expect(selected(page)).toContainText("production");
+      await expect(selected(page)).toContainText("later");
       await expect(selected(page)).toContainText("12:00:00.485 UTC");
       await expect(scope).toBeInViewport();
       await expect(button("Resolve")).toHaveAccessibleDescription(
@@ -214,7 +214,7 @@ test.describe("phone evidence", () => {
       expect(Math.min(back!.width, back!.height)).toBeGreaterThanOrEqual(44);
     };
 
-    await page.goto("/?project=shop-api&environment=staging");
+    await page.goto("/?project=shop-api&environment=staging&release=rev-0");
     await page.getByRole("link", { name: /^shop-api#1 ·/ }).tap();
     await expect(selected(page)).toContainText(match!.id);
     await button("All events").tap();
@@ -251,7 +251,7 @@ test("V08 outside-filter counts still fit when a 390px viewport reserves a scrol
   const button = (name: string) =>
     page.getByRole("button", { name, exact: true });
   for (const [filters, count] of [
-    ["environment=staging", 48],
+    ["environment=staging&release=rev-0", 48],
     [period(match.occurredAt), 1],
     [period(events.at(-1)!.occurredAt), 142],
   ] as const) {

@@ -209,6 +209,94 @@ describe("public Sentry envelope ingest", () => {
     expect(fixture.forwarded).toEqual([]);
   });
 
+  it.each([
+    ["staging", "prod"],
+    ["prod", "staging"],
+  ] as const)(
+    "isolates %s from %s through ingest, delivery and regression",
+    async (first, second) => {
+      const { app, database, events, issues } = createFixture({
+        environment: "staging",
+        webhookMode: "live",
+        prodWebhookLive: true,
+      });
+      const capture = async (
+        environment: string,
+        sequence: number,
+        release = "v1",
+      ) => {
+        const id = eventId(sequence);
+        const response = await postEnvelopeWithKey(
+          app,
+          environment === "prod" ? PROD_KEY : PUBLIC_KEY,
+          eventEnvelope({
+            event_id: id,
+            environment,
+            release,
+            level: "error",
+            exception: { values: [{ type: "TypeError", value: "boom" }] },
+          }),
+        );
+        expect(response.statusCode).toBe(200);
+        const stored = events.getByProjectAndEventId(1, id)!;
+        expect(stored.environment).toBe(environment);
+        return stored.issueId;
+      };
+      const a = await capture(first, 1);
+      const b = await capture(second, 2);
+      expect(b).not.toBe(a);
+      expect(await capture(first, 3, "v2")).toBe(a);
+      expect(await capture(second, 2)).toBe(b);
+      issues.resolve(a, RECEIVED_AT);
+      expect(issues.getById(b)).toMatchObject({
+        status: "unresolved",
+        generation: 1,
+        occurrenceCount: 1,
+      });
+      expect(await capture(first, 4)).toBe(a);
+      expect(
+        database
+          .prepare(
+            "SELECT issue_id, environment, generation, cause, state FROM webhook_outbox ORDER BY id",
+          )
+          .all(),
+      ).toEqual([
+        {
+          issue_id: a,
+          environment: first,
+          generation: 1,
+          cause: "created",
+          state: "pending",
+        },
+        {
+          issue_id: b,
+          environment: second,
+          generation: 1,
+          cause: "created",
+          state: "pending",
+        },
+        {
+          issue_id: a,
+          environment: first,
+          generation: 2,
+          cause: "regressed",
+          state: "pending",
+        },
+      ]);
+      issues.resolve(b, RECEIVED_AT);
+      issues.reopen(b, RECEIVED_AT);
+      issues.delete(b);
+      expect(issues.getById(a)).toMatchObject({
+        status: "unresolved",
+        generation: 2,
+        occurrenceCount: 3,
+        fingerprintVersion: 2,
+      });
+      expect(events.countByIssue(a)).toBe(3);
+      expect(count(database, "webhook_outbox")).toBe(2);
+    },
+  );
+
   it("rejects an event environment not bound to the verified key before every side effect", async () => {
     const fixture = createFixture({
       forwardingMode: "shadow",
@@ -802,7 +890,7 @@ describe("public Sentry envelope ingest", () => {
     expect(issueIds[1]).not.toBe(issueIds[0]);
     expect(issueIds.slice(2)).toEqual([issueIds[0], issueIds[0]]);
     expect(fixture.issues.getById(issueIds[0]!)).toMatchObject({
-      fingerprintVersion: 1,
+      fingerprintVersion: 2,
       occurrenceCount: 3,
     });
     expect(count(fixture.database, "events")).toBe(4);
@@ -1554,6 +1642,7 @@ interface FixtureOptions {
   readonly projectEnabled?: boolean;
   readonly environment?: string;
   readonly forwardingMode?: "disabled" | "shadow";
+  readonly prodWebhookLive?: boolean;
   readonly webhookMode?: "disabled" | "live";
   readonly forwardingSecretRef?: string | null;
   readonly shadowForwarder?: ShadowForwarder;
@@ -1627,10 +1716,20 @@ function createFixture(options: FixtureOptions = {}): {
     allowedOrigins: [ALLOWED_ORIGIN],
     forwardingMode: "disabled",
     forwardingSecretRef: null,
-    webhookMode: "disabled",
-    webhookTargetUrl: null,
-    webhookSecretRef: null,
-    enabledAt: null,
+    ...(options.prodWebhookLive
+      ? {
+          webhookMode: "live" as const,
+          webhookTargetUrl: "https://prod.test/api/code/webhooks/sentry",
+          webhookSecretRef: "HOOK_SECRET",
+          webhookSecrets,
+          enabledAt: RECEIVED_AT,
+        }
+      : {
+          webhookMode: "disabled" as const,
+          webhookTargetUrl: null,
+          webhookSecretRef: null,
+          enabledAt: null,
+        }),
   });
   projects.setIngestKey({
     projectId: 2,

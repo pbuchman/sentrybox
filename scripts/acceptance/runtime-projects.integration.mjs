@@ -851,7 +851,7 @@ test(
       );
       assert.match(
         oldTry?.stderr ?? "",
-        /version 10 is newer than this runtime/u,
+        /version (?:10|11) is newer than this runtime/u,
       );
       if (compatible !== undefined) {
         assert.match(compatible, /^sha256:[a-f0-9]{64}$/u);

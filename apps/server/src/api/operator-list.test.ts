@@ -21,12 +21,15 @@ const read = (filters: Record<string, unknown>) =>
     parseOperatorQuery({ project: "shop-api", ...filters }, seedClock),
   );
 it("identifies the same event on every dimension without counting unrelated evidence", () => {
-  const row = read({ environment: "staging", issueId: String(seed.webhookId) })
-    .items[0]!;
+  const row = read({
+    environment: "staging",
+    release: "rev-0",
+    issueId: String(seed.webhookId),
+  }).items[0]!;
   expect(row).toMatchObject({
     matchingCount: 48,
     occurrenceCount: 143,
-    matchingEventId: seed.lastStagingId,
+    matchingEventId: seed.lastMatchId,
     matchingLevel: "error",
     highestLevel: "fatal",
     validator: issueValidator(db, row.id),
@@ -40,7 +43,10 @@ it("identifies the same event on every dimension without counting unrelated evid
   });
   expect(row.firstMatchingAt).toBe("2026-07-30T11:57:38.000Z");
   expect(row.lastMatchingAt).toBe("2026-07-30T11:59:59.000Z");
-  expect(read({ environment: "staging", release: "later" }).items).toEqual([]);
+  expect(
+    read({ issueId: String(seed.webhookId), level: "fatal", release: "rev-0" })
+      .items,
+  ).toEqual([]);
   expect(read({ query: "%_" }).items.map((r) => r.id)).toEqual([
     seed.groups[8]!.id,
   ]);
