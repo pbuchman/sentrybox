@@ -31,6 +31,7 @@ describe("Error Hub runtime", () => {
     await writeFile(join(directory, "index.html"), "<h1>Error Hub</h1>");
 
     const runtime = await startRuntime({
+      auth: { mode: "local" },
       databasePath: join(directory, "error-hub.sqlite"),
       dataDirectory: directory,
       staticRoot: directory,
@@ -375,6 +376,7 @@ function seedLiveRuntimeProject(
 
 function baseOptions(directory: string, databasePath: string) {
   return {
+    auth: { mode: "local" as const },
     databasePath,
     dataDirectory: directory,
     staticRoot: directory,

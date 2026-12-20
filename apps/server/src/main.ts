@@ -1,6 +1,7 @@
 import { fileURLToPath, pathToFileURL } from "node:url";
 import { dirname, resolve } from "node:path";
-import { loadPublicServerConfig } from "./config.js";
+import { loadAuth } from "./auth/config.js";
+import { loadPrivateOrigin, loadPublicServerConfig } from "./config.js";
 import { startRuntime } from "./runtime.js";
 import { loadProjectProvisionAuthority, loadSecretStore } from "./secrets.js";
 
@@ -9,13 +10,12 @@ type Environment = Readonly<Record<string, string | undefined>>;
 export async function runMain(
   environment: Environment = process.env,
 ): Promise<void> {
+  const auth = loadAuth(environment);
   const publicConfig = loadPublicServerConfig(environment);
   const databasePath = resolve(
     environment.ERROR_HUB_DATABASE_PATH ?? "data/error-hub.sqlite",
   );
-  const privateOrigin = new URL(
-    required(environment, "ERROR_HUB_PRIVATE_ORIGIN"),
-  );
+  const privateOrigin = loadPrivateOrigin(environment, auth.mode);
   const requiredReferences = commaSeparated(
     environment.ERROR_HUB_REQUIRED_SECRET_REFERENCES ?? "",
   );
@@ -29,6 +29,7 @@ export async function runMain(
   );
   const runtime = await startRuntime({
     ...(projectProvisioning === undefined ? {} : { projectProvisioning }),
+    auth,
     databasePath,
     dataDirectory: dirname(databasePath),
     staticRoot: fileURLToPath(new URL("../private-ui/", import.meta.url)),
@@ -149,14 +150,6 @@ async function waitForShutdown(close: () => Promise<void>): Promise<void> {
     process.once("SIGINT", shutdown);
     process.once("SIGTERM", shutdown);
   });
-}
-
-function required(environment: Environment, name: string): string {
-  const value = environment[name]?.trim();
-  if (value === undefined || value.length === 0) {
-    throw new Error(`${name} must be configured`);
-  }
-  return value;
 }
 
 function commaSeparated(value: string): string[] {

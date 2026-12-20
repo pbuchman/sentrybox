@@ -86,6 +86,32 @@ export function loadPublicServerConfig(
   };
 }
 
+export function loadPrivateOrigin(
+  environment: Environment,
+  mode: "local" | "google",
+): URL {
+  const raw = requiredText(environment, "ERROR_HUB_PRIVATE_ORIGIN");
+  const invalidOrigin = new Error(
+    `ERROR_HUB_PRIVATE_ORIGIN must be an exact ${mode === "google" ? "HTTPS" : "HTTP or HTTPS"} origin`,
+  );
+  let url: URL;
+  try {
+    url = new URL(raw);
+  } catch {
+    throw invalidOrigin;
+  }
+  if (
+    raw !== url.origin ||
+    (mode === "google" && raw !== environment.ERROR_HUB_PRIVATE_ORIGIN) ||
+    (url.protocol !== "https:" &&
+      (mode !== "local" || url.protocol !== "http:")) ||
+    url.port === "0"
+  ) {
+    throw invalidOrigin;
+  }
+  return url;
+}
+
 function requiredText(environment: Environment, name: string): string {
   const value = environment[name]?.trim();
   if (value === undefined || value.length === 0) {

@@ -148,6 +148,7 @@ export async function startMixedFixture({
     const createRuntime = () => {
       runtimeStarts += 1;
       return startRuntime({
+        auth: { mode: "local" },
         ...(provision === undefined ? {} : { projectProvisioning: provision }),
         ...(worker === null
           ? {}

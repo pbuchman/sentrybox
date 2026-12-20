@@ -22,12 +22,16 @@ setup() {
     "${fixture_root}/opt/sentrybox-control/current/deploy/home-dev" \
     "${fixture_root}/var/lib/sentrybox/data" \
     "${fixture_root}/var/lib/sentrybox/backups" \
+    "${fixture_root}/var/lib/sentrybox/auth" \
+    "${fixture_root}/var/lib/sentrybox/sessions" \
     "${fixture_root}/opt/nodejs/current/bin" \
     "${fixture_root}/run/lock" \
     "${fixture_root}/var/lib/sentrybox-deploy"
   chmod 0700 "${fixture_root}/var/lib/sentrybox-deploy" "${fixture_root}/var/lib/sentrybox" \
     "${fixture_root}/var/lib/sentrybox/data" "${fixture_root}/var/lib/sentrybox/backups"
   chown 1000:1000 "${fixture_root}/var/lib/sentrybox/data"
+  chmod 0700 "${fixture_root}/var/lib/sentrybox/auth" "${fixture_root}/var/lib/sentrybox/sessions"
+  chown 1000:1000 "${fixture_root}/var/lib/sentrybox/auth" "${fixture_root}/var/lib/sentrybox/sessions"
   umask 077
   : >"${ERROR_HUB_COMMAND_LOG}"
 
@@ -1313,8 +1317,19 @@ EOF
     "ghcr.io/pbuchman/sentrybox@sha256:$(printf 'b%.0s' $(seq 1 64))"
 
   [ "${status}" -eq 0 ]
+  run grep -F 'sentrybox-check=auth-config' "${ERROR_HUB_COMMAND_LOG}"
+  [ "${status}" -eq 0 ]
   run grep -F 'runtime-write' "${ERROR_HUB_COMMAND_LOG}"
   [ "${status}" -eq 0 ]
+}
+
+@test "preflight rejects a local authentication override before running Docker" {
+  export ERROR_HUB_AUTH_MODE=local
+  run "${repository_root}/deploy/home-dev/preflight.sh" \
+    "ghcr.io/pbuchman/sentrybox@sha256:$(printf 'b%.0s' $(seq 1 64))"
+  [ "${status}" -ne 0 ]
+  [[ "${output}" == *"requires the google authentication profile"* ]]
+  [ ! -s "${ERROR_HUB_COMMAND_LOG}" ]
 }
 
 @test "health checks exercise public CORS authenticated envelope parsing and persistence with cleanup" {

@@ -46,7 +46,16 @@ test("Compose uses protected bind parents and explicitly disables implicit doten
   const compose = read("compose.yaml");
   assert.match(compose, /\/var\/lib\/sentrybox\/data/u);
   assert.match(compose, /\/var\/lib\/sentrybox\/env/u);
-  assert.equal([...compose.matchAll(/create_host_path: false/gu)].length, 3);
+  assert.match(compose, /^      ERROR_HUB_AUTH_MODE: google$/mu);
+  assert.match(
+    compose,
+    /source: \/var\/lib\/sentrybox\/auth\s+target: \/run\/sentrybox-auth\s+read_only: true/u,
+  );
+  assert.match(
+    compose,
+    /source: \/var\/lib\/sentrybox\/sessions\s+target: \/sessions/u,
+  );
+  assert.equal([...compose.matchAll(/create_host_path: false/gu)].length, 5);
   assert.doesNotMatch(compose, /\/home\/pbuchman/u);
   assert.match(read("common.sh"), /--env-file \/dev\/null/u);
 });

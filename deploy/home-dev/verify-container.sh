@@ -78,6 +78,7 @@ docker run --detach \
   --mount "type=bind,src=${verify_temp}/mixed-drift.json,dst=/run/config/mixed-drift.json,readonly" \
   --env ERROR_HUB_DATABASE_PATH=/data/error-hub.sqlite \
   --env ERROR_HUB_ENV_FILE=/run/secrets/sentrybox-env \
+  --env ERROR_HUB_AUTH_MODE=local \
   --env ERROR_HUB_PRIVATE_ORIGIN="https://${verify_private_host}" \
   --env ERROR_HUB_PUBLIC_HOST=0.0.0.0 \
   --env ERROR_HUB_PUBLIC_PORT=8080 \

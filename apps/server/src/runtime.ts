@@ -3,6 +3,7 @@ import { lookup } from "node:dns/promises";
 import type { AddressInfo } from "node:net";
 import type { FastifyInstance } from "fastify";
 import type { ProjectProvisionAuthority } from "./api/projects.js";
+import type { AuthConfig } from "./auth/config.js";
 import type { SecretStore } from "./secrets.js";
 import { createShadowForwarder } from "./ingest/shadow-forwarder.js";
 import { createOperationsContext } from "./operations.js";
@@ -44,6 +45,7 @@ export interface RuntimeShadowOptions {
 }
 
 export interface StartRuntimeOptions {
+  readonly auth: AuthConfig;
   readonly databasePath: string;
   readonly projectProvisioning?: ProjectProvisionAuthority;
   readonly dataDirectory: string;
@@ -96,6 +98,12 @@ const DEFAULT_SHUTDOWN_TIMEOUT_MS = 10_000;
 export async function startRuntime(
   options: StartRuntimeOptions,
 ): Promise<ErrorHubRuntime> {
+  // Keep the Google profile closed until the authentication boundary is wired.
+  if (options.auth?.mode !== "local") {
+    throw new Error(
+      "Runtime startup requires a supported authentication profile",
+    );
+  }
   const publicListener = normalizedListener(options.publicListener, 8_140);
   const privateListener = normalizedListener(options.privateListener, 8_141);
   await assertDistinctListeners(publicListener, privateListener);

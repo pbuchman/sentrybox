@@ -10,6 +10,13 @@ readonly database_operations="${script_directory}/database-operations.mjs"
 readonly candidate_image="${1:-}"
 error_hub_require_immutable_image "${candidate_image}"
 
+if [[ "${ERROR_HUB_AUTH_MODE-google}" != "google" ]]; then
+  printf 'Home Dev requires the google authentication profile.\n' >&2
+  exit 1
+fi
+error_hub_require_private_origin "${ERROR_HUB_PRIVATE_ORIGIN:-}"
+export ERROR_HUB_PRIVATE_ORIGIN
+
 for executable in docker df ss stat; do
   error_hub_require_command "${executable}"
 done
@@ -42,17 +49,44 @@ done
 error_hub_require_runtime_environment
 error_hub_require_service_credentials
 
+readonly auth_directory="${error_hub_service_root}/auth"
+readonly session_directory="${error_hub_service_root}/sessions"
+for directory in "${auth_directory}" "${session_directory}"; do
+  if [[ -L "${error_hub_service_root}" || ! -d "${directory}" || -L "${directory}" \
+    || "$(stat -c '%a:%u' "${directory}")" != "700:${runtime_uid}" ]]; then
+    printf 'SentryBox auth and session directories must be runtime-owned directories with mode 0700.\n' >&2
+    exit 1
+  fi
+done
+
 error_hub_require_free_space "${error_hub_service_root}"
 
 docker info >/dev/null
 docker compose version >/dev/null
+
+docker run --rm \
+  --user "${runtime_uid}:${runtime_gid}" \
+  --network none \
+  --read-only \
+  --cap-drop ALL \
+  --security-opt no-new-privileges:true \
+  --label sentrybox-check=auth-config \
+  --mount "type=bind,src=${auth_directory},dst=/run/sentrybox-auth,readonly" \
+  --env ERROR_HUB_AUTH_MODE=google \
+  --env ERROR_HUB_PRIVATE_ORIGIN \
+  --env ERROR_HUB_GOOGLE_CONFIG_FILE=/run/sentrybox-auth/google.json \
+  --env ERROR_HUB_MACHINE_REGISTRY_PATH=/run/sentrybox-auth/machines.json \
+  --env ERROR_HUB_SESSION_PATH=/sessions/sessions.sqlite \
+  --env ERROR_HUB_DATABASE_PATH=/data/error-hub.sqlite \
+  --entrypoint node \
+  "${candidate_image}" \
+  --input-type=module -e 'import { loadAuth } from "./dist/src/auth/config.js"; loadAuth(process.env);' >/dev/null
 
 listener_output="$(ss -H -ltn 2>/dev/null || true)"
 for port in 8140 8141 8142; do
   if printf '%s\n' "${listener_output}" | awk -v port=":${port}" '$4 ~ port "$" { found=1 } END { exit(found ? 0 : 1) }'; then
     container_id="$(
       ERROR_HUB_IMAGE="${candidate_image}" \
-        ERROR_HUB_PRIVATE_ORIGIN="${ERROR_HUB_PRIVATE_ORIGIN:-https://preflight.invalid}" \
         error_hub_docker_compose ps -q sentrybox
     )"
     if [[ -z "${container_id}" ]]; then

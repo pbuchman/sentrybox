@@ -8,6 +8,10 @@ services:
     env_file:
       - "${ERROR_HUB_RUNTIME_ENV_FILE:-/var/lib/sentrybox-deploy/runtime.env}"
     environment:
+      ERROR_HUB_AUTH_MODE: google
+      ERROR_HUB_GOOGLE_CONFIG_FILE: /run/sentrybox-auth/google.json
+      ERROR_HUB_MACHINE_REGISTRY_PATH: /run/sentrybox-auth/machines.json
+      ERROR_HUB_SESSION_PATH: /sessions/sessions.sqlite
       ERROR_HUB_DATABASE_PATH: /data/error-hub.sqlite
       ERROR_HUB_ENV_FILE: /run/secrets/sentrybox-env
       ERROR_HUB_PRIVATE_ORIGIN: "${ERROR_HUB_PRIVATE_ORIGIN:?private origin required}"
@@ -40,6 +44,17 @@ services:
         source: /var/lib/sentrybox/env
         target: /run/secrets/sentrybox-env
         read_only: true
+        bind:
+          create_host_path: false
+      - type: bind
+        source: /var/lib/sentrybox/auth
+        target: /run/sentrybox-auth
+        read_only: true
+        bind:
+          create_host_path: false
+      - type: bind
+        source: /var/lib/sentrybox/sessions
+        target: /sessions
         bind:
           create_host_path: false
       - type: bind

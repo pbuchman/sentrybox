@@ -16,6 +16,7 @@ services:
     tmpfs:
       - /tmp:size=32m,mode=1777
     environment:
+      ERROR_HUB_AUTH_MODE: local
       ERROR_HUB_ENV_FILE: /tmp/destinations.env
       ERROR_HUB_DATABASE_PATH: /data/error-hub.sqlite
       ERROR_HUB_PUBLIC_HOST: 0.0.0.0

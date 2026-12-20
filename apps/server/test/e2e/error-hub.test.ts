@@ -80,6 +80,7 @@ describe("Error Hub real-network end to end", () => {
 
       seedProject(databasePath, secrets);
       const runtime = await startRuntime({
+        auth: { mode: "local" },
         databasePath,
         dataDirectory: directory,
         staticRoot: directory,
