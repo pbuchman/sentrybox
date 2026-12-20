@@ -8,6 +8,7 @@ import {
 } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { gunzipSync } from "node:zlib";
 import { afterAll, expect, it } from "vitest";
 import {
   seedClock,
@@ -335,11 +336,16 @@ it("limits skill access by registered route and method, strips catalogue data an
     slug: "shop-api",
     enabled: true,
   });
-  for (const path of [
-    "/api/operator/issues?project=shop-api",
-    "/api/issues/1",
-    "/api/export",
-  ])
+  const exported = await get("/api/export?project=shop-api", skill);
+  expect(exported.statusCode).toBe(200);
+  expect(exported.headers["content-type"]).toContain("application/x-ndjson");
+  expect(exported.headers["content-encoding"]).toBe("gzip");
+  const lines = gunzipSync(exported.rawPayload)
+    .toString("utf8")
+    .trimEnd()
+    .split("\n");
+  expect(JSON.parse(lines[0]!)).toHaveProperty("id");
+  for (const path of ["/api/operator/issues?project=shop-api", "/api/issues/1"])
     expect((await get(path, skill)).statusCode, path).toBe(200);
   for (const path of [
     "/api/issues",
