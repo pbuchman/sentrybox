@@ -22,11 +22,7 @@ async function start() {
     consoleRoot.render(<App source="fixture" api={createFixtureApi()} />);
     return;
   }
-  const readOnly =
-    import.meta.env.DEV &&
-    (__SENTRYBOX_READ_ONLY_PROXY__ ||
-      import.meta.env.VITE_SENTRYBOX_ALLOW_MUTATIONS !== "1");
-  if (readOnly) {
+  if (__SENTRYBOX_READ_ONLY_PROXY__) {
     consoleRoot.render(
       <App api={createReadOnlyApi(createApiClient())} readOnly />,
     );
