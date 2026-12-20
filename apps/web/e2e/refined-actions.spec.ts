@@ -172,6 +172,8 @@ async function isolated(
     },
   );
   return {
+    seed,
+    issues: new IssueRepository(database),
     writes,
     original,
     dispatcher,
@@ -217,7 +219,11 @@ for (const source of ["fixture", "server"] as const) {
           "/?project=" +
           slug +
           "&status=all" +
-          (kind === "reopened" ? "&environment=staging" : "");
+          (kind === "reopened"
+            ? demo
+              ? "&environment=production&release=2026.07.29-b"
+              : "&environment=staging&level=error"
+            : "");
         await page.goto(address);
         const link = page.locator('a[href*="issue=' + String(id) + '&"]');
         await link.click();
@@ -480,7 +486,9 @@ test("Reopen and Delete warn about events outside the filters only for affected 
   await expect(dialog).toContainText(warning);
   await button(page, "Cancel").click();
 
-  await page.goto("/?project=shop-api&status=all&environment=staging");
+  await page.goto(
+    "/?project=shop-api&status=all&environment=staging&release=rev-0",
+  );
   await select(1).check();
   await menu.click();
   await expect(
@@ -606,10 +614,13 @@ test("mixed selection and skipped counts remain usable across toolbar transition
       ).toBeLessThanOrEqual(40);
   }
 });
-test("batch Resolve discloses the whole group before acting on staging matches", async ({
+test("batch Resolve discloses the whole group before acting on release matches", async ({
   page,
 }) => {
-  await page.goto(fixture + "/?project=intexuraos&environment=staging");
+  await page.goto(
+    fixture +
+      "/?project=intexuraos&environment=production&release=2026.07.29-b",
+  );
   await page.getByRole("checkbox", { name: /^Select issue 41:/ }).check();
   await expect(page.locator(".selection-impact")).toContainText(
     "All 143 events · 48 match",
@@ -883,3 +894,50 @@ for (const route of ["list", "detail"]) {
     );
   }
 }
+
+test("resolving a staging issue leaves the same error in production open", async ({
+  page,
+}) => {
+  const { seed, issues, writes } = await isolated(page);
+  const staging = seed.groups[0]!;
+  const production = issues.recordOccurrence({
+    projectId: 1,
+    event: {
+      ...staging.events[0]!,
+      id: "e".repeat(32),
+      environment: "production",
+    },
+    fingerprint: staging.fingerprint,
+    buildOutbox: () => ({
+      deliveryId: "77777777-7777-4777-8777-777777777777",
+      mode: "disabled",
+      targetUrl: null,
+      secretRef: null,
+      signature: null,
+      body: Buffer.from("{}"),
+    }),
+  });
+  const row = (id: number) =>
+    page.locator('a[href*="issue=' + String(id) + '&"]');
+  await page.goto("/?project=shop-api&environment=staging");
+  await expect(row(staging.id)).toBeVisible();
+  await expect(row(production.issueId)).toHaveCount(0);
+  await row(staging.id).click();
+  await expect(metadata(page)).toContainText("staging");
+  await button(page, "Resolve").click();
+  await expect(
+    page.getByText("Issue resolved.", { exact: true }),
+  ).toBeVisible();
+  expect(writes.map((w) => w.url)).toEqual([
+    "/api/issues/" + String(staging.id) + "/resolve",
+  ]);
+  await page.goto(
+    "/?project=shop-api&environment=production&status=unresolved",
+  );
+  await row(production.issueId).click();
+  await expect(metadata(page)).toContainText("production");
+  await expect(button(page, "Resolve")).toBeEnabled();
+  await expect(
+    page.getByText("1 retained event · 1 match", { exact: true }),
+  ).toBeVisible();
+});

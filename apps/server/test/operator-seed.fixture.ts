@@ -10,11 +10,12 @@ export interface SeedGroup {
   id: number;
   slug: string;
   events: SeedEvent[];
+  fingerprint: ReturnType<typeof fingerprintEvent>;
 }
 export interface SeedFacts {
   groups: SeedGroup[];
   webhookId: number;
-  lastStagingId: string;
+  lastMatchId: string;
   slugs: string[];
 }
 export const seedClock = new Date("2026-07-30T12:00:00.000Z");
@@ -60,16 +61,16 @@ export function seedOperatorDatabase(
           : n % 2
             ? "checkout-worker"
             : "whatsapp-service";
+    const fingerprint = fingerprintEvent({
+      server_name: service,
+      fingerprint: ["queue-" + n],
+      exception: { values: [{ type, value: reason }] },
+    });
     let id = 0;
+    const environment = projectId !== 2 && n < 8 ? "staging" : "production";
     for (let j = 0; j < count; j++) {
-      const environment =
-        n === 0
-          ? j % 3 === 1
-            ? "staging"
-            : "production"
-          : n < 8
-            ? "staging"
-            : "production";
+      const earlierRelease =
+        environment === "staging" && (n !== 0 || j % 3 === 1);
       const event: SeedEvent = {
         id: (n * 1000 + j + 1).toString(16).padStart(32, "0"),
         occurredAt: iso((Math.floor(n / 2) * 100 + (j === 75 ? 74 : j)) * 1000),
@@ -77,7 +78,7 @@ export function seedOperatorDatabase(
         title,
         level:
           n === 0
-            ? environment === "staging"
+            ? earlierRelease
               ? "error"
               : "fatal"
             : n < 8
@@ -91,7 +92,7 @@ export function seedOperatorDatabase(
             ? null
             : n === 10
               ? "~v1:n"
-              : environment === "staging"
+              : earlierRelease
                 ? "rev-" + (n % 3)
                 : "later",
         exception: {
@@ -139,11 +140,7 @@ export function seedOperatorDatabase(
       const result = issues.recordOccurrence({
         projectId,
         event,
-        fingerprint: fingerprintEvent({
-          server_name: service,
-          fingerprint: ["queue-" + n],
-          exception: { values: [{ type, value: reason }] },
-        }),
+        fingerprint,
         buildOutbox: () => ({
           deliveryId:
             "11111111-1111-4111-8111-" + String(++index).padStart(12, "0"),
@@ -161,7 +158,7 @@ export function seedOperatorDatabase(
       (a, b) =>
         b.occurredAt.localeCompare(a.occurredAt) || b.id.localeCompare(a.id),
     );
-    groups.push({ id, slug, events });
+    groups.push({ id, slug, events, fingerprint });
     if (slug === "done") issues.resolve(id, iso(0));
   }
   db.transaction(() => {
@@ -198,7 +195,6 @@ export function seedOperatorDatabase(
     groups,
     slugs,
     webhookId: groups[0]!.id,
-    lastStagingId: groups[0]!.events.find((e) => e.environment === "staging")!
-      .id,
+    lastMatchId: groups[0]!.events.find((e) => e.release === "rev-0")!.id,
   };
 }

@@ -1,5 +1,6 @@
 import { createHash } from "node:crypto";
 import { readFileSync } from "node:fs";
+import { environmentFingerprintV2 } from "@sentrybox/domain";
 import type { ErrorHubDatabase } from "./database.js";
 
 interface Migration {
@@ -8,7 +9,12 @@ interface Migration {
   readonly url: URL;
 }
 
-export const CURRENT_MIGRATION_VERSION = 10;
+interface GroupingMigrationReport {
+  readonly deletedIssues: number;
+  readonly deletedEvents: number;
+}
+
+export const CURRENT_MIGRATION_VERSION = 11;
 
 const MIGRATIONS: readonly Migration[] = [
   {
@@ -66,24 +72,30 @@ const MIGRATIONS: readonly Migration[] = [
     ),
   },
   {
-    version: CURRENT_MIGRATION_VERSION,
+    version: 10,
     name: "010_operator_production_projects",
     url: new URL(
       "./migrations/010_operator_production_projects.sql",
       import.meta.url,
     ),
   },
+  {
+    version: CURRENT_MIGRATION_VERSION,
+    name: "011_environment_grouping",
+    url: new URL("./migrations/011_environment_grouping.sql", import.meta.url),
+  },
 ];
 
 export function migrateDatabase(
   database: ErrorHubDatabase,
   appliedAt = new Date().toISOString(),
-): void {
+): GroupingMigrationReport | null {
   assertTimestamp(appliedAt);
+  let report: GroupingMigrationReport | null = null;
   database.exec("BEGIN EXCLUSIVE");
   try {
     for (const migration of MIGRATIONS) {
-      applyMigration(database, migration, appliedAt);
+      report = applyMigration(database, migration, appliedAt) ?? report;
     }
     const latest = MIGRATIONS.at(-1);
     if (latest === undefined)
@@ -104,6 +116,7 @@ export function migrateDatabase(
     }
     database.pragma(`user_version = ${String(latest.version)}`);
     database.exec("COMMIT");
+    return report;
   } catch (error) {
     if (database.inTransaction) database.exec("ROLLBACK");
     throw error;
@@ -114,7 +127,7 @@ function applyMigration(
   database: ErrorHubDatabase,
   migration: Migration,
   appliedAt: string,
-): void {
+): GroupingMigrationReport | null {
   const sql = readFileSync(migration.url, "utf8");
   const checksum = createHash("sha256").update(sql).digest("hex");
   const existing = hasMigrationTable(database)
@@ -131,7 +144,14 @@ function applyMigration(
         `Migration ${migration.name} checksum does not match the applied migration`,
       );
     }
-    return;
+    return null;
+  }
+  if (migration.version === 11) {
+    database.function(
+      "environment_fingerprint_v2",
+      { deterministic: true },
+      environmentFingerprintV2,
+    );
   }
   database.exec(sql);
   database
@@ -140,6 +160,35 @@ function applyMigration(
        VALUES (?, ?, ?, ?)`,
     )
     .run(migration.version, migration.name, checksum, appliedAt);
+  return migration.version === 11 ? verifyGroupingMigration(database) : null;
+}
+
+function verifyGroupingMigration(
+  database: ErrorHubDatabase,
+): GroupingMigrationReport {
+  if (
+    database.prepare("PRAGMA foreign_key_check").get() !== undefined ||
+    database
+      .prepare(
+        `SELECT COUNT(*) FROM events
+         HAVING COALESCE(SUM(compressed_payload_bytes), 0) = (
+           SELECT logical_payload_bytes FROM retention_accounting WHERE singleton = 1
+         ) AND COUNT(*) = (
+           SELECT COALESCE(SUM(event_count), 0) FROM issue_scopes_011 WHERE environment IS NOT NULL
+         )`,
+      )
+      .get() === undefined
+  ) {
+    throw new Error("Environment grouping migration failed integrity checks");
+  }
+  const report = database
+    .prepare(
+      `SELECT COUNT(*) AS deletedIssues, COALESCE(SUM(event_count), 0) AS deletedEvents
+       FROM issue_scopes_011 WHERE environment IS NULL`,
+    )
+    .get() as GroupingMigrationReport;
+  database.exec("DROP TABLE temp.issue_scopes_011");
+  return report;
 }
 
 function hasMigrationTable(database: ErrorHubDatabase): boolean {

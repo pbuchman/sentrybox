@@ -628,7 +628,7 @@ describe("project provisioning transport", () => {
   });
 });
 
-// Captured from A6 via the private Fastify application with the synthetic SQLite seed.
+// Captured via the private Fastify application with the synthetic SQLite seed.
 describe("operator responses from the private app", () => {
   const signal = new AbortController().signal;
   const list = {
@@ -684,6 +684,12 @@ describe("operator responses from the private app", () => {
       ],
       release: [
         {
+          value: "later",
+          queryValue: "~v1:s:bGF0ZXI",
+          label: "later",
+          count: 95,
+        },
+        {
           value: "rev-0",
           queryValue: "~v1:s:cmV2LTA",
           label: "rev-0",
@@ -691,12 +697,6 @@ describe("operator responses from the private app", () => {
         },
       ],
       environment: [
-        {
-          value: "production",
-          queryValue: "production",
-          label: "production",
-          count: 95,
-        },
         {
           value: "staging",
           queryValue: "staging",
@@ -795,7 +795,7 @@ describe("operator responses from the private app", () => {
       },
     ],
     olderCursor:
-      "WzEsIkw4a0lvRHd5OG5WVWhjZHVUUFJneGNXVFZqbF9YMHVxUDQwYVdZeWpaV0kiLFsiMjAyNi0wNy0zMFQxMTo1OTo1Ni4wMDBaIiwiMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDUiXV0",
+      "WzEsIjhPOVhaMXFaa1luVVVRTS1GbGJqeXdpSDR2Tk9GdVYwRGJUcUs0Wm9mQTgiLFsiMjAyNi0wNy0zMFQxMTo1OTo1Ni4wMDBaIiwiMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDUiXV0",
     newerCursor: null,
   };
   const counts = {
@@ -803,10 +803,10 @@ describe("operator responses from the private app", () => {
     counts: { "shop-api": 13, billing: 1, done: 0, disabled: 1, empty: 0 },
   };
   const params = new URLSearchParams(
-    "project=shop-api&environment=staging&issueId=1",
+    "project=shop-api&environment=staging&release=rev-0&issueId=1",
   );
   const historyParams = new URLSearchParams(
-    "project=shop-api&environment=staging&limit=2",
+    "project=shop-api&environment=staging&release=rev-0&limit=2",
   );
   it("accepts the exact versioned samples, bypasses caches and refuses redirects", async () => {
     const fetcher = vi

@@ -323,7 +323,7 @@ describe("private operator API", () => {
       filtered.json<{ items: Array<{ id: number; matchingCount: number }> }>()
         .items,
     ).toEqual([
-      expect.objectContaining({ id: firstIssueId, matchingCount: 2 }),
+      expect.objectContaining({ id: firstIssueId, matchingCount: 3 }),
     ]);
 
     const nextPage = await privateGet(
@@ -506,13 +506,20 @@ describe("private operator API", () => {
     });
     issues.recordOccurrence({
       ...occurrenceInput(
-        normalizedEvent(8, "2026-07-28T08:00:00.000Z", "release-b", "dev"),
+        normalizedEvent(
+          8,
+          "2026-07-28T08:00:00.000Z",
+          "release-b",
+          "prod",
+          undefined,
+          "warn",
+        ),
         "e",
       ),
       buildOutbox: disabledOutbox("88888888-8888-4888-8888-888888888888"),
     });
     const falseCombination = await privateGet(
-      "/api/issues?release=release-b&environment=prod",
+      "/api/issues?release=release-b&level=error",
     );
     expect(
       falseCombination
@@ -662,7 +669,7 @@ describe("private operator API", () => {
           }),
         ]),
         environment: expect.arrayContaining([
-          expect.objectContaining({ value: "prod", count: 7 }),
+          expect.objectContaining({ value: "prod", count: 8 }),
         ]),
       }),
     );
@@ -1267,7 +1274,7 @@ function seedDatabase(database: ErrorHubDatabase): {
   );
   issues.recordOccurrence(
     occurrenceInput(
-      normalizedEvent(2, "2026-07-28T10:00:00.000Z", "1.0.0", "dev"),
+      normalizedEvent(2, "2026-07-28T10:00:00.000Z", "1.0.0", "prod"),
       "a",
     ),
   );

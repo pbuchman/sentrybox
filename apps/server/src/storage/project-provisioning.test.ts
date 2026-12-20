@@ -4,7 +4,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, expect, it } from "vitest";
 import { openDatabase, type ErrorHubDatabase } from "./database.js";
-import { migrateDatabase } from "./migrate.js";
+import { CURRENT_MIGRATION_VERSION, migrateDatabase } from "./migrate.js";
 import { ProjectRepository } from "./project-repository.js";
 
 import {
@@ -59,7 +59,9 @@ it("adds empty provisioning state without auto-promotion", () => {
   const db = openDatabase(":memory:");
   databases.push(db);
   migrateDatabase(db);
-  expect(db.pragma("user_version", { simple: true })).toBe(10);
+  expect(db.pragma("user_version", { simple: true })).toBe(
+    CURRENT_MIGRATION_VERSION,
+  );
   expect(counts(db)).toEqual([0, 0, 0]);
   expect(
     db.prepare("SELECT * FROM runtime_project_provision_control").all(),

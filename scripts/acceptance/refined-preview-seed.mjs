@@ -77,18 +77,13 @@ export function buildSeed(now, variant) {
             ? "checkout-worker"
             : "whatsapp-service";
     const events = [];
+    const environment = p !== 2 && n < 8 ? "staging" : "production";
     for (let j = 0; j < count; j++) {
-      const environment =
-        n === 0
-          ? j % 3 === 1
-            ? "staging"
-            : "production"
-          : n < 8
-            ? "staging"
-            : "production";
+      const earlierRelease =
+        environment === "staging" && (n !== 0 || j % 3 === 1);
       const level =
         n === 0
-          ? environment === "staging"
+          ? earlierRelease
             ? "error"
             : "fatal"
           : n < 8
@@ -99,7 +94,7 @@ export function buildSeed(now, variant) {
           ? null
           : n === 10
             ? "~v1:n"
-            : environment === "staging"
+            : earlierRelease
               ? "rev-" + (n % 3)
               : "later";
       const span = n < 8 ? Math.floor(n / 2) : Math.ceil(n / 2);
@@ -126,9 +121,7 @@ export function buildSeed(now, variant) {
   add(2, 0, 1);
   add(3, 1, 7, "resolved");
   const webhookEvents = groups[0].events;
-  const matchingEvents = webhookEvents.filter(
-    (e) => e.environment === "staging",
-  );
+  const matchingEvents = webhookEvents.filter((e) => e.release === "rev-0");
   return {
     clock,
     variant,
@@ -513,7 +506,7 @@ async function bindSeed(session, plan) {
     .filter((g) => plan.filteredKeys.includes(g.key))
     .map((g) => ({
       ...g,
-      events: g.events.filter((e) => e.environment === "staging"),
+      events: g.events.filter((e) => e.level === "error"),
     }));
   const filteredIds = ids(ordering(filtered, "last-desc"));
   assert.deepEqual(

@@ -1,4 +1,5 @@
 import type { NormalizedEventInput } from "@sentrybox/protocol";
+import { createHash } from "node:crypto";
 import { fingerprintEvent, type FingerprintResult } from "./fingerprint.js";
 
 export interface ScopedIssueInput {
@@ -8,30 +9,51 @@ export interface ScopedIssueInput {
 
 export interface ScopedIssueKey {
   readonly projectId: number;
-  readonly fingerprintVersion: 1;
+  readonly fingerprintVersion: 2;
   readonly fingerprint: string;
 }
 
-/**
- * Creates the storage grouping tuple after the ingest boundary has verified the
- * project identity. Payload-derived fingerprints deliberately have no project
- * identity, so the same event payload can be scoped safely by this tuple.
- */
+/** Shared by live grouping and migration 011. The v1 hex digest is fixed-width. */
+export function environmentFingerprintV2(
+  digest: string,
+  environment: string,
+): string {
+  if (
+    !/^[a-f0-9]{64}$/.test(digest) ||
+    typeof environment !== "string" ||
+    environment.length === 0
+  ) {
+    throw new TypeError("Expected a v1 digest and verified environment");
+  }
+  return createHash("sha256")
+    .update(digest, "ascii")
+    .update(environment, "utf8")
+    .digest("hex");
+}
+
+/** Call after verifying both project and exact environment against the ingest key. */
 export function scopedIssueKey(input: ScopedIssueInput): ScopedIssueKey {
   const fingerprint = fingerprintEvent(input.event);
-  return scopedIssueKeyForFingerprint(input.projectId, fingerprint);
+  if (typeof input.event.environment !== "string")
+    throw new TypeError("Missing environment");
+  return scopedIssueKeyForFingerprint(
+    input.projectId,
+    fingerprint,
+    input.event.environment,
+  );
 }
 
 export function scopedIssueKeyForFingerprint(
   projectId: number,
   fingerprint: FingerprintResult,
+  environment: string,
 ): ScopedIssueKey {
   if (!Number.isSafeInteger(projectId) || projectId < 0) {
     throw new Error("projectId must be a non-negative safe integer");
   }
   return {
     projectId,
-    fingerprintVersion: fingerprint.version,
-    fingerprint: fingerprint.digest,
+    fingerprintVersion: 2,
+    fingerprint: environmentFingerprintV2(fingerprint.digest, environment),
   };
 }

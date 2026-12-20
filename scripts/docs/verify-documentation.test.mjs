@@ -461,7 +461,7 @@ test("the README identifies the matching occurrence, application frames and quer
     "processRequest", "src/workflows/process-request.ts:42:17",
     "handleWebhook", "src/routes/webhook.ts:119:9",
     "Matching logs", "Copy query", '{environment="production",service="whatsapp-service"} |= "req-41-0"',
-    "staging", "Show issues", "48 of 143", "fixture-41-1", "11:31 UTC", "worker-service", "2026.07.29-b",
+    "**Release**", "Show issues", "48 of 143", "fixture-41-1", "11:31 UTC", "worker-service", "2026.07.29-b",
     "pnpm dev:web:fixtures",
   ]) {
     assert.ok(text.includes(value), `Missing walkthrough evidence: ${value}`);
@@ -489,7 +489,7 @@ test("the README shows the product mark and labels each capture at its actual vi
   for (const [file, width, height, description] of [
     ["fixture-issues.png", 1440, 900, /#41.*whatsapp-service.*#45.*checkout-worker/iu],
     ["fixture-occurrence.png", 1440, 900, /fixture-41-0.*processRequest.*handleWebhook/u],
-    ["fixture-dark.png", 1440, 900, /staging.*48 of 143/iu],
+    ["fixture-dark.png", 1440, 900, /release.*48 of 143/iu],
     ["fixture-mobile.png", 390, 844, /fixture-41-1.*worker-service/u],
   ]) {
     assert.match(images.get(file) ?? "", description, file);
@@ -557,11 +557,11 @@ if (process.env.SENTRYBOX_VERIFY_DEMO === "1") {
 
     await button("Issues").click();
     await button("Filters").click();
-    await page.getByRole("group", { name: "Environment" }).getByRole("checkbox", { name: "staging 48" }).check();
+    await page.getByRole("group", { name: "Release" }).getByRole("checkbox", { name: /^2026\.07\.29-b /u }).check();
     await button("Show issues").click();
     await issue(41, "worker-service").click();
     await expect(page.getByText("48 of 143 retained events match")).toBeVisible();
-    await expect(selected).toContainText(/fixture-41-1.*11:31:00 UTC.*worker-service.*staging.*2026\.07\.29-b/su);
+    await expect(selected).toContainText(/fixture-41-1.*11:31:00 UTC.*worker-service.*production.*2026\.07\.29-b/su);
     await button("All events").click();
     await button("Latest").click();
     await expect(selected).toContainText("fixture-41-0");

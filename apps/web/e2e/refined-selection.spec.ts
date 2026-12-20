@@ -3,23 +3,17 @@ import { installSeed } from "./refined-seed.js";
 
 async function mixedQueue(page: Page, extra: number, resolved = 1) {
   const { facts, issues } = await installSeed(page, "large");
-  const first = issues.getById(facts.webhookId)!;
-  const production = facts.groups[0]!.events.find(
-    (e) => e.environment === "production",
-  )!;
+  const first = facts.groups[0]!;
+  const latest = first.events[0]!;
   if (extra) {
     issues.recordOccurrences(
       Array.from({ length: extra }, (_, i) => ({
-        projectId: first.projectId,
+        projectId: 1,
         event: {
-          ...production,
+          ...latest,
           id: (0x10000000 + i).toString(16).padStart(32, "0"),
         },
-        fingerprint: {
-          version: 1 as const,
-          digest: first.fingerprint,
-          explanation: first.fingerprintExplanation,
-        },
+        fingerprint: first.fingerprint,
         buildOutbox: () => {
           throw Error("Expected a repeated occurrence");
         },
@@ -29,10 +23,13 @@ async function mixedQueue(page: Page, extra: number, resolved = 1) {
   const visible = facts.groups.filter(
     (group) =>
       group.slug === "shop-api" &&
-      group.events.some((e) => e.environment === "production"),
+      group.events.some(
+        (e) =>
+          e.release === "later" || e.release === null || e.release === "~v1:n",
+      ),
   );
   for (const group of visible.slice(0, resolved))
-    issues.resolve(group.id, production.receivedAt);
+    issues.resolve(group.id, latest.receivedAt);
 }
 
 const header = (page: Page) =>
@@ -127,7 +124,13 @@ async function checkQueue(
   await page.setViewportSize({ width: 761, height: touch ? 390 : 800 });
   // First seen breaks the last-activity tie at the first page boundary.
   const query = "/?project=shop-api&status=all&sort=first-desc";
-  await page.goto(query + (count === 113 ? "" : "&environment=production"));
+  // Include "later", missing releases, and the literal "~v1:n" release.
+  await page.goto(
+    query +
+      (count === 113
+        ? ""
+        : "&release=later&release=~v1:n&release=~v1:s:fnYxOm4"),
+  );
   await expect(rows).toHaveCount(50);
   await page.evaluate(() => document.fonts.ready);
   if (count > 50) {
