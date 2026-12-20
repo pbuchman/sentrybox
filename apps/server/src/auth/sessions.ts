@@ -1,0 +1,190 @@
+import { createHash, randomBytes } from "node:crypto";
+import { closeSync, lstatSync, openSync } from "node:fs";
+import { dirname } from "node:path";
+import Database from "better-sqlite3";
+
+export interface Human {
+  readonly kind: "human";
+  readonly issuer: string;
+  readonly sub: string;
+}
+
+export interface Sessions {
+  issue(issuer: string, sub: string): string;
+  read(id: string): Human | null;
+  touch(id: string): void;
+  revoke(id: string): void;
+  revokeSubject(id: string): void;
+  clear(): void;
+  close(): void;
+}
+
+const HOUR_MS = 60 * 60_000;
+const IDLE_MS = 7 * 24 * HOUR_MS;
+const ABSOLUTE_MS = 30 * 24 * HOUR_MS;
+const ACTIVE_SESSION =
+  "created_at > @absoluteCutoff AND last_active_at > @idleCutoff";
+const CLEAR_SESSIONS = "DELETE FROM operator_sessions";
+
+type SessionQuery = {
+  digest: Buffer;
+  absoluteCutoff: number;
+  idleCutoff: number;
+};
+
+export function openSessions(path: string, now: () => number): Sessions {
+  const database =
+    path === ":memory:"
+      ? new Database(path)
+      : openProtectedSessionDatabase(path, true);
+  try {
+    // The host-side revocation command can write while the runtime is open.
+    database.pragma("journal_mode = WAL");
+    database.pragma("synchronous = FULL");
+    database.exec(`
+      CREATE TABLE IF NOT EXISTS operator_sessions (
+        digest BLOB NOT NULL PRIMARY KEY,
+        issuer TEXT NOT NULL,
+        sub TEXT NOT NULL,
+        created_at INTEGER NOT NULL,
+        last_active_at INTEGER NOT NULL
+      ) WITHOUT ROWID, STRICT;
+      CREATE INDEX IF NOT EXISTS operator_sessions_subject
+        ON operator_sessions (issuer, sub);
+    `);
+
+    const issue = database.prepare<[Buffer, string, string, number, number]>(`
+      INSERT INTO operator_sessions (digest, issuer, sub, created_at, last_active_at)
+      VALUES (?, ?, ?, ?, ?)
+    `);
+    const read = database.prepare<SessionQuery, Pick<Human, "issuer" | "sub">>(`
+      SELECT issuer, sub FROM operator_sessions WHERE digest = @digest AND ${ACTIVE_SESSION}
+    `);
+    const touch = database.prepare<SessionQuery & { timestamp: number }>(`
+      UPDATE operator_sessions SET last_active_at = MAX(last_active_at, @timestamp)
+      WHERE digest = @digest AND ${ACTIVE_SESSION}
+    `);
+    const revoke = database.prepare<[Buffer]>(
+      "DELETE FROM operator_sessions WHERE digest = ?",
+    );
+    const revokeSubject = database.prepare<SessionQuery>(`
+      DELETE FROM operator_sessions WHERE (issuer, sub) = (
+        SELECT issuer, sub FROM operator_sessions WHERE digest = @digest AND ${ACTIVE_SESSION}
+      )
+    `);
+    const clear = database.prepare(CLEAR_SESSIONS);
+    const purge = database.prepare<[number, number]>(
+      "DELETE FROM operator_sessions WHERE created_at <= ? OR last_active_at <= ?",
+    );
+
+    function purgeExpired(): void {
+      const timestamp = now();
+      purge.run(timestamp - ABSOLUTE_MS, timestamp - IDLE_MS);
+    }
+
+    purgeExpired();
+    const timer = setInterval(() => {
+      try {
+        purgeExpired();
+      } catch {
+        process.stderr.write("Session cleanup failed and will retry.\n");
+      }
+    }, HOUR_MS).unref();
+
+    return {
+      issue(issuer, sub) {
+        const id = randomBytes(32).toString("base64url");
+        const timestamp = now();
+        issue.run(digestSessionId(id), issuer, sub, timestamp, timestamp);
+        return id;
+      },
+      read(id) {
+        const session = read.get(sessionQuery(id, now()));
+        return session === undefined ? null : { kind: "human", ...session };
+      },
+      touch(id) {
+        const timestamp = now();
+        touch.run({ ...sessionQuery(id, timestamp), timestamp });
+      },
+      revoke(id) {
+        revoke.run(digestSessionId(id));
+      },
+      revokeSubject(id) {
+        revokeSubject.run(sessionQuery(id, now()));
+      },
+      clear() {
+        clear.run();
+      },
+      close() {
+        clearInterval(timer);
+        if (database.open) database.close();
+      },
+    };
+  } catch (error) {
+    database.close();
+    throw error;
+  }
+}
+
+export function clearSessionDatabase(path: string): void {
+  const database = openProtectedSessionDatabase(path, false);
+  try {
+    database.pragma("synchronous = FULL");
+    database.prepare(CLEAR_SESSIONS).run();
+  } finally {
+    database.close();
+  }
+}
+
+function sessionQuery(id: string, timestamp: number): SessionQuery {
+  return {
+    digest: digestSessionId(id),
+    absoluteCutoff: timestamp - ABSOLUTE_MS,
+    idleCutoff: timestamp - IDLE_MS,
+  };
+}
+
+function digestSessionId(id: string): Buffer {
+  return createHash("sha256").update(id).digest();
+}
+
+function openProtectedSessionDatabase(
+  path: string,
+  create: boolean,
+): Database.Database {
+  try {
+    const owner = process.getuid?.();
+    const parent = lstatSync(dirname(path));
+    if (
+      !parent.isDirectory() ||
+      parent.uid !== owner ||
+      (parent.mode & 0o7777) !== 0o700
+    ) {
+      throw new Error();
+    }
+    if (create) {
+      try {
+        closeSync(openSync(path, "wx", 0o600));
+      } catch (error) {
+        if (!(
+          error instanceof Error &&
+          "code" in error &&
+          error.code === "EEXIST"
+        ))
+          throw error;
+      }
+    }
+    const file = lstatSync(path);
+    if (
+      !file.isFile() ||
+      file.uid !== owner ||
+      file.nlink !== 1 ||
+      (file.mode & 0o7777) !== 0o600
+    ) {
+      throw new Error();
+    }
+    return new Database(path, { fileMustExist: true });
+  } catch {
+    throw new Error("Session database requires a protected directory and file");
+  }
+}

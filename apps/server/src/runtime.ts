@@ -331,6 +331,7 @@ export interface RuntimeShutdownActions {
   readonly checkpointWal: () => void;
   readonly closePrivateListener: () => Promise<void>;
   readonly forceStopPrivateListener: () => void;
+  readonly closeSessions?: () => void;
   readonly closeDatabase: () => void;
 }
 
@@ -393,6 +394,9 @@ export async function runBoundedShutdown(
       actions.forceStopPrivateListener,
       errors,
     );
+  }
+  if (actions.closeSessions !== undefined) {
+    captureSyncStep("close sessions", actions.closeSessions, errors);
   }
   captureSyncStep("close database", actions.closeDatabase, errors);
   if (errors.length > 0) throw new RuntimeShutdownError(errors);

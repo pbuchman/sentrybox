@@ -286,6 +286,8 @@ readonly temporary_backup="${temporary_directory}/.predeploy.sqlite.tmp"
 trap 'rm -rf -- "${temporary_directory}"' EXIT
 chown "${runtime_uid}:${runtime_gid}" "${temporary_directory}"
 
+# Mount only the events volume for SQLite backup. The separate /sessions
+# volume, including its SQLite sidecars, must never enter backup staging.
 captured_at="$(date +%s)"
 docker run --rm --interactive \
   --user "${runtime_uid}:${runtime_gid}" \
