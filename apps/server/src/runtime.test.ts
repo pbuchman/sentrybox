@@ -1,4 +1,4 @@
-import { access, mkdtemp, rm, writeFile } from "node:fs/promises";
+import { access, mkdtemp, realpath, rm, writeFile } from "node:fs/promises";
 import { createServer, request } from "node:http";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -451,7 +451,9 @@ function safeUsage() {
 }
 
 it("starts the Google profile offline and closes the session store on shutdown and failed startup", async () => {
-  const directory = await mkdtemp(join(tmpdir(), "runtime-auth-"));
+  const directory = await mkdtemp(
+    join(await realpath(tmpdir()), "runtime-auth-"),
+  );
   temporaryDirectories.push(directory);
   const registryPath = join(directory, "registry");
   const sessionPath = join(directory, "sessions.sqlite");

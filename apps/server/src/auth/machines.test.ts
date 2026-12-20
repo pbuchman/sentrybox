@@ -1,7 +1,9 @@
 import { createHash, randomBytes } from "node:crypto";
 import {
   chmodSync,
+  mkdirSync,
   mkdtempSync,
+  realpathSync,
   renameSync,
   rmSync,
   symlinkSync,
@@ -30,7 +32,9 @@ describe("machine registry", () => {
   let path: string;
 
   beforeEach(() => {
-    directory = mkdtempSync(join(tmpdir(), "sentrybox-machines-"));
+    directory = mkdtempSync(
+      join(realpathSync(tmpdir()), "sentrybox-machines-"),
+    );
     path = join(directory, "machines.json");
   });
 
@@ -129,5 +133,27 @@ describe("machine registry", () => {
     for (const token of ["", oldMac, `${home}=`, `${home}\n`]) {
       expect(registry.verify(token)).toBeNull();
     }
+  });
+
+  it("rejects a grandparent symlink before opening and on refresh", () => {
+    const ancestor = join(directory, "ancestor");
+    const protectedDirectory = join(ancestor, "protected");
+    const registryPath = join(protectedDirectory, "machines.json");
+    mkdirSync(ancestor);
+    mkdirSync(protectedDirectory, { mode: 0o700 });
+    writeFileSync(registryPath, JSON.stringify([entry("home", home)]), {
+      mode: 0o600,
+    });
+    const registry = openRegistry(registryPath);
+    expect(registry.verify(home)?.id).toBe("home");
+
+    const renamed = join(directory, "renamed");
+    renameSync(ancestor, renamed);
+    symlinkSync(renamed, ancestor);
+
+    expect(() => openRegistry(registryPath)).toThrow(
+      /^Invalid machine registry\.$/u,
+    );
+    expect(registry.verify(home)).toBeNull();
   });
 });

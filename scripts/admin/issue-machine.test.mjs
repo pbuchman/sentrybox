@@ -7,6 +7,7 @@ import {
   mkdirSync,
   mkdtempSync,
   readFileSync,
+  realpathSync,
   rmSync,
   statSync,
   symlinkSync,
@@ -25,7 +26,9 @@ function run(...args) {
 }
 
 function fixture(t) {
-  const directory = mkdtempSync(join(tmpdir(), "sentrybox-issuer-"));
+  const directory = mkdtempSync(
+    join(realpathSync(tmpdir()), "sentrybox-issuer-"),
+  );
   t.after(() => rmSync(directory, { recursive: true, force: true }));
   return directory;
 }
@@ -181,4 +184,28 @@ test("preserves the registry and output on conflicting updates", (t) => {
   assert.equal(run("--record", record, ...args).status, 1);
   assert.equal(readFileSync(record, "utf8"), "[]\n");
   assert.equal(existsSync(output), false);
+});
+
+test("rejects output paths through a symlinked grandparent", (t) => {
+  const directory = fixture(t);
+  const actual = join(directory, "actual");
+  const alias = join(directory, "alias");
+  mkdirSync(actual);
+  mkdirSync(join(actual, "protected"), { mode: 0o700 });
+  symlinkSync(actual, alias);
+
+  const registry = join(directory, "machines.json");
+  const result = run(
+    "--registry",
+    registry,
+    "--id",
+    "mac",
+    "--client",
+    "skill",
+    "--output",
+    join(alias, "protected", "token"),
+  );
+  assert.equal(result.status, 1);
+  assert.equal(existsSync(registry), false);
+  assert.equal(existsSync(join(actual, "protected", "token")), false);
 });

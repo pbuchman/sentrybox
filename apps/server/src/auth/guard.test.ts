@@ -1,5 +1,11 @@
 import { randomBytes } from "node:crypto";
-import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import {
+  mkdirSync,
+  mkdtempSync,
+  realpathSync,
+  rmSync,
+  writeFileSync,
+} from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterAll, expect, it } from "vitest";
@@ -17,7 +23,7 @@ import { openSessions } from "./sessions.js";
 
 const origin = "https://operator.test:8443";
 const validHost = { host: "operator.test:8443" };
-const root = mkdtempSync(join(tmpdir(), "guard-"));
+const root = mkdtempSync(join(realpathSync(tmpdir()), "guard-"));
 mkdirSync(join(root, "assets"));
 writeFileSync(join(root, "index.html"), "Private shell");
 writeFileSync(join(root, "assets", "console.js"), "private");

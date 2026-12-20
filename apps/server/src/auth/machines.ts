@@ -6,6 +6,7 @@ import {
   lstatSync,
   openSync,
   readSync,
+  realpathSync,
 } from "node:fs";
 import type { BigIntStats } from "node:fs";
 import { dirname, resolve } from "node:path";
@@ -80,7 +81,9 @@ function isMachineClient(value: unknown): value is Machine["client"] {
 }
 
 export function validateMachineDirectory(path: string): void {
-  if (resolve(path) !== path) throw invalidRegistry();
+  if (resolve(path) !== path || realpathSync.native(path) !== path) {
+    throw invalidRegistry();
+  }
   const directory = lstatSync(path);
   if (
     !directory.isDirectory() ||
