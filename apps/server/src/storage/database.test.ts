@@ -39,8 +39,11 @@ describe("SQLite database and migrations", () => {
     const path = temporaryDatabasePath();
     const first = openDatabase(path);
     openConnections.push(first);
-    migrateDatabase(first, "2026-07-28T10:00:00.000Z");
-    migrateDatabase(first, "2026-07-28T10:01:00.000Z");
+    expect(migrateDatabase(first, "2026-07-28T10:00:00.000Z")).toEqual({
+      deletedIssues: 0,
+      deletedEvents: 0,
+    });
+    expect(migrateDatabase(first, "2026-07-28T10:01:00.000Z")).toBeNull();
 
     expect(pragmaScalar(first, "journal_mode")).toBe("wal");
     expect(pragmaScalar(first, "foreign_keys")).toBe(1);

@@ -1,5 +1,5 @@
 import { gzipSync, gunzipSync } from "node:zlib";
-import type { FingerprintResult } from "@sentrybox/domain";
+import type { ScopedIssueKey } from "@sentrybox/domain";
 import type { NormalizedEvent } from "@sentrybox/protocol";
 import type { ErrorHubDatabase } from "./database.js";
 
@@ -9,11 +9,10 @@ export interface EncodedNormalizedPayload {
 }
 
 export interface EventInsert {
-  readonly projectId: number;
   readonly issueId: number;
   readonly issueGeneration: number;
   readonly event: NormalizedEvent;
-  readonly fingerprint: FingerprintResult;
+  readonly key: ScopedIssueKey;
 }
 
 export interface StoredEvent {
@@ -105,7 +104,7 @@ export class EventRepository {
       .run(
         eventId,
         input.issueId,
-        input.projectId,
+        input.key.projectId,
         input.issueGeneration,
         environment,
         input.event.release,
@@ -121,8 +120,8 @@ export class EventRepository {
         input.event.requestId,
         input.event.traceId,
         input.event.taskId,
-        input.fingerprint.version,
-        input.fingerprint.digest,
+        input.key.fingerprintVersion,
+        input.key.fingerprint,
         payload.gzip,
         Buffer.byteLength(payload.json, "utf8"),
         payload.gzip.byteLength,

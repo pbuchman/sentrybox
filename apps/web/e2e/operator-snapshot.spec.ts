@@ -4,7 +4,7 @@ import { installSeed } from "./refined-seed.js";
 
 const historyPath = "/api/operator/issues/1/history";
 const detailPath = "/api/issues/1";
-const queue = "/?project=shop-api&status=all&environment=staging";
+const queue = "/?project=shop-api&status=all&environment=staging&release=rev-0";
 const status = (page: Page) =>
   page
     .getByRole("navigation", { name: "Breadcrumb" })
@@ -40,7 +40,7 @@ test("a Resolve between detail and history rereads the issue without losing scop
   const row = page.locator('a[href*="issue=1&"]').first();
   await row.focus();
   await page.keyboard.press("Enter");
-  await expect(evidence(page)).toContainText(facts.lastStagingId);
+  await expect(evidence(page)).toContainText(facts.lastMatchId);
   await expect(status(page)).toHaveText("Resolved");
   await expect(
     page.getByRole("heading", { name: /Webhook response missing/ }),
@@ -61,7 +61,7 @@ test("a Resolve between detail and history rereads the issue without losing scop
   const { searchParams } = new URL(page.url());
   expect(searchParams.get("project")).toBe("shop-api");
   expect(searchParams.get("environment")).toBe("staging");
-  expect(searchParams.get("event")).toBe(facts.lastStagingId);
+  expect(searchParams.get("event")).toBe(facts.lastMatchId);
   await page.goBack();
   await expect(page).toHaveURL(queue);
   await expect(row).toBeFocused();
@@ -88,8 +88,8 @@ test("a second revision mismatch stops automatic reads and leaves an explicit re
       expect(updated?.occurrenceCount).toBe(143);
     },
   );
-  const production = facts.groups.find((group) => group.id === 1)!.events[0]!;
-  await page.goto(queue + "&issue=1&event=" + production.id);
+  const latest = facts.groups.find((group) => group.id === 1)!.events[0]!;
+  await page.goto(queue + "&issue=1&event=" + latest.id);
   await expect(page.getByRole("alert")).toContainText(/group changed/i);
   await expect(evidence(page)).toHaveCount(0);
   const historyReads = () =>
@@ -107,10 +107,10 @@ test("a second revision mismatch stops automatic reads and leaves an explicit re
   ).toBeDisabled();
   await page.getByRole("button", { name: "Try again", exact: true }).click();
   await expect(status(page)).toHaveText("Open");
-  await expect(evidence(page)).toContainText(production.id);
+  await expect(evidence(page)).toContainText(latest.id);
   await expect(page.getByText("Outside the current filters")).toBeVisible();
   expect(historyReads()).toHaveLength(3);
   expect(historyReads().map((url) => url.searchParams.get("anchor"))).toEqual(
-    Array(3).fill(production.id),
+    Array(3).fill(latest.id),
   );
 });

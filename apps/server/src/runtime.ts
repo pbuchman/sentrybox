@@ -120,7 +120,12 @@ export async function startRuntime(
   const abortController = new AbortController();
   const loops: RuntimeLoop[] = [];
   try {
-    migrateDatabase(database);
+    const grouping = migrateDatabase(database);
+    if (grouping !== null && grouping.deletedIssues > 0) {
+      process.stderr.write(
+        `Migration 011 removed ${String(grouping.deletedIssues)} mixed issues and ${String(grouping.deletedEvents)} events.\n`,
+      );
+    }
     const operations = createOperationsContext(options.retentionConfig);
     const defaultPhysicalUsage = createPhysicalStorageSampler({
       dataDirectory: options.dataDirectory,

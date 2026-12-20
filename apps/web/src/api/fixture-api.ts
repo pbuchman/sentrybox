@@ -533,7 +533,7 @@ function makeOccurrences(issue: IssueListItem): readonly EventSummary[] {
       projectId: Number(issue.project.id),
       projectSlug: issue.project.slug,
       issueGeneration: 1,
-      environment: variant === 1 ? "staging" : "production",
+      environment: issue.id === 45 ? "staging" : "production",
       release:
         variant === 1 ? "2026.07.29-b" : variant === 2 ? null : currentRelease,
       service: variant === 1 ? "worker-service" : serviceFor(issue),

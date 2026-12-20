@@ -21,7 +21,12 @@ const read = (options: Record<string, unknown>, id = seed.webhookId) =>
     db,
     id,
     parseHistoryQuery(
-      { project: "shop-api", environment: "staging", ...options },
+      {
+        project: "shop-api",
+        environment: "staging",
+        release: "rev-0",
+        ...options,
+      },
       seedClock,
       id,
     ),
@@ -57,13 +62,17 @@ it.each([1, 31, 75, 140, 143])(
 it("matches independently of lifecycle and never substitutes out-of-scope evidence", () => {
   const matching = read({ status: "resolved" });
   expect(matching).toMatchObject({
-    selectedId: seed.lastStagingId,
+    selectedId: seed.lastMatchId,
     membership: "matching",
     mode: "matching",
     matchingCount: 48,
     newerId: null,
   });
-  expect(matching.items.every((e) => e.environment === "staging")).toBe(true);
+  expect(
+    matching.items.every(
+      (e) => e.environment === "staging" && e.release === "rev-0",
+    ),
+  ).toBe(true);
   expect(read({ anchor: ordered[0] })).toMatchObject({
     selectedId: ordered[0],
     mode: "all",

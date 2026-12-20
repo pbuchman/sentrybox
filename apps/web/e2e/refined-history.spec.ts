@@ -59,24 +59,24 @@ test("U03 filters, direct outside and return to matches preserve scope and the e
 }) => {
   const { facts, requests } = await installSeed(page);
   const filtered =
-    "scope=set&project=shop-api&project=billing&environment=staging&window=15m";
+    "scope=set&project=shop-api&project=billing&environment=staging&release=rev-0&window=15m";
   await page.goto("/?" + filtered);
   await page.locator('a[href*="issue=1&"]').first().click();
   const group = facts.groups.find((g) => g.id === 1)!;
-  const [production, staging] = group.events;
-  await expect(metadata(page)).toContainText(staging!.id);
+  const [latest, match] = group.events;
+  await expect(metadata(page)).toContainText(match!.id);
   await expect(metadata(page)).toContainText("11:59:59 UTC");
   await expect(page.getByText("48 of 143 retained events match")).toBeVisible();
   await go(page, "All events");
   await go(page, "Latest");
-  await expect(metadata(page)).toContainText(production!.id);
+  await expect(metadata(page)).toContainText(latest!.id);
   await expect(metadata(page)).toContainText("12:00:00 UTC");
   await expect(page.getByText("Outside the current filters")).toBeVisible();
   await expect(page.getByRole("button", { name: "Resolve" })).toBeDisabled();
   await page.reload();
   await expect(page.getByText("Outside the current filters")).toBeVisible();
   await go(page, "Return to matches");
-  await expect(metadata(page)).toContainText(staging!.id);
+  await expect(metadata(page)).toContainText(match!.id);
   await expect(page.getByText("Outside the current filters")).toHaveCount(0);
   expect(new URL(page.url()).searchParams.get("scope")).toBe("set");
   for (const { searchParams: q } of requests.filter((x) =>
@@ -86,6 +86,7 @@ test("U03 filters, direct outside and return to matches preserve scope and the e
     expect(q.has("scope")).toBe(false);
     expect(q.get("asOf")).toBe("2026-07-30T12:00:00.000Z");
     expect(q.get("environment")).toBe("staging");
+    expect(q.get("release")).toBe("rev-0");
   }
 });
 
@@ -177,7 +178,7 @@ test("a legacy issue link, an exact event and a missing issue have a safe exit",
   await go(page, "Back to issues");
   await expect(page.getByRole("heading", { name: "Issues" })).toBeFocused();
 });
-test("U03 browser fixture keeps late production evidence separate from 48 staging matches", async ({
+test("U03 browser fixture keeps a later release separate from 48 matching events", async ({
   page,
 }) => {
   const apiCalls: string[] = [];
@@ -186,7 +187,7 @@ test("U03 browser fixture keeps late production evidence separate from 48 stagin
       apiCalls.push(new URL(req.url()).pathname);
   });
   await page.goto(
-    "http://127.0.0.1:4174/?project=intexuraos&environment=staging&issue=41",
+    "http://127.0.0.1:4174/?project=intexuraos&environment=production&release=2026.07.29-b&issue=41",
   );
   await expect(page.getByText("48 of 143 retained events match")).toBeVisible();
   await expect(metadata(page)).toContainText("fixture-41-1");

@@ -6,7 +6,7 @@ describe("fixture occurrence filters", () => {
     ["service", "worker-service", 48, "fixture-41-1"],
     ["release", "2026.07.29-b", 48, "fixture-41-1"],
     ["release", "~v1:n", 47, "fixture-41-2"],
-    ["environment", "staging", 48, "fixture-41-1"],
+    ["environment", "production", 143, "fixture-41-0"],
     ["from", "2026-07-30T11:31:00.000Z", 2, "fixture-41-0"],
     ["to", "2026-07-30T11:31:00.000Z", 142, "fixture-41-1"],
   ])(
@@ -39,11 +39,11 @@ describe("fixture occurrence filters", () => {
       ["query", "undefined"],
       ["release", "2026.07.29-b"],
       ["release", "~v1:n"],
-      ["environment", "production"],
+      ["service", "whatsapp-service"],
     ]);
     const result = await api.listIssues(filters);
     expect(result.items[0]?.matchingCount).toBe(47);
-    filters.append("service", "worker-service");
+    filters.append("environment", "staging");
     expect((await api.listIssues(filters)).items).toEqual([]);
   });
 });
@@ -71,9 +71,15 @@ describe("operator demo", () => {
         await api.getIssueEvent(45, b!.matchingEventId)
       )?.normalized.exception?.frames?.at(-1)?.function,
     ).toBe("settleInvoice");
-    // Unlike the separate A3 sqlite seed, demo staging is served by worker-service.
+    const release = await api.operatorIssues(
+      p("&environment=production&release=2026.07.29-b"),
+      signal,
+    );
     const staging = await api.operatorIssues(p("&environment=staging"), signal);
     expect(staging.items).toMatchObject([
+      { id: 45, matchingCount: 21, occurrenceCount: 21 },
+    ]);
+    expect(release.items).toMatchObject([
       {
         id: 41,
         matchingCount: 48,
@@ -82,15 +88,15 @@ describe("operator demo", () => {
         source: { service: "worker-service" },
       },
     ]);
-    expect(staging.items[0]!.bins).toHaveLength(24);
-    expect(staging.items[0]!.bins.reduce((total, n) => total + n, 0)).toBe(48);
+    expect(release.items[0]!.bins).toHaveLength(24);
+    expect(release.items[0]!.bins.reduce((total, n) => total + n, 0)).toBe(48);
     expect(staging.facets?.environment.map((i) => i.value)).toContain(
       "production",
     );
     expect(
       (
         await api.operatorIssues(
-          p("&environment=staging&service=whatsapp-service"),
+          p("&environment=staging&service=worker-service"),
           signal,
         )
       ).items,
@@ -165,7 +171,9 @@ describe("operator demo", () => {
   });
   it("seeks directly to a retained event and pages either way without changing selection", async () => {
     const api = createFixtureApi();
-    const params = p("&environment=staging&anchor=fixture-41-80&limit=3");
+    const params = p(
+      "&environment=production&release=2026.07.29-b&anchor=fixture-41-80&limit=3",
+    );
     const page = await api.operatorHistory(41, params, signal);
     expect(page).toMatchObject({
       mode: "all",

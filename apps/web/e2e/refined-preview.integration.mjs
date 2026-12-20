@@ -119,7 +119,8 @@ async function openDetail(page, g) {
 }
 async function verifyDownloads(page, plan, facts) {
   await page.goto(
-    "/?project=shop-api&environment=staging&issue=" + facts.webhook.id,
+    "/?project=shop-api&environment=staging&release=rev-0&issue=" +
+      facts.webhook.id,
   );
   await expect(metadata(page)).toContainText(facts.latestMatch);
   await expect(page.getByText("48 of 143 retained events match")).toBeVisible();
@@ -213,7 +214,7 @@ async function verifyHistory(s, page, plan, facts) {
   await button(page, "Open latest retained occurrence").click();
   await expect(metadata(page)).toContainText(facts.latest);
   await page.goto(
-    "/?scope=set&project=shop-api&project=billing&environment=staging&issue=" +
+    "/?scope=set&project=shop-api&project=billing&environment=staging&release=rev-0&issue=" +
       group.id,
   );
   await expect(metadata(page)).toContainText(facts.latestMatch);
@@ -593,7 +594,9 @@ async function verifyDensity(page, facts) {
     for (const [i, id] of expected.entries()) {
       const group = facts.shop.find((g) => g.id === id);
       const e = group.events.find(
-        (event) => !filtered || event.environment === "staging",
+        (event) =>
+          !filtered ||
+          (event.environment === "staging" && event.level === "error"),
       );
       assert.equal(
         names[i],
@@ -1154,7 +1157,7 @@ async function removeGroup(s, state, g, reopen = false) {
     "/?project=" +
       g.project +
       "&status=all" +
-      (reopen ? "&environment=staging" : ""),
+      (reopen ? "&environment=staging&level=error" : ""),
   );
   await row(page, g.id).getByRole("link").click();
   await expect(metadata(page)).toBeVisible();

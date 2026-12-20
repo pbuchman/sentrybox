@@ -1,5 +1,5 @@
 import { createHash } from "node:crypto";
-import { mkdtempSync, readFileSync, rmSync } from "node:fs";
+import { mkdtempSync, readdirSync, readFileSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, describe, expect, it, vi } from "vitest";
@@ -11,6 +11,10 @@ import { OutboxRepository } from "./outbox-repository.js";
 import { WebhookDispatcher } from "../webhooks/dispatcher.js";
 import { createOperationsContext } from "../operations.js";
 
+// SHA-256 of 64 ASCII "a" characters followed by "dev". Keep this vector
+// independent of the implementation used by ingest and migration 011.
+const DEV_FINGERPRINT_V2 =
+  "2273fa888ada4a1323db9e8dc107f04413feb122f194adcc07e85fbad25a53ca";
 const ORIGINAL_001_SHA256 =
   "a24c930f9028bf0aa20b62e6e03edf2f4d0f502d422d8ee0643fe2781230b1e3";
 const ORIGINAL_002_SHA256 =
@@ -53,6 +57,12 @@ describe("ordered database migration upgrade", () => {
     );
     expect(migrationChecksum("008_event_search_projection.sql")).toBe(
       "b0b96f18e196113f9708011857523ebc33f0c0d82b5535c4cd06da52ed0716b6",
+    );
+    expect(migrationChecksum("009_runtime_project_provisions.sql")).toBe(
+      "95882b1ce7e99fa66ad5cc76993ac530a319da2f0a0a44295c2b4bd8e2dcf9a8",
+    );
+    expect(migrationChecksum("010_operator_production_projects.sql")).toBe(
+      "f0e5d07a70bc5f34134e10b1e28f5f48da74943adf507b00eac24be68c8fbb01",
     );
   });
 
@@ -130,7 +140,7 @@ describe("ordered database migration upgrade", () => {
     });
   });
 
-  it("upgrades a populated v1 database through current schema without changing historical rows", async () => {
+  it("upgrades a populated v1 database through current schema and preserves historical data apart from grouping metadata", async () => {
     const directory = mkdtempSync(join(tmpdir(), "error-hub-v1-upgrade-"));
     directories.push(directory);
     const database = openDatabase(join(directory, "error-hub.sqlite"));
@@ -148,6 +158,7 @@ describe("ordered database migration upgrade", () => {
       .run(ORIGINAL_001_SHA256, APPLIED_AT);
     database.pragma("user_version = 1");
     insertV1Rows(database);
+    insertEvent(database, "event-1", 3);
     const before = historicalRows(database);
 
     migrateDatabase(database, "2026-07-28T10:05:00.000Z");
@@ -170,8 +181,9 @@ describe("ordered database migration upgrade", () => {
       { version: 8, name: "008_event_search_projection" },
       { version: 9, name: "009_runtime_project_provisions" },
       { version: 10, name: "010_operator_production_projects" },
+      { version: 11, name: "011_environment_grouping" },
     ]);
-    expect(historicalRows(database)).toEqual(before);
+    expectUpgradedHistory(database, before);
     const outbox = new OutboxRepository(database);
     expect(outbox.getById(1)).toMatchObject({
       body: Buffer.from('{"action":"triggered"}'),
@@ -251,6 +263,7 @@ describe("ordered database migration upgrade", () => {
     );
     database.exec(initialSql);
     insertV1Rows(database);
+    insertEvent(database, "event-1", 3);
     database.exec(webhookDeliverySql);
     database
       .prepare(
@@ -284,6 +297,7 @@ describe("ordered database migration upgrade", () => {
       { version: 8, name: "008_event_search_projection" },
       { version: 9, name: "009_runtime_project_provisions" },
       { version: 10, name: "010_operator_production_projects" },
+      { version: 11, name: "011_environment_grouping" },
     ]);
     expect(
       database.prepare("SELECT * FROM webhook_outbox ORDER BY id").all(),
@@ -306,13 +320,14 @@ describe("ordered database migration upgrade", () => {
     expectRetentionPlans(database);
   });
 
-  it("upgrades populated v3 to current schema without changing rows and adds operation indexes", () => {
+  it("upgrades populated v3 to current schema and adds operation indexes", () => {
     const directory = mkdtempSync(join(tmpdir(), "error-hub-v3-upgrade-"));
     directories.push(directory);
     const database = openDatabase(join(directory, "error-hub.sqlite"));
     databases.push(database);
     database.exec(migrationSql("001_initial.sql"));
     insertV1Rows(database);
+    insertEvent(database, "event-1", 3);
     database.exec(migrationSql("002_webhook_delivery.sql"));
     database.exec(migrationSql("003_due_frontier.sql"));
     database
@@ -338,7 +353,7 @@ describe("ordered database migration upgrade", () => {
     expect(database.pragma("user_version", { simple: true })).toBe(
       CURRENT_MIGRATION_VERSION,
     );
-    expect(historicalRows(database)).toEqual(before);
+    expectUpgradedHistory(database, before);
     expect(
       database
         .prepare("SELECT version, name FROM schema_migrations ORDER BY version")
@@ -354,18 +369,20 @@ describe("ordered database migration upgrade", () => {
       { version: 8, name: "008_event_search_projection" },
       { version: 9, name: "009_runtime_project_provisions" },
       { version: 10, name: "010_operator_production_projects" },
+      { version: 11, name: "011_environment_grouping" },
     ]);
     expectPrivateApiPlans(database);
     expectRetentionPlans(database);
   });
 
-  it("upgrades populated v4 to current schema without changing rows and adds retention operations", () => {
+  it("upgrades populated v4 to current schema and adds retention operations", () => {
     const directory = mkdtempSync(join(tmpdir(), "error-hub-v4-upgrade-"));
     directories.push(directory);
     const database = openDatabase(join(directory, "error-hub.sqlite"));
     databases.push(database);
     database.exec(migrationSql("001_initial.sql"));
     insertV1Rows(database);
+    insertEvent(database, "event-1", 3);
     for (const name of [
       "002_webhook_delivery.sql",
       "003_due_frontier.sql",
@@ -399,7 +416,7 @@ describe("ordered database migration upgrade", () => {
     expect(database.pragma("user_version", { simple: true })).toBe(
       CURRENT_MIGRATION_VERSION,
     );
-    expect(historicalRows(database)).toEqual(before);
+    expectUpgradedHistory(database, before);
     expectRetentionPlans(database);
   });
 
@@ -449,6 +466,8 @@ describe("ordered database migration upgrade", () => {
     expect(database.prepare("SELECT * FROM events ORDER BY id").all()).toEqual(
       before.map((row) => ({
         ...(row as Record<string, unknown>),
+        fingerprint: DEV_FINGERPRINT_V2,
+        fingerprint_version: 2,
         search_summary_json: null,
       })),
     );
@@ -493,7 +512,162 @@ describe("ordered database migration upgrade", () => {
       mutation_revision: 3,
     });
   });
+
+  it("deletes only mixed v10 issues and migrates retained events exactly once", () => {
+    const database = populatedVersionTen();
+    const outbox = database
+      .prepare("SELECT * FROM webhook_outbox WHERE issue_id = 1")
+      .get();
+    const digest = DEV_FINGERPRINT_V2;
+    expect(migrateDatabase(database)).toEqual({
+      deletedIssues: 1,
+      deletedEvents: 2,
+    });
+    expect(migrateDatabase(database)).toBeNull();
+    expect(
+      database
+        .prepare(
+          "SELECT id, fingerprint_version, fingerprint, fingerprint_explanation_json, status, generation, occurrence_count FROM issues",
+        )
+        .all(),
+    ).toEqual([
+      {
+        id: 1,
+        fingerprint_version: 2,
+        fingerprint: digest,
+        fingerprint_explanation_json: '["service","environment"]',
+        status: "resolved",
+        generation: 2,
+        occurrence_count: 2,
+      },
+    ]);
+    expect(
+      database
+        .prepare(
+          "SELECT event_id, issue_id, fingerprint_version, fingerprint, issue_generation FROM events ORDER BY id",
+        )
+        .all(),
+    ).toEqual([
+      {
+        event_id: "event-1",
+        issue_id: 1,
+        fingerprint_version: 2,
+        fingerprint: digest,
+        issue_generation: 1,
+      },
+      {
+        event_id: "event-2",
+        issue_id: 1,
+        fingerprint_version: 2,
+        fingerprint: digest,
+        issue_generation: 2,
+      },
+    ]);
+    expect(database.prepare("SELECT * FROM webhook_outbox").all()).toEqual([
+      outbox,
+    ]);
+    expect(
+      database.prepare("SELECT original_outbox_id FROM webhook_redrives").all(),
+    ).toEqual([]);
+    expect(database.prepare("SELECT issue_id FROM issue_facets").all()).toEqual(
+      [{ issue_id: 1 }],
+    );
+    expect(
+      database
+        .prepare("SELECT event_row_id FROM event_tags ORDER BY event_row_id")
+        .pluck()
+        .all(),
+    ).toEqual([1, 2]);
+    expect(retentionAccounting(database)).toMatchObject({
+      logical_payload_bytes: 8,
+      mutation_revision: 5,
+    });
+    expect(database.pragma("integrity_check", { simple: true })).toBe("ok");
+    expect(database.pragma("foreign_key_check")).toEqual([]);
+  });
+
+  it("rolls back mixed-issue deletion and grouping writes on a failed v10 upgrade", () => {
+    const database = populatedVersionTen();
+    database.exec(`CREATE TRIGGER fail_update BEFORE UPDATE OF fingerprint ON events
+      BEGIN SELECT RAISE(ABORT, 'forced failure'); END`);
+    const before = historicalRows(database);
+    const accounting = retentionAccounting(database);
+    expect(() => migrateDatabase(database)).toThrow(/forced failure/u);
+    expect(database.pragma("user_version", { simple: true })).toBe(10);
+    expect(historicalRows(database)).toEqual(before);
+    expect(retentionAccounting(database)).toEqual(accounting);
+    database.exec("DROP TRIGGER fail_update");
+    expect(migrateDatabase(database)).toEqual({
+      deletedIssues: 1,
+      deletedEvents: 2,
+    });
+  });
+
+  it("rolls back migration 011 if retained byte accounting disagrees", () => {
+    const database = populatedVersionTen();
+    database.exec("UPDATE retention_accounting SET logical_payload_bytes = 99");
+    expect(() => migrateDatabase(database)).toThrow(/integrity checks/u);
+    expect(database.pragma("user_version", { simple: true })).toBe(10);
+    expect(database.prepare("SELECT COUNT(*) FROM events").pluck().get()).toBe(
+      4,
+    );
+  });
+
+  it("rejects inconsistent historical grouping instead of discarding it", () => {
+    const database = populatedVersionTen();
+    database.exec("UPDATE events SET fingerprint_version = 2 WHERE id = 4");
+    expect(() => migrateDatabase(database)).toThrow(/consistent_v1_group/u);
+    expect(database.pragma("user_version", { simple: true })).toBe(10);
+    expect(database.prepare("SELECT COUNT(*) FROM events").pluck().get()).toBe(
+      4,
+    );
+  });
 });
+
+function populatedVersionTen(): ErrorHubDatabase {
+  const database = openDatabase(":memory:");
+  databases.push(database);
+  const files = readdirSync(new URL("./migrations/", import.meta.url))
+    .filter((file) => file.endsWith(".sql"))
+    .sort()
+    .slice(0, 10);
+  for (const [index, file] of files.entries()) {
+    database.exec(migrationSql(file));
+    database
+      .prepare(
+        "INSERT INTO schema_migrations(version,name,checksum,applied_at) VALUES (?,?,?,?)",
+      )
+      .run(index + 1, file.slice(0, -4), migrationChecksum(file), APPLIED_AT);
+    if (index === 0) {
+      insertV1Rows(database);
+      insertEvent(database, "event-1", 3);
+    }
+  }
+  database.pragma("user_version = 10");
+  insertEvent(database, "event-2", 5);
+  insertEvent(database, "event-3", 7);
+  insertEvent(database, "event-4", 9);
+  database.exec(`
+    INSERT INTO issues SELECT 2, project_id, 1, replace(fingerprint, 'a', 'b'),
+      fingerprint_explanation_json, title, 'resolved', generation, 2, first_seen, last_seen,
+      last_received_at, highest_level, last_seen, created_at, updated_at FROM issues WHERE id = 1;
+    UPDATE issues SET status='resolved', resolved_at=last_seen, generation=2,
+      fingerprint_explanation_json='["service"]', occurrence_count=2 WHERE id=1;
+    UPDATE events SET issue_generation=2, release='2.0' WHERE id=2;
+    UPDATE events SET issue_id=2, fingerprint=replace(fingerprint, 'a', 'b'),
+      environment=CASE id WHEN 3 THEN 'prod' ELSE 'staging' END WHERE id IN (3,4);
+    INSERT INTO event_tags SELECT id, 'scope', environment FROM events;
+    INSERT INTO issue_facets SELECT issue_id, 'environment', environment, 0,
+      COUNT(*), MAX(occurred_at) FROM events GROUP BY issue_id, environment;
+    INSERT INTO webhook_outbox(id,delivery_id,project_id,issue_id,event_id,generation,cause,
+      destination_mode,target_url,secret_ref,body,state,attempts,next_attempt,created_at,environment,signature)
+      SELECT 2,'mixed',1,2,'event-3',1,cause,destination_mode,target_url,secret_ref,body,
+        state,attempts,next_attempt,created_at,'prod',lower(hex(zeroblob(32))) FROM webhook_outbox WHERE id=1;
+    INSERT INTO webhook_redrives(delivery_id,original_outbox_id,target_url,secret_ref,signature,state,requested_at)
+      SELECT 'mixed-redrive',id,target_url,secret_ref,signature,'pending',created_at FROM webhook_outbox WHERE id=2;
+  `);
+  return database;
+}
 
 function migrationSql(name: string): string {
   return readFileSync(new URL(`./migrations/${name}`, import.meta.url), "utf8");
@@ -695,10 +869,29 @@ function retentionAccounting(database: ErrorHubDatabase): unknown {
     .get();
 }
 
-function historicalRows(database: ErrorHubDatabase): unknown {
+function expectUpgradedHistory(
+  database: ErrorHubDatabase,
+  before: ReturnType<typeof historicalRows>,
+): void {
+  expect(historicalRows(database)).toEqual({
+    ...before,
+    issues: [
+      {
+        ...before.issues[0],
+        fingerprint: DEV_FINGERPRINT_V2,
+        fingerprint_version: 2,
+        fingerprint_explanation_json: '["environment"]',
+      },
+    ],
+  });
+}
+
+function historicalRows(database: ErrorHubDatabase) {
   return {
     projects: database.prepare("SELECT * FROM projects ORDER BY id").all(),
-    issues: database.prepare("SELECT * FROM issues ORDER BY id").all(),
+    issues: database
+      .prepare<[], Record<string, unknown>>("SELECT * FROM issues ORDER BY id")
+      .all(),
     outbox: database
       .prepare(
         `SELECT id, delivery_id, project_id, issue_id, event_id, generation,

@@ -50,12 +50,15 @@ it("counts exact UTC boundaries once, even across a one-millisecond or zero dura
 });
 it("omits only the current facet, retains project and issue predicates and counts events", () => {
   const { items, facets } = page({
-    environment: "staging",
+    release: "rev-0",
     issueId: String(facts.webhookId),
   });
   expect(items[0]!.bins.reduce((a, b) => a + b, 0)).toBe(48);
+  expect(facets!.release.map((x) => [x.value, x.count])).toEqual([
+    ["later", 95],
+    ["rev-0", 48],
+  ]);
   expect(facets!.environment.map((x) => [x.value, x.count])).toEqual([
-    ["production", 95],
     ["staging", 48],
   ]);
   expect(facets!.service.map((x) => [x.value, x.count])).toEqual([

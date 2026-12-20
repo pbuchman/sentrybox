@@ -2,6 +2,8 @@ import {
   decideManualReopen,
   decideOccurrence,
   decideResolve,
+  scopedIssueKeyForFingerprint,
+  type ScopedIssueKey,
   type FingerprintResult,
   type IssueSnapshot,
 } from "@sentrybox/domain";
@@ -263,7 +265,6 @@ export class IssueRepository {
         "event receipt timestamp",
       ),
     };
-    const storageInput: RecordOccurrenceInput = { ...input, event };
     assertFingerprint(input.fingerprint);
 
     const duplicate = this.database
@@ -288,31 +289,37 @@ export class IssueRepository {
       };
     }
 
+    const key = scopedIssueKeyForFingerprint(
+      input.projectId,
+      input.fingerprint,
+      environment,
+    );
     const existing = this.database
       .prepare(
         `SELECT ${ISSUE_COLUMNS}
          FROM issues
          WHERE project_id = ? AND fingerprint_version = ? AND fingerprint = ?`,
       )
-      .get(
-        input.projectId,
-        input.fingerprint.version,
-        input.fingerprint.digest,
-      ) as IssueRow | undefined;
+      .get(key.projectId, key.fingerprintVersion, key.fingerprint) as
+      IssueRow | undefined;
     const decision = decideOccurrence(
       existing === undefined ? null : snapshot(existing),
     );
 
     const issueId =
       existing === undefined
-        ? this.insertIssue(storageInput, decision.next.generation)
+        ? this.insertIssue(
+            key,
+            event,
+            input.fingerprint.explanation,
+            decision.next.generation,
+          )
         : this.updateIssue(existing, event, decision.next);
     const eventRowId = this.events.insert({
-      projectId: input.projectId,
       issueId,
       issueGeneration: decision.next.generation,
       event,
-      fingerprint: input.fingerprint,
+      key,
     });
     this.incrementFacets(issueId, event);
 
@@ -393,7 +400,9 @@ export class IssueRepository {
   }
 
   private insertIssue(
-    input: RecordOccurrenceInput,
+    key: ScopedIssueKey,
+    event: NormalizedEvent,
+    explanation: readonly string[],
     generation: number,
   ): number {
     const result = this.database
@@ -406,18 +415,18 @@ export class IssueRepository {
          ) VALUES (?, ?, ?, ?, ?, 'unresolved', ?, 1, ?, ?, ?, ?, NULL, ?, ?)`,
       )
       .run(
-        input.projectId,
-        input.fingerprint.version,
-        input.fingerprint.digest,
-        JSON.stringify(input.fingerprint.explanation),
-        input.event.title,
+        key.projectId,
+        key.fingerprintVersion,
+        key.fingerprint,
+        JSON.stringify([...explanation, "environment"]),
+        event.title,
         generation,
-        input.event.occurredAt,
-        input.event.occurredAt,
-        input.event.receivedAt,
-        input.event.level,
-        input.event.receivedAt,
-        input.event.receivedAt,
+        event.occurredAt,
+        event.occurredAt,
+        event.receivedAt,
+        event.level,
+        event.receivedAt,
+        event.receivedAt,
       );
     return safeInteger(result.lastInsertRowid, "issue id");
   }

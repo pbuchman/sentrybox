@@ -152,7 +152,10 @@ test("V01 U01 stable density, names, source, exact chart and no eager detail acc
     ids.forEach((id, i) => {
       const event = facts.groups
         .find((g) => g.id === id)!
-        .events.find((e) => !filtered || e.environment === "staging")!;
+        .events.find(
+          (e) =>
+            !filtered || (e.environment === "staging" && e.level === "error"),
+        )!;
       expect(before.names[i]).toBe(
         "shop-api#" +
           String(id) +
@@ -206,7 +209,8 @@ test("U04 dates and first three IDs follow the actual order for the matching eve
         .map((g) => ({
           ...g,
           events: g.events.filter(
-            (e) => !subset || e.environment === "staging",
+            (e) =>
+              !subset || (e.environment === "staging" && e.level === "error"),
           ),
         }))
         .filter((g) => g.events.length);
@@ -248,7 +252,7 @@ test("F06 focus, Escape, deliberate touch, copy and a single direct navigation",
   const popup = page.getByRole("region", { name: "Quick look" });
   await title.focus();
   await expect(popup).toContainText("handleWebhook");
-  await expect(popup).toContainText("production");
+  await expect(popup).toContainText("staging");
   await expect(title).toBeFocused();
   await page.keyboard.press("Escape");
   await expect(popup).toHaveCount(0);

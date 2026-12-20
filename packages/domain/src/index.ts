@@ -1,4 +1,8 @@
-export { scopedIssueKey, scopedIssueKeyForFingerprint } from "./event.js";
+export {
+  environmentFingerprintV2,
+  scopedIssueKey,
+  scopedIssueKeyForFingerprint,
+} from "./event.js";
 export type { ScopedIssueInput, ScopedIssueKey } from "./event.js";
 export { fingerprintEvent } from "./fingerprint.js";
 export type { FingerprintResult } from "./fingerprint.js";

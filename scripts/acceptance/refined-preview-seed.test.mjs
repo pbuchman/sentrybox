@@ -96,7 +96,9 @@ test("the full eight-value filter and history answer come from the intended occu
   assert.equal(group.length, 143);
   assert.equal(group.filter(match).length, 48);
   assert.equal(new Set(group.map((e) => e.service)).size, 1);
-  assert.equal(group[0].environment, "production");
+  assert.equal(group[0].release, "later");
+  for (const g of p.groups)
+    assert.equal(new Set(g.events.map((e) => e.environment)).size, 1);
   const ids = group.map((e) => e.id);
   assert.deepEqual(neighbours(group, ids[74]), {
     newer: ids[73],
