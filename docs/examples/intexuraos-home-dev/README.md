@@ -1,7 +1,8 @@
 # IntexuraOS on Home Dev
 
-Use these runbooks for the IntexuraOS installation. For a first local
-installation, start with the [standalone setup](../standalone/README.md).
+These runbooks assume an [initialized Home Dev database](runbooks/project-configuration.md#database-prerequisite).
+An empty host needs a separately reviewed initialization procedure.
+For a first local installation, use the [standalone setup](../standalone/README.md).
 
 ## Deployment shape
 

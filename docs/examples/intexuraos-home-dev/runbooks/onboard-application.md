@@ -10,8 +10,9 @@ before its first event. Configure the client with the returned DSN and
 `environment: "staging"`. No restart, reload, manifest change, or dashboard
 refresh is needed for routine creation.
 
-For an empty installation, choose **Create project** when available. If project
-creation is unavailable, ask the installation operator to provision a project.
+Home Dev requires [existing reference projects](project-configuration.md#database-prerequisite)
+before deployment. If project creation is unavailable on a running service,
+ask the installation operator to provision a project.
 Save the private values before closing the dialog. Keep them out of tickets,
 screenshots and browser-side code.
 

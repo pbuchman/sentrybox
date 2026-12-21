@@ -7,13 +7,26 @@ application's SDK, version, Envelope shape, and default transport before treatin
 a DSN change as sufficient; the current evidence boundary is recorded in the
 [compatibility matrix](../../../reference/sentry-compatibility.md).
 
-This runbook installs the bundled Home Dev sample: two IntexuraOS projects and
-their four environment-bound DSNs. It never stores a clear SentryBox public key
-in a repository file, SQLite column, container log, or validation output.
+## Database prerequisite
 
-If the reference database is already populated and you are adding an unrelated
-application, follow the [mixed-profile onboarding procedure](onboard-application.md)
-instead of seeding again.
+Before the first Home Dev release, the SQLite database must already contain
+the two reference projects and four environment-bound keys below. Preserve
+any additional bindings required by the selected profile. At least one project
+must be enabled.
+
+- If the database exists, [preflight](../../../../deploy/home-dev/preflight.sh)
+  checks its integrity and project/key counts. An empty database fails.
+- If the file is absent, creating tables at startup still leaves the
+  [ingest check](../../../../deploy/home-dev/database-operations.mjs) without
+  an enabled project. The [deployer](../../../../deploy/home-dev/deploy.sh)
+  requires that check before writing `current.env`. Commands that rely on
+  this file cannot initialize the database for the first release.
+
+**Stop if the database is missing, empty or unverified.** Initializing an
+empty host requires a separate review of database creation, project bindings
+and secure DSN delivery. Do not create `current.env` manually, bypass health
+checks or seed an existing installation again. For an additional application
+on an initialized deployment, follow [onboarding](onboard-application.md).
 
 ## Bundled Home Dev sample configuration
 
@@ -42,19 +55,17 @@ The single HTTP exception is the exact local Vite origin
 `http://localhost:3000`, and it is valid only on development keys. Production
 keys and localhost lookalikes remain invalid.
 
-## Prerequisites
+## Runtime configuration
 
-1. Before the first install or service start, follow the exact two-name
-   [credential bootstrap in the network-exposure runbook](network-exposure.md#bootstrap-service-credentials-before-installation).
-   It creates mode-`0600` `/var/lib/sentrybox/env` without
-   exposing values in a command, environment variable, repository file, or log.
-2. Run `install.sh` only after that bootstrap, then let the first start complete
-   database migrations.
-3. Confirm `/health/ready` is healthy and the Code Agent destinations are still
-   disabled.
-4. Put the credential-free HTTPS Grafana Explore URL in the second line of
-   `/var/lib/sentrybox-deploy/runtime.env` so event details can open matching
-   logs. Keep the required-reference list as the first line:
+The mode-`0600` file `/var/lib/sentrybox/env` must contain the two required
+HMAC values. Use the [credential bootstrap](network-exposure.md#bootstrap-service-credentials-before-installation)
+only for initial setup. Keep credentials and DSNs out of Git, logs,
+command arguments and chat. The control installer does not create projects
+or issue DSNs.
+
+For links to matching logs, put the credential-free HTTPS Grafana Explore
+URL on the second line of `/var/lib/sentrybox-deploy/runtime.env`. Keep the
+required reference list on the first line.
 
 ```dotenv
 ERROR_HUB_REQUIRED_SECRET_REFERENCES=CODE_AGENT_HMAC_DEV,CODE_AGENT_HMAC_PROD
@@ -67,29 +78,13 @@ PM2 text lines and structured production lines. The `datasource` parameter is
 configuration input; SentryBox converts it to Grafana's versioned `panes`
 deep-link format together with the exact query and time range.
 
-## Generate the four DSNs once
+## Validate an existing deployment
 
-Run from `/opt/sentrybox-control/current/deploy/home-dev`:
-
-```bash
-sudo docker compose --env-file /var/lib/sentrybox-deploy/current.env exec sentrybox node \
-  scripts/admin/generate-project-config.mjs \
-  --database /data/error-hub.sqlite \
-  --config /run/config/sentrybox-projects.json
-```
-
-The command writes all four clear DSNs synchronously to that operator terminal
-inside the same SQLite transaction and commits only after the write succeeds.
-If the terminal disconnects, the transaction rolls back and the command can be
-retried without losing the generated keys.
-Copy them directly to their intended Home Dev configuration or production
-secret entry. Do not redirect the output to a file or paste it into an issue,
-commit, deployment log, or chat.
-
-The command refuses to run when any project configuration already exists. It
-therefore cannot rotate keys implicitly or print an existing key again.
-
-Validate the stored non-secret state:
+The commands below assume a committed release with `current.env`, a healthy
+running service and the bundled Home Dev manifest. Run them from
+`/opt/sentrybox-control/current/deploy/home-dev`. Use this validation when
+both environments have delivery disabled. For live delivery, use the
+environment-specific checks and recorded baseline in the next section.
 
 ```bash
 sudo docker compose --env-file /var/lib/sentrybox-deploy/current.env exec -T sentrybox node \

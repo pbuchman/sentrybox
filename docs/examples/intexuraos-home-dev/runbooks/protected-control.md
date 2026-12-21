@@ -137,9 +137,11 @@ sudo /usr/bin/env -i PATH=/usr/sbin:/usr/bin:/sbin:/bin HOME=/root \
 
 ## Install for the first time or update protected control
 
-For a fresh setup, create the runtime credential using the
-[network runbook](network-exposure.md). Set `private_origin` to the configured
-Tailscale HTTPS origin. Run the installer from the staged release.
+For a first control installation, confirm the
+[database prerequisite](project-configuration.md#database-prerequisite)
+and [service credentials](network-exposure.md#bootstrap-service-credentials-before-installation).
+Set `private_origin` to the configured Tailscale HTTPS origin. Run the
+installer from the staged release.
 
 ```bash
 sudo "/opt/sentrybox-control/releases/${control_sha}/deploy/home-dev/install.sh" \

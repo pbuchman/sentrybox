@@ -219,6 +219,12 @@ state in its private runtime directory.
 
 ## Bootstrap the first verified deployment
 
+This service selects an approved release for an
+[initialized database](project-configuration.md#database-prerequisite).
+Confirm the reference projects and keys are in place and at least one project
+is enabled before provisioning the bootstrap token. If the database is
+missing or empty, stop for a separate initialization review.
+
 Use a GitHub fine-grained personal access token scoped only to
 `pbuchman/sentrybox`, with **Actions: read**. Provision it atomically as a
 root-owned, mode-`0600`, singly linked regular file at the single fixed source
@@ -260,7 +266,7 @@ test "$(sudo stat -c '%a:%h:%U:%G:%F' \
   '600:1:root:root:regular file'
 ```
 
-Run the bootstrap once on a new host:
+With these prerequisites satisfied, start the first deployment.
 
 ```bash
 sudo systemctl start sentrybox-deploy-bootstrap.service
@@ -280,7 +286,7 @@ source is removed only after the successful deployment consumes its request;
 it remains available after a failure so the operator can diagnose and retry.
 Revoke the provider token immediately after that success and local removal. It
 is not a scheduled rotation credential and has no recurring use; create a new
-one-time token only when another fresh-host bootstrap is explicitly required.
+one-time token only when another initial deployment is explicitly authorized.
 
 The ingest fragment enforces a one-MiB edge limit and falls through to a fixed
 `404` for UI, private API, exports, readiness, metrics, non-numeric project
