@@ -1,4 +1,5 @@
 import { AccountMenu } from "./account-menu.js";
+import { PreferenceSaveWarning } from "./account-settings.js";
 import {
   createContext,
   useContext,
@@ -183,6 +184,7 @@ export function AppShell({
             Local preferences unavailable or not saved. Check browser storage.
           </div>
         ) : null}
+        <PreferenceSaveWarning />
         {children}
       </div>
     </div>

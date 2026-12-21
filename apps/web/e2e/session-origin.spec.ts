@@ -148,7 +148,7 @@ const test = base.extend<{
             reject = true;
           },
           switchAccount() {
-            subject = "second";
+            subject = subject === "first" ? "second" : "first";
           },
         });
         expect(errors).toEqual([]);
@@ -253,15 +253,18 @@ async function logout(page: Page) {
   await page.getByRole("button", { name: "Log out", exact: true }).click();
 }
 
-async function signIn(page: Page, destination: string) {
+async function signIn(
+  page: Page,
+  destination: string,
+  home = "/?scope=all&status=unresolved",
+) {
   const action = page.getByRole("link");
   await expect(action).toHaveAttribute(
     "href",
     "/auth/google/start?next=" + encodeURIComponent(destination),
   );
   await action.click();
-  const expected =
-    destination === "/" ? "/?scope=all&status=unresolved" : destination;
+  const expected = destination === "/" ? home : destination;
   await expect(page).toHaveURL(new URL(expected, page.url()).href);
   if (destination === listPath) {
     await expect(page.locator('a[href*="issue="]').first()).toBeVisible();
@@ -325,6 +328,13 @@ test("T05 · Rozdzielenie dwóch wylogowań — Cancel, Escape and Close preserv
     { width: 320, height: 640 },
   ]) {
     await page.setViewportSize(viewport);
+    await everywhere(page).click();
+    await expect(dialog).toBeVisible();
+    await page.mouse.click(1, 1);
+    await expect(dialog).toHaveCount(0);
+    await expect(everywhere(page)).toBeFocused();
+    expect(calls).toEqual([]);
+
     // A second click can hit the backdrop or the newly opened dialog.
     await everywhere(page).dblclick();
     if (await dialog.isVisible()) await page.keyboard.press("Escape");
@@ -781,6 +791,160 @@ for (const destination of [
       );
       await signIn(page, destination);
       await expect(page).toHaveURL(origin + destination);
+    },
+  );
+}
+
+async function darkTheme(page: Page) {
+  await account(page).click();
+  await page.getByRole("button", { name: "Appearance" }).click();
+  await page.getByRole("radio", { name: "Dark" }).check();
+  await page.keyboard.press("Escape");
+}
+
+const shopButton = (page: Page) =>
+  page.locator('.project-link[title$=" · shop"]');
+const toggleNavigation = (page: Page, action: "Collapse" | "Expand") =>
+  page.getByRole("button", { name: action + " navigation" });
+async function expectSave(page: Page, action: () => Promise<void>) {
+  const saved = page.waitForResponse("**/auth/preferences");
+  await action();
+  expect((await saved).status()).toBe(204);
+}
+
+test("T07 · A keeps choices on a fresh browser, B inherits nothing on the same device", async ({
+  page,
+  browser,
+  operator,
+}) => {
+  const { origin } = operator;
+  await page.goto(origin + "/");
+  await signIn(page, "/");
+  await expectSave(page, () => darkTheme(page));
+  await expectSave(page, () => shopButton(page).click());
+  await expectSave(page, () => toggleNavigation(page, "Collapse").click());
+  await account(page).click();
+  await page.getByRole("button", { name: "Appearance" }).click();
+  await page.getByRole("button", { name: "Clear local preferences" }).click();
+  await page.keyboard.press("Escape");
+  await expect(toggleNavigation(page, "Expand")).toBeVisible();
+  await expect(page.locator("html")).toHaveAttribute("data-theme", "dark");
+  await page.getByRole("button", { name: "Saved views" }).click();
+  await page.getByLabel("View name").fill("Private view");
+  await page.getByRole("button", { name: "Save view" }).click();
+  await expect(
+    page.getByRole("button", { name: "Open Private view" }),
+  ).toBeVisible();
+  await page.keyboard.press("Escape");
+  await logout(page);
+  await expect(page).toHaveURL(origin + "/login");
+  expect(
+    await page.evaluate(
+      () => localStorage.getItem("sentrybox.v1.operator") === null,
+    ),
+  ).toBe(true);
+  operator.switchAccount();
+  await signIn(page, "/");
+  await expect(page.locator("html")).toHaveAttribute("data-theme", "system");
+  await expect(toggleNavigation(page, "Collapse")).toBeVisible();
+  await expect(shopButton(page)).not.toHaveAttribute("aria-current", "page");
+  await page.getByRole("button", { name: "Saved views" }).click();
+  await expect(page.getByText("No saved views in this browser.")).toBeVisible();
+  operator.switchAccount();
+  const fresh = await browser.newPage({ ignoreHTTPSErrors: true });
+  try {
+    await fresh.goto(origin + "/");
+    await signIn(fresh, "/", "/?project=shop&status=unresolved");
+    await expect(fresh.locator("html")).toHaveAttribute("data-theme", "dark");
+    await expect(toggleNavigation(fresh, "Expand")).toBeVisible();
+    await expect(shopButton(fresh)).toHaveAttribute("aria-current", "page");
+  } finally {
+    await fresh.close();
+  }
+});
+
+test("T07 · two tabs save independent fields without a stale write on startup", async ({
+  page,
+  context,
+  operator: { origin },
+}) => {
+  await page.goto(origin + "/");
+  await signIn(page, "/");
+  const other = await context.newPage();
+  await other.goto(origin + "/");
+  await expect(shopButton(other)).toBeVisible();
+  await Promise.all([
+    expectSave(page, () => darkTheme(page)),
+    expectSave(other, () => shopButton(other).click()),
+  ]);
+  await page.goto(origin + "/");
+  await expect(page).toHaveURL(origin + "/?project=shop&status=unresolved");
+  await expect(page.locator("html")).toHaveAttribute("data-theme", "dark");
+});
+
+for (const reason of ["logout", "account switch during CSRF refresh"]) {
+  test(
+    "T07 · drops queued preference changes on " + reason,
+    async ({ page, context, operator }) => {
+      const { origin, sessions } = operator;
+      await page.goto(origin + "/");
+      await signIn(page, "/");
+      const pending = Promise.withResolvers<void>();
+      const release = Promise.withResolvers<void>();
+      const patches: unknown[] = [];
+      await page.route("**/auth/preferences", async (route) => {
+        patches.push(route.request().postDataJSON());
+        pending.resolve();
+        await release.promise;
+        if (reason === "logout") await route.abort();
+        else
+          await route.fulfill({
+            status: 403,
+            headers: { "x-csrf-refresh": "required" },
+          });
+      });
+      try {
+        await darkTheme(page);
+        await pending.promise;
+        await shopButton(page).click();
+        await expect(page).toHaveURL(
+          origin + "/?project=shop&status=unresolved",
+        );
+        if (reason === "logout") {
+          await logout(page);
+          await expect(page).toHaveURL(origin + "/login");
+        } else {
+          await context.addCookies([
+            {
+              name: "__Host-sentrybox",
+              value: sessions.issue("issuer", "second"),
+              url: origin,
+              httpOnly: true,
+              secure: true,
+              sameSite: "Lax",
+            },
+          ]);
+        }
+      } finally {
+        release.resolve();
+      }
+      if (reason === "logout") {
+        operator.switchAccount();
+        await signIn(page, "/");
+      }
+      await expect(page).toHaveURL(origin + "/?scope=all&status=unresolved");
+      await expect(page.locator("html")).toHaveAttribute(
+        "data-theme",
+        "system",
+      );
+      expect(
+        await page.evaluate(
+          async () =>
+            (await (await fetch("/auth/session")).json()).preferences ===
+              null && localStorage.getItem("sentrybox.v1.operator") === null,
+        ),
+      ).toBe(true);
+      expect(patches).toEqual([{ theme: "dark" }]);
     },
   );
 }

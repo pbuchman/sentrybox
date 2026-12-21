@@ -112,7 +112,14 @@ async function start(): Promise<void> {
     <App
       api={createApiClient(session, mode)}
       {...(mode === "google"
-        ? { logout: session.logout, viewer: session.viewer() }
+        ? {
+            logout: session.logout,
+            viewer: session.viewer(),
+            accountPreferences: {
+              initial: session.preferences(),
+              savePreferences: session.savePreferences,
+            },
+          }
         : {})}
     />,
   );

@@ -1,4 +1,8 @@
-import { clearPreferences } from "../preferences.js";
+import {
+  clearPreferences,
+  parseAccountPrefs,
+  type AccountPrefs,
+} from "../preferences.js";
 
 export type SessionEnd = "expired" | "logout" | "changed";
 export interface Viewer {
@@ -58,6 +62,7 @@ const POST: RequestInit = {
 
 function clearPrivateState() {
   clearPreferences("live");
+  clearPreferences("operator");
   try {
     const prefix = "sentrybox.project-create.v1.";
     for (let i = sessionStorage.length - 1; i >= 0; i--) {
@@ -75,11 +80,14 @@ export function createSessionFetch(onExpired: (reason: SessionEnd) => void) {
   const active = new AbortController();
   const invalidated = new AbortController();
   let viewer: Viewer | null = null;
+  let preferences: AccountPrefs | null = null;
+  let googleDocument = false;
   let view: string | null = null;
   active.signal.addEventListener(
     "abort",
     () => {
       viewer = null;
+      preferences = null;
     },
     { once: true },
   );
@@ -221,6 +229,10 @@ export function createSessionFetch(onExpired: (reason: SessionEnd) => void) {
       signal.throwIfAborted();
       if (session && typeof session === "object" && "mode" in session) {
         if (session.mode === "local") {
+          if (googleDocument) {
+            expire("changed", false);
+            lifetime.signal.throwIfAborted();
+          }
           viewer = null;
           return { mode: "local" };
         }
@@ -231,19 +243,26 @@ export function createSessionFetch(onExpired: (reason: SessionEnd) => void) {
           /^[a-zA-Z0-9_-]{43}$/u.test(session.csrf)
         ) {
           const currentView = response.headers.get("x-session-view");
-          if (view && view !== currentView) {
+          const changed = response.headers.get("x-session-changed") === "1";
+          if (googleDocument && (view !== currentView || changed)) {
             expire("changed", false);
             lifetime.signal.throwIfAborted();
           }
-          if (response.headers.get("x-session-changed") === "1") {
+          if (changed) {
             clearPrivateState();
             announce("changed");
           }
+          // A CSRF refresh prepares the next deliberate action. Never reload
+          // an old snapshot over an operator's in-flight preference changes.
+          if (!googleDocument && !active.signal.aborted) {
+            viewer = "viewer" in session ? parseViewer(session.viewer) : null;
+            preferences =
+              "preferences" in session
+                ? parseAccountPrefs(session.preferences)
+                : null;
+          }
+          googleDocument = true;
           view = currentView;
-          viewer =
-            !active.signal.aborted && "viewer" in session
-              ? parseViewer(session.viewer)
-              : null;
           return { mode: "google", csrf: session.csrf };
         }
       }
@@ -310,6 +329,20 @@ export function createSessionFetch(onExpired: (reason: SessionEnd) => void) {
   }
   const request: typeof fetch = (input, init = {}) =>
     send(input, init, active.signal);
+  async function savePreferences({
+    theme,
+    expanded,
+    lastScope,
+  }: Partial<AccountPrefs>): Promise<void> {
+    active.signal.throwIfAborted();
+    if (!googleDocument) throw new Error("Account preferences unavailable");
+    const response = await request("/auth/preferences", {
+      ...POST,
+      body: JSON.stringify({ theme, expanded, lastScope }),
+      signal: AbortSignal.timeout(DEADLINE_MS),
+    });
+    if (response.status !== 204) throw new Error("Preferences not saved");
+  }
   async function logout(all: boolean) {
     lifetime.signal.throwIfAborted();
     active.abort();
@@ -345,6 +378,8 @@ export function createSessionFetch(onExpired: (reason: SessionEnd) => void) {
   return Object.assign(request, {
     bootstrap,
     viewer: () => viewer,
+    preferences: () => preferences,
+    savePreferences,
     logout,
     dispose,
     invalidated: invalidated.signal,

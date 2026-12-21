@@ -10,6 +10,7 @@ import {
 import { renderLogin, type LoginState } from "./login.js";
 import { PROBE_IDS, type Machine, type MachineRegistry } from "./machines.js";
 import type { Human, Sessions, Viewer } from "./sessions.js";
+import { isPreferencePatch } from "./operator-preferences.js";
 
 export type AuthServices =
   | { readonly mode: "local" }
@@ -365,7 +366,25 @@ export function installAuth(app: FastifyInstance, auth: AuthRuntime): void {
       // The request guard already verified the session. Display data is optional.
       viewer = null;
     }
-    return { mode: "google", csrf: csrf(id), viewer };
+    return {
+      mode: "google",
+      csrf: csrf(id),
+      viewer,
+      preferences: sessions.preferences(id),
+    };
+  });
+  app.post("/auth/preferences", { bodyLimit: 4096 }, async (request, reply) => {
+    if (!isPreferencePatch(request.body)) {
+      return reply.code(400).send({
+        error: {
+          code: "invalid_preferences",
+          message: "Invalid preference change",
+        },
+      });
+    }
+    if (!sessions.savePreferences(ids.get(request)!, request.body))
+      return deny(reply, 401);
+    return reply.code(204).send();
   });
   for (const action of ["activity", "logout", "logout-all"] as const) {
     app.post("/auth/" + action, async (request, reply) => {

@@ -2,6 +2,7 @@ import { createHash, randomBytes } from "node:crypto";
 import { closeSync, lstatSync, openSync } from "node:fs";
 import { dirname } from "node:path";
 import Database from "better-sqlite3";
+import type { AccountPrefs } from "./operator-preferences.js";
 
 export interface Human {
   readonly kind: "human";
@@ -19,6 +20,8 @@ export interface Sessions {
   issue(issuer: string, sub: string, viewer?: Viewer): string;
   read(id: string): Human | null;
   viewer(id: string): Viewer | null;
+  preferences(id: string): AccountPrefs | null;
+  savePreferences(id: string, patch: Partial<AccountPrefs>): boolean;
   touch(id: string): void;
   revoke(id: string): void;
   revokeSubject(id: string): void;
@@ -65,6 +68,14 @@ export function openSessions(path: string, now: () => number): Sessions {
         name TEXT,
         picture TEXT
       ) WITHOUT ROWID, STRICT;
+      CREATE TABLE IF NOT EXISTS operator_preferences (
+        issuer TEXT NOT NULL,
+        sub TEXT NOT NULL,
+        theme TEXT NOT NULL CHECK (theme IN ('system', 'dark', 'light')),
+        expanded INTEGER NOT NULL CHECK (expanded IN (0, 1)),
+        last_scope TEXT,
+        PRIMARY KEY (issuer, sub)
+      ) WITHOUT ROWID, STRICT;
     `);
 
     const issue = database.prepare<[Buffer, string, string, number, number]>(`
@@ -93,6 +104,32 @@ export function openSessions(path: string, now: () => number): Sessions {
     const readViewer = database.prepare<SessionQuery, Viewer>(`
       SELECT email, name, picture FROM operator_sessions JOIN operator_session_viewers USING (digest)
       WHERE digest = @digest AND ${ACTIVE_SESSION}
+    `);
+    const preferences = database.prepare<
+      SessionQuery,
+      Omit<AccountPrefs, "expanded"> & { expanded: number }
+    >(`
+      SELECT theme, expanded, last_scope AS lastScope
+      FROM operator_sessions JOIN operator_preferences USING (issuer, sub)
+      WHERE digest = @digest AND ${ACTIVE_SESSION}
+    `);
+    // Recheck the live session in the same statement as the write. Independent
+    // tabs may have read different snapshots, so update only the submitted fields.
+    const savePreferences = database.prepare<
+      SessionQuery & {
+        theme: string | null;
+        expanded: number | null;
+        hasScope: number;
+        lastScope: string | null;
+      }
+    >(`
+      INSERT INTO operator_preferences (issuer, sub, theme, expanded, last_scope)
+      SELECT issuer, sub, COALESCE(@theme, 'system'), COALESCE(@expanded, 1), @lastScope
+      FROM operator_sessions WHERE digest = @digest AND ${ACTIVE_SESSION}
+      ON CONFLICT (issuer, sub) DO UPDATE SET
+        theme = COALESCE(@theme, theme),
+        expanded = COALESCE(@expanded, expanded),
+        last_scope = CASE WHEN @hasScope THEN @lastScope ELSE last_scope END
     `);
     const touch = database.prepare<SessionQuery & { timestamp: number }>(`
       UPDATE operator_sessions SET last_active_at = MAX(last_active_at, @timestamp)
@@ -133,6 +170,22 @@ export function openSessions(path: string, now: () => number): Sessions {
       },
       viewer(id) {
         return readViewer.get(sessionQuery(id, now())) ?? null;
+      },
+      preferences(id) {
+        const row = preferences.get(sessionQuery(id, now()));
+        return row ? { ...row, expanded: row.expanded === 1 } : null;
+      },
+      savePreferences(id, patch) {
+        return (
+          savePreferences.run({
+            ...sessionQuery(id, now()),
+            theme: patch.theme ?? null,
+            expanded:
+              patch.expanded === undefined ? null : Number(patch.expanded),
+            hasScope: Number(patch.lastScope !== undefined),
+            lastScope: patch.lastScope ?? null,
+          }).changes === 1
+        );
       },
       touch(id) {
         const timestamp = now();

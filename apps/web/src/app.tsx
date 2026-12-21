@@ -3,6 +3,7 @@ import { scopeParams, scopeSlugs, type Scope } from "./project-scope.js";
 import {
   PreferencesContext,
   usePreferenceState,
+  type AccountPreferencePort,
   type Source,
 } from "./preferences.js";
 import { flushSync } from "react-dom";
@@ -24,6 +25,7 @@ import "./styles/app.css";
 
 interface AppProps {
   readonly viewer?: Viewer | null;
+  readonly accountPreferences?: AccountPreferencePort;
   readonly logout?: (all: boolean) => Promise<void>;
   readonly api?: OperatorApi;
   readonly source?: Source;
@@ -100,10 +102,11 @@ export function App(props: AppProps) {
 
 function Application({
   api: suppliedApi,
+  accountPreferences,
   readOnly = false,
   source = "live",
 }: AppProps) {
-  const preferences = usePreferenceState(source);
+  const preferences = usePreferenceState(source, accountPreferences);
   const batchGate = useBatchGate();
   const { invalidate } = batchGate;
   const api = useMemo(() => suppliedApi ?? createApiClient(), [suppliedApi]);

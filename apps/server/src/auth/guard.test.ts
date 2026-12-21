@@ -131,8 +131,7 @@ const get = (
 const json = { origin, "content-type": "application/json" };
 const post = (url: string, headers: Record<string, string>) =>
   app.inject({ url, method: "POST", headers, payload: "{}" });
-async function login() {
-  const headers = browser();
+async function login(headers = browser()) {
   const response = await get("/auth/session", headers);
   expect(response.statusCode).toBe(200);
   const { mode, csrf } = response.json<{ mode: string; csrf: string }>();
@@ -191,6 +190,16 @@ it("keeps the document policy for local mutations without relaxing Origin checks
     const response = await get("/auth/session", validHost, local);
     expect(response.headers["referrer-policy"]).toBe("no-referrer");
     expect(response.json()).toEqual({ mode: "local" });
+    expect(
+      (
+        await local.inject({
+          method: "POST",
+          url: "/auth/preferences",
+          headers: { ...validHost, ...json },
+          payload: { theme: "dark" },
+        })
+      ).statusCode,
+    ).toBe(404);
     const denied = await local.inject({
       url: "/api/issues/1/resolve",
       method: "POST",
@@ -472,6 +481,7 @@ it("shares CSRF per session, denies wrong Origin and missing JSON", async () => 
   expect(two["x-csrf-token"]).not.toBe(one["x-csrf-token"]);
   for (const url of [
     "/auth/activity",
+    "/auth/preferences",
     "/auth/logout",
     "/auth/logout-all",
     "/api/issues/1/resolve",
@@ -747,4 +757,154 @@ it("signals stale CSRF distinctly so a tab can refresh its token", async () => {
   });
   expect(response.statusCode).toBe(403);
   expect(response.headers["x-csrf-refresh"]).toBe("required");
+});
+
+function saveSettings(headers: Record<string, string>, patch: unknown) {
+  return app.inject({
+    method: "POST",
+    url: "/auth/preferences",
+    headers,
+    payload: JSON.stringify(patch),
+  });
+}
+
+it("T07 · Preferences follow the issuer and subject across sessions and both logout actions", async () => {
+  const account = () => browser(sessions.issue("issuer", "operator-a"));
+  const one = await login(account());
+  const two = await login(account());
+  const preferences = async (headers: Record<string, string>) =>
+    (await get("/auth/session", headers)).json().preferences;
+  expect(await preferences(one)).toBeNull();
+  const changes = await Promise.all([
+    saveSettings(one, { theme: "dark" }),
+    saveSettings(two, { lastScope: "project=shop" }),
+  ]);
+  for (const response of changes) {
+    expect(response.statusCode).toBe(204);
+    expect(response.headers["cache-control"]).toBe("no-store");
+    expect(response.body).toBe("");
+  }
+  expect((await saveSettings(one, { expanded: false })).statusCode).toBe(204);
+  expect((await post("/auth/logout", one)).statusCode).toBe(204);
+  expect((await saveSettings(one, { theme: "light" })).statusCode).toBe(401);
+  for (const other of [
+    browser(sessions.issue("issuer", "operator-b")),
+    browser(sessions.issue("another", "operator-a")),
+  ])
+    expect(await preferences(other)).toBeNull();
+  expect((await post("/auth/logout-all", two)).statusCode).toBe(204);
+  const a = await login(account());
+  expect(await preferences(a)).toEqual({
+    theme: "dark",
+    expanded: false,
+    lastScope: "project=shop",
+  });
+  for (const lastScope of [
+    "scope=all",
+    "scope=set&project=shop&project=shop-api",
+    null,
+  ]) {
+    expect((await saveSettings(a, { lastScope })).statusCode).toBe(204);
+    expect(await preferences(a)).toEqual({
+      theme: "dark",
+      expanded: false,
+      lastScope,
+    });
+  }
+  expect(
+    database.serialize().includes(Buffer.from("operator_preferences")),
+  ).toBe(false);
+});
+
+it("T07 · rejects extra data and noncanonical scopes atomically, on the Google operator listener only", async () => {
+  const customer = await login(browser(sessions.issue("issuer", "strict")));
+  for (const patch of [
+    null,
+    [],
+    {},
+    { theme: "blue" },
+    { expanded: 1 },
+    { theme: "dark", issuer: "other" },
+    { sub: "other" },
+    { archive: [] },
+    { views: [] },
+    { query: "synthetic" },
+    { form: {} },
+    ...[
+      "project=shop&query=synthetic",
+      "scope=all&project=shop",
+      "project=shop&status=open",
+      "project=shop&project=shop-api",
+      "project=shop&scope=set&project=shop-api",
+      "scope=set&project=shop",
+      "scope=set&project=shop&project=shop",
+      "scope=set" +
+        Array.from({ length: 21 }, (_, i) => "&project=p" + i).join(""),
+      "project=%73hop",
+      "project=shop&",
+      "project=shop/other",
+      "project=",
+      "project=" + "x".repeat(129),
+      true,
+    ].map((lastScope) => ({ theme: "light", lastScope })),
+  ])
+    expect((await saveSettings(customer, patch)).statusCode).toBe(400);
+  expect((await get("/auth/session", customer)).json().preferences).toBeNull();
+  expect((await saveSettings(validHost, { theme: "dark" })).statusCode).toBe(
+    401,
+  );
+  for (const client of clients)
+    expect(
+      (await saveSettings({ ...machine(client), ...json }, { theme: "dark" }))
+        .statusCode,
+    ).toBe(403);
+  expect(
+    (
+      await worker.inject({
+        method: "POST",
+        url: "/auth/preferences",
+        headers: customer,
+        payload: { theme: "dark" },
+      })
+    ).statusCode,
+  ).toBe(403);
+  const stale = (await get("/auth/session", browser())).headers[
+    "x-session-view"
+  ];
+  const denied = await saveSettings(
+    { ...customer, "x-session-view": String(stale) },
+    { theme: "dark" },
+  );
+  expect(denied.statusCode).toBe(403);
+  expect(denied.headers["x-session-changed"]).toBe("1");
+  expect((await get("/auth/session", customer)).json().preferences).toBeNull();
+});
+
+it("T07 · preference writes require a live session and the protected store survives reopening", () => {
+  const path = join(root, "preferences.sqlite");
+  let time = 0;
+  const store = openSessions(path, () => time);
+  try {
+    const id = store.issue("issuer", "operator");
+    expect(store.savePreferences(id, { lastScope: "project=shop" })).toBe(true);
+    time += 7 * 86400000;
+    expect(store.savePreferences(id, { theme: "dark" })).toBe(false);
+    expect(store.preferences(id)).toBeNull();
+    store.clear();
+  } finally {
+    store.close();
+  }
+  const reopened = openSessions(path, () => time);
+  try {
+    const id = reopened.issue("issuer", "operator");
+    expect(reopened.preferences(id)).toEqual({
+      theme: "system",
+      expanded: true,
+      lastScope: "project=shop",
+    });
+    reopened.revoke(id);
+    expect(reopened.savePreferences(id, { theme: "dark" })).toBe(false);
+  } finally {
+    reopened.close();
+  }
 });

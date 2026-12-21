@@ -23,16 +23,17 @@
       }
     </style>
     <script>
-      // Select the same data source and theme as main.tsx before the first paint.
-      try {
-        const source = "%VITE_SENTRYBOX_FIXTURES%" === "1" ? "fixture" : "live";
-        const prefs = JSON.parse(
-          localStorage.getItem("sentrybox.v1." + source),
-        );
-        if (prefs?.v === 1 && ["dark", "light"].includes(prefs.theme)) {
-          document.documentElement.dataset.theme = prefs.theme;
-        }
-      } catch {}
+      // Only a fixture build knows its data source before session bootstrap.
+      if ("%VITE_SENTRYBOX_FIXTURES%" === "1") {
+        try {
+          const prefs = JSON.parse(
+            localStorage.getItem("sentrybox.v1.fixture"),
+          );
+          if (prefs?.v === 1 && ["dark", "light"].includes(prefs.theme)) {
+            document.documentElement.dataset.theme = prefs.theme;
+          }
+        } catch {}
+      }
     </script>
     <title>SentryBox</title>
   </head>

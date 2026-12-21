@@ -169,7 +169,21 @@ function Sessions({ onConfirm }: { onConfirm: () => void }) {
   );
 }
 
+export function PreferenceSaveWarning() {
+  const { retryAccountSave } = usePreferences();
+  if (!retryAccountSave) return null;
+  return (
+    <div className="storage-warning" role="alert">
+      Preferences not saved{" "}
+      <button className="button" type="button" onClick={retryAccountSave}>
+        Retry
+      </button>
+    </div>
+  );
+}
+
 function Preferences() {
+  const account = useContext(AccountContext);
   const { prefs, change, failed, clear } = usePreferences();
   return (
     <>
@@ -188,11 +202,20 @@ function Preferences() {
           </label>
         ))}
       </fieldset>
-      <p>
-        Everyone using this browser profile shares these settings. Clearing
-        removes saved views, archive markers and preferences for this data
-        source.
-      </p>
+      {account ? (
+        <p>
+          Your theme, sidebar and last project selection follow your account.
+          Clearing local preferences removes saved views, archive markers and
+          other browser settings. It keeps your account choices.
+        </p>
+      ) : (
+        <p>
+          Everyone using this browser profile shares these settings. Clearing
+          removes saved views, archive markers and preferences for this data
+          source.
+        </p>
+      )}
+      <PreferenceSaveWarning />
       <button className="button" type="button" onClick={() => clear()}>
         Clear local preferences
       </button>

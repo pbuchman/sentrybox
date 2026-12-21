@@ -5,6 +5,7 @@ import { archiveKey } from "./local-archive.js";
 import {
   readPreferences,
   preferenceKey,
+  parseAccountPrefs,
   usePreferenceState,
   savePreferences,
   clearPreferences,
@@ -292,3 +293,173 @@ for (const phase of ["queue read", "Resolve", "verification"]) {
     },
   );
 }
+
+it("T07 · initializes only from the account, keeps browser fields separate and never uploads defaults", async () => {
+  const anonymous = {
+    ...readPreferences("live"),
+    ...shared,
+    theme: "light" as const,
+    lastScope: "project=anonymous",
+  };
+  savePreferences("live", anonymous);
+  const save = vi.fn(async () => {});
+  const b = renderHook(() =>
+    usePreferenceState("live", { initial: null, savePreferences: save }),
+  );
+  expect(b.result.current.prefs.lastScope).toBeNull();
+  expect(b.result.current.prefs).toEqual(readPreferences("fixture"));
+  b.unmount();
+  const initial = {
+    theme: "dark" as const,
+    expanded: false,
+    lastScope: "project=shop",
+  };
+  const port = { initial, savePreferences: save };
+  const a = renderHook(() => usePreferenceState("live", port));
+  expect(a.result.current.prefs).toMatchObject(initial);
+  expect(save).not.toHaveBeenCalled();
+  await act(async () => {
+    a.result.current.change({
+      ...shared,
+      shortcuts: false,
+      refresh: 60,
+      favourites: ["shop"],
+      theme: "dark",
+    });
+  });
+  expect(save).not.toHaveBeenCalled();
+  expect(readPreferences("live")).toEqual(anonymous);
+  const key = Object.keys(localStorage).find(
+    (key) => key !== preferenceKey("live"),
+  )!;
+  const local = JSON.parse(localStorage.getItem(key)!);
+  expect(local).toMatchObject(shared);
+  expect(Object.keys(local).sort()).toEqual([
+    "archive",
+    "favourites",
+    "recent",
+    "refresh",
+    "shortcuts",
+    "v",
+    "views",
+  ]);
+  const second = renderHook(() => usePreferenceState("live", port));
+  expect(second.result.current.prefs).toMatchObject({ ...initial, ...shared });
+  await act(async () => {
+    a.result.current.change({ theme: "light" });
+    second.result.current.change({
+      lastScope: "project=other",
+      recent: ["other"],
+    });
+    window.dispatchEvent(
+      new StorageEvent("storage", { key, storageArea: localStorage }),
+    );
+  });
+  expect(a.result.current.prefs).toMatchObject({
+    ...initial,
+    theme: "light",
+    recent: ["other"],
+  });
+  expect(second.result.current.prefs).toMatchObject({
+    ...initial,
+    lastScope: "project=other",
+  });
+  expect(save.mock.calls).toEqual([
+    [{ theme: "light" }],
+    [{ lastScope: "project=other" }],
+  ]);
+  act(() => {
+    a.result.current.clear();
+  });
+  expect(a.result.current.prefs).toMatchObject({
+    ...initial,
+    theme: "light",
+    archive: [],
+    views: [],
+  });
+  expect(readPreferences("live")).toEqual(anonymous);
+  expect(save).toHaveBeenCalledTimes(2);
+});
+
+it("T07 · serializes saves and retries only outstanding fields, never a superseded choice", async () => {
+  const first = Promise.withResolvers<void>();
+  const save = vi
+    .fn(async () => {})
+    .mockReturnValueOnce(first.promise)
+    .mockRejectedValueOnce(new Error("offline"));
+  const port = { initial: null, savePreferences: save };
+  const tab = renderHook(() => usePreferenceState("live", port));
+  await act(async () => {
+    tab.result.current.change({ theme: "dark", expanded: false });
+    tab.result.current.change({ lastScope: "project=shop" });
+    tab.result.current.change({ theme: "light" });
+  });
+  expect(save).toHaveBeenCalledTimes(1);
+  await act(async () => {
+    first.reject(new Error("offline"));
+  });
+  expect(save.mock.calls).toEqual([
+    [{ theme: "dark", expanded: false }],
+    [{ lastScope: "project=shop" }],
+    [{ theme: "light" }],
+  ]);
+  expect(tab.result.current.failed).toBe(false);
+  expect(tab.result.current.prefs).toMatchObject({
+    theme: "light",
+    expanded: false,
+    lastScope: "project=shop",
+  });
+  expect(tab.result.current.retryAccountSave).toBeDefined();
+  await act(async () => {
+    tab.result.current.change({ lastScope: "scope=all" });
+    tab.result.current.retryAccountSave?.();
+    tab.result.current.retryAccountSave?.();
+  });
+  expect(save.mock.calls.slice(3)).toEqual([
+    [{ lastScope: "scope=all" }],
+    [{ expanded: false }],
+  ]);
+  expect(tab.result.current.retryAccountSave).toBeUndefined();
+});
+
+it("T07 · drops queued account writes after unmount and tolerates disabled browser storage", async () => {
+  const pending = Promise.withResolvers<void>();
+  const save = vi.fn(async () => pending.promise);
+  const port = { initial: null, savePreferences: save };
+  vi.spyOn(Storage.prototype, "getItem").mockImplementation(() => {
+    throw Error("unavailable");
+  });
+  const tab = renderHook(() => usePreferenceState("live", port));
+  await act(async () => {
+    tab.result.current.change({ theme: "dark" });
+    tab.result.current.change({ expanded: false });
+  });
+  expect(tab.result.current.prefs).toMatchObject({
+    theme: "dark",
+    expanded: false,
+  });
+  expect(save).toHaveBeenCalledTimes(1);
+  tab.unmount();
+  await act(async () => {
+    pending.resolve();
+  });
+  expect(save).toHaveBeenCalledTimes(1);
+});
+
+it("T07 · rejects extra or noncanonical account data before the first scope selection", () => {
+  const good = {
+    theme: "light",
+    expanded: true,
+    lastScope: "scope=set&project=b&project=a",
+  };
+  expect(parseAccountPrefs(good)).toEqual(good);
+  for (const patch of [
+    { theme: "other" },
+    { expanded: 0 },
+    { recent: [] },
+    { lastScope: "project=a&query=synthetic" },
+    { lastScope: "project=%61" },
+    { lastScope: "project=a&scope=set&project=b" },
+  ])
+    expect(parseAccountPrefs({ ...good, ...patch })).toBeNull();
+});
