@@ -56,9 +56,6 @@ function fixture(t) {
     configuration: config,
     createdAt: "2026-01-01T00:00:00.000Z",
   });
-  db.prepare(
-    "INSERT INTO runtime_project_provision_control VALUES(1,'ready',?,NULL)",
-  ).run(sha);
   t.after(() => {
     db.close();
     rmSync(d, { recursive: true, force: true });
@@ -128,17 +125,20 @@ test("production remains unowned without reservation; exact scope owns only one 
   assert.throws(() => verifyRuntimeProjectPartition(db, config), /invalid/);
 });
 
-test("approved issue fails while deployment fence is closed", (t) => {
+test("legacy paused state does not block approved operations or override manifest checks", (t) => {
   const { db } = fixture(t);
-  act(db, "reserve");
+  const oldManifest = "b".repeat(64);
   db.prepare(
-    "UPDATE runtime_project_provision_control SET state='paused',transition_id=?",
-  ).run(otherOp);
-  assert.throws(() => act(db, "issue", operation), /authority/);
-  assert.equal(
-    db.prepare("SELECT state FROM operator_production_projects").pluck().get(),
-    "reserved",
+    "INSERT INTO runtime_project_provision_control VALUES(1,'paused',?,?)",
+  ).run(oldManifest, otherOp);
+  act(db, "reserve");
+  assert.throws(
+    () =>
+      act(db, "issue", operation, { ...scope, manifestSha256: oldManifest }),
+    /authority/,
   );
+  assert.equal(act(db, "issue", operation).state, "active");
+  assert.equal(act(db, "disable", operation).state, "disabled");
 });
 
 test("real abrupt process death before COMMIT rolls back; after COMMIT exact retry returns original key", (t) => {

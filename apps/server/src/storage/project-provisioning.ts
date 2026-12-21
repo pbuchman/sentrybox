@@ -29,7 +29,6 @@ export interface ProjectProvisionRequest {
 }
 
 export interface ProjectProvisionConfiguration {
-  readonly manifestSha256: string;
   readonly publicOrigin: string;
   readonly reservations: readonly {
     readonly id: number;
@@ -61,17 +60,27 @@ export function makeReceiptDeriver(seed: Buffer): ReceiptDeriver {
       .slice(0, 32);
 }
 
-export function projectProvisionReady(
+// A mixed profile can reserve projects before they exist. Once stored, a
+// configured ID and slug must refer to the same project and cannot be owned
+// by runtime provisioning or the production operator.
+export function projectReservationsMatch(
   database: ErrorHubDatabase,
-  manifestSha256: string,
+  configuration: ProjectProvisionConfiguration,
 ): boolean {
-  return (
-    database
-      .prepare(
-        `SELECT 1 FROM runtime_project_provision_control
-        WHERE singleton = 1 AND state = 'ready' AND manifest_sha256 = ?`,
-      )
-      .get(manifestSha256) !== undefined
+  const conflict = database.prepare(`
+    SELECT 1 FROM projects
+      WHERE (id = @id AND slug <> @slug) OR (slug = @slug AND id <> @id)
+    UNION ALL SELECT 1 FROM runtime_project_provisions
+      WHERE project_id IN (@id, @numericSlug)
+    UNION ALL SELECT 1 FROM operator_production_projects
+      WHERE project_id IN (@id, @numericSlug) OR slug = @slug`);
+  return configuration.reservations.every(
+    ({ id, slug }) =>
+      conflict.get({
+        id,
+        slug,
+        numericSlug: /^[1-9][0-9]*$/u.test(slug) ? slug : null,
+      }) === undefined,
   );
 }
 
@@ -161,7 +170,7 @@ export function provisionProject(
   const transaction = database.transaction((): ProvisionedProject => {
     if (!grantMayAuthorize()) throw new ProjectProvisionError("denied");
     if (
-      !projectProvisionReady(database, configuration.manifestSha256) ||
+      !projectReservationsMatch(database, configuration) ||
       !storageMayAccept() ||
       !receiptSeedMatches(database, derive, environment)
     ) {

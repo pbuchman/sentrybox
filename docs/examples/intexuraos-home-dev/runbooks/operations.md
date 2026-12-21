@@ -16,9 +16,8 @@
    A project's receipt indicator can therefore change even without a client
    submission. Do not send an extra error to a customer project.
 3. Only after these checks and checkpoint finalization does the deployer
-   replace `current.env`. It then verifies and reopens project creation where
-   applicable. Confirm the running image matches the approved digest, the
-   service is healthy and routing and provisioning have no pending recovery.
+   replace `current.env`. Confirm the running image matches the approved
+   digest, the service is healthy and normal routing is active.
    Run the monitor below and check storage, retention and delivery alerts.
    Use authorized read-only access to confirm the console can display the
    issue list and existing detail where available.

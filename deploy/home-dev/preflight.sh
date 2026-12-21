@@ -75,9 +75,7 @@ for port in 8140 8141 8142; do
   fi
 done
 
-error_hub_validate_project_config "${candidate_image}"
-
-error_hub_recover_synthetic_public_check "${candidate_image}"
+error_hub_validate_project_config "${candidate_image}" recover-synthetic
 if [[ -f "${error_hub_database}" ]]; then
   error_hub_validate_database_profile "${candidate_image}" "${error_hub_project_profile}" preflight-integrity
 fi

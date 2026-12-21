@@ -1,6 +1,6 @@
-import { createHash } from "node:crypto";
 import {
   chmodSync,
+  linkSync,
   mkdtempSync,
   rmSync,
   symlinkSync,
@@ -57,11 +57,10 @@ it("does not read configuration files unless a separate protected writer credent
   ).toBeUndefined();
 });
 
-it("projects exact immutable manifest bytes and hides credentials behind narrow operations", () => {
+it("projects the receiver and reserved project identities and hides credentials behind narrow operations", () => {
   const { env } = files();
   const authority = load(env, [host]);
   expect(authority?.configuration).toEqual({
-    manifestSha256: createHash("sha256").update(manifest).digest("hex"),
     publicOrigin: origin,
     reservations: [{ id: 7, slug: "reserved" }],
   });
@@ -133,6 +132,19 @@ it("refuses a credential symlink, unsafe mode, unexpected secret or unapproved p
   );
   writeFileSync(credentials, refs);
   expect(() => load(env, ["other.example.test"])).toThrow(
+    "Invalid admitted project configuration",
+  );
+});
+
+it("rejects oversized or multiply linked manifests for project creation", () => {
+  const { env, dir, config } = files();
+  writeFileSync(config, manifest.padEnd(256 * 1024 + 1));
+  expect(() => load(env, [host])).toThrow(
+    "Invalid admitted project configuration",
+  );
+  writeFileSync(config, manifest);
+  linkSync(config, join(dir, "alias.json"));
+  expect(() => load(env, [host])).toThrow(
     "Invalid admitted project configuration",
   );
 });

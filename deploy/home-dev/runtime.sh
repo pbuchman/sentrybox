@@ -27,11 +27,7 @@ fail_protected_remount() {
   if ! stop_current_runtime; then
     printf 'Candidate shutdown was not verified; operator intervention required.\n' >&2
   else
-    if [[ -n "${error_hub_provision_transition:-}" ]]; then
-      printf 'Candidate stopped. Creation remains paused; use verified operator recovery, not an ordinary retry.\n' >&2
-    else
-      printf 'Candidate stopped. Correct the manifest and retry the protected command.\n' >&2
-    fi
+    printf 'Candidate stopped. Correct the manifest and retry the protected command.\n' >&2
   fi
   exit "${status}"
 }
@@ -70,53 +66,25 @@ case "${1:-}" in
       printf 'Protected project config reload requires root and the mixed profile.\n' >&2
       exit 1
     fi
-    error_hub_pause_project_provision "${ERROR_HUB_STATE_IMAGE}"
-    provision_manifest="$(sha256sum -- "${error_hub_project_config}")"
+    expected_manifest="$(sha256sum -- "${error_hub_project_config}")"
+    # Both profiles must still match the selected manifest and live bindings.
+    error_hub_prepare_compose_up "${ERROR_HUB_STATE_IMAGE}" "${ERROR_HUB_STATE_PRIVATE_ORIGIN}" remount "${expected_manifest%% *}"
+    if [[ "$(sha256sum -- "${error_hub_project_config}")" != "${expected_manifest}" ]]; then
+      printf 'Project manifest changed during validation. Retry with a stable manifest.\n' >&2
+      exit 1
+    fi
     if [[ "$1" == "reload" ]]; then
-      if [[ "${error_hub_project_profile}" == "home-dev-mixed" ]]; then
-        printf 'Mixed profile reload requires the protected reload-project-config command.\n' >&2
-        exit 1
-      fi
-      # Refuse a legacy-looking reload if the fixed mixed manifest disappeared
-      # while the database still contains the mixed bindings.
-      error_hub_prepare_compose_up "${ERROR_HUB_STATE_IMAGE}" "${ERROR_HUB_STATE_PRIVATE_ORIGIN}" remount
-      if [[ "${error_hub_project_profile}" != "home-dev" ]]; then
-        printf 'Project profile changed during reload. Use the protected command.\n' >&2
-        exit 1
-      fi
       error_hub_compose_up_prepared "${ERROR_HUB_STATE_IMAGE}" "${ERROR_HUB_STATE_PRIVATE_ORIGIN}"
-      error_hub_verify_and_reopen_project_provision "${ERROR_HUB_STATE_IMAGE}" "${ERROR_HUB_STATE_PRIVATE_ORIGIN}" "${provision_manifest%% *}"
+      error_hub_probe_ready "${ERROR_HUB_STATE_PRIVATE_ORIGIN}"
     else
-      if (( EUID != 0 )) || [[ "${error_hub_project_profile}" != "home-dev-mixed" ]]; then
-        printf 'Protected project config reload requires root and the mixed profile.\n' >&2
-        exit 1
-      fi
-      expected_manifest="$(sha256sum -- "${error_hub_project_config}")"
-      error_hub_prepare_compose_up "${ERROR_HUB_STATE_IMAGE}" "${ERROR_HUB_STATE_PRIVATE_ORIGIN}" remount
-      if [[ "${error_hub_project_profile}" != "home-dev-mixed" ]] ||
-        [[ "$(sha256sum -- "${error_hub_project_config}")" != "${expected_manifest}" ]]; then
-        printf 'Project manifest changed during validation. Retry with a stable manifest.\n' >&2
-        exit 1
-      fi
       error_hub_apply_caddy_fragment "${error_hub_caddy_maintenance_source}"
       trap fail_protected_remount EXIT
       trap 'exit 129' HUP
       trap 'exit 130' INT
       trap 'exit 143' TERM
       error_hub_compose_up_prepared "${ERROR_HUB_STATE_IMAGE}" "${ERROR_HUB_STATE_PRIVATE_ORIGIN}" remount
-      mounted_manifest="$(
-        ERROR_HUB_IMAGE="${ERROR_HUB_STATE_IMAGE}" \
-          ERROR_HUB_PRIVATE_ORIGIN="${ERROR_HUB_STATE_PRIVATE_ORIGIN}" \
-          ERROR_HUB_PROJECT_CONFIG_FILE="${error_hub_project_config}" \
-          error_hub_docker_compose exec -T sentrybox sha256sum -- /run/config/sentrybox-projects.json
-      )"
-      if [[ "${mounted_manifest%% *}" != "${expected_manifest%% *}" ]]; then
-        printf 'Mounted project manifest differs from the verified host file.\n' >&2
-        exit 1
-      fi
       error_hub_probe_ready "${ERROR_HUB_STATE_PRIVATE_ORIGIN}"
       error_hub_apply_caddy_fragment "${error_hub_caddy_normal_source}"
-      error_hub_verify_and_reopen_project_provision "${ERROR_HUB_STATE_IMAGE}" "${ERROR_HUB_STATE_PRIVATE_ORIGIN}" "${provision_manifest%% *}"
       trap - EXIT HUP INT TERM
     fi
     ;;

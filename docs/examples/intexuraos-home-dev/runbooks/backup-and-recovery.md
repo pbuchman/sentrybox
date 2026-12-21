@@ -91,20 +91,14 @@ intake. Confirm public delivery from existing traffic and keep both private path
 unreachable. If any check fails, keep ingress restricted, preserve
 the live database and repair forward with a compatible image.
 
-Recovery leaves the committed release, provisioning fence and pending marker
-in place. The container has no automatic restart. Keep deployment triggers
-on hold until the repaired digest and authenticated clients are verified.
-Before scheduling a switch, determine whether project creation was ever
-initialized. A failed switch can leave a paused row in SQLite. An ordinary
-deployment will reject that pause. **Keep intake running** and follow the
-[separate recovery procedure](#forward-recovery-with-initialized-provisioning)
-if the row exists or the evidence is inconclusive.
+Recovery leaves the committed release and pending marker in place. The
+container has no automatic restart. Keep deployment triggers on hold until
+the repaired digest and authenticated clients are verified.
 
-Only when project creation has never been initialized, prepare a fresh
-approved release and arrange a controlled window before running this command.
-It takes the deployment lock, checks the pending marker and live database,
-requires an absent provisioning row and verifies the running recovery
-container's image and label. It then applies maintenance routing and stops
+Prepare a fresh approved release and arrange a controlled window before
+running this command. It takes the deployment lock, checks the pending
+marker and live database, and verifies the running recovery container's
+image and label. It then applies maintenance routing and stops
 that container by ID. Never substitute a direct Docker stop.
 
 ```bash
@@ -117,29 +111,6 @@ switch fails, recheck eligibility for `--intake-only` before restarting it.
 Verify public delivery, private 401 responses, authenticated probes, worker
 scope and real sign-in before restoring normal ingress. A successful normal
 deployment clears the pending marker.
-
-### Forward recovery with initialized provisioning
-
-This case requires a separately reviewed and authorized repair. Leave
-isolated intake in service during review. It has neither the grant nor the
-mounted manifest needed to reopen project creation.
-
-1. With deployments held, inspect the committed release, pending marker,
-   live schema and provisioning state under the deployment lock. Establish
-   ownership of the failed transition and verify the prior manifest digest
-   and complete stored bindings. Keep the transition ID local. If any proof
-   is missing, preserve the fence and continue isolated intake.
-2. Require a compatible, approved authenticated release. The repair must
-   preserve the pause through the switch, validate the actual mounted
-   manifest and grant, and include a return to public intake on failure.
-   The ordinary deploy script cannot take over that transition. Do not
-   reset the row, restore an older checkpoint or bypass release approval.
-
-3. Only the approved repair may interrupt intake. Once the new release is
-   committed and healthy, verify public SDK persistence and authenticated
-   private probes. Follow [paused project-creation recovery](protected-control.md#recover-a-paused-project-creation-fence)
-   inside that exact container. Preserve the fence if the grant or proof
-   is missing. Require private client acceptance before reopening ingress.
 
 ## Pre-deployment snapshot
 

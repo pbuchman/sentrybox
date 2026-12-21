@@ -369,6 +369,6 @@ next request without reload. A same-request eligible retry may recover the
 original DSN (`200` on replay, `201` on creation). Explicit and omitted `staging`
 are equivalent. A change of environment with the same operation ID returns
 `409` when authorized for that environment. A conflicting slug, changed request or receiver,
-or a rotated or revoked key cannot yield another DSN via that request. An operator update
-to protected manifest settings can fence creation without fencing existing
-ingest. Disabling creation leaves existing project bindings intact.
+or a rotated or revoked key cannot yield another DSN via that request.
+The same SQLite transaction checks configured project IDs and slugs for
+conflicts before writing. Disabling creation leaves existing bindings intact.

@@ -53,7 +53,6 @@ COPY scripts/admin/generate-project-config.mjs scripts/admin/generate-project-co
 COPY scripts/admin/manage-ingest-key.mjs scripts/admin/manage-ingest-key.mjs
 COPY scripts/admin/create-runtime-project.mjs scripts/admin/create-runtime-project.mjs
 COPY scripts/admin/operator-production-project.mjs scripts/admin/operator-production-project.mjs
-COPY scripts/admin/project-provision-control.mjs scripts/admin/project-provision-control.mjs
 COPY scripts/admin/runtime-project-bindings.mjs scripts/admin/runtime-project-bindings.mjs
 COPY scripts/admin/runtime-project-key-change.mjs scripts/admin/runtime-project-key-change.mjs
 COPY scripts/admin/validate-project-config.mjs scripts/admin/validate-project-config.mjs
@@ -61,19 +60,19 @@ COPY LICENSE LICENSE
 
 RUN pnpm install --frozen-lockfile
 
-RUN sqlite_dir=/workspace/node_modules/.pnpm/better-sqlite3@13.0.2/node_modules/better-sqlite3 \
+RUN sqlite_dir=/workspace/apps/server/node_modules/better-sqlite3 \
   && rm -rf "${sqlite_dir}/prebuilds" "${sqlite_dir}/build" \
   && cd "${sqlite_dir}" \
   && /workspace/node_modules/.bin/node-gyp rebuild --release --force_build=1 --nodedir=/usr/local
 
 RUN pnpm build \
   && pnpm --filter @sentrybox/server deploy --legacy --prod /opt/sentrybox \
-  && rm -rf /opt/sentrybox/node_modules/.pnpm/better-sqlite3@13.0.2/node_modules/better-sqlite3/prebuilds \
-    /opt/sentrybox/node_modules/.pnpm/better-sqlite3@13.0.2/node_modules/better-sqlite3/build \
-  && mkdir -p /opt/sentrybox/node_modules/.pnpm/better-sqlite3@13.0.2/node_modules/better-sqlite3/build/Release \
+  && rm -rf /opt/sentrybox/node_modules/better-sqlite3/prebuilds \
+    /opt/sentrybox/node_modules/better-sqlite3/build \
+  && mkdir -p /opt/sentrybox/node_modules/better-sqlite3/build/Release \
   && install -m 0555 \
-    /workspace/node_modules/.pnpm/better-sqlite3@13.0.2/node_modules/better-sqlite3/build/Release/better_sqlite3.node \
-    /opt/sentrybox/node_modules/.pnpm/better-sqlite3@13.0.2/node_modules/better-sqlite3/build/Release/better_sqlite3.node \
+    /workspace/apps/server/node_modules/better-sqlite3/build/Release/better_sqlite3.node \
+    /opt/sentrybox/node_modules/better-sqlite3/build/Release/better_sqlite3.node \
   && rm -rf /opt/sentrybox/src /opt/sentrybox/test /opt/sentrybox/dist/test \
     /opt/sentrybox/tsconfig.json \
   && find /opt/sentrybox/dist -type f \( \
@@ -92,7 +91,6 @@ RUN pnpm build \
     /workspace/scripts/admin/manage-ingest-key.mjs \
     /workspace/scripts/admin/create-runtime-project.mjs \
     /workspace/scripts/admin/operator-production-project.mjs \
-    /workspace/scripts/admin/project-provision-control.mjs \
     /workspace/scripts/admin/runtime-project-bindings.mjs \
     /workspace/scripts/admin/runtime-project-key-change.mjs \
     /workspace/scripts/admin/validate-project-config.mjs \
