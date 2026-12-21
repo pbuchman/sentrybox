@@ -882,3 +882,13 @@ describe("operator responses from the private app", () => {
     ).rejects.toThrow(/incompatible/i);
   });
 });
+
+it("T10 validates receipt state and omits the read in preview", async () => {
+  const fetcher = vi.fn(async () => Response.json({ v: 1, state: "waiting" }));
+  const api = createApiClient(fetcher);
+  const signal = new AbortController().signal;
+  expect(await api.ingestState?.("1", signal)).toBe("waiting");
+  expect(createReadOnlyApi(api)).not.toHaveProperty("ingestState");
+  fetcher.mockResolvedValueOnce(Response.json({ v: 1, state: "ok" }));
+  await expect(api.ingestState?.("1", signal)).rejects.toThrow();
+});

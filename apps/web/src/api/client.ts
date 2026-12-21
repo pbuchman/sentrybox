@@ -235,7 +235,9 @@ export type IssueMutation = "resolve" | "reopen" | "delete";
 export type IssueMutationResult =
   "confirmed" | "missing" | "stale" | "rejected" | "unknown";
 
+export type IngestState = "unknown" | "waiting" | "received";
 export interface OperatorApi {
+  ingestState?(id: string, signal: AbortSignal): Promise<IngestState>;
   operatorIssues(
     params: URLSearchParams,
     signal: AbortSignal,
@@ -285,8 +287,10 @@ export function createReadOnlyApi(api: OperatorApi): OperatorApi {
       "Mutations are disabled in local development. Verify actions with fixture data or deploy the reviewed change.",
     );
   };
+  const preview = { ...api };
+  delete preview.ingestState;
   return {
-    ...api,
+    ...preview,
     async listProjects(signal) {
       const catalogue = await api.listProjects(signal);
       return { ...catalogue, canCreate: false };
@@ -378,6 +382,27 @@ export function createApiClient(
         id,
         query,
       );
+    },
+    async ingestState(id, signal) {
+      if (!/^[1-9][0-9]*$/.test(id) || !Number.isSafeInteger(Number(id)))
+        throw new Error("Invalid project id");
+      const value = await readOperator(
+        "projects/" + id + "/ingest-state",
+        signal,
+      );
+      if (
+        value &&
+        typeof value === "object" &&
+        "v" in value &&
+        value.v === 1 &&
+        "state" in value &&
+        Object.keys(value).length === 2 &&
+        (value.state === "waiting" ||
+          value.state === "unknown" ||
+          value.state === "received")
+      )
+        return value.state;
+      throw new Error("Invalid project ingest state");
     },
     async projectCounts(signal) {
       return projectCounts(await readOperator("project-counts", signal));

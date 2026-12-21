@@ -54,7 +54,7 @@ afterAll(async () => {
 const list = "/api/operator/issues?project=shop-api";
 const counts = "/api/operator/project-counts";
 const history = "/api/operator/issues/1/history?project=shop-api";
-it.each([list, counts, history])(
+it.each([list, counts, history, "/api/operator/projects/1/ingest-state"])(
   "serves %s privately under existing host and origin rules",
   async (url) => {
     const res = await get(url);
@@ -179,4 +179,11 @@ it("serves a versioned operator detail without changing the legacy detail", asyn
       .statusCode,
   ).toBe(404);
   expect((await get("/api/issues/99999?view=operator")).statusCode).toBe(404);
+});
+
+it("T10 reads only the project receipt state", async () => {
+  const path = (id: string) => "/api/operator/projects/" + id + "/ingest-state";
+  expect((await get(path("1"))).json()).toEqual({ v: 1, state: "received" });
+  expect((await get(path("0"))).statusCode).toBe(400);
+  expect((await get(path("99999999"))).statusCode).toBe(404);
 });

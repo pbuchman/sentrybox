@@ -82,6 +82,7 @@ describe("SQLite database and migrations", () => {
       "issues",
       "operator_production_projects",
       "project_ingest_keys",
+      "project_ingest_state",
       "projects",
       "retention_accounting",
       "runtime_project_provision_control",
@@ -92,6 +93,9 @@ describe("SQLite database and migrations", () => {
     ]);
 
     expect(foreignKeys(database, "project_ingest_keys")).toEqual([
+      "project_id->projects.id:CASCADE",
+    ]);
+    expect(foreignKeys(database, "project_ingest_state")).toEqual([
       "project_id->projects.id:CASCADE",
     ]);
     expect(foreignKeys(database, "issues")).toEqual([
