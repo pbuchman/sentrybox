@@ -160,7 +160,9 @@ export function IssueList({
     context.scope?.kind === "single" ? context.scope.slug : null;
   const queryProblem = statusProblem(filters) ?? dateProblem(filters);
   const hasActiveProject =
-    context.scope !== null && filters.size > 0 && queryProblem === null;
+    context.scope !== null &&
+    (filters.has("scope") || filters.has("project")) &&
+    queryProblem === null;
   // A draft suspends new actions. Only a change of authority or applied
   // scope can abandon work that was already submitted.
   const scopeReadOnly =
@@ -254,15 +256,16 @@ export function IssueList({
   );
 
   const auto =
-    context.scope && filters.size === 0
+    context.scope && !filters.has("scope") && !filters.has("project")
       ? scopeParams(context.scope).toString()
       : null;
   useLayoutEffect(() => {
     if (!auto) return;
     const next = new URLSearchParams(auto);
-    next.set("status", "unresolved");
+    for (const [key, value] of filters) next.append(key, value);
+    if (!next.has("status")) next.set("status", "unresolved");
     applyFilters(next);
-  }, [auto, applyFilters]);
+  }, [auto, applyFilters, filters]);
   const clearFilters = () => {
     const next = new URLSearchParams();
     for (const [key, value] of filters)
@@ -896,6 +899,13 @@ export function IssueList({
               onApply={applyFilters}
               onClear={clearFilters}
             />
+            {!preview &&
+            !projectNavigation.unavailable &&
+            (context.scope.kind === "all" || context.scope.kind === "set") ? (
+              <div className="project-context">
+                Select one project to make changes
+              </div>
+            ) : null}
             {notice ? (
               <p role="status" className="action-feedback">
                 {notice}

@@ -76,15 +76,13 @@ try {
   assert.equal(catalogue.canCreate, false);
   assert.ok(Array.isArray(catalogue.items));
   const enabled = catalogue.items.filter((project) => project.enabled);
-  if (enabled.length === 1) {
+  if (enabled.length > 0) {
     await page.getByRole("heading", { name: "Issues", level: 1 }).waitFor();
     await page.getByRole("heading", { name: "No retained events" }).waitFor();
   } else {
     await page
       .getByRole("heading", { name: "Choose a project", level: 1 })
       .waitFor();
-    if (enabled.length)
-      await page.getByRole("button", { name: "Choose projects" }).waitFor();
   }
   await page.evaluate(() => document.fonts.ready);
   assert.ok(await page.evaluate(() => document.fonts.check("14px Inter")));

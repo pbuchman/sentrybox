@@ -594,6 +594,9 @@ function VerifiedIssue({
           {readOnly && !preview ? (
             <div role="status" className="scope-note">
               {scope.reason ?? "Read only"}
+              {selected?.enabled && !projectNavigation.unavailable
+                ? " · " + selected.name
+                : null}
               {selected?.enabled && !projectNavigation.unavailable ? (
                 <button
                   className="button"

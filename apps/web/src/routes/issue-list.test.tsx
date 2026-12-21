@@ -100,26 +100,25 @@ describe("project-first issue list", () => {
     },
   );
 
-  it("requires a project before showing issues and stores the scope in the URL", async () => {
+  it("T06 opens the first issue and its latest event with one click", async () => {
     render(<App api={createFixtureApi()} />);
-
-    const chooser = await screen.findByRole("heading", {
-      name: "Choose a project",
-    });
-    const chooserSection = chooser.closest("section");
-    expect(chooserSection).not.toBeNull();
-    await userEvent.click(
-      within(chooserSection!).getByRole("button", { name: "IntexuraOS" }),
+    const link = await typeErrorLink(41);
+    expect(document.querySelector(".queue-row a")).toBe(link);
+    expect(location.search).toBe("?scope=all&status=unresolved");
+    expect(screen.getByText("Select one project to make changes")).toBeTruthy();
+    await userEvent.click(link);
+    expect(new URLSearchParams(location.search).get("issue")).toBe("41");
+    await screen.findAllByText(/fixture-41-0/);
+  });
+  it("T06 keeps filter-only links in All from the first request", async () => {
+    window.history.replaceState({}, "", "/?level=error");
+    const api = createFixtureApi();
+    const operatorIssues = vi.fn(api.operatorIssues);
+    render(<App api={{ ...api, operatorIssues }} />);
+    await typeErrorLink(41);
+    expect(operatorIssues.mock.calls[0]![0].toString()).toBe(
+      "scope=all&level=error&status=unresolved",
     );
-
-    expect(
-      await screen.findByRole("heading", { name: "Issues" }),
-    ).not.toBeNull();
-    expect(await typeErrorLink(41)).not.toBeNull();
-    expect(window.location.search).toBe(
-      "?project=intexuraos&status=unresolved",
-    );
-    expect(screen.getByText("System healthy")).not.toBeNull();
   });
 
   it("clears dependent filters when the active project changes", async () => {
@@ -326,7 +325,7 @@ describe("project-first issue list", () => {
     await userEvent.click(screen.getByRole("button", { name: "Try again" }));
 
     expect(
-      await screen.findByRole("heading", { name: "Choose a project" }),
+      await screen.findByRole("heading", { name: "Issues" }),
     ).not.toBeNull();
     expect(listProjects).toHaveBeenCalledTimes(2);
   });
