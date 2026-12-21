@@ -16,7 +16,6 @@
     "lint": "pnpm -r run lint",
     "test": "pnpm -r run test && pnpm run test:admin",
     "test:admin": "node --test scripts/admin/*.test.mjs",
-    "test:starter": "node --test apps/web/e2e/standalone.integration.mjs",
     "build": "pnpm --filter @sentrybox/domain build && pnpm --filter @sentrybox/protocol build && pnpm --filter @sentrybox/web build && pnpm --filter @sentrybox/server build"
   },
   "devDependencies": {

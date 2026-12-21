@@ -39,9 +39,10 @@ refreshes, **Workflows** write for Actions pins, and **Actions**, **Checks**,
 **Commit statuses** and **Dependabot alerts** read. Do not grant bypass rights.
 Set the Actions variable `SENTRYBOX_DEPENDABOT_CLIENT_ID` and the Actions secret
 `SENTRYBOX_DEPENDABOT_PRIVATE_KEY`. Never commit the key. Without these settings
-the workflow cannot write. The installation token allows a refresh to trigger
-ordinary PR CI and a merge to trigger main CI and image publication; the
-[default workflow token](https://docs.github.com/en/actions/concepts/security/github_token)
+the workflow cannot write. The installation token lets a branch refresh trigger
+`CI` on the pull request. After a merge, the push to `main` triggers
+[Release SentryBox Image](.github/workflows/release-image.yml) without repeating
+`CI`. The [default workflow token](https://docs.github.com/en/actions/concepts/security/github_token)
 would suppress those runs.
 
 The workflow never checks out PR code. Stale eligible branches request a GitHub
@@ -57,7 +58,7 @@ Actions variable `SENTRYBOX_DEPENDABOT_POLICY` to `strict-quality-no-bypass`.
 Unset the variable before changing the rules or installation. This workflow
 does not edit repository settings.
 
-After activation, check the workflow log and the resulting `CI` and `Release SentryBox Image` runs
-on the merge SHA. Confirm that a real branch refresh is signed by GitHub as
-the dedicated App and starts fresh CI before merge. An ordinary major must
-stay open.
+After activation, check the merge workflow log. Confirm that GitHub signs a real
+branch refresh as the dedicated App and that `CI / quality` passes on the
+refreshed pull request before merge. Check that `Release SentryBox Image` runs
+on the merge SHA. An ordinary major must stay open.
