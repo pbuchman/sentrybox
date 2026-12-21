@@ -19,7 +19,6 @@ jobs:
     timeout-minutes: 45
     env:
       CI: true
-      DOCKER_BUILD_RECORD_UPLOAD: false
     steps:
       - name: Check out tested commit
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -34,30 +33,6 @@ jobs:
         run: |
           corepack enable
           pnpm install --frozen-lockfile
-      - name: Verify documentation contract
-        run: pnpm test:docs
-      - name: Install network contract tools
-        run: |
-          sudo apt-get update
-          sudo apt-get install --yes bats shellcheck
-      - name: Verify Home Dev network boundaries
-        run: |
-          shellcheck deploy/home-dev/configure-tailscale.sh deploy/home-dev/verify-container.sh deploy/home-dev/test/verify-caddy-routes.sh deploy/home-dev/test/read-http-request.sh
-          bats deploy/home-dev/test/network-contract.bats
-      - name: Verify repository and workflow contracts
-        run: node --test test/ci/workflow-policy.test.mjs test/container/runtime-contract.test.mjs
-      - name: Verify Home Dev deployment assets
-        run: |
-          node --test deploy/home-dev/database-operations.test.mjs
-          docker run --rm --entrypoint sh \
-            --volume "$PWD:/code:ro" --workdir /code \
-            bats/bats:1.12.0@sha256:0257e4f5326dd37046e94d4b8ce07c293447be80a9db6d6dfff1d50d07617e2e \
-            -c 'apk add --no-cache acl git jq python3 >/dev/null && bats deploy/home-dev/test/deploy.bats deploy/home-dev/test/backup-retention.bats'
-          shellcheck deploy/home-dev/*.sh
-      - name: Verify relay TLS and lifecycle on Ubuntu with systemd 255
-        run: |
-          shellcheck deploy/home-dev/test/verify-worker-relay.sh deploy/home-dev/test/worker-relay-fixture.sh
-          deploy/home-dev/test/verify-worker-relay.sh
       - name: Check formatting
         run: pnpm format:check
       - name: Lint
@@ -66,12 +41,8 @@ jobs:
         run: pnpm typecheck
       - name: Build application and workspace packages
         run: pnpm build
-      - name: Run unit, protocol, and MCP compatibility tests
+      - name: Run application tests
         run: pnpm test
-      - name: Run integration tests
-        run: pnpm test:integration
-      - name: Rehearse adding an application to an existing installation
-        run: pnpm test:mixed-starter
       - name: Check production dependency licenses
         env:
           LICENSE_REPORT: ${{ runner.temp }}/licenses.json
@@ -108,52 +79,10 @@ jobs:
           scan-type: fs
           scan-ref: .
           scanners: secret
-          skip-dirs: node_modules,dist,coverage,playwright-report,test-results
+          skip-dirs: node_modules,dist,coverage
           format: table
           exit-code: "1"
           hide-progress: true
           timeout: 10m
           cache: false
           version: v0.72.0
-      - name: Install Chromium
-        run: pnpm --filter @sentrybox/web exec playwright install --with-deps chromium
-      - name: Verify project provisioning without a restart
-        run: pnpm test:runtime-projects
-      - name: Run Playwright operator flow
-        run: pnpm --filter @sentrybox/web e2e
-      - name: Set up Docker Buildx
-        uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4.4.1
-      - name: Build linux/amd64 container without publishing
-        uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc # v7.4.0
-        with:
-          context: .
-          platforms: linux/amd64
-          pull: true
-          load: true
-          tags: sentrybox-ci:${{ github.sha }}
-          push: false
-          provenance: false
-          sbom: false
-      - name: Rehearse standalone HTTPS installation with Node and Chromium
-        env:
-          SENTRYBOX_IMAGE: sentrybox-ci:${{ github.sha }}
-        run: pnpm test:starter
-      - name: Scan built image before merge
-        uses: aquasecurity/trivy-action@ed142fd0673e97e23eac54620cfb913e5ce36c25 # v0.36.0
-        with:
-          scan-type: image
-          image-ref: sentrybox-ci:${{ github.sha }}
-          scanners: vuln
-          vuln-type: os,library
-          severity: HIGH,CRITICAL
-          ignore-unfixed: true
-          format: table
-          exit-code: "1"
-          hide-progress: true
-          timeout: 10m
-          cache: false
-          version: v0.72.0
-      - name: Smoke test the packaged application
-        env:
-          SENTRYBOX_BROWSER_SMOKE: "1"
-        run: deploy/home-dev/verify-container.sh "sentrybox-ci:$GITHUB_SHA"

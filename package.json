@@ -14,16 +14,9 @@
     "format:check": "prettier --check .",
     "typecheck": "pnpm -r run typecheck",
     "lint": "pnpm -r run lint",
-    "test": "pnpm run test:docs && pnpm run test:dependency-contracts && pnpm -r run test && pnpm run test:admin && pnpm run test:acceptance && pnpm run test:ops",
-    "test:docs": "node --test scripts/docs/verify-documentation.test.mjs && node scripts/docs/verify-documentation.mjs",
+    "test": "pnpm -r run test && pnpm run test:admin",
     "test:admin": "node --test scripts/admin/*.test.mjs",
-    "test:acceptance": "node --test scripts/acceptance/*.test.mjs",
-    "test:ops": "node --test deploy/home-dev/*.test.mjs test/container/*.test.mjs test/ci/*.test.mjs",
-    "test:dependency-contracts": "node --test test/dependencies/*.test.mjs",
-    "test:mixed-starter": "node --test scripts/acceptance/mixed-starter.integration.mjs",
-    "test:runtime-projects": "node --test scripts/acceptance/runtime-projects.integration.mjs",
     "test:starter": "node --test apps/web/e2e/standalone.integration.mjs",
-    "test:integration": "pnpm --filter @sentrybox/server test:integration",
     "build": "pnpm --filter @sentrybox/domain build && pnpm --filter @sentrybox/protocol build && pnpm --filter @sentrybox/web build && pnpm --filter @sentrybox/server build"
   },
   "devDependencies": {

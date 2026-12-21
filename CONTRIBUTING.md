@@ -10,13 +10,14 @@ pnpm build
 
 Choose a check for the behavior you changed.
 
-| Change                                       | Command                                                                                                        |
-| -------------------------------------------- | -------------------------------------------------------------------------------------------------------------- |
-| Protocol parsing, normalization or redaction | `pnpm --filter @sentrybox/protocol test`                                                                       |
-| Runtime, API and SDK compatibility           | `pnpm --filter @sentrybox/server test`                                                                         |
-| React operator UI                            | `pnpm --filter @sentrybox/web test`                                                                            |
-| Desktop and mobile browser interactions      | `pnpm --filter @sentrybox/web exec playwright install chromium` followed by `pnpm --filter @sentrybox/web e2e` |
-| Documentation                                | `pnpm test:docs`                                                                                               |
+| Change                                       | Command                                  |
+| -------------------------------------------- | ---------------------------------------- |
+| Domain logic                                 | `pnpm --filter @sentrybox/domain test`   |
+| Protocol parsing, normalization or redaction | `pnpm --filter @sentrybox/protocol test` |
+| Runtime, API and SDK compatibility           | `pnpm --filter @sentrybox/server test`   |
+| React operator UI                            | `pnpm --filter @sentrybox/web test`      |
+| Administration scripts                       | `pnpm run test:admin`                    |
+| All application tests                        | `pnpm test`                              |
 
 The runtime tests create temporary SQLite databases and loopback listeners. For an operator UI session with synthetic records use `pnpm dev:web:fixtures` and open the URL displayed by Vite.
 
@@ -56,8 +57,7 @@ Actions variable `SENTRYBOX_DEPENDABOT_POLICY` to `strict-quality-no-bypass`.
 Unset the variable before changing the rules or installation. This workflow
 does not edit repository settings.
 
-Run `node --test test/ci/dependabot-merge.test.mjs` locally. After activation,
-check the workflow log and the resulting `CI` and `Release SentryBox Image` runs
+After activation, check the workflow log and the resulting `CI` and `Release SentryBox Image` runs
 on the merge SHA. Confirm that a real branch refresh is signed by GitHub as
 the dedicated App and starts fresh CI before merge. An ordinary major must
 stay open.
