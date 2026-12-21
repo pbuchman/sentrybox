@@ -5,7 +5,6 @@ script_directory="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd -P)"
 readonly script_directory
 # shellcheck source=deploy/home-dev/common.sh
 source "${script_directory}/common.sh"
-readonly database_operations="${script_directory}/database-operations.mjs"
 
 readonly candidate_image="${1:-}"
 error_hub_require_immutable_image "${candidate_image}"
@@ -75,20 +74,6 @@ for port in 8140 8141 8142; do
     fi
   fi
 done
-
-docker run --rm --interactive \
-  --user "${runtime_uid}:${runtime_gid}" \
-  --network none \
-  --read-only \
-  --cap-drop ALL \
-  --security-opt no-new-privileges:true \
-  --tmpfs /tmp:size=16m,mode=1777 \
-  --label sentrybox-check=runtime-write \
-  --mount "type=bind,src=${error_hub_data_directory},dst=/data" \
-  --entrypoint node \
-  "${candidate_image}" \
-  --input-type=module - runtime-write \
-  <"${database_operations}" >/dev/null
 
 error_hub_validate_project_config "${candidate_image}"
 

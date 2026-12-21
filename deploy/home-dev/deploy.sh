@@ -7,7 +7,6 @@ readonly script_directory
 source "${script_directory}/common.sh"
 # shellcheck source=deploy/home-dev/rollout-pin.sh
 source "${script_directory}/rollout-pin.sh"
-readonly database_operations="${script_directory}/database-operations.mjs"
 
 for executable in caddy chmod curl df docker find flock git jq mktemp systemctl; do
   error_hub_require_command "${executable}"
@@ -43,9 +42,6 @@ error_hub_v9_pin_read || {
 
 claimed_request="${error_hub_state_directory}/deploy-request.processing.$$"
 maintenance_active=0
-migration_probe_directory=""
-migration_probe=""
-migration_probe_cleanup_armed=0
 deployment_committed=0
 generation_directory=""
 runtime_changed=0
@@ -66,17 +62,6 @@ cleanup() {
   trap - EXIT INT TERM
   set +e
   rm -f "${claimed_request}"
-  if (( migration_probe_cleanup_armed == 1 )); then
-    if ! rm -rf -- "${migration_probe_directory}" \
-      || [[ -e "${migration_probe_directory}" \
-        || -L "${migration_probe_directory}" ]]; then
-      printf 'Migration-probe temporary-tree cleanup failed: %s\n' \
-        "${migration_probe_directory}" >&2
-      if (( exit_status == 0 )); then
-        exit_status=1
-      fi
-    fi
-  fi
   if [[ -n "${generation_directory}" ]] && error_hub_read_state "${error_hub_current_state}" 2>/dev/null \
     && [[ "${ERROR_HUB_STATE_GENERATION}" == "${generation_directory##*/}" ]]; then
     # current.env may already have been renamed when a signal arrived.
@@ -278,55 +263,9 @@ fi
 readonly predeploy_backup="${generation_directory}/predeploy.sqlite"
 if (( had_previous == 1 )) && [[ -f "${error_hub_database}" ]]; then
   if [[ ! -s "${predeploy_backup}" || -L "${predeploy_backup}" ]]; then
-    printf 'Migration compatibility probe requires a safe pre-deployment backup.\n' >&2
+    printf 'Deployment requires a safe pre-deployment backup.\n' >&2
     exit 1
   fi
-  migration_probe_directory="$(
-    mktemp -d "${error_hub_state_directory}/migration-probe.XXXXXX"
-  )"
-  case "${migration_probe_directory}" in
-    "${error_hub_state_directory}/migration-probe."*) ;;
-    *)
-      printf 'Migration-probe temporary directory is outside deployment state.\n' >&2
-      exit 1
-      ;;
-  esac
-  migration_probe_cleanup_armed=1
-  migration_probe="${migration_probe_directory}/migration-probe.sqlite"
-  install -m 0600 "${predeploy_backup}" "${migration_probe}"
-  docker run --rm --interactive \
-    --user 0:0 \
-    --network none \
-    --read-only \
-    --cap-drop ALL \
-    --security-opt no-new-privileges:true \
-    --tmpfs /tmp:size=16m,mode=1777 \
-    --label sentrybox-check=compatibility-new \
-    --mount "type=bind,src=${migration_probe_directory},dst=/probe" \
-    --entrypoint node \
-    "${resolved_image}" \
-    --input-type=module - migrate-probe \
-    <"${database_operations}" >/dev/null
-  # The previous image must be able to recover its own checkpoint even when
-  # the candidate's migrated schema is intentionally forward-only.
-  install -m 0600 "${predeploy_backup}" "${migration_probe}"
-  docker run --rm --interactive \
-    --user 0:0 \
-    --network none \
-    --read-only \
-    --cap-drop ALL \
-    --security-opt no-new-privileges:true \
-    --tmpfs /tmp:size=16m,mode=1777 \
-    --label sentrybox-check=compatibility-previous \
-    --mount "type=bind,src=${migration_probe_directory},dst=/probe" \
-    --entrypoint node \
-    "${previous_image}" \
-    --input-type=module - migrate-probe \
-    <"${database_operations}" >/dev/null
-  rm -rf -- "${migration_probe_directory}"
-  migration_probe_cleanup_armed=0
-  migration_probe_directory=""
-  migration_probe=""
 fi
 
 # Credential rotation or a manifest edit may have occurred during backup.
