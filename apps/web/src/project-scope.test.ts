@@ -11,16 +11,34 @@ const b = { slug: "b", id: "2", name: "Beta", enabled: true };
 const c = { slug: "c", id: "3", name: "Disabled", enabled: false };
 const items = [a, b, c];
 const scope = (q: string) => resolveScope(new URLSearchParams(q), items, null);
-it("auto-opens only a sole enabled project or a validated last selection on bare visits", () => {
+it.each([1, 6])("T06 opens all %i active projects on first visit", (count) => {
+  const projects = Array.from({ length: count }, (_, i) => ({
+    ...a,
+    id: String(i),
+    slug: "p" + String(i),
+  }));
+  expect(resolveScope(new URLSearchParams(), projects, null).scope).toEqual({
+    kind: "all",
+  });
+});
+it("T06 respects explicit links and only restores active selections", () => {
   const bare = new URLSearchParams();
-  expect(resolveScope(bare, items, null).scope).toBeNull();
-  expect(resolveScope(bare, [a, c], null).owner).toEqual(a);
+  for (const catalog of [[], [c]])
+    expect(resolveScope(bare, catalog, null).scope).toBeNull();
+  for (const slug of ["c", "missing"]) {
+    expect(resolveScope(bare, items, { kind: "single", slug }).scope).toEqual({
+      kind: "all",
+    });
+    expect(
+      resolveScope(bare, items, { kind: "set", slugs: ["a", slug] }).scope,
+    ).toEqual({ kind: "all" });
+  }
   expect(
-    resolveScope(bare, [a, c], { kind: "single", slug: "c" }).owner,
-  ).toBeNull();
-  expect(
-    resolveScope(bare, [a, c], { kind: "single", slug: "missing" }).scope,
-  ).toBeNull();
+    resolveScope(new URLSearchParams("level=error"), items, {
+      kind: "single",
+      slug: "a",
+    }).scope,
+  ).toEqual({ kind: "all" });
   expect(
     resolveScope(bare, items, { kind: "single", slug: "b" }).owner,
   ).toEqual(b);

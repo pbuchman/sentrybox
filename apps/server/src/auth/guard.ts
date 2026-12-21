@@ -9,7 +9,13 @@ import {
 } from "./google.js";
 import { renderLogin, type LoginState } from "./login.js";
 import { PROBE_IDS, type Machine, type MachineRegistry } from "./machines.js";
-import type { Human, Sessions } from "./sessions.js";
+import {
+  sessionView,
+  type Human,
+  type Sessions,
+  type Viewer,
+} from "./sessions.js";
+import { isPreferencePatch } from "./operator-preferences.js";
 
 export type AuthServices =
   | { readonly mode: "local" }
@@ -31,6 +37,7 @@ declare module "fastify" {
 }
 
 const SESSION = "__Host-sentrybox";
+
 const ANONYMOUS = new Set([
   "/login",
   "/auth/google/start",
@@ -132,6 +139,45 @@ function sessionCookie(id: string | null): string {
   );
 }
 
+// Keep only the console filters and occurrence selectors used by the web UI.
+// Never round-trip provider callback parameters or arbitrary form data.
+const NAVIGATION_PARAMS = new Set([
+  "project",
+  "scope",
+  "status",
+  "issueId",
+  "query",
+  "from",
+  "to",
+  "window",
+  "sort",
+  "service",
+  "environment",
+  "release",
+  "level",
+  "issue",
+  "event",
+  "asOf",
+]);
+
+function loginDestination(value: string): string {
+  const split = value.indexOf("?");
+  if (split === -1 || value.includes("#")) return consoleDestination(value);
+  // Discard unknown fields before validation. An escaped slash in a provider
+  // code must not invalidate an otherwise valid console link.
+  const path = value.slice(0, split);
+  const fields = value
+    .slice(split + 1)
+    .split("&")
+    .filter((field) => {
+      const key = new URLSearchParams(field).keys().next().value;
+      return key !== undefined && NAVIGATION_PARAMS.has(key);
+    });
+  return consoleDestination(
+    fields.length ? path + "?" + fields.join("&") : path,
+  );
+}
+
 function loginLocation(state: LoginState, next: string): string {
   const query = new URLSearchParams();
   if (state !== "start") query.set("state", state);
@@ -139,13 +185,16 @@ function loginLocation(state: LoginState, next: string): string {
   return query.size ? "/login?" + query.toString() : "/login";
 }
 
-function recovery(reply: FastifyReply, error: unknown) {
+function recovery(reply: FastifyReply, error: unknown, destination?: string) {
   const failure =
     error instanceof GoogleLoginError
       ? error
       : new GoogleLoginError("unavailable");
   return reply.redirect(
-    loginLocation(failure.reason, consoleDestination(failure.next)),
+    loginLocation(
+      failure.reason,
+      destination ?? loginDestination(failure.next),
+    ),
     303,
   );
 }
@@ -190,12 +239,13 @@ export function installAuth(app: FastifyInstance, auth: AuthRuntime): void {
       return;
     }
     const route = request.routeOptions.url;
+    const path = request.url.split("?", 1)[0]!;
     if (
       listener === "operator" &&
       request.method === "GET" &&
       route &&
       ANONYMOUS.has(route) &&
-      request.url.split("?")[0] === route
+      path === route
     )
       return;
     const human = id && sessions.read(id);
@@ -204,16 +254,27 @@ export function installAuth(app: FastifyInstance, auth: AuthRuntime): void {
         listener === "operator" &&
         request.method === "GET" &&
         request.headers.accept?.includes("text/html") &&
-        (request.url.split("?")[0] === "/" ||
-          consoleDestination(request.url) !== "/")
+        (path === "/" || consoleDestination(path) !== "/")
       )
         return reply.redirect(
-          loginLocation("start", consoleDestination(request.url)),
+          loginLocation("start", loginDestination(request.url)),
           303,
         );
       return deny(reply, 401);
     }
     if (listener !== "operator") return deny(reply, 403);
+    const view = request.headers["x-session-view"];
+    if (view !== undefined && view !== sessionView(id)) {
+      reply.header("x-session-changed", "1");
+      // The old document must still stop. It may keep its route when
+      // bootstrapping a fresh document for the very same operator.
+      if (typeof view === "string" && sessions.replacesView(id, view))
+        reply.header("x-session-renewed", "1");
+      return deny(reply, 403);
+    }
+    if (route === "/auth/session" && !sessions.browserReady(id)) {
+      reply.header("x-session-changed", "1");
+    }
     if (request.method !== "GET" && request.method !== "HEAD") {
       if (request.headers.origin !== origin) return deny(reply, 403);
       if (
@@ -232,10 +293,13 @@ export function installAuth(app: FastifyInstance, auth: AuthRuntime): void {
         return deny(reply, 403);
       }
     }
+    if (route === "/auth/session/ready" && view === undefined)
+      return deny(reply, 403);
     request.identity = human;
     ids.set(request, id);
     delete request.headers.cookie;
     delete request.headers["x-csrf-token"];
+    delete request.headers["x-session-view"];
   });
 
   if (listener !== "operator") return;
@@ -249,40 +313,78 @@ export function installAuth(app: FastifyInstance, auth: AuthRuntime): void {
           state === "denied" || state === "expired" || state === "unavailable"
             ? state
             : "start",
-          consoleDestination(query.get("next") ?? "/"),
+          loginDestination(query.get("next") ?? "/"),
         ),
       );
   });
   app.get("/auth/google/start", async (request, reply) => {
+    const next = loginDestination(
+      new URL(request.url, origin).searchParams.get("next") ?? "/",
+    );
     try {
-      const next = new URL(request.url, origin).searchParams.get("next") ?? "/";
-      const { url, binding } = await google.begin(consoleDestination(next));
+      const { url, binding } = await google.begin(next);
       return reply
         .header("set-cookie", googleTransactionCookie(binding))
         .redirect(url.href, 303);
     } catch (error) {
-      return recovery(reply, error);
+      return recovery(reply, error, next);
     }
   });
   app.get("/auth/google/callback", async (request, reply) => {
     reply.header("set-cookie", googleTransactionCookie(null));
     try {
-      const { human, next } = await google.finish(
+      const { human, viewer, next } = await google.finish(
         new URL(request.url, origin),
         cookie(request, GOOGLE_TRANSACTION_COOKIE) ?? "",
       );
-      const id = sessions.issue(human.issuer, human.sub);
+      const id = sessions.issue(
+        human.issuer,
+        human.sub,
+        viewer,
+        cookie(request, SESSION),
+      );
       return reply
         .header("set-cookie", sessionCookie(id))
-        .redirect(consoleDestination(next), 303);
+        .redirect(loginDestination(next), 303);
     } catch (error) {
       return recovery(reply, error);
     }
   });
-  app.get("/auth/session", async (request) => ({
-    mode: "google",
-    csrf: csrf(ids.get(request)!),
-  }));
+  app.get("/auth/session", async (request, reply) => {
+    const id = ids.get(request)!;
+    reply.header("x-session-view", sessionView(id));
+    let viewer: Viewer | null;
+    try {
+      viewer = sessions.viewer(id);
+    } catch {
+      // The request guard already verified the session. Display data is optional.
+      viewer = null;
+    }
+    return {
+      mode: "google",
+      csrf: csrf(id),
+      viewer,
+      preferences: sessions.preferences(id),
+    };
+  });
+  app.post("/auth/session/ready", async (request, reply) => {
+    if (!sessions.confirmBrowserReady(ids.get(request)!))
+      return deny(reply, 401);
+    return reply.code(204).send();
+  });
+  app.post("/auth/preferences", { bodyLimit: 4096 }, async (request, reply) => {
+    if (!isPreferencePatch(request.body)) {
+      return reply.code(400).send({
+        error: {
+          code: "invalid_preferences",
+          message: "Invalid preference change",
+        },
+      });
+    }
+    if (!sessions.savePreferences(ids.get(request)!, request.body))
+      return deny(reply, 401);
+    return reply.code(204).send();
+  });
   for (const action of ["activity", "logout", "logout-all"] as const) {
     app.post("/auth/" + action, async (request, reply) => {
       const id = ids.get(request)!;

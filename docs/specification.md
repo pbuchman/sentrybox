@@ -336,6 +336,9 @@ The original `/api/issues` list and issue event routes retain their
 The private [operator read routes](../apps/server/src/api/operator-routes.ts)
 serve the console. They are separate from the Sentry compatibility facade.
 
+- `GET /api/operator/projects/:id/ingest-state` reports `waiting` before the
+  first event on a new project, `received` after receipt, or `unknown` when
+  historical evidence is unavailable. Retention does not reset this state.
 - `GET /api/operator/project-counts` counts retained unresolved issues per
   project, including those archived in a browser.
 - `GET /api/operator/issues` requires one project, a set of 2–20 distinct
@@ -371,11 +374,12 @@ export API. [Streaming and retention rules](#8-storage-and-retention)
 
 ### Local and shared actions
 
-Applied filters and search text are visible in the URL. Theme, saved views,
-recent projects and archive markers are local to the browser profile, origin
+Applied filters and search text are visible in the URL. With Google sign-in,
+the theme, sidebar expansion and last project scope follow the account.
+Other modes keep those preferences local. Saved views, recent projects and archive markers are local to the browser profile, origin
 and data source. Saving a view with free text requires explicit consent.
 **Archive here** hides the current generation from the local Open list.
-**All** and **Archived here** keep it accessible. Resolution clears the
+**All** and **Hidden on this browser** keep it accessible. Resolution clears the
 marker when observed. A later generation surfaces again. Archiving has
 no effect on delivery, retention or shared status.
 

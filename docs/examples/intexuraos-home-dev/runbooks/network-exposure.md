@@ -38,7 +38,7 @@ before testing the worker path.
 1. Select the reviewed Home Dev Compose file. It fixes `ERROR_HUB_AUTH_MODE=google`.
    Confirm the exact private HTTPS origin including `:8443`. In the dedicated
    Google Web client, register that origin plus `/auth/google/callback` as the
-   redirect URI. Use only `openid` and `email`. Require a real sign-in from
+   redirect URI. Request `openid`, `email` and `profile` for the operator identity, name and avatar. Require a real sign-in from
    the tailnet and exact signed domain matching before opening access.
 2. As root create `/var/lib/sentrybox/auth` and `/var/lib/sentrybox/sessions`
    with mode `0700`, owned by the runtime UID. Keep the parent root-private.
@@ -47,6 +47,9 @@ before testing the worker path.
    contains a JSON array of records with `id`, `client` and `digest` only.
    Compose mounts the entire auth directory read-only to allow atomic
    replacement. It stores session state separately at `/sessions/sessions.sqlite`.
+   The display profile belongs to the session. Account preferences survive
+   logout in a separate table in the same store. Recovery with an empty
+   session store signs operators out and resets these preferences.
 3. Issue a different credential per installation or process in the table
    below. The root-owned `/etc/sentrybox/probes` directory and its parent
    require mode `0700`. Use regular, singly linked, owner-only `0600` files

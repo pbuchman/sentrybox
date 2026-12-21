@@ -118,13 +118,14 @@ it("allows only one callback per transaction", async () => {
     status: "fulfilled",
     value: {
       human: { kind: "human", issuer, sub: "operator" },
+      viewer: { email: "member@workspace.invalid", name: null, picture: null },
       next: "/?issue=42",
     },
   });
   expect(requests.filter((url) => url.endsWith("/token"))).toHaveLength(1);
 });
 
-it("discovers lazily, requests only code + openid email and binds PKCE to the callback", async () => {
+it("T03 · Dane konta i granica sesji — requests the approved profile with code and PKCE", async () => {
   const { begin, requests } = fixture();
   expect(requests).toEqual([]);
   const first = await begin();
@@ -135,7 +136,7 @@ it("discovers lazily, requests only code + openid email and binds PKCE to the ca
     client_id: config.clientId,
     redirect_uri: redirect,
     response_type: "code",
-    scope: "openid email",
+    scope: "openid email profile",
     prompt: "select_account",
     code_challenge_method: "S256",
   });
@@ -155,6 +156,42 @@ it("discovers lazily, requests only code + openid email and binds PKCE to the ca
     "__Host-sentrybox-login=; Path=/; Secure; HttpOnly; SameSite=Lax; Max-Age=0",
   );
 });
+
+it("T03 · Dane konta i granica sesji — returns only the verified display fields alongside the unchanged identity", async () => {
+  const picture = "https://lh3.googleusercontent.com/a/fixture=s96-c";
+  const { google, begin, requests } = fixture({
+    email: "alex@example.test",
+    name: " Alex Doe ",
+    picture,
+    locale: "en",
+  });
+  const { callback, binding } = await begin();
+  callback.searchParams.set("name", "Ignored");
+  const result = await google.finish(callback, binding);
+  expect(result).toEqual({
+    human: { kind: "human", issuer, sub: "operator" },
+    viewer: { email: "alex@example.test", name: "Alex Doe", picture },
+    next: "/",
+  });
+  expect(requests).toHaveLength(3);
+});
+
+it.each([
+  [42, {}],
+  ["   ", "http://lh3.googleusercontent.com/a/fixture"],
+  ["Alex\nDoe", "https://lh3.googleusercontent.com.example.test/a/fixture"],
+  ["Alex\u202eDoe", "https://user@lh3.googleusercontent.com/a/fixture"],
+  ["A".repeat(257), "https://lh3.googleusercontent.com:8443/a/fixture"],
+] as const)(
+  "T03 · Dane konta i granica sesji — discards invalid optional claims without changing access (#%#)",
+  async (name, picture) => {
+    const { google, begin } = fixture({ name, picture });
+    const { callback, binding } = await begin();
+    await expect(google.finish(callback, binding)).resolves.toMatchObject({
+      viewer: { email: "member@workspace.invalid", name: null, picture: null },
+    });
+  },
+);
 
 it.each([
   ["issuer", { iss: "https://other.invalid" }],

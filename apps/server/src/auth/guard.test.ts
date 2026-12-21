@@ -9,7 +9,7 @@ import {
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { gunzipSync } from "node:zlib";
-import { afterAll, expect, it } from "vitest";
+import { afterAll, expect, it, vi } from "vitest";
 import {
   seedClock,
   seedOperatorDatabase,
@@ -66,7 +66,11 @@ const google: GoogleLogin = {
       throw new GoogleLoginError("expired", next);
     if (callback.searchParams.has("outage"))
       throw new GoogleLoginError("unavailable", next);
-    return { human: { kind: "human", issuer: "issuer", sub: "subject" }, next };
+    return {
+      human: { kind: "human", issuer: "issuer", sub: "subject" },
+      viewer: { email: "alex@example.test", name: "Alex Doe", picture: null },
+      next,
+    };
   },
 };
 let now = 0;
@@ -127,8 +131,7 @@ const get = (
 const json = { origin, "content-type": "application/json" };
 const post = (url: string, headers: Record<string, string>) =>
   app.inject({ url, method: "POST", headers, payload: "{}" });
-async function login() {
-  const headers = browser();
+async function login(headers = browser()) {
   const response = await get("/auth/session", headers);
   expect(response.statusCode).toBe(200);
   const { mode, csrf } = response.json<{ mode: string; csrf: string }>();
@@ -184,9 +187,21 @@ it("keeps the document policy for local mutations without relaxing Origin checks
     expect((await get("/", validHost, local)).headers["referrer-policy"]).toBe(
       "same-origin",
     );
-    expect(
-      (await get("/auth/session", validHost, local)).headers["referrer-policy"],
-    ).toBe("no-referrer");
+    const response = await get("/auth/session", validHost, local);
+    expect(response.headers["referrer-policy"]).toBe("no-referrer");
+    expect(response.json()).toEqual({ mode: "local" });
+    for (const url of ["/auth/preferences", "/auth/session/ready"]) {
+      expect(
+        (
+          await local.inject({
+            method: "POST",
+            url,
+            headers: { ...validHost, ...json },
+            payload: {},
+          })
+        ).statusCode,
+      ).toBe(404);
+    }
     const denied = await local.inject({
       url: "/api/issues/1/resolve",
       method: "POST",
@@ -240,7 +255,68 @@ it("redirects HTML navigation only and retains a validated deep link", async () 
   expect((await post("/login", validHost)).statusCode).toBe(401);
 });
 
-it("issues a fresh cookie on callback, strips the query and expires the transaction", async () => {
+it.each([
+  "/?scope=set&project=shop&project=shop-api&status=unresolved&level=error&level=fatal",
+  "/?project=shop&issue=41",
+  "/?project=shop&issue=41&event=e1",
+  "/?project=shop&issue=41&event=e1&query=/checkout",
+  "/?%70roject=shop&%69ssue=41&ev%65nt=e1",
+  "/organizations/demo/issues/41/events/e1/?project=shop&window=1h&asOf=2026-07-30T12%3A00%3A00.000Z",
+])(
+  "T02 · Powrót po wygaśnięciu — keeps only console parameters on HTML entry and retry at %s",
+  async (destination) => {
+    const mixed =
+      destination +
+      "&code=unused%2Fvalue&state=unused&draft=unused&next=unused&%63ode=unused&st%61te=unused";
+    const redirect = await get(mixed, { ...validHost, accept: "text/html" });
+    expect(redirect.statusCode).toBe(303);
+    expect(redirect.headers["cache-control"]).toBe("no-store");
+    const target = new URL(String(redirect.headers.location), origin);
+    expect(target.searchParams.get("next")).toBe(destination);
+    const retry = await get(
+      "/login?state=expired&next=" + encodeURIComponent(mixed),
+    );
+    expect(retry.body).toContain("Sign-in expired");
+    expect(retry.body).toContain(
+      'href="/auth/google/start?next=' + encodeURIComponent(destination) + '"',
+    );
+    expect(retry.body).not.toContain("unused");
+  },
+);
+
+it("T02 · Powrót po wygaśnięciu — filters direct login starts and rejects unsupported return paths", async () => {
+  const start = await get(
+    "/auth/google/start?next=" +
+      encodeURIComponent(next + "&code=unused&state=unused"),
+  );
+  expect(start.headers.location).toBe("https://accounts.example.test/");
+  for (const invalid of [
+    "//other.test/",
+    "/api/projects",
+    "/auth/google/callback",
+    "/?project=shop#fragment",
+    "/?query=%252f",
+    "/?query=" + "a".repeat(4096),
+  ]) {
+    const page = await get(
+      "/login?state=expired&next=" + encodeURIComponent(invalid),
+    );
+    expect(page.body).toContain('href="/auth/google/start?next=%2F"');
+  }
+});
+it("T02 · Powrót po wygaśnięciu — a failed provider start retains the validated destination for retry", async () => {
+  const destination = "/?project=shop&issue=41&event=e1";
+  const response = await get(
+    "/auth/google/start?next=" + encodeURIComponent(destination),
+  );
+  expect(response.statusCode).toBe(303);
+  expect(response.headers.location).toBe(
+    "/login?" +
+      new URLSearchParams({ state: "unavailable", next: destination }),
+  );
+});
+
+it("T03 · Dane konta i granica sesji — issues a fresh cookie, expires the transaction and isolates profile data", async () => {
   const start = await get(
     "/auth/google/start?next=" + encodeURIComponent(next),
   );
@@ -274,11 +350,169 @@ it("issues a fresh cookie on callback, strips the query and expires the transact
     maxAge: 2592000,
   });
   expect("__Host-sentrybox=" + session!.value).not.toBe(old.cookie);
+  expect(
+    callback.cookies.some(({ name }) => name === "__Host-sentrybox-switch"),
+  ).toBe(false);
   expect(sessions.read(session!.value)).toEqual({
     kind: "human",
     issuer: "issuer",
     sub: "subject",
   });
+  const one = browser(session!.value);
+  const other = { email: "another@example.test", name: null, picture: null };
+  const two = browser(sessions.issue("issuer", "another", other));
+  const response = await get("/auth/session", one);
+  expect(response.headers["cache-control"]).toBe("no-store");
+  const body = response.json();
+  expect(body.viewer).toEqual({
+    email: "alex@example.test",
+    name: "Alex Doe",
+    picture: null,
+  });
+  expect((await get("/auth/session", two)).json().viewer).toEqual(other);
+  expect((await get("/auth/session", old)).json().viewer).toBeNull();
+  expect((await get("/api/projects", one)).body).not.toContain(
+    body.viewer.email,
+  );
+  expect(database.serialize().includes(Buffer.from(body.viewer.email))).toBe(
+    false,
+  );
+  expect((await get("/auth/session", machine("skill"))).statusCode).toBe(403);
+});
+it("T03 · Dane konta i granica sesji — a profile read failure degrades only the display of an authenticated session", async () => {
+  const readViewer = vi.spyOn(sessions, "viewer").mockImplementation(() => {
+    throw new Error("Display details unavailable");
+  });
+  try {
+    expect((await get("/auth/session")).statusCode).toBe(401);
+    expect(readViewer).not.toHaveBeenCalled();
+    const headers = browser();
+    const response = await get("/auth/session", headers);
+    expect(response.statusCode).toBe(200);
+    expect(response.json().viewer).toBeNull();
+    expect(
+      (await get("/api/operator/issues?project=shop-api", headers)).statusCode,
+    ).toBe(200);
+    expect(readViewer).toHaveBeenCalledOnce();
+  } finally {
+    readViewer.mockRestore();
+  }
+});
+it("T02.1 identifies only a live same-subject predecessor while still denying its reads and writes", async () => {
+  const old = sessions.issue("issuer", "subject");
+  expect(sessions.confirmBrowserReady(old)).toBe(true);
+  const first = browser(old);
+  const session = await get("/auth/session", first);
+  const previous = {
+    "x-session-view": String(session.headers["x-session-view"]),
+  };
+  const callback = await get("/auth/google/callback", {
+    ...first,
+    cookie: first.cookie + "; __Host-sentrybox-login=" + binding,
+  });
+  const id = callback.cookies.find(
+    (item) => item.name === "__Host-sentrybox",
+  )!.value;
+  expect(id === old).toBe(false);
+  const current = browser(id);
+  const fresh = await get("/auth/session", current);
+  expect(fresh.headers["x-session-view"] === previous["x-session-view"]).toBe(
+    false,
+  );
+  expect(fresh.headers["x-session-changed"]).toBeUndefined();
+  const headers = { ...current, ...previous };
+  for (const response of [
+    await get("/api/projects", headers),
+    await get("/auth/session", headers),
+    await post("/auth/preferences", {
+      ...headers,
+      ...json,
+      "x-csrf-token": fresh.json().csrf,
+    }),
+  ]) {
+    expect(response.statusCode).toBe(403);
+    expect(response.headers["x-session-changed"]).toBe("1");
+    expect(response.headers["x-session-renewed"]).toBe("1");
+    expect(response.headers["x-session-view"]).toBeUndefined();
+    expect(response.cookies).toHaveLength(0);
+    expect(response.json().error.code).toBe("forbidden");
+  }
+  const other = sessions.issue("issuer", "subject");
+  sessions.confirmBrowserReady(other);
+  const unrelated = await get("/api/projects", {
+    ...browser(other),
+    ...previous,
+  });
+  expect(unrelated.statusCode).toBe(403);
+  expect(unrelated.headers["x-session-renewed"]).toBeUndefined();
+  sessions.revoke(old);
+  const revoked = await get("/api/projects", headers);
+  expect(revoked.statusCode).toBe(403);
+  expect(revoked.headers["x-session-renewed"]).toBeUndefined();
+  expect((await get("/api/projects", current)).statusCode).toBe(200);
+});
+
+it("T03 · an active document cannot silently follow a shared cookie to a different account", async () => {
+  const first = browser(sessions.issue("issuer", "first"));
+  const session = await get("/auth/session", first);
+  const view = session.headers["x-session-view"];
+  expect(typeof view).toBe("string");
+  const previous = { "x-session-view": String(view) };
+  expect(
+    (await get("/api/projects", { ...first, ...previous })).statusCode,
+  ).toBe(200);
+  const login = await get("/auth/google/callback", {
+    ...first,
+    cookie: first.cookie + "; __Host-sentrybox-login=" + binding,
+  });
+  const id = login.cookies.find(
+    (item) => item.name === "__Host-sentrybox",
+  )!.value;
+  const next = browser(id);
+  for (const path of ["/api/projects", "/auth/session"]) {
+    const response = await get(path, { ...next, ...previous });
+    expect(response.statusCode).toBe(403);
+    expect(response.headers["x-session-changed"]).toBe("1");
+    expect(response.headers["x-session-renewed"]).toBeUndefined();
+    expect(response.cookies).toHaveLength(0);
+  }
+  const current = await get("/auth/session", next);
+  expect(current.headers["x-session-changed"]).toBe("1");
+  // Headers may reach a browser that closes before it receives the body.
+  expect((await get("/auth/session", next)).headers["x-session-changed"]).toBe(
+    "1",
+  );
+  const confirmation = {
+    ...next,
+    ...json,
+    "x-session-view": String(current.headers["x-session-view"]),
+    "x-csrf-token": current.json().csrf,
+  };
+  expect(
+    (await post("/auth/session/ready", { ...confirmation, ...previous }))
+      .statusCode,
+  ).toBe(403);
+  expect((await get("/auth/session", next)).headers["x-session-changed"]).toBe(
+    "1",
+  );
+  for (let i = 0; i < 2; i++) {
+    const ready = await post("/auth/session/ready", confirmation);
+    expect(ready.statusCode).toBe(204);
+    expect(ready.headers["cache-control"]).toBe("no-store");
+    expect(
+      (await get("/auth/session", next)).headers["x-session-changed"],
+    ).toBeUndefined();
+  }
+  expect(current.headers["x-session-view"] === view).toBe(false);
+  const denied = await post("/auth/logout", {
+    ...next,
+    ...json,
+    ...previous,
+    "x-csrf-token": current.json().csrf,
+  });
+  expect(denied.statusCode).toBe(403);
+  expect(denied.headers["x-session-changed"]).toBe("1");
+  expect((await get("/auth/session", browser(id))).statusCode).toBe(200);
 });
 it.each([
   ["expired", "expired"],
@@ -305,16 +539,17 @@ it.each([
   expect(response.headers["referrer-policy"]).toBe("no-referrer");
 });
 
-it("shares CSRF per session, denies wrong Origin and missing JSON, and isolates revocation by subject", async () => {
+it("shares CSRF per session, denies wrong Origin and missing JSON", async () => {
   const one = await login();
   const two = await login();
-  const unrelated = browser(sessions.issue("issuer", "another"));
   expect((await get("/auth/session", one)).json().csrf).toBe(
     one["x-csrf-token"],
   );
   expect(two["x-csrf-token"]).not.toBe(one["x-csrf-token"]);
   for (const url of [
     "/auth/activity",
+    "/auth/preferences",
+    "/auth/session/ready",
     "/auth/logout",
     "/auth/logout-all",
     "/api/issues/1/resolve",
@@ -332,21 +567,30 @@ it("shares CSRF per session, denies wrong Origin and missing JSON, and isolates 
     ).toBe(415);
     expect((await post(url, { ...browser(), ...json })).statusCode).toBe(403);
   }
-  const logout = await post("/auth/logout", one);
-  expect(logout.statusCode).toBe(204);
-  expect(logout.cookies[0]).toMatchObject({
-    name: "__Host-sentrybox",
-    maxAge: 0,
-  });
-  expect((await get("/auth/session", one)).statusCode).toBe(401);
-  expect((await get("/auth/session", two)).statusCode).toBe(200);
-  const third = await login();
-  const all = await post("/auth/logout-all", two);
-  expect(all.statusCode).toBe(204);
-  expect(all.cookies[0]).toMatchObject({ name: "__Host-sentrybox", maxAge: 0 });
-  expect((await get("/auth/session", third)).statusCode).toBe(401);
-  expect((await get("/auth/session", unrelated)).statusCode).toBe(200);
 });
+
+it.each(["/auth/logout", "/auth/logout-all"])(
+  "T05 · Rozdzielenie dwóch wylogowań — %s respects A1, A2 and B1",
+  async (path) => {
+    const a1 = await login();
+    const a2 = await login();
+    const b1 = browser(sessions.issue("issuer", "another"));
+    const response = await post(path, a1);
+    expect(response.statusCode).toBe(204);
+    expect(response.cookies[0]).toMatchObject({
+      name: "__Host-sentrybox",
+      maxAge: 0,
+    });
+    for (const resource of ["/api/projects", "/auth/session"]) {
+      expect((await get(resource, a1)).statusCode).toBe(401);
+      expect((await get(resource, a2)).statusCode).toBe(
+        path === "/auth/logout-all" ? 401 : 200,
+      );
+      expect((await get(resource, b1)).statusCode).toBe(200);
+    }
+    expect((await post(path, a1)).statusCode).toBe(401);
+  },
+);
 
 it("keeps polling idle and extends only a valid activity request", async () => {
   const idle = await login();
@@ -581,4 +825,202 @@ it("signals stale CSRF distinctly so a tab can refresh its token", async () => {
   });
   expect(response.statusCode).toBe(403);
   expect(response.headers["x-csrf-refresh"]).toBe("required");
+});
+
+function saveSettings(headers: Record<string, string>, patch: unknown) {
+  return app.inject({
+    method: "POST",
+    url: "/auth/preferences",
+    headers,
+    payload: JSON.stringify(patch),
+  });
+}
+
+it("T07 · Preferences follow the issuer and subject across sessions and both logout actions", async () => {
+  const account = () => browser(sessions.issue("issuer", "operator-a"));
+  const one = await login(account());
+  const two = await login(account());
+  const preferences = async (headers: Record<string, string>) =>
+    (await get("/auth/session", headers)).json().preferences;
+  expect(await preferences(one)).toBeNull();
+  const changes = await Promise.all([
+    saveSettings(one, { theme: "dark" }),
+    saveSettings(two, { lastScope: "project=shop" }),
+  ]);
+  for (const response of changes) {
+    expect(response.statusCode).toBe(204);
+    expect(response.headers["cache-control"]).toBe("no-store");
+    expect(response.body).toBe("");
+  }
+  expect((await saveSettings(one, { expanded: false })).statusCode).toBe(204);
+  expect((await post("/auth/logout", one)).statusCode).toBe(204);
+  expect((await saveSettings(one, { theme: "light" })).statusCode).toBe(401);
+  for (const other of [
+    browser(sessions.issue("issuer", "operator-b")),
+    browser(sessions.issue("another", "operator-a")),
+  ])
+    expect(await preferences(other)).toBeNull();
+  expect((await post("/auth/logout-all", two)).statusCode).toBe(204);
+  const a = await login(account());
+  expect(await preferences(a)).toEqual({
+    theme: "dark",
+    expanded: false,
+    lastScope: "project=shop",
+  });
+  for (const lastScope of [
+    "scope=all",
+    "scope=set&project=shop&project=shop-api",
+    null,
+  ]) {
+    expect((await saveSettings(a, { lastScope })).statusCode).toBe(204);
+    expect(await preferences(a)).toEqual({
+      theme: "dark",
+      expanded: false,
+      lastScope,
+    });
+  }
+  expect(
+    database.serialize().includes(Buffer.from("operator_preferences")),
+  ).toBe(false);
+});
+
+it("T07 · rejects extra data and noncanonical scopes atomically, on the Google operator listener only", async () => {
+  const customer = await login(browser(sessions.issue("issuer", "strict")));
+  for (const patch of [
+    null,
+    [],
+    {},
+    { theme: "blue" },
+    { expanded: 1 },
+    { theme: "dark", issuer: "other" },
+    { sub: "other" },
+    { archive: [] },
+    { views: [] },
+    { query: "synthetic" },
+    { form: {} },
+    ...[
+      "project=shop&query=synthetic",
+      "scope=all&project=shop",
+      "project=shop&status=open",
+      "project=shop&project=shop-api",
+      "project=shop&scope=set&project=shop-api",
+      "scope=set&project=shop",
+      "scope=set&project=shop&project=shop",
+      "scope=set" +
+        Array.from({ length: 21 }, (_, i) => "&project=p" + i).join(""),
+      "project=%73hop",
+      "project=shop&",
+      "project=shop/other",
+      "project=",
+      "project=" + "x".repeat(129),
+      true,
+    ].map((lastScope) => ({ theme: "light", lastScope })),
+  ])
+    expect((await saveSettings(customer, patch)).statusCode).toBe(400);
+  expect((await get("/auth/session", customer)).json().preferences).toBeNull();
+  expect((await saveSettings(validHost, { theme: "dark" })).statusCode).toBe(
+    401,
+  );
+  for (const client of clients)
+    expect(
+      (await saveSettings({ ...machine(client), ...json }, { theme: "dark" }))
+        .statusCode,
+    ).toBe(403);
+  expect(
+    (
+      await worker.inject({
+        method: "POST",
+        url: "/auth/preferences",
+        headers: customer,
+        payload: { theme: "dark" },
+      })
+    ).statusCode,
+  ).toBe(403);
+  const stale = (await get("/auth/session", browser())).headers[
+    "x-session-view"
+  ];
+  const denied = await saveSettings(
+    { ...customer, "x-session-view": String(stale) },
+    { theme: "dark" },
+  );
+  expect(denied.statusCode).toBe(403);
+  expect(denied.headers["x-session-changed"]).toBe("1");
+  expect((await get("/auth/session", customer)).json().preferences).toBeNull();
+});
+
+it("T07 · preference writes require a live session and the protected store survives reopening", () => {
+  const path = join(root, "preferences.sqlite");
+  let time = 0;
+  const store = openSessions(path, () => time);
+  try {
+    const id = store.issue("issuer", "operator");
+    expect(store.savePreferences(id, { lastScope: "project=shop" })).toBe(true);
+    time += 7 * 86400000;
+    expect(store.savePreferences(id, { theme: "dark" })).toBe(false);
+    expect(store.preferences(id)).toBeNull();
+    store.clear();
+  } finally {
+    store.close();
+  }
+  const reopened = openSessions(path, () => time);
+  try {
+    const id = reopened.issue("issuer", "operator");
+    expect(reopened.preferences(id)).toEqual({
+      theme: "system",
+      expanded: true,
+      lastScope: "project=shop",
+    });
+    reopened.revoke(id);
+    expect(reopened.savePreferences(id, { theme: "dark" })).toBe(false);
+  } finally {
+    reopened.close();
+  }
+});
+
+it("T07 · only a live operator document can acknowledge local cleanup, without extending idle time", async () => {
+  const customer = await login(browser(sessions.issue("issuer", "cleanup")));
+  const path = "/auth/session/ready";
+  const session = await get("/auth/session", customer);
+  const headers = {
+    ...customer,
+    "x-session-view": String(session.headers["x-session-view"]),
+  };
+  expect((await post(path, customer)).statusCode).toBe(403);
+  expect((await post(path, validHost)).statusCode).toBe(401);
+  for (const client of clients)
+    expect((await post(path, { ...machine(client), ...json })).statusCode).toBe(
+      403,
+    );
+  expect(
+    (await worker.inject({ method: "POST", url: path, headers, payload: "{}" }))
+      .statusCode,
+  ).toBe(403);
+  now += 6 * 86400000;
+  expect((await post(path, headers)).statusCode).toBe(204);
+  now += 86400000;
+  expect((await get("/auth/session", headers)).statusCode).toBe(401);
+  expect((await post(path, headers)).statusCode).toBe(401);
+});
+
+it("T07 · pending and confirmed browser cleanup survive reopening and follow their session only", () => {
+  const path = join(root, "browser-ready.sqlite");
+  const store = openSessions(path, () => 0);
+  const a = store.issue("issuer", "operator");
+  const b = store.issue("issuer", "operator");
+  try {
+    expect(store.browserReady(a)).toBe(false);
+    expect(store.confirmBrowserReady(a)).toBe(true);
+  } finally {
+    store.close();
+  }
+  const reopened = openSessions(path, () => 0);
+  try {
+    expect(reopened.browserReady(a)).toBe(true);
+    expect(reopened.browserReady(b)).toBe(false);
+    reopened.revoke(a);
+    expect(reopened.browserReady(a)).toBe(false);
+    expect(reopened.confirmBrowserReady(a)).toBe(false);
+  } finally {
+    reopened.close();
+  }
 });

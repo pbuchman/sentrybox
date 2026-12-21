@@ -1,5 +1,5 @@
 import {
-  useEffect,
+  useId,
   useLayoutEffect,
   useRef,
   useState,
@@ -7,10 +7,24 @@ import {
 } from "react";
 import { usePreferences } from "../preferences.js";
 import { scopeSlugs, type Scope } from "../project-scope.js";
-import type { ProjectNavigation } from "../use-project-catalogue.js";
+import {
+  allProjectCount,
+  projectCount,
+  type ProjectNavigation,
+} from "../use-project-catalogue.js";
 import { Icon } from "./icons.js";
 
+export function countDescription(count: number | undefined): string {
+  if (count === undefined) return "Count unavailable";
+  const label =
+    count === 1
+      ? "1 retained open issue"
+      : String(count) + " retained open issues";
+  return label + ", including those hidden on this browser";
+}
+
 interface PickerProps {
+  readonly variant?: "rail" | "primary";
   readonly navigation: ProjectNavigation;
   readonly scope: Scope | null;
   readonly apply: (scope: Scope) => void;
@@ -26,7 +40,11 @@ export function ProjectPicker(props: PickerProps): ReactElement {
   return (
     <>
       <button
-        className="rail-tool choose-projects"
+        className={
+          props.variant === "primary"
+            ? "button button-primary"
+            : "rail-tool choose-projects"
+        }
         ref={trigger}
         title="Choose projects"
         aria-label="Choose projects"
@@ -49,23 +67,15 @@ function Chooser({
   close,
 }: PickerProps & { close: () => void }) {
   const { prefs, change } = usePreferences();
-  const { countsFor, countRevision, items } = navigation;
+  const { counts, items } = navigation;
+  const total = allProjectCount(items, counts);
   const modal = useRef<HTMLDialogElement>(null);
+  const heading = useId();
   const [text, setText] = useState("");
   const [selected, setSelected] = useState<readonly string[]>(() =>
     scope ? scopeSlugs(scope) : [],
   );
   const [all, setAll] = useState(scope?.kind === "all");
-  const [snapshot, setSnapshot] = useState<{
-    countsFor: ProjectNavigation["countsFor"];
-    countRevision: number;
-    value: Record<string, number> | null;
-  } | null>(null);
-  const current =
-    snapshot?.countsFor === countsFor &&
-    snapshot.countRevision === countRevision;
-  const counts = current ? snapshot.value : undefined;
-  const failed = counts === null;
   useLayoutEffect(() => {
     const panel = modal.current!;
     if (typeof panel.showModal === "function") panel.showModal();
@@ -73,19 +83,6 @@ function Chooser({
     panel.querySelector("input")?.focus();
     return () => panel.close?.();
   }, []);
-  useEffect(() => {
-    const controller = new AbortController();
-    const { signal } = controller;
-    void countsFor(signal)
-      .then((value) => {
-        if (!signal.aborted) setSnapshot({ countsFor, countRevision, value });
-      })
-      .catch(() => {
-        if (!signal.aborted)
-          setSnapshot({ countsFor, countRevision, value: null });
-      });
-    return () => controller.abort();
-  }, [countsFor, countRevision]);
   const search = text.toLowerCase().trim();
   const options = (items ?? []).filter((p) =>
     [p.slug, p.name].some((value) => value.toLowerCase().includes(search)),
@@ -107,7 +104,7 @@ function Chooser({
   return (
     <dialog
       className="project-picker"
-      aria-labelledby="chooser-title"
+      aria-labelledby={heading}
       ref={modal}
       onCancel={(event) => {
         event.preventDefault();
@@ -121,7 +118,7 @@ function Chooser({
       }}
     >
       <div className="dialog-heading">
-        <h2 id="chooser-title">Choose projects</h2>
+        <h2 id={heading}>Choose projects</h2>
         <button
           className="button"
           type="button"
@@ -141,6 +138,8 @@ function Chooser({
       <label className="project-all">
         <input
           type="checkbox"
+          aria-label="All projects"
+          aria-description={countDescription(total)}
           checked={all}
           onChange={(e) => {
             setAll(e.target.checked);
@@ -148,16 +147,23 @@ function Chooser({
           }}
         />{" "}
         All projects
+        <span className="project-count">{total ?? "—"}</span>
       </label>
       <p>
-        Counts show retained open issues, including locally archived ones.{" "}
-        {failed ? "Counts unavailable." : null}
+        Counts show retained open issues, including those hidden on this
+        browser.{" "}
+        {counts === null
+          ? "Counts unavailable."
+          : counts && total === undefined
+            ? "Some counts unavailable."
+            : null}
       </p>
       <div className="project-options">
         {!options.length ? <p>No projects found</p> : null}
         {options
           .toSorted((a, b) => rank(a.slug) - rank(b.slug))
           .map((p) => {
+            const count = projectCount(counts, p.slug);
             const favourite = prefs.favourites.includes(p.slug);
             const active = selected.includes(p.slug);
             return (
@@ -166,6 +172,12 @@ function Chooser({
                   <input
                     type="checkbox"
                     aria-label={p.name}
+                    aria-description={
+                      p.slug +
+                      (p.enabled ? "" : " · Disabled") +
+                      " · " +
+                      countDescription(count)
+                    }
                     checked={active}
                     disabled={!active && selected.length >= 20}
                     onChange={() => {
@@ -185,11 +197,7 @@ function Chooser({
                       {prefs.recent.includes(p.slug) ? " · Recent" : ""}
                     </small>
                   </span>
-                  <span className="project-count">
-                    {counts && Object.hasOwn(counts, p.slug)
-                      ? counts[p.slug]
-                      : "—"}
-                  </span>
+                  <span className="project-count">{count ?? "—"}</span>
                 </label>
                 <button
                   type="button"

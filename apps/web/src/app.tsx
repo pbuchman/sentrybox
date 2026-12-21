@@ -1,17 +1,23 @@
 import { readReturnPoint } from "./return-point.js";
+import { consoleQuery } from "./issue-query.js";
 import { scopeParams, scopeSlugs, type Scope } from "./project-scope.js";
 import {
   PreferencesContext,
   usePreferenceState,
+  type AccountPreferencePort,
   type Source,
 } from "./preferences.js";
 import { flushSync } from "react-dom";
 import { useBatchGate } from "./use-batch-gate.js";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { createApiClient, type OperatorApi } from "./api/client.js";
+import type { Viewer } from "./api/session.js";
+import { AccountContext } from "./components/account-menu.js";
+import { ProjectScroll } from "./components/app-shell.js";
 import { CreateProjectDialog } from "./components/create-project-dialog.js";
 import {
   useProjectCatalogue,
+  useProjectCounts,
   type ProjectNavigation,
 } from "./use-project-catalogue.js";
 import { IssueDetail } from "./routes/issue-detail.js";
@@ -20,6 +26,8 @@ import "./styles/tokens.css";
 import "./styles/app.css";
 
 interface AppProps {
+  readonly viewer?: Viewer | null;
+  readonly accountPreferences?: AccountPreferencePort;
   readonly logout?: (all: boolean) => Promise<void>;
   readonly api?: OperatorApi;
   readonly source?: Source;
@@ -41,58 +49,66 @@ interface IssueRoute {
 }
 
 export function App(props: AppProps) {
-  const [leaving, setLeaving] = useState<"pending" | "failed" | null>(null);
-  const logout = (all: boolean) => {
-    if (!props.logout || leaving === "pending") return;
-    setLeaving("pending");
-    void props.logout(all).catch(() => setLeaving("failed"));
-  };
+  const projectScroll = useRef(0);
+  const logoutPending = useRef(false);
+  const [leaving, setLeaving] = useState<{
+    all: boolean;
+    failed: boolean;
+  } | null>(null);
+  async function logout(all: boolean) {
+    if (!props.logout || logoutPending.current) return;
+    logoutPending.current = true;
+    setLeaving({ all, failed: false });
+    try {
+      await props.logout(all);
+    } catch {
+      logoutPending.current = false;
+      setLeaving({ all, failed: true });
+    }
+  }
+  if (leaving) {
+    return (
+      <main className="standalone-state">
+        {leaving.failed ? (
+          <>
+            <p role="alert">Sign-out could not be confirmed</p>
+            <p>
+              {leaving.all
+                ? "Retry logging out of SentryBox on all devices."
+                : "Retry logging out of this session."}
+            </p>
+            <button
+              type="button"
+              className="button"
+              onClick={() => void logout(leaving.all)}
+            >
+              Retry
+            </button>
+          </>
+        ) : (
+          <p role="status">Signing out…</p>
+        )}
+      </main>
+    );
+  }
   return (
-    <>
-      {props.logout ? (
-        <nav
-          className="toolbar-actions"
-          aria-label="Session"
-          style={{
-            justifyContent: "flex-end",
-            flexWrap: "wrap",
-            padding: "6px 12px",
-          }}
-        >
-          <button
-            className="button button-quiet"
-            type="button"
-            disabled={leaving === "pending"}
-            onClick={() => logout(false)}
-          >
-            Log out
-          </button>
-          <button
-            className="button button-quiet"
-            type="button"
-            disabled={leaving === "pending"}
-            onClick={() => logout(true)}
-          >
-            Log out everywhere
-          </button>
-        </nav>
-      ) : null}
-      {leaving === null ? (
+    <AccountContext
+      value={props.logout ? { viewer: props.viewer ?? null, logout } : null}
+    >
+      <ProjectScroll value={projectScroll}>
         <Application key={props.source ?? "live"} {...props} />
-      ) : leaving === "pending" ? (
-        <p role="status">Signing out…</p>
-      ) : (
-        <p role="alert">Sign-out could not be confirmed. Try again.</p>
-      )}
-    </>
+      </ProjectScroll>
+    </AccountContext>
   );
 }
+
 function Application({
   api: suppliedApi,
+  accountPreferences,
   readOnly = false,
   source = "live",
 }: AppProps) {
-  const preferences = usePreferenceState(source);
+  const preferences = usePreferenceState(source, accountPreferences);
   const batchGate = useBatchGate();
   const { invalidate } = batchGate;
   const api = useMemo(() => suppliedApi ?? createApiClient(), [suppliedApi]);
@@ -105,9 +121,6 @@ function Application({
     useState<HTMLButtonElement | null>(null);
   const catalogue = useProjectCatalogue(api);
   const canCreate = !readOnly && catalogue.enabled;
-  useEffect(() => {
-    if (!canCreate) setProjectTrigger(null);
-  }, [canCreate]);
   function applyScope(scope: Scope) {
     const next = scopeParams(scope);
     const slugs = scopeSlugs(scope);
@@ -116,16 +129,19 @@ function Application({
       recent: [...new Set([...slugs, ...recent])].slice(0, 12),
     }));
     next.set("status", "unresolved");
-    navigate("/?" + next.toString());
+    navigate("/?" + consoleQuery(next));
   }
   const [countRevision, setCountRevision] = useState(0);
   const invalidateCounts = useCallback(() => {
     setCountRevision((previous) => previous + 1);
   }, []);
   const projectNavigation: ProjectNavigation = {
-    countRevision,
+    counts: useProjectCounts(
+      api.projectCounts,
+      countRevision,
+      catalogue.unavailable ? null : catalogue.items,
+    ),
     invalidateCounts,
-    countsFor: api.projectCounts,
     apply: applyScope,
     items: catalogue.items,
     unavailable: catalogue.unavailable,
@@ -136,6 +152,7 @@ function Application({
     setProjectTrigger(null);
     requestAnimationFrame(() => {
       if (projectTrigger?.isConnected) projectTrigger.focus();
+      else document.querySelector<HTMLElement>("#main-content h1")?.focus();
     });
   };
   const focusOnRoute = useRef(issueRoute(location) !== null);
@@ -241,10 +258,12 @@ function Application({
           onNavigate={navigate}
         />
       )}
-      {canCreate && projectTrigger !== null ? (
+      {projectTrigger !== null ? (
         <CreateProjectDialog
           api={api}
+          canCreate={canCreate}
           onCreated={catalogue.mergeCreated}
+          onReceived={invalidateCounts}
           onDismiss={dismissCreate}
           onOpenProject={(slug) => applyScope({ kind: "single", slug })}
         />
@@ -283,7 +302,7 @@ function issueRoute(location: LocationState): IssueRoute | null {
     typeof stored === "string" && stored.startsWith("/?")
       ? stored
       : query.has("project") || query.has("scope")
-        ? "/?" + query.toString()
+        ? "/?" + consoleQuery(query, location.search)
         : undefined;
   return { issueId: Number(issueId), eventId, returnPath };
 }

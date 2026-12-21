@@ -3,6 +3,7 @@ import type {
   Facets,
   IssueListItem,
   OperatorApi,
+  IngestState,
   Project,
 } from "./client.js";
 import {
@@ -14,6 +15,7 @@ import {
 export const demoClock = () => new Date("2026-07-30T12:00:00.000Z");
 type Match = { readonly issue: IssueListItem; readonly event: EventSummary };
 interface Data {
+  ingestStates?: ReadonlyMap<string, IngestState>;
   projects: readonly Project[];
   issues: () => readonly IssueListItem[];
   events: (id: number) => readonly EventSummary[];
@@ -276,8 +278,15 @@ function byTime(a: EventSummary, b: EventSummary) {
 
 export function fixtureReads(
   data: Data,
-): Pick<OperatorApi, "operatorIssues" | "operatorHistory" | "projectCounts"> {
+): Pick<
+  OperatorApi,
+  "operatorIssues" | "operatorHistory" | "projectCounts" | "ingestState"
+> {
   return {
+    async ingestState(id, signal) {
+      signal.throwIfAborted();
+      return data.ingestStates?.get(id) ?? "unknown";
+    },
     async projectCounts(signal) {
       signal.throwIfAborted();
       return Object.fromEntries(

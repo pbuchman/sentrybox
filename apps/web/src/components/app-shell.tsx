@@ -1,12 +1,30 @@
-import { ShortcutHelp } from "./shortcut-help.js";
-import { useRef, type ReactNode } from "react";
+import { AccountMenu } from "./account-menu.js";
+import { PreferenceSaveWarning } from "./account-settings.js";
+import {
+  createContext,
+  useContext,
+  useLayoutEffect,
+  useMemo,
+  useRef,
+  useState,
+  type RefObject,
+  type ReactNode,
+} from "react";
 import type { SystemStatus } from "../api/client.js";
-import type { ProjectNavigation } from "../use-project-catalogue.js";
+import {
+  allProjectCount,
+  projectCount,
+  type ProjectNavigation,
+} from "../use-project-catalogue.js";
+import type { ProjectEntry } from "../api/project-contract.js";
 import { scopeSlugs, scopeLabel, type ScopeState } from "../project-scope.js";
 import { useMedia } from "./use-media.js";
-import { ProjectPicker } from "./project-picker.js";
+import { countDescription, ProjectPicker } from "./project-picker.js";
 import { usePreferences } from "../preferences.js";
 import { CubeMark, Icon } from "./icons.js";
+
+// Routes remount their shell. Keep only the rail position for this open app.
+export const ProjectScroll = createContext<RefObject<number> | null>(null);
 
 interface AppShellProps {
   readonly navigation: ProjectNavigation;
@@ -25,9 +43,38 @@ export function AppShell({
   children,
 }: AppShellProps) {
   const { prefs, change, failed, source } = usePreferences();
-  const { apply } = navigation;
+  const { apply, counts, items } = navigation;
   const mobile = useMedia("(max-width: 760px)");
-  const projects = navigation.items ?? [];
+  const projects = items ?? [];
+  const total = allProjectCount(items, counts);
+  const marks = useMemo(() => projectMarks(items ?? []), [items]);
+  const nameCounts = useMemo(() => {
+    const counts = new Map<string, number>();
+    for (const { name } of items ?? [])
+      counts.set(name, (counts.get(name) ?? 0) + 1);
+    return counts;
+  }, [items]);
+  const [hint, setHint] = useState<{ title: string; top: number } | null>(null);
+  function showHint(button: HTMLButtonElement | null) {
+    const bounds = list.current?.getBoundingClientRect();
+    const target = button?.getBoundingClientRect();
+    if (
+      !button ||
+      !target ||
+      !bounds ||
+      target.bottom <= bounds.top ||
+      target.top >= bounds.bottom
+    ) {
+      setHint(null);
+      return;
+    }
+    setHint({ title: button.title, top: target.top });
+  }
+  const scroll = useContext(ProjectScroll);
+  const list = useRef<HTMLUListElement>(null);
+  useLayoutEffect(() => {
+    if (list.current && scroll) list.current.scrollTop = scroll.current;
+  }, [scroll, mobile, prefs.expanded, projects.length]);
   const selected = state.scope ? scopeSlugs(state.scope) : [];
   const healthy =
     system?.status === "ok" &&
@@ -42,29 +89,67 @@ export function AppShell({
       inert={inert}
     >
       <aside className="project-rail" aria-label="Project navigation">
-        <a className="brand" href="/" aria-label="SentryBox">
-          <CubeMark variant="dark" />
-          <span>SentryBox</span>
-        </a>
-        <button
-          type="button"
-          className="rail-tool rail-collapse"
-          aria-expanded={prefs.expanded}
-          aria-label={
-            prefs.expanded ? "Collapse navigation" : "Expand navigation"
-          }
-          title={prefs.expanded ? "Collapse navigation" : "Expand navigation"}
-          onClick={() => change({ expanded: !prefs.expanded })}
-        >
-          <Icon name="panel" size={18} />
-          <span>Collapse navigation</span>
-        </button>
+        <div className="rail-heading">
+          <a className="brand" href="/" aria-label="SentryBox">
+            <CubeMark variant="dark" />
+            <span>SentryBox</span>
+          </a>
+          <button
+            type="button"
+            className="rail-tool rail-collapse"
+            aria-expanded={prefs.expanded}
+            aria-label={
+              prefs.expanded ? "Collapse navigation" : "Expand navigation"
+            }
+            title={prefs.expanded ? "Collapse navigation" : "Expand navigation"}
+            onClick={() => change({ expanded: !prefs.expanded })}
+          >
+            <Icon name="panel" size={18} />
+          </button>
+        </div>
         <nav className="project-navigation" aria-label="Projects">
-          <ProjectPicker
-            navigation={navigation}
-            scope={state.scope}
-            apply={apply}
-          />
+          <div className="project-tools">
+            <ProjectPicker
+              navigation={navigation}
+              scope={state.scope}
+              apply={apply}
+            />
+            {navigation.onCreate && projects.length > 0 ? (
+              <button
+                type="button"
+                aria-label="New project"
+                className="rail-tool new-project-button"
+                title="New project"
+                onClick={(e) => navigation.onCreate?.(e.currentTarget)}
+              >
+                <svg
+                  width="18"
+                  height="18"
+                  viewBox="0 0 24 24"
+                  aria-hidden="true"
+                  stroke="currentColor"
+                  strokeWidth="1.75"
+                  strokeLinecap="round"
+                >
+                  <path d="M4 12h16M12 4v16" />
+                </svg>
+              </button>
+            ) : null}
+          </div>
+          {projects.length > 0 ? (
+            <button
+              type="button"
+              className="all-projects"
+              aria-label="All projects"
+              aria-description={countDescription(total)}
+              aria-current={state.scope?.kind === "all" ? "page" : undefined}
+              onClick={() => apply({ kind: "all" })}
+            >
+              <Icon name="box" size={18} />
+              <span>All{!mobile && prefs.expanded ? " projects" : ""}</span>
+              <span className="project-count">{total ?? "—"}</span>
+            </button>
+          ) : null}
           {mobile ? (
             <select
               aria-label="Active project"
@@ -74,73 +159,86 @@ export function AppShell({
             >
               {state.scope?.kind !== "single" ? (
                 <option value="" disabled>
-                  {scopeLabel(state)}
+                  {state.scope?.kind === "all" &&
+                  projects.some((p) => p.enabled)
+                    ? "Select project"
+                    : scopeLabel(state)}
                 </option>
               ) : null}
               {projects.map((p) => (
                 <option key={p.id} value={p.slug}>
                   {p.name}
+                  {nameCounts.get(p.name) === 1 ? "" : " · " + p.slug}
                   {p.enabled ? "" : " (disabled)"}
                 </option>
               ))}
             </select>
-          ) : null}
-          {navigation.onCreate ? (
-            <button
-              type="button"
-              aria-label="New project"
-              className="rail-tool new-project-button"
-              title="New project"
-              onClick={(e) => navigation.onCreate?.(e.currentTarget)}
+          ) : (
+            <ul
+              ref={list}
+              onScroll={(event) => {
+                if (scroll) scroll.current = event.currentTarget.scrollTop;
+                // Keyboard focus can scroll a shortcut into view after focus.
+                showHint(event.currentTarget.querySelector("button:focus"));
+              }}
             >
-              <svg
-                width="18"
-                height="18"
-                viewBox="0 0 24 24"
-                aria-hidden="true"
-                stroke="currentColor"
-                strokeWidth="1.75"
-                strokeLinecap="round"
-              >
-                <path d="M4 12h16M12 4v16" />
-              </svg>
-              <span>New project</span>
-            </button>
-          ) : null}
-          {mobile ? null : (
-            <>
-              <h2>Projects</h2>
-              <ul>
-                {projects.map((p) => {
-                  const active = selected.includes(p.slug);
-                  const name = p.name + (p.enabled ? "" : " (disabled)");
-                  return (
-                    <li key={p.id}>
-                      <button
-                        className={
-                          active ? "project-link is-active" : "project-link"
-                        }
-                        type="button"
-                        aria-label={name}
-                        title={name + " · " + p.slug}
-                        aria-current={active ? "page" : undefined}
-                        onClick={() => apply({ kind: "single", slug: p.slug })}
-                      >
-                        <span className="project-avatar" aria-hidden="true">
-                          {Array.from(p.name)[0]?.toUpperCase()}
-                        </span>
+              {projects.map((p, index) => {
+                const active = selected.includes(p.slug);
+                const name = p.name + (p.enabled ? "" : " (disabled)");
+                const count = projectCount(counts, p.slug);
+                const title = name + " · " + p.slug;
+                return (
+                  <li key={p.id}>
+                    <button
+                      className={
+                        active ? "project-link is-active" : "project-link"
+                      }
+                      type="button"
+                      aria-label={name}
+                      title={title}
+                      aria-description={
+                        p.slug + " · " + countDescription(count)
+                      }
+                      aria-current={active ? "page" : undefined}
+                      onMouseEnter={(e) => showHint(e.currentTarget)}
+                      onFocus={(e) => showHint(e.currentTarget)}
+                      onMouseLeave={() => setHint(null)}
+                      onBlur={() => setHint(null)}
+                      onKeyDown={(e) => {
+                        if (e.key === "Escape") setHint(null);
+                      }}
+                      onClick={() => apply({ kind: "single", slug: p.slug })}
+                    >
+                      <span className="project-avatar" aria-hidden="true">
+                        {marks[index]}
+                      </span>
+                      <span className="project-name">
                         <span>{name}</span>
-                      </button>
-                    </li>
-                  );
-                })}
-              </ul>
-            </>
+                        {name === p.slug ? null : <small>{p.slug}</small>}
+                      </span>
+                      <span className="project-count">{count ?? "—"}</span>
+                    </button>
+                    {hint?.title === title ? (
+                      <span
+                        role="tooltip"
+                        className="project-hint"
+                        style={{
+                          top:
+                            "clamp(8px, " +
+                            String(hint.top) +
+                            "px, 100dvh - 160px)",
+                        }}
+                      >
+                        {title}
+                      </span>
+                    ) : null}
+                  </li>
+                );
+              })}
+            </ul>
           )}
         </nav>
         {queueStatus}
-        <ShortcutHelp />
-        <Appearance />
         <div
           title={label}
           className={healthy ? "system-state is-healthy" : "system-state"}
@@ -149,6 +247,7 @@ export function AppShell({
           <Icon name={healthy ? "check-circle" : "error"} size={18} />
           <span>{label}</span>
         </div>
+        <AccountMenu />
       </aside>
       <div className="product-main">
         {source === "fixture" ? (
@@ -161,9 +260,51 @@ export function AppShell({
             Local preferences unavailable or not saved. Check browser storage.
           </div>
         ) : null}
+        <PreferenceSaveWarning />
         {children}
       </div>
     </div>
+  );
+}
+
+function projectMarks(projects: readonly ProjectEntry[]): string[] {
+  const frequency = new Map<string, number>();
+  const choices = projects.map(({ slug, name }) => {
+    const parts = slug.toUpperCase().split("-").filter(Boolean);
+    // Only whole words in the slug or name indicate an environment.
+    const environment = [
+      ...parts,
+      ...name.toUpperCase().split(/[\s._-]+/u),
+    ].find((part) => part === "DEV" || part === "PROD");
+    const stem = parts.filter((part) => part !== environment);
+    const candidates = new Set<string>();
+    const initial = Array.from(name.trim())[0]?.toUpperCase();
+    if (environment) candidates.add(environment);
+    else if (initial) candidates.add(initial);
+    const add = (fragment: string) => {
+      if (fragment)
+        candidates.add(
+          environment ? fragment + "-" + environment.charAt(0) : fragment,
+        );
+    };
+    for (const word of stem.toReversed()) {
+      if (!environment && word.length <= 4) add(word);
+      add(word.slice(0, 2));
+      add(word.slice(-2));
+    }
+    // Distinguish shared prefixes and suffixes by trying internal pairs.
+    const compact = stem.join("");
+    for (let i = 1; i < compact.length - 1; i++) add(compact.slice(i, i + 2));
+    for (const mark of candidates)
+      frequency.set(mark, (frequency.get(mark) ?? 0) + 1);
+    return [...candidates];
+  });
+  // If every fragment collides, use the stable project identifier. Never
+  // tie a shortcut to its position in a mutable catalogue.
+  return choices.map(
+    (marks, index) =>
+      marks.find((mark) => frequency.get(mark) === 1) ??
+      "#" + projects[index]!.id,
   );
 }
 
@@ -175,69 +316,4 @@ function systemLabel(system: SystemStatus): string {
   }
   if (system.status === "not_ready") return "System starting";
   return "System healthy";
-}
-
-function Appearance() {
-  const { prefs, change, failed, clear } = usePreferences();
-  const panel = useRef<HTMLDialogElement>(null);
-  return (
-    <>
-      <button
-        className="rail-tool"
-        type="button"
-        aria-label="Appearance"
-        aria-haspopup="dialog"
-        title="Appearance"
-        onClick={() => panel.current?.showModal()}
-      >
-        <Icon name="appearance" size={18} />
-        <span>Appearance</span>
-      </button>
-      <dialog
-        className="preference-dialog"
-        ref={panel}
-        aria-labelledby="appearance-title"
-      >
-        <div className="dialog-heading">
-          <h2 id="appearance-title">Appearance</h2>
-          <button
-            type="button"
-            aria-label="Close appearance"
-            className="button"
-            onClick={() => panel.current?.close()}
-          >
-            <Icon name="close" />
-          </button>
-        </div>
-        <fieldset>
-          <legend>Theme</legend>
-          {(["system", "light", "dark"] as const).map((theme) => (
-            <label key={theme}>
-              <input
-                type="radio"
-                name="theme"
-                checked={prefs.theme === theme}
-                onChange={() => change({ theme })}
-              />
-              {theme[0]?.toUpperCase()}
-              {theme.slice(1)}
-            </label>
-          ))}
-        </fieldset>
-        <p>
-          Everyone using this browser profile shares these settings. Clearing
-          removes saved views, archive markers and preferences for this data
-          source.
-        </p>
-        <button className="button" type="button" onClick={() => clear()}>
-          Clear local preferences
-        </button>
-        {failed ? (
-          <p role="alert">
-            Preferences unavailable or not saved. Check browser storage.
-          </p>
-        ) : null}
-      </dialog>
-    </>
-  );
 }

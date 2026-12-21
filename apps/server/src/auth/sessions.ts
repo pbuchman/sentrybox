@@ -1,7 +1,8 @@
-import { createHash, randomBytes } from "node:crypto";
+import { createHash, createHmac, randomBytes } from "node:crypto";
 import { closeSync, lstatSync, openSync } from "node:fs";
 import { dirname } from "node:path";
 import Database from "better-sqlite3";
+import type { AccountPrefs } from "./operator-preferences.js";
 
 export interface Human {
   readonly kind: "human";
@@ -9,9 +10,26 @@ export interface Human {
   readonly sub: string;
 }
 
+export interface Viewer {
+  readonly email: string;
+  readonly name: string | null;
+  readonly picture: string | null;
+}
+
 export interface Sessions {
-  issue(issuer: string, sub: string): string;
+  issue(
+    issuer: string,
+    sub: string,
+    viewer?: Viewer,
+    previousId?: string,
+  ): string;
   read(id: string): Human | null;
+  replacesView(id: string, view: string): boolean;
+  viewer(id: string): Viewer | null;
+  browserReady(id: string): boolean;
+  confirmBrowserReady(id: string): boolean;
+  preferences(id: string): AccountPrefs | null;
+  savePreferences(id: string, patch: Partial<AccountPrefs>): boolean;
   touch(id: string): void;
   revoke(id: string): void;
   revokeSubject(id: string): void;
@@ -25,6 +43,14 @@ const ABSOLUTE_MS = 30 * 24 * HOUR_MS;
 const ACTIVE_SESSION =
   "created_at > @absoluteCutoff AND last_active_at > @idleCutoff";
 const CLEAR_SESSIONS = "DELETE FROM operator_sessions";
+
+// A document can check continuity across server restarts without learning
+// the cookie or sending a CSRF token on reads. This value never grants access.
+export function sessionView(id: string): string {
+  return createHmac("sha256", id)
+    .update("sentrybox:document")
+    .digest("base64url");
+}
 
 type SessionQuery = {
   digest: Buffer;
@@ -41,6 +67,7 @@ export function openSessions(path: string, now: () => number): Sessions {
     // The host-side revocation command can write while the runtime is open.
     database.pragma("journal_mode = WAL");
     database.pragma("synchronous = FULL");
+    database.pragma("foreign_keys = ON");
     database.exec(`
       CREATE TABLE IF NOT EXISTS operator_sessions (
         digest BLOB NOT NULL PRIMARY KEY,
@@ -51,14 +78,122 @@ export function openSessions(path: string, now: () => number): Sessions {
       ) WITHOUT ROWID, STRICT;
       CREATE INDEX IF NOT EXISTS operator_sessions_subject
         ON operator_sessions (issuer, sub);
+      CREATE TABLE IF NOT EXISTS operator_session_viewers (
+        digest BLOB NOT NULL PRIMARY KEY REFERENCES operator_sessions(digest) ON DELETE CASCADE,
+        email TEXT NOT NULL,
+        name TEXT,
+        picture TEXT
+      ) WITHOUT ROWID, STRICT;
+      CREATE TABLE IF NOT EXISTS operator_session_browser_ready (
+        digest BLOB NOT NULL PRIMARY KEY REFERENCES operator_sessions(digest) ON DELETE CASCADE
+      ) WITHOUT ROWID, STRICT;
+      CREATE TABLE IF NOT EXISTS operator_session_predecessors (
+        digest BLOB NOT NULL PRIMARY KEY REFERENCES operator_session_browser_ready(digest) ON DELETE CASCADE,
+        previous BLOB NOT NULL REFERENCES operator_session_browser_ready(digest) ON DELETE CASCADE,
+        view_digest BLOB NOT NULL
+      ) WITHOUT ROWID, STRICT;
+      CREATE INDEX IF NOT EXISTS operator_session_predecessors_previous
+        ON operator_session_predecessors (previous);
+      CREATE TABLE IF NOT EXISTS operator_preferences (
+        issuer TEXT NOT NULL,
+        sub TEXT NOT NULL,
+        theme TEXT NOT NULL CHECK (theme IN ('system', 'dark', 'light')),
+        expanded INTEGER NOT NULL CHECK (expanded IN (0, 1)),
+        last_scope TEXT,
+        PRIMARY KEY (issuer, sub)
+      ) WITHOUT ROWID, STRICT;
     `);
 
     const issue = database.prepare<[Buffer, string, string, number, number]>(`
       INSERT INTO operator_sessions (digest, issuer, sub, created_at, last_active_at)
       VALUES (?, ?, ?, ?, ?)
     `);
+    const saveViewer = database.prepare<
+      [Buffer, string, string | null, string | null]
+    >(`
+      INSERT INTO operator_session_viewers (digest, email, name, picture) VALUES (?, ?, ?, ?)
+    `);
+    const rememberPredecessor = database.prepare<[Buffer, Buffer, Buffer]>(`
+      INSERT INTO operator_session_predecessors (digest, previous, view_digest) VALUES (?, ?, ?)
+    `);
+    const replacesView = database.prepare<
+      SessionQuery & { viewDigest: Buffer }
+    >(`
+      SELECT 1 FROM operator_session_predecessors p
+      JOIN operator_sessions s ON s.digest = p.previous
+      WHERE p.digest = @digest AND p.view_digest = @viewDigest AND ${ACTIVE_SESSION}
+    `);
+    const createSession = database.transaction(
+      (issuer: string, sub: string, viewer?: Viewer, previousId?: string) => {
+        const id = randomBytes(32).toString("base64url");
+        const digest = digestSessionId(id);
+        const timestamp = now();
+        issue.run(digest, issuer, sub, timestamp, timestamp);
+        if (viewer)
+          saveViewer.run(digest, viewer.email, viewer.name, viewer.picture);
+        // Rotate the cookie unconditionally. Only a live, confirmed browser
+        // for the same verified identity can pass on its cleanup status.
+        if (previousId) {
+          const previous = sessionQuery(previousId, timestamp);
+          const human = read.get(previous);
+          if (
+            human?.issuer === issuer &&
+            human.sub === sub &&
+            browserReady.get(previous)
+          ) {
+            confirmBrowserReady.run(sessionQuery(id, timestamp));
+            rememberPredecessor.run(
+              digest,
+              previous.digest,
+              createHash("sha256").update(sessionView(previousId)).digest(),
+            );
+          }
+        }
+        return id;
+      },
+    );
     const read = database.prepare<SessionQuery, Pick<Human, "issuer" | "sub">>(`
       SELECT issuer, sub FROM operator_sessions WHERE digest = @digest AND ${ACTIVE_SESSION}
+    `);
+    const readViewer = database.prepare<SessionQuery, Viewer>(`
+      SELECT email, name, picture FROM operator_sessions JOIN operator_session_viewers USING (digest)
+      WHERE digest = @digest AND ${ACTIVE_SESSION}
+    `);
+    // Missing rows, including sessions created before this table existed,
+    // require cleanup. A GET can be interrupted before its body is processed.
+    const browserReady = database.prepare<SessionQuery>(`
+      SELECT 1 FROM operator_sessions JOIN operator_session_browser_ready USING (digest)
+      WHERE digest = @digest AND ${ACTIVE_SESSION}
+    `);
+    const confirmBrowserReady = database.prepare<SessionQuery>(`
+      INSERT OR IGNORE INTO operator_session_browser_ready (digest)
+      SELECT digest FROM operator_sessions WHERE digest = @digest AND ${ACTIVE_SESSION}
+    `);
+    const preferences = database.prepare<
+      SessionQuery,
+      Omit<AccountPrefs, "expanded"> & { expanded: number }
+    >(`
+      SELECT theme, expanded, last_scope AS lastScope
+      FROM operator_sessions JOIN operator_preferences USING (issuer, sub)
+      WHERE digest = @digest AND ${ACTIVE_SESSION}
+    `);
+    // Recheck the live session in the same statement as the write. Independent
+    // tabs may have read different snapshots, so update only the submitted fields.
+    const savePreferences = database.prepare<
+      SessionQuery & {
+        theme: string | null;
+        expanded: number | null;
+        hasScope: number;
+        lastScope: string | null;
+      }
+    >(`
+      INSERT INTO operator_preferences (issuer, sub, theme, expanded, last_scope)
+      SELECT issuer, sub, COALESCE(@theme, 'system'), COALESCE(@expanded, 1), @lastScope
+      FROM operator_sessions WHERE digest = @digest AND ${ACTIVE_SESSION}
+      ON CONFLICT (issuer, sub) DO UPDATE SET
+        theme = COALESCE(@theme, theme),
+        expanded = COALESCE(@expanded, expanded),
+        last_scope = CASE WHEN @hasScope THEN @lastScope ELSE last_scope END
     `);
     const touch = database.prepare<SessionQuery & { timestamp: number }>(`
       UPDATE operator_sessions SET last_active_at = MAX(last_active_at, @timestamp)
@@ -92,15 +227,49 @@ export function openSessions(path: string, now: () => number): Sessions {
     }, HOUR_MS).unref();
 
     return {
-      issue(issuer, sub) {
-        const id = randomBytes(32).toString("base64url");
-        const timestamp = now();
-        issue.run(digestSessionId(id), issuer, sub, timestamp, timestamp);
-        return id;
-      },
+      issue: createSession,
       read(id) {
         const session = read.get(sessionQuery(id, now()));
         return session === undefined ? null : { kind: "human", ...session };
+      },
+      replacesView(id, view) {
+        const query = sessionQuery(id, now());
+        return (
+          browserReady.get(query) !== undefined &&
+          replacesView.get({
+            ...query,
+            viewDigest: createHash("sha256").update(view).digest(),
+          }) !== undefined
+        );
+      },
+      viewer(id) {
+        return readViewer.get(sessionQuery(id, now())) ?? null;
+      },
+      browserReady(id) {
+        return browserReady.get(sessionQuery(id, now())) !== undefined;
+      },
+      confirmBrowserReady(id) {
+        const query = sessionQuery(id, now());
+        return (
+          confirmBrowserReady.run(query).changes === 1 ||
+          browserReady.get(query) !== undefined
+        );
+      },
+      preferences(id) {
+        const row = preferences.get(sessionQuery(id, now()));
+        return row ? { ...row, expanded: row.expanded === 1 } : null;
+      },
+      savePreferences(id, patch) {
+        return (
+          savePreferences.run({
+            ...sessionQuery(id, now()),
+            theme: patch.theme ?? null,
+            expanded:
+              patch.expanded === undefined ? null : Number(patch.expanded),
+            hasScope: Number(patch.lastScope !== undefined),
+            lastScope: patch.lastScope ?? null,
+          }).changes === 1
+        );
       },
       touch(id) {
         const timestamp = now();
@@ -130,6 +299,7 @@ export function clearSessionDatabase(path: string): void {
   const database = openProtectedSessionDatabase(path, false);
   try {
     database.pragma("synchronous = FULL");
+    database.pragma("foreign_keys = ON");
     database.prepare(CLEAR_SESSIONS).run();
   } finally {
     database.close();

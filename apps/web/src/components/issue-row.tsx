@@ -1,5 +1,6 @@
 import { useRef, useState, type MouseEvent as ReactMouseEvent } from "react";
 import type { OperatorRow } from "../api/operator-contract.js";
+import { consoleQuery } from "../issue-query.js";
 import { Icon } from "./icons.js";
 import { TimeValue } from "./time-value.js";
 import { Activity } from "./activity.js";
@@ -36,7 +37,7 @@ function stateLabel(
   mixed: boolean,
 ) {
   if (item.status === "resolved") return "Resolved";
-  if (archived) return "Archived here";
+  if (archived) return "Hidden";
   if (item.generation > 1) return "Regressed";
   const age = Date.parse(serverTime) - Date.parse(item.createdAt);
   if (item.generation === 1 && age >= 0 && age < 86400000) return "New";
@@ -62,7 +63,7 @@ export function IssueRow({
   const next = new URLSearchParams(filters);
   next.set("issue", String(issue.id));
   next.set("event", issue.matchingEventId);
-  const path = "/?" + next.toString();
+  const path = "/?" + consoleQuery(next, window.location.search);
   function navigate(event: ReactMouseEvent<HTMLAnchorElement>) {
     if (
       event.button !== 0 ||
@@ -102,7 +103,7 @@ export function IssueRow({
   const statusHint =
     state === "Regressed"
       ? "Recurred after resolution. A manual reopen alone does not represent a new event."
-      : state === "Archived here"
+      : state === "Hidden"
         ? "Hidden on this browser. Events and notifications continue."
         : undefined;
   async function copyId() {

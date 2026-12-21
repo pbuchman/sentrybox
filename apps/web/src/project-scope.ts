@@ -87,19 +87,22 @@ export function resolveScope(
       : invalid();
   }
   if (!slugs.length) {
-    if (params.size > 0)
+    if (params.has("issue") || params.has("event"))
+      return result(null, "No project selected · Read only");
+    if (!items.some((p) => p.enabled))
       return result(
         null,
-        params.has("issue") ? "No project selected · Read only" : null,
+        items.length ? "All projects are disabled · Read only" : null,
       );
-    if (last) return resolveScope(scopeParams(last), items, null);
-    const enabled = items.filter((p) => p.enabled);
-    if (enabled.length !== 1) return result(null, null);
-    return result(
-      { kind: "single", slug: enabled[0]!.slug },
-      null,
-      enabled[0]!,
-    );
+    if (
+      !params.size &&
+      last &&
+      scopeSlugs(last).every((slug) => match(slug)?.enabled)
+    ) {
+      const restored = resolveScope(scopeParams(last), items, null);
+      if (restored.scope) return restored;
+    }
+    return result({ kind: "all" }, "All projects · Read only");
   }
   const project = match(slugs[0]!);
   if (!project)

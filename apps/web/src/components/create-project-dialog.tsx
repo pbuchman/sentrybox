@@ -17,6 +17,7 @@ import {
   type ProjectReceipt,
 } from "../api/project-contract.js";
 import { Icon } from "./icons.js";
+import { IntegrationGuide } from "./integration-guide.js";
 
 const ATTEMPT_PREFIX = "sentrybox.project-create.v1.";
 const UUID =
@@ -26,14 +27,18 @@ const REQUEST_DEADLINE_MS = 15_000;
 
 interface CreateProjectDialogProps {
   readonly api: OperatorApi;
+  readonly canCreate: boolean;
   readonly onCreated: (project: ProjectEntry) => void;
+  readonly onReceived: () => void;
   readonly onDismiss: () => void;
   readonly onOpenProject: (slug: string) => void;
 }
 
 export function CreateProjectDialog({
   api,
+  canCreate,
   onCreated,
+  onReceived,
   onDismiss,
   onOpenProject,
 }: CreateProjectDialogProps) {
@@ -54,7 +59,10 @@ export function CreateProjectDialog({
   const nameInput = useRef<HTMLInputElement>(null);
   const resultHeading = useRef<HTMLHeadingElement>(null);
   const errorMessage = useRef<HTMLParagraphElement>(null);
-  const active = useRef<AbortController | null>(null);
+  const active = useRef<{
+    controller: AbortController;
+    dispatched: boolean;
+  } | null>(null);
   const alive = useRef(true);
   const [name, setName] = useState("");
   const [slug, setSlug] = useState("");
@@ -68,6 +76,15 @@ export function CreateProjectDialog({
   const invalidSlug = Boolean(errors.slug && (submitted || slug.length > 0));
   const invalidToken =
     submitted && !pending && !problem && !/^[a-f0-9]{64}$/u.test(token);
+  useLayoutEffect(() => {
+    // Cancel preparation when the catalogue revokes creation. Once sent,
+    // the request may already have issued a key, so keep its response.
+    if (!canCreate && !receipt && !active.current?.dispatched) {
+      active.current?.controller.abort();
+      onDismiss();
+    }
+  }, [canCreate, pending, receipt, onDismiss]);
+
   useEffect(() => {
     if (!receipt) return;
     const controller = new AbortController();
@@ -118,7 +135,7 @@ export function CreateProjectDialog({
     nameInput.current?.focus();
     return () => {
       alive.current = false;
-      active.current?.abort();
+      active.current?.controller.abort();
       if (typeof node.close === "function" && node.open) node.close();
     };
   }, []);
@@ -131,7 +148,7 @@ export function CreateProjectDialog({
 
   const submit = async (event: FormEvent<HTMLFormElement>): Promise<void> => {
     event.preventDefault();
-    if (active.current !== null || receipt !== null) return;
+    if (!canCreate || active.current !== null || receipt !== null) return;
 
     setSubmitted(true);
     setProblem(null);
@@ -151,14 +168,17 @@ export function CreateProjectDialog({
       controller.signal,
       AbortSignal.timeout(REQUEST_DEADLINE_MS),
     ]);
-    active.current = controller;
+    const attempt = { controller, dispatched: false };
+    active.current = attempt;
     setPending(true);
     setProblem(null);
     setToken("");
     try {
       let operationId: string;
       try {
-        operationId = await prepareAttempt(form, controller.signal, source);
+        const key = await attemptRecordKey(form, source);
+        requestSignal.throwIfAborted();
+        operationId = prepareAttempt(key);
       } catch {
         if (!controller.signal.aborted)
           setProblem(
@@ -166,7 +186,7 @@ export function CreateProjectDialog({
           );
         return;
       }
-      if (controller.signal.aborted) return;
+      attempt.dispatched = true;
       const result = await api.createProject(
         form,
         token,
@@ -239,6 +259,11 @@ export function CreateProjectDialog({
           <Icon name="close" />
         </button>
       </div>
+      <ol className="integration-steps" aria-label="Setup steps">
+        <li>Create project</li>
+        <li>Connect application</li>
+        <li>Verify integration</li>
+      </ol>
       {receipt === null ? (
         <form
           className="project-create-form"
@@ -334,7 +359,7 @@ export function CreateProjectDialog({
             <button
               type="submit"
               className="button button-primary"
-              disabled={pending}
+              disabled={pending || !canCreate}
             >
               Create project
             </button>
@@ -343,13 +368,12 @@ export function CreateProjectDialog({
       ) : (
         <div className="project-create-result">
           <h3 ref={resultHeading} tabIndex={-1}>
-            Staging ingest is ready
+            Staging project created
           </h3>
           <p id={description}>
-            Copy the values into your backend’s protected configuration. Set the
-            SDK environment to <strong>staging</strong>. Use the ingestion URL
-            for requests and the private DSN for SDK setup. Save these values
-            before closing. External delivery is off.
+            <strong>Save the private DSN securely before closing.</strong>{" "}
+            You’ll need it to connect your backend to {receipt.project.name} (
+            {receipt.project.slug}). External delivery is off.
           </p>
           <div className="project-copy-field">
             <span>Ingestion URL</span>
@@ -380,6 +404,11 @@ export function CreateProjectDialog({
           <p className="project-copy-status" role="status">
             {copyMessage}
           </p>
+          <IntegrationGuide
+            api={api}
+            project={receipt.project}
+            onReceived={onReceived}
+          />
           {verified === "failed" ? (
             <p role="status">
               Project access could not be verified.{" "}
@@ -388,7 +417,7 @@ export function CreateProjectDialog({
                 type="button"
                 onClick={() => setCheck((n) => n + 1)}
               >
-                Check again
+                Retry project access
               </button>
             </p>
           ) : null}
@@ -411,24 +440,24 @@ export function CreateProjectDialog({
   );
 }
 
-async function prepareAttempt(
+async function attemptRecordKey(
   form: ProjectForm,
-  signal: AbortSignal,
   source: string,
 ): Promise<string> {
   const bytes = new TextEncoder().encode(
     JSON.stringify([form.slug, form.name]),
   );
   const digest = new Uint8Array(await crypto.subtle.digest("SHA-256", bytes));
-  signal.throwIfAborted();
   const fingerprint = [...digest]
     .map((value) => value.toString(16).padStart(2, "0"))
     .join("");
+  return ATTEMPT_PREFIX + (source === "fixture" ? "demo." : "") + fingerprint;
+}
+
+function prepareAttempt(key: string): string {
   // Tab-scoped storage survives dialog closure and reload, but two open tabs
   // cannot replace each other's lost-response receipt. Never evict an attempt.
   // Preserve existing live retry identities across upgrades.
-  const key =
-    ATTEMPT_PREFIX + (source === "fixture" ? "demo." : "") + fingerprint;
   const storage = window.sessionStorage;
   const existing = storage.getItem(key);
   if (existing !== null) {

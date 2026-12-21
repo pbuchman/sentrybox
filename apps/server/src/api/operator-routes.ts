@@ -4,13 +4,32 @@ import { readProjectCounts } from "./operator-aggregates.js";
 import { readOperatorPage } from "./operator-list.js";
 import { parseOperatorQuery, checkedQuery } from "./operator-query.js";
 import { readOperatorHistory, parseHistoryQuery } from "./operator-history.js";
-import { badRequest, positiveId } from "./query.js";
+import { badRequest, positiveId, notFound } from "./query.js";
 
 export function registerOperatorRoutes(
   app: FastifyInstance,
   db: ErrorHubDatabase,
   now: () => Date,
 ): void {
+  app.get<{ Params: { id: string } }>(
+    "/api/operator/projects/:id/ingest-state",
+    async (request) => {
+      if (
+        request.identity?.kind !== "local" &&
+        request.identity?.kind !== "human"
+      )
+        throw notFound("Project not found");
+      const id = positiveId(request.params.id, "project id");
+      if (Object.keys(checkedQuery(request.query)).length)
+        throw badRequest("Ingest state takes no parameters");
+      const state = db
+        .prepare("SELECT state FROM project_ingest_state WHERE project_id=?")
+        .pluck()
+        .get(id);
+      if (state === undefined) throw notFound("Project not found");
+      return { v: 1, state };
+    },
+  );
   app.get("/api/operator/issues", async (request) =>
     readOperatorPage(db, parseOperatorQuery(request.query, now())),
   );

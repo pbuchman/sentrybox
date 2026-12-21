@@ -2,7 +2,8 @@ export type LoginState = "start" | "denied" | "expired" | "unavailable";
 
 const messages = {
   start: {
-    title: "Operator console",
+    title: "Sign in to SentryBox",
+    purpose: "Monitor errors and investigate issues across your applications.",
     description: "Use your Google Workspace account.",
     action: "Sign in with Google",
   },
@@ -100,6 +101,7 @@ const styles = `
   section { padding: var(--inset) }
   h1 { font-size: 1.5rem; letter-spacing: -.025em; line-height: 1.25; margin: 0 }
   p { color: light-dark(#515e73, #bbc1d3); line-height: 1.5; text-wrap: pretty; margin: .5rem 0 1.5rem }
+  p:has(+ p) { margin-bottom: .5rem }
   a {
     display: flex;
     align-items: center;
@@ -146,6 +148,7 @@ export function renderLogin(state: LoginState, next: string): string {
     ${brand}
     <section>
       <h1>${title}</h1>
+      ${state === "start" ? `<p>${messages.start.purpose}</p>` : ""}
       <p>${description}</p>
       <a tabindex="0"${state === "start" ? ' class="google"' : ""} href="/auth/google/start?next=${encodeURIComponent(next)}">
         ${state === "start" ? googleMark : ""}<span>${action}</span>

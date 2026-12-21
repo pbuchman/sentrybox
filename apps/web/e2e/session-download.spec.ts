@@ -53,10 +53,15 @@ test("Google session saves a JSON occurrence and a decompressible issue archive"
   try {
     await app.ready();
     server.on("request", app.routing);
+    // Model a returning session in a clean browser. The HTTPS session tests
+    // cover the initial cleanup POST with the real private origin.
+    expect((await page.context().storageState()).origins.length).toBe(0);
+    const session = sessions.issue("issuer", "subject");
+    expect(sessions.confirmBrowserReady(session)).toBe(true);
     await page.context().addCookies([
       {
         name: "__Host-sentrybox",
-        value: sessions.issue("issuer", "subject"),
+        value: session,
         url: "https://" + host,
         secure: true,
         httpOnly: true,
@@ -82,7 +87,7 @@ test("Google session saves a JSON occurrence and a decompressible issue archive"
     );
     await page.goto(origin + "/?project=shop-api&issue=1");
     await expect(
-      page.getByRole("button", { name: "Log out", exact: true }),
+      page.getByRole("button", { name: "Account menu", exact: true }),
     ).toBeVisible();
 
     const occurrence = page.waitForEvent("download");

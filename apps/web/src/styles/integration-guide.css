@@ -1,0 +1,78 @@
+.first-project {
+  grid-template-columns: minmax(0, 34rem);
+  padding-inline: clamp(0px, 3vw, 2rem);
+}
+
+.integration-steps {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.3rem 0.5rem;
+  margin: 0.65rem 0 1rem;
+  padding: 0;
+  list-style: none;
+  color: var(--blue-deep);
+  font-size: 0.8rem;
+  font-weight: 600;
+}
+
+.integration-steps li + li::before {
+  content: "→";
+  padding-right: 0.5rem;
+  color: var(--muted);
+}
+
+.integration-disclosure {
+  min-width: 0;
+  max-width: 34rem;
+  margin: 0.75rem auto;
+}
+
+.integration-instructions {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 0.65rem;
+  min-width: 0;
+  padding-top: 0.75rem;
+  text-align: left;
+}
+
+.integration-instructions p,
+.integration-instructions pre {
+  margin: 0;
+  overflow-wrap: anywhere;
+}
+
+.integration-instructions pre {
+  padding: 0.75rem;
+  border-radius: var(--radius);
+  background: var(--surface-subtle);
+  white-space: pre-wrap;
+  font-size: 0.8rem;
+  line-height: 1.5;
+}
+
+.integration-check {
+  display: flex;
+  gap: 0.5rem;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  padding: 0.75rem;
+  border-radius: var(--radius);
+  background: var(--blue-subtle);
+}
+
+.integration-check p:first-child {
+  font-weight: 600;
+}
+
+.project-create-result {
+  overflow-wrap: anywhere;
+}
+
+@media (max-width: 760px), (any-pointer: coarse) {
+  .first-project .button,
+  .integration-disclosure .button {
+    min-height: 44px;
+  }
+}

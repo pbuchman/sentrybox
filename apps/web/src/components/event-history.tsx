@@ -114,7 +114,7 @@ export function EventHistory({ state, select, close }: HistoryProps) {
           <h2 id={id}>Event history</h2>
           <span role="status">
             {String(page.items.length)} loaded ·{" "}
-            {page.mode === "all" ? "All retained" : "Matching events"}
+            {page.mode === "all" ? "All retained events" : "Matching events"}
           </span>
         </div>
         <button

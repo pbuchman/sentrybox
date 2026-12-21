@@ -6,6 +6,8 @@ import {
   type Route,
 } from "@playwright/test";
 
+test.use({ trace: "off", screenshot: "off", video: "off" });
+
 const occurredAt = "2026-07-29T11:58:00.000Z";
 const listIssue = {
   id: 41,
@@ -338,6 +340,12 @@ async function installPrivateApi(
           canCreate: false,
         });
       }
+      if (path === "/api/operator/project-counts") {
+        return json(route, {
+          v: 1,
+          counts: { [listIssue.project.slug]: status === "unresolved" ? 1 : 0 },
+        });
+      }
       if (path === "/api/facets") return json(route, facets);
       if (path === "/api/operator/issues" && request.method() === "GET") {
         return json(route, {
@@ -499,7 +507,7 @@ test("desktop operator scopes by project, filters, sorts, and inspects evidence"
   await page.goto("/?project=intexuraos-backend&status=unresolved");
 
   await expect(page.getByRole("table", { name: "Issues" })).toBeVisible();
-  await expect(page.getByText(/1 loaded · 1 visible/)).toBeVisible();
+  await expect(page.getByText(/^1 issue$/)).toBeVisible();
   await expect(page.getByText("1 failed deliveries")).toBeVisible();
   await expect(
     page.getByRole("button", { name: "IntexuraOS backend" }),
@@ -660,6 +668,13 @@ for (const staleStatus of [200, 503]) {
         });
         return true;
       }
+      if (url.pathname === "/api/operator/project-counts") {
+        await json(route, {
+          v: 1,
+          counts: { [listIssue.project.slug]: 2, billing: 2 },
+        });
+        return true;
+      }
       if (url.pathname === "/api/facets") {
         await json(route, catalog);
         return true;
@@ -697,7 +712,9 @@ for (const staleStatus of [200, 503]) {
     await oldRequest;
     await page.getByRole("button", { name: "Billing Portal" }).click();
     await expect(page.getByRole("link", { name: billing.title })).toBeVisible();
-    await expect(page.getByText(/1 loaded · 1 visible/)).toBeVisible();
+    await expect(
+      page.getByText(/^1 of 1 loaded · More available$/),
+    ).toBeVisible();
     const currentRequest = page.waitForRequest((request) =>
       request.url().includes("cursor=billing-next"),
     );
@@ -713,7 +730,9 @@ for (const staleStatus of [200, 503]) {
         ),
     );
     await expect(page.getByRole("button", { name: "Loading…" })).toBeDisabled();
-    await expect(page.getByText(/1 loaded · 1 visible/)).toBeVisible();
+    await expect(
+      page.getByText(/^1 of 1 loaded · More available$/),
+    ).toBeVisible();
     await expect(page.getByRole("link", { name: oldEntry.title })).toHaveCount(
       0,
     );
@@ -722,7 +741,7 @@ for (const staleStatus of [200, 503]) {
     await expect(
       page.getByRole("link", { name: billingNext.title }),
     ).toBeVisible();
-    await expect(page.getByText(/2 loaded · 2 visible/)).toBeVisible();
+    await expect(page.getByText(/^2 issues$/)).toBeVisible();
     await expect(page.getByRole("button", { name: "Load more" })).toHaveCount(
       0,
     );
@@ -1025,6 +1044,7 @@ test.describe("Google session lifecycle", () => {
     expect(writes).toEqual([]);
     await second.getByRole("button", { name: "Collapse navigation" }).click();
     await expect.poll(() => writes).toEqual(["/auth/activity"]);
+    await second.getByRole("button", { name: "Account menu" }).click();
     await second.getByRole("button", { name: "Log out", exact: true }).click();
     for (const tab of [page, second]) {
       await expect(

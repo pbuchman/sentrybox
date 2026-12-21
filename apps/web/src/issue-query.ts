@@ -1,5 +1,5 @@
 export const windows = [
-  ["all", "All retained"],
+  ["all", "All retained events"],
   ["15m", "Last 15 minutes"],
   ["1h", "Last hour"],
   ["6h", "Last 6 hours"],
@@ -15,7 +15,7 @@ export const statusOptions = [
   ["unresolved", "Open"],
   ["resolved", "Resolved"],
   ["all", "All"],
-  ["archived", "Archived here"],
+  ["archived", "Hidden on this browser"],
 ] as const;
 export function outsideFilterNotice(count: number): string {
   if (count === 0) return "";
@@ -57,6 +57,26 @@ export function viewParams(applied: URLSearchParams, includeText: boolean) {
   }
   return next;
 }
+
+// Console destinations allow literal slashes in filters but reject escaped
+// delimiters. Format only the generated query, leaving nested escapes intact.
+export function consoleQuery(
+  params: URLSearchParams,
+  originalSearch = "",
+): string {
+  const query = params.toString();
+  // Canonicalizing a signed-in list must not turn a rejected incoming
+  // delimiter into an allowed one. Ignore discarded callback fields.
+  if (/%2f/iu.test(originalSearch)) {
+    for (const field of originalSearch.slice(1).split("&")) {
+      if (!/%2f/iu.test(field)) continue;
+      const pair = new URLSearchParams(field).entries().next().value;
+      if (pair && params.has(...pair)) return query;
+    }
+  }
+  return query.replaceAll("%2F", "/");
+}
+
 export function operatorParams(applied: URLSearchParams, asOf?: string) {
   const next = viewParams(applied, true);
   // Never turn a repeated status into an unfiltered or single-status request.

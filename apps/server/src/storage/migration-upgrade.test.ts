@@ -1,3 +1,5 @@
+import { environmentFingerprintV2 } from "@sentrybox/domain";
+import { copyFileSync, statSync } from "node:fs";
 import { createHash } from "node:crypto";
 import { mkdtempSync, readdirSync, readFileSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
@@ -182,6 +184,7 @@ describe("ordered database migration upgrade", () => {
       { version: 9, name: "009_runtime_project_provisions" },
       { version: 10, name: "010_operator_production_projects" },
       { version: 11, name: "011_environment_grouping" },
+      { version: 12, name: "012_project_ingest_state" },
     ]);
     expectUpgradedHistory(database, before);
     const outbox = new OutboxRepository(database);
@@ -298,6 +301,7 @@ describe("ordered database migration upgrade", () => {
       { version: 9, name: "009_runtime_project_provisions" },
       { version: 10, name: "010_operator_production_projects" },
       { version: 11, name: "011_environment_grouping" },
+      { version: 12, name: "012_project_ingest_state" },
     ]);
     expect(
       database.prepare("SELECT * FROM webhook_outbox ORDER BY id").all(),
@@ -370,6 +374,7 @@ describe("ordered database migration upgrade", () => {
       { version: 9, name: "009_runtime_project_provisions" },
       { version: 10, name: "010_operator_production_projects" },
       { version: 11, name: "011_environment_grouping" },
+      { version: 12, name: "012_project_ingest_state" },
     ]);
     expectPrivateApiPlans(database);
     expectRetentionPlans(database);
@@ -786,7 +791,7 @@ function captureProductionIssueList(
   return { sql: capturedSql, parameters: capturedParameters, plan };
 }
 
-function insertV1Rows(database: ErrorHubDatabase): void {
+function insertProjectAndIssue(database: ErrorHubDatabase): void {
   database
     .prepare(
       `INSERT INTO projects(id, slug, name, enabled, created_at, updated_at)
@@ -813,6 +818,9 @@ function insertV1Rows(database: ErrorHubDatabase): void {
       APPLIED_AT,
       APPLIED_AT,
     );
+}
+function insertV1Rows(database: ErrorHubDatabase): void {
+  insertProjectAndIssue(database);
   database
     .prepare(
       `INSERT INTO webhook_outbox(
@@ -902,3 +910,92 @@ function historicalRows(database: ErrorHubDatabase) {
       .all(),
   };
 }
+
+it("T10 upgrades a v11 copy and restores the original snapshot", async () => {
+  const source = populatedVersionTen();
+  source.function("environment_fingerprint_v2", environmentFingerprintV2);
+  const file = "011_environment_grouping.sql";
+  source.exec(migrationSql(file));
+  source
+    .prepare(
+      "INSERT INTO schema_migrations VALUES(11,'011_environment_grouping',?,?)",
+    )
+    .run(migrationChecksum(file), APPLIED_AT);
+  source.exec(
+    "PRAGMA user_version=11; INSERT INTO projects(id,slug,name,created_at,updated_at) VALUES(2,'empty','Empty','a','a')",
+  );
+  const dir = mkdtempSync(join(tmpdir(), "receipt-"));
+  directories.push(dir);
+  const backup = join(dir, "snapshot.db"),
+    path = join(dir, "copy.db");
+  await source.backup(backup);
+  copyFileSync(backup, path);
+  const db = openDatabase(path);
+  const counts = (d: ErrorHubDatabase) =>
+    ["projects", "events", "issues"].map((table) =>
+      d
+        .prepare("SELECT count(*) FROM " + table)
+        .pluck()
+        .get(),
+    );
+  const before = counts(source);
+  const start = performance.now();
+  try {
+    migrateDatabase(db);
+    const elapsed = performance.now() - start;
+    migrateDatabase(db);
+    expect(counts(db)).toEqual(before);
+    expect(
+      db
+        .prepare("SELECT state FROM project_ingest_state ORDER BY project_id")
+        .pluck()
+        .all(),
+    ).toEqual(["received", "unknown"]);
+    console.info(
+      "T10 snapshot bytes, migration ms",
+      statSync(backup).size,
+      elapsed,
+    );
+  } finally {
+    db.close();
+  }
+  const restore = performance.now();
+  copyFileSync(backup, path);
+  const restored = openDatabase(path);
+  databases.push(restored);
+  expect(restored.pragma("integrity_check", { simple: true })).toBe("ok");
+  expect(restored.pragma("user_version", { simple: true })).toBe(11);
+  expect(counts(restored)).toEqual(before);
+  console.info("T10 restore ms", performance.now() - restore);
+});
+
+it("T10 tracks only committed events and survives retention", () => {
+  const db = openDatabase(":memory:");
+  databases.push(db);
+  migrateDatabase(db);
+  insertProjectAndIssue(db);
+  db.exec(
+    "INSERT INTO projects(id,slug,name,created_at,updated_at) VALUES(2,'empty','Empty','a','a')",
+  );
+  const state = (id = 1) =>
+    db
+      .prepare("SELECT state FROM project_ingest_state WHERE project_id=?")
+      .pluck()
+      .get(id);
+  const states = [state()];
+  expect(() =>
+    db.exec("INSERT INTO events(event_id) VALUES('invalid')"),
+  ).toThrow();
+  expect(state()).toBe("waiting");
+  db.exec("BEGIN");
+  insertEvent(db, "first", 4);
+  db.exec("ROLLBACK");
+  states.push(state());
+  insertEvent(db, "first", 4);
+  states.push(state());
+  expect(state(2)).toBe("waiting");
+  db.exec("DELETE FROM events; DELETE FROM projects WHERE id=2");
+  states.push(state());
+  expect(states).toEqual(["waiting", "waiting", "received", "received"]);
+  expect(state(2)).toBeUndefined();
+});

@@ -40,6 +40,7 @@ async function classifyEmpty(
   scope.set("limit", "1");
   scope.set("asOf", page.asOf);
   const sample = await api.operatorIssues(scope, signal);
+  if (sample.asOf !== page.asOf) throw new Error("Inconsistent queue snapshot");
   if (!sample.items.length) return "retention";
   return !filtered &&
     (status === "unresolved" || status === "archived") &&
@@ -55,7 +56,8 @@ export type Queue = ReturnType<typeof useIssuePage>;
 export function useIssuePage(
   api: OperatorApi,
   applied: URLSearchParams,
-  restore?: ReturnPoint,
+  restore: ReturnPoint | undefined,
+  onRefresh: () => void,
 ) {
   const key = applied.toString();
   const { beginArchiveRead } = usePreferences();
@@ -79,6 +81,7 @@ export function useIssuePage(
     async (
       operation: Operation,
       point?: ReturnPoint,
+      poll?: { page: IssuePage; observe: ObserveArchive },
     ): Promise<Snapshot | null> => {
       const previous = current.current;
       const more = operation === "more";
@@ -97,7 +100,10 @@ export function useIssuePage(
       const rows = new Map(
         (more ? previous?.items : [])?.map((item) => [item.id, item]),
       );
-      const archiveRead = { from: rows.size, observe: beginArchiveRead() };
+      const archiveRead = {
+        from: rows.size,
+        observe: poll?.observe ?? beginArchiveRead(),
+      };
       let header = more ? previous : null;
       let serverTime: string;
       let cursor = header?.nextCursor ?? null;
@@ -110,7 +116,10 @@ export function useIssuePage(
             seen.add(cursor);
             query.set("cursor", cursor);
           }
-          const incoming = await api.operatorIssues(query, signal);
+          const incoming =
+            poll && !header
+              ? poll.page
+              : await api.operatorIssues(query, signal);
           if (signal.aborted) return null;
           if (
             (query.has("asOf") && query.get("asOf") !== incoming.asOf) ||
@@ -158,6 +167,7 @@ export function useIssuePage(
           depth: rows.size,
         };
         publish(snapshot);
+        if (poll) onRefresh();
         return snapshot;
       } catch (error) {
         if (!signal.aborted)
@@ -174,7 +184,7 @@ export function useIssuePage(
         }
       }
     },
-    [api, key, publish, beginArchiveRead],
+    [api, key, publish, beginArchiveRead, onRefresh],
   );
   useLayoutEffect(() => {
     publish(null);
@@ -203,13 +213,62 @@ export function useIssuePage(
     },
     [publish],
   );
+  // An empty snapshot has no rows or reading position to preserve. Capture
+  // archive changes before polling and reuse the result only for that snapshot.
+  const beginEmptyPoll = useCallback(
+    (first: IssuePage) => {
+      const snapshot = current.current;
+      if (!snapshot?.empty || snapshot.first !== first || request.current)
+        return null;
+      const observe = beginArchiveRead();
+      return async (page: IssuePage, signal: AbortSignal) => {
+        if (current.current !== snapshot || request.current) return false;
+        if (page.revision !== first.revision) {
+          void load("refresh", undefined, { page, observe });
+          return true;
+        }
+        // The revision covers only matching rows. A first issue may already
+        // exist outside the filters. Keep the current guide mounted while
+        // checking the unfiltered scope at this poll's asOf.
+        if (
+          snapshot.empty !== "retention" ||
+          page.items.length ||
+          page.nextCursor
+        )
+          return false;
+        const empty = await classifyEmpty(
+          api,
+          new URLSearchParams(key),
+          page,
+          signal,
+        );
+        if (
+          signal.aborted ||
+          current.current !== snapshot ||
+          request.current ||
+          empty === snapshot.empty
+        )
+          return false;
+        publish({ ...snapshot, ...page, first: page, empty });
+        onRefresh();
+        return true;
+      };
+    },
+    [api, beginArchiveRead, key, load, onRefresh, publish],
+  );
+
   const refresh = useCallback(() => load("refresh"), [load]);
   const loadMore = useCallback(() => load("more"), [load]);
-  const restart = useCallback(() => load("initial"), [load]);
+  const restart = useCallback(async () => {
+    const snapshot = await load("initial");
+    if (snapshot) onRefresh();
+    return snapshot;
+  }, [load, onRefresh]);
   return {
     page,
     busy,
     failure,
+    beginEmptyPoll,
     refresh,
     loadMore,
     restart,
