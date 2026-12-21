@@ -99,6 +99,19 @@ _Light · [Phone at 390 × 844](docs/images/fixture-mobile.png)_
 
 </details>
 
+## Open the operator console
+
+On a Google-enabled installation, choose **Sign in with Google** and use your
+organization's Workspace account. A link to an issue opens that issue after
+sign-in. On a first visit with active projects, **Issues** opens the **Open**
+queue across **All projects**. Select a single active project to make changes.
+Hiding an issue on this browser leaves it open for other operators.
+
+Open the account menu to check the signed-in address, change appearance,
+find keyboard shortcuts or log out of this session. To end every SentryBox
+session for the same account, open **Settings → Sessions** and confirm
+**Log out everywhere**. This includes the current browser.
+
 ## Try the local demo
 
 From the repository root, use Node.js `22.23.2` from `.node-version` and
@@ -111,7 +124,7 @@ pnpm dev:web:fixtures
 ```
 
 Open [the local console](http://127.0.0.1:4173/) in a fresh browser profile
-and choose **IntexuraOS**. Start in **Open** with **All retained**.
+and choose **IntexuraOS**. Start in **Open** with **All retained events**.
 The clock stays at 12:00 UTC on 30 July 2026. Use **Appearance** to switch
 between **Light** and **Dark**. Follow [the webhook investigation](#investigate-a-failing-webhook)
 above. Expand the desktop and phone views for full screenshots.
@@ -146,7 +159,9 @@ choose **New project** and follow the [project creation contract](docs/specifica
   sooner or pause intake. Monitor disk usage and [retention thresholds](docs/specification.md#8-storage-and-retention).
 - **Evidence.** Protect downloaded files and backups separately. Redacted
   events can still contain application details and correlation IDs.
-- **Browser state.** Saved views, appearance and **Archive here** belong to
+- **Browser state.** With Google sign-in, appearance, sidebar expansion and the
+  last project selection follow your account. Other modes keep these settings
+  in the browser. Saved views and **Archive here** belong to
   the current browser profile and data source. Archiving hides an issue from
   **Open** locally. Events and notifications continue. Search text is visible
   in the URL and requires explicit opt-in when saving a view.
@@ -170,6 +185,15 @@ Back up SQLite before starting the new version. **The upgrade deletes any
 issue spanning multiple retained environments**, including all its events
 and webhook history. Single-environment issues keep their IDs and status.
 See [migration details](docs/specification.md#6-grouping-and-issue-lifecycle).
+
+## Upgrading from schema 11 to 12
+
+Keep a verified pre-upgrade checkpoint and its matching application image.
+Schema 12 records whether a project has received an event. Existing projects
+without retained events start with unknown history. The first accepted event
+establishes receipt even if retention later removes it. No issue history is
+deleted by migration 12. A schema 11 runtime rejects a schema 12 database.
+Account for writes since the checkpoint before considering a restore.
 
 ## How it works
 

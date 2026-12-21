@@ -10,6 +10,16 @@ before its first event. Configure the client with the returned DSN and
 `environment: "staging"`. No restart, reload, manifest change, or dashboard
 refresh is needed for routine creation.
 
+For an empty installation, choose **Create project** when available. If project
+creation is unavailable, ask the installation operator to provision a project.
+Save the private values before closing the dialog. Keep them out of tickets,
+screenshots and browser-side code.
+
+Send a controlled staging error through the configured backend SDK. Use
+**Check again** to check receipt, then open the project and verify the service,
+environment and event you sent. Another client can also produce a project's
+first event. A successful project creation alone does not confirm delivery.
+
 Home Dev uses [one route for every project](network-exposure.md#configure-cloudflare-tunnel).
 Once configured, adding a project through the dashboard or API requires no
 Cloudflare changes.
