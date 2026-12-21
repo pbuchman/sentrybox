@@ -1,67 +1,72 @@
 # Sentry compatibility
 
-**Status:** Normative
-
-This page defines the Sentry interoperability boundary for SentryBox. A feature
-is compatible only to the extent recorded here and covered by the repository's
-source and tests. The standalone rehearsal runs the pinned Node and React SDKs with their default transports through the example HTTPS proxy and checks stored event IDs in the private API. The controlled Node emitter and captured browser Envelope remain separate protocol evidence. External MCP checks execute `@sentry/mcp-server@0.38.0`. [Standalone rehearsal](../../apps/web/e2e/standalone.integration.mjs)
-
-The state labels mean:
-
-- **Supported** — the described behavior is implemented and directly exercised.
-- **Partial** — a narrow or lossy subset is implemented; the stated limits are
-  part of the contract.
-- **Not supported** — applications must not depend on this capability.
+SentryBox accepts a subset of Sentry error reporting. Before switching a
+client, verify the exact SDK version, environment, event ID and stored fields
+on your own installation.
 
 ## Compatibility matrix
 
-The [Python 3 example](../examples/standalone/send-error.py) uses the standard
-library to send a single error Envelope over HTTPS. The
-[runtime project rehearsal](../../scripts/acceptance/runtime-projects.integration.mjs)
-checks its stored event IDs and project/environment pairs for `staging` and
-`prod` after server recreation. This covers direct Envelope delivery only.
-The Python Sentry SDK remains unverified.
+| Evidence | What it covers |
+| --- | --- |
+| [Protocol samples](../../packages/protocol/src/envelope.test.ts) | The parser reads saved Node 8.55.0 and React 8.55.0 Envelopes and mixed-item samples. |
+| [Local ingest tests](../../apps/server/src/ingest/route.test.ts) | The server accepts the saved Node Envelope, returns its event ID and stores the event under the expected project. Separate requests cover authentication, CORS, limits and failure responses. |
+| [Client examples](../examples/standalone/README.md#generate-a-dsn-and-send-an-error) | The standalone guide uses `@sentry/node@10.69.0`. The [Python example](../examples/standalone/send-error.py) sends an Envelope with the standard library. The test suite does not run live SDK transports or a browser. |
+| [Private API tests](../../apps/server/src/sentry-api/compatibility.test.ts) | Local requests exercise the five read routes and worker project isolation. SentryBox neither ships nor tests an external MCP server. |
 
-| Area                 | State             | Normative boundary                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                              |
-| -------------------- | ----------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| SDK and DSN | **Supported** | Real `@sentry/node@8.55.0` and `@sentry/node@10.69.0` each capture and flush an exception using their default HTTPS transport with a generated DSN and matching environment. Node verifies Caddy's local CA. Chromium executes `@sentry/react@8.55.0`, raises an uncaught exception and sends it with the default browser transport. Playwright checks the exact allowed-origin event ID and the absence of the denied-origin event after flush. The synthetic browser context accepts the local certificate. Standard DSN project/key, query-string and `X-Sentry-Auth` authentication are accepted. |
-| SDK and DSN | **Partial** | This evidence covers error capture at the listed versions. Browser trials use exact loopback origins in Chromium and disable automatic session tracking. Arbitrary applications, other SDKs, browsers, telemetry types and DSN-only migration across configurations require their own verification. The configured project/key pair determines the project and environment. The reference automation also exercises a custom transport, and protocol tests parse a captured browser Envelope. |
-| SDK and DSN          | **Not supported** | Legacy `/store/`, minidump, Unreal, security-report, feedback, replay, and attachment endpoints are not implemented. SentryBox is not a drop-in Sentry replacement.                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                             |
-| Envelope             | **Supported**     | `POST /api/{projectId}/envelope/` accepts newline- or length-framed `event` items in identity or gzip request bodies, with or without `Content-Type`. The decompressed Envelope limit is 1 MiB; duplicate header fields, malformed framing, invalid JSON, and mismatched event IDs are rejected. Exact configured browser origins receive CORS support.                                                                                                                                                                                                                                                                                                                                         |
-| Envelope             | **Partial**       | Only `event` items can be stored. Non-binary `transaction`, `span`, `session`, `sessions`, `client_report`, profile, replay, feedback, and unknown items are acknowledged and discarded so the SDK does not retry unsupported telemetry. `attachment` and any `application/octet-stream` item are rejected with `400` and are never stored.                                                                                                                                                                                                                                                                                                                                                     |
-| Envelope             | **Not supported** | Traces, transactions, spans, sessions, profiles, replay, feedback, security reports, minidumps, and attachments are not SentryBox products, even when an unsupported JSON item receives a successful transport acknowledgement.                                                                                                                                                                                                                                                                                                                                                                                                                                                                 |
-| Levels and responses | **Supported**     | `warning`/`warn`, `error`, and `fatal` events are stored. An event with no level and a non-empty exception is stored as `error`. A successful POST returns `200` with the Envelope event ID, or the first `event` item ID when the Envelope header omits one. A successful unsupported-only Envelope with neither ID returns `200` with `{ "id": "" }`. A successful preflight returns `204`. Protocol/authentication errors return `400`, size or decompression-limit errors `413`, rate/concurrency limits `429`, unavailable storage `503`, and an unexpected ingest failure `500`. Sentry error bodies are bounded and do not reflect event data. Retryable outcomes include `Retry-After`.                                                                                     |
-| Levels and responses | **Partial**       | `trace`, `debug`, `info`, unknown levels, and level-less events without an exception receive a normal successful acknowledgement but are discarded and counted rather than persisted.                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                           |
-| Event fidelity       | **Partial**       | SentryBox stores a bounded, redacted diagnostic projection rather than the original event. From `exception.values`, normalization retains only the first meaningful entry and its bounded frames. Later meaningful exception-chain entries are discarded; only their count and the `exception_chain` truncation reason are retained. Breadcrumbs, selected tags and contexts, release, environment, platform, logger, server name, and correlation identifiers are retained within documented limits. Numeric SDK timestamps are not promoted to the canonical occurrence time and therefore fall back to SentryBox receipt time; only string timestamps are preserved. Top-level `request` is not retained; a `contexts.request` object is sanitized and retained. `tags.service` remains a tag and can influence grouping, but it is not promoted to the canonical service facet; `server_name` supplies that facet. |
-| Event fidelity       | **Not supported** | Byte-for-byte event preservation, complete Sentry event interfaces, source-map processing, symbolication services, and Sentry-identical grouping are not provided. SentryBox does not use the same grouping as Sentry.                                                                                                                                                                                                                                                                                                                                                                                                                                                                          |
-| UI and API           | **Supported**     | The private SentryBox UI and native API provide issue lists/details, occurrence reads, facets, filters, resolve/reopen/delete, redacted downloads/exports, system status, health, metrics, and webhook redrive. They are SentryBox interfaces, not copies of the Sentry product.                                                                                                                                                                                                                                                                                                                                                                                                                |
-| UI and API           | **Partial**       | The Sentry-shaped facade has exactly five successful, trailing-slash `GET` route patterns: `GET /api/0/organizations/{org}/issues/{issueId}/`, `GET /api/0/organizations/{org}/issues/{issueId}/events/latest/`, `GET /api/0/organizations/{org}/issues/{issueId}/events/{eventId}/`, `GET /api/0/organizations/{org}/issues/{issueId}/events/`, and `GET /api/0/projects/{org}/{projectSlugOrId}/`. It exposes only fields needed by the tested reads.                                                                                                                                                                                                                                         |
-| UI and API           | **Not supported** | The Sentry UI and complete `/api/0` surface are not implemented. Every other `/api/0` method or route, a missing required trailing slash, and a resource outside the configured organization/project membership return a structured `404`.                                                                                                                                                                                                                                                                                                                                                                                                                                                      |
-| Webhook              | **Partial**       | One Sentry-shaped `event_alert` / `triggered` contract is implemented for the current Code Agent consumer. It sends the [exact JSON issue/event shape and required headers](#webhook-event-alert-contract), including the authoritative ingest environment and any retained task, dispatch-attempt, and trace correlations. New and regressed issue generations use the same action; repeated occurrences do not each alert.                                                                                                                                                                                                                                                                                                                       |
-| Webhook              | **Not supported** | Generic Sentry webhook resources/actions, Sentry webhook administration, and arbitrary downstream payload schemas are not implemented.                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                          |
-| MCP reads            | **Partial**       | SentryBox does not bundle an MCP server. Compatibility tests launch the external pinned `@sentry/mcp-server@0.38.0` against the private five-route facade and verify only `get_issue_details` and `search_issue_events` through `execute_sentry_tool`, with inspect skills enabled and Seer disabled.                                                                                                                                                                                                                                                                                                                                                                                           |
-| MCP reads            | **Not supported** | Other MCP package versions, tools, writes, Seer/autofix, replay, and access beyond the five-route facade are outside the compatibility contract.                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                |
-| Retention            | **Supported**     | The sweeper removes events older than 30 days by SentryBox `received_at`, recomputes issue aggregates from retained events, and removes empty issues. It removes delivered outbox rows and terminal (`delivered` or `dead_letter`) redrive rows after 7 days.                                                                                                                                                                                                                                                                                                                                                                                                                                   |
-| Retention            | **Partial**       | Thirty days is an age ceiling, not guaranteed history. Storage-budget eviction can remove the oldest events earlier, so the available history is up to 30 days.                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                 |
-| Storage              | **Supported**     | Normalized, redacted event payloads and issue state are stored in local SQLite with WAL, foreign keys, indexed facets, retention accounting, checkpointing, and incremental vacuum. Downloads stream without creating export files in the live data directory.                                                                                                                                                                                                                                                                                                                                                                                                                                  |
-| Storage              | **Partial**       | The 5 GiB value is a safety budget for the live data directory—database, WAL/SHM, temporary files, and other live-data contents—not a total installation limit. Logical payload cleanup starts above 4 GiB and targets 3.6 GiB; physical usage becomes critical at 4.75 GiB, and ingest also fails closed when free space is below 256 MiB. External backup storage is outside this budget.                                                                                                                                                                                                                                                                                                     |
-| Storage              | **Not supported** | Sentry-compatible storage backends, multi-node clustering, and unbounded local history are not provided.                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                        |
+### Envelope and response
 
-## Native console and interoperability
+Use the [project DSN](../specification.md#4-ingest-contract) with query-string
+or `X-Sentry-Auth` credentials. Only the matching project, key and environment
+can submit events. Browser origins must match the key's allowlist exactly.
 
-The [private operator routes](../specification.md#investigating-a-matching-event)
-add scoped search, matching occurrence history and project counts to the
-SentryBox console. The five-route compatibility facade, tested MCP tools
-and supported SDK transports keep their existing scope. Browser archives
-and saved views never change Sentry-shaped responses.
+- `POST /api/{projectId}/envelope/` accepts identity or gzip bodies with
+  newline- or length-framed items, with or without `Content-Type`. The
+  decompressed limit is 1 MiB. A valid CORS preflight returns `204`.
+- Only `event` items can be stored. Admitted levels are `warning`/`warn`,
+  `error` and `fatal`. An event with a nonempty exception and no level
+  defaults to `error`. Other levels and level-less events without exceptions
+  are acknowledged and discarded.
+- Unsupported non-binary items such as transactions, spans, sessions,
+  profiles, replay and feedback are discarded. Attachments and items marked
+  `application/octet-stream` are rejected. There is no legacy `/store/`,
+  minidump or security-report endpoint.
+- A successful request returns `200` with the Envelope event ID, falling
+  back to the first event item ID. With neither ID, an unsupported-only
+  Envelope returns `{"id":""}`. Acknowledgement alone does not prove storage.
+- Malformed framing, duplicate header fields, invalid JSON, mismatched IDs
+  or invalid credentials return `400`. Oversized requests return `413`,
+  throttled requests `429`, unavailable storage `503` and unexpected failures
+  `500`. Respect `Retry-After` on retryable responses.
 
-The [local walkthrough](../../README.md#investigate-a-failing-webhook)
-uses a fixed clock and synthetic records. Its service change within a
-single issue demonstrates how a filter changes the selected event. The
-[server fingerprint](../specification.md#6-grouping-and-issue-lifecycle)
-includes service. Use server ingest tests for grouping and transport
-claims. A query shown under **Matching logs** is a correlation aid.
-SentryBox neither searches an external log store nor verifies a match.
+### Event fidelity
+
+The [redacted record](../specification.md#5-normalization-and-privacy)
+retains the first meaningful exception and bounded frames. Later exceptions
+leave a count and an `exception_chain` truncation reason. Only string
+timestamps are preserved as occurrence times. Numeric timestamps fall back
+to receipt time. The server sanitizes `contexts.request` and drops top-level
+`request`. The service facet comes from `server_name`. A `tags.service` value
+can affect grouping but remains a tag. SentryBox does not symbolicate frames,
+process source maps or reproduce Sentry grouping.
+
+### Private read API
+
+The compatibility facade exposes these trailing-slash GET routes to authorized
+clients within their organization and project scope.
+
+```text
+/api/0/projects/{org}/{projectSlugOrId}/
+/api/0/organizations/{org}/issues/{issueId}/
+/api/0/organizations/{org}/issues/{issueId}/events/
+/api/0/organizations/{org}/issues/{issueId}/events/latest/
+/api/0/organizations/{org}/issues/{issueId}/events/{eventId}/
+```
+
+The facade returns a structured `404` for unsupported routes and
+out-of-project resources. Authentication and client scopes can deny a
+request before it reaches the facade. The [operator API](../specification.md#investigating-a-matching-event)
+and [project catalogue](../specification.md#runtime-project-creation) are
+native SentryBox interfaces.
 
 ## Webhook event-alert contract
 
@@ -155,16 +160,7 @@ The [synthetic contract tests](../../apps/server/test/receiver-contract.test.ts)
 send real SentryBox body bytes and signatures to an in-memory receiver with two
 project assignments and one unit of budget. The integration owner must repeat
 the observations against its own task store, dispatcher and queue before
-enabling automated actions. See the [acceptance procedure](../examples/intexuraos-home-dev/runbooks/automation-acceptance.md#verify-receiver-authorization).
-
-## Upgrade rule
-
-Changing either SDK evidence fixture/version, the external MCP package version,
-an Envelope capability, a facade route, or a fidelity statement changes this
-compatibility contract. The change requires focused compatibility evidence
-before the matrix can be widened. DSN-only migration may be claimed only after
-the relevant SDK's default transport is executed against SentryBox in a
-repeatable test.
+enabling automated actions.
 
 ## Protocol references
 
@@ -174,10 +170,3 @@ repeatable test.
 - [Sentry transport responses](https://develop.sentry.dev/sdk/foundations/transport/)
 - [Sentry JavaScript SDK 8.55.0](https://github.com/getsentry/sentry-javascript/tree/8.55.0)
 - [Sentry JavaScript SDK 10.69.0](https://github.com/getsentry/sentry-javascript/tree/10.69.0)
-- [External Sentry MCP server](https://github.com/getsentry/sentry-mcp)
-
-
-The private SentryBox-native `/api/projects` catalogue and optional
-project creation endpoint are not Hosted Sentry project management APIs.
-A freshly provisioned backend DSN follows the same tested Envelope routing
-and explicit environment rules above; creation adds no new SDK surface.

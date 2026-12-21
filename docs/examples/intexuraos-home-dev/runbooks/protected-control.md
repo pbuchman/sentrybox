@@ -12,11 +12,40 @@ Home Dev requires the Ubuntu `acl` package. The webhook validates the
 systemd credential directory and its file ACL when the kernel represents
 the service's private read permission as a group mask.
 
-The application digest and source SHA remain in
-`/var/lib/sentrybox-deploy/{current,previous}.env`. Rolling back the application
-uses the protected Compose and database helpers with the prior recorded
-digest. Installing an earlier protected control release uses the same
-installation procedure and keeps the current application digest.
+The current application digest and source SHA live in
+`/var/lib/sentrybox-deploy/current.env`. Its rollback generation identifies
+the [previous release and checkpoint](backup-and-recovery.md#pre-deployment-snapshot).
+A runtime rollback keeps the installed protected control. Installing another
+control release keeps the application digest. Review compatibility before
+changing either one.
+
+## Identify the approved image
+
+A push to `main` triggers [Release SentryBox Image](../../../../.github/workflows/release-image.yml).
+It builds and publishes one `linux/amd64` image to
+`ghcr.io/pbuchman/sentrybox:sha-<40 lowercase hex>` with SBOM and provenance.
+The workflow refuses to overwrite an existing commit tag. A published tag
+alone cannot authorize a deployment.
+
+For the requested SHA, [approved-release.sh](../../../../deploy/home-dev/approved-release.sh)
+requires one successful canonical push run and exactly one successful job named
+`Approved release sha256:<64 lowercase hex>` in the matching attempt.
+That digest identifies the published OCI index. Use the attempt URL and
+digest in the deployment journal to trace the running image. A local rebuild
+or a platform-specific manifest can have a different digest.
+
+Before maintenance the deployer compares the pulled tag's index with the
+approved digest. An unavailable API, ambiguous or absent approval or digest
+mismatch stops deployment. The runtime uses
+`ghcr.io/pbuchman/sentrybox@sha256:…`. A second valid request for a committed
+SHA rechecks approval, the tag, running container health and pending routing
+state without replacing the rollback checkpoint.
+
+Review the base image digest, Debian package pins and frozen lockfile in
+the [Dockerfile](../../../../Dockerfile) when updating the image. Superseded
+pins require a source change. Publishing an image does not update the host
+scripts. Stage the reviewed revision below, install it and verify the
+selector before relying on changes to deployment or recovery.
 
 ## Stage an exact reviewed release
 
@@ -108,9 +137,11 @@ sudo /usr/bin/env -i PATH=/usr/sbin:/usr/bin:/sbin:/bin HOME=/root \
 
 ## Install for the first time or update protected control
 
-For a fresh setup, create the runtime credential using the
-[network runbook](network-exposure.md). Set `private_origin` to the configured
-Tailscale HTTPS origin. Run the installer from the staged release.
+For a first control installation, confirm the
+[database prerequisite](project-configuration.md#database-prerequisite)
+and [service credentials](network-exposure.md#bootstrap-service-credentials-before-installation).
+Set `private_origin` to the configured Tailscale HTTPS origin. Run the
+installer from the staged release.
 
 ```bash
 sudo "/opt/sentrybox-control/releases/${control_sha}/deploy/home-dev/install.sh" \
@@ -177,12 +208,12 @@ can finish with the mapping absent and the socket disabled. Keep workers
 paused. Deploy the approved authenticated image, verify its worker probe,
 then repeat the installer command above with `--enable-worker-relay`.
 Check that the socket is enabled and active and complete the
-[worker checks](network-exposure.md#reach-private-tailscale-serve-from-code-workers)
+[worker access requirements](network-exposure.md#reach-private-tailscale-serve-from-code-workers)
 before resuming workers. An image upgrade alone does not activate the relay.
 
-## Install the project-provisioning guard before schema 9
+## Legacy upgrade across schema 9
 
-This is a one-time control change, not part of creating a project. A signed
+Skip this one-time transition on installations already at schema 9 or later. A signed
 successful main-branch release can enqueue Home Dev deployment automatically.
 Before merging the first release that can migrate live SQLite to schema 9,
 the owner must confirm a reviewed persistent hold on both
@@ -248,7 +279,7 @@ admission have been separately set up and verified. Use compatible forward
 repair when the previous image cannot open schema 9. Do not restore an older
 image, control or backup to make project creation available.
 
-### Mount optional provisioning only into an approved image
+## Mount optional provisioning only into an approved image
 
 Leave the file and mount absent unless the owner explicitly approved startup
 provisioning. Use the independent, owner-only credential file and the protected
@@ -296,7 +327,9 @@ approved image. When adding the production pair to an enabled staging
 installation, keep the existing ready control row. Skip `init` and preserve
 the staging values. The admission flag is specific to the release. A malformed
 file disables optional project creation. Check staging through `canCreate`
-and verify production with the [intended API request](onboard-application.md#two-environments-through-the-private-api).
+and use an authorized Google session for the intended
+[production API request](../../../specification.md#runtime-project-creation).
+The local provision-only CLI cannot authenticate a Home Dev operator.
 Once a production API project exists, use a compatible release for future
 validation and recovery. Older validators only accept staging runtime rows.
 Preserve existing receipts and database history.
@@ -426,25 +459,3 @@ resolves to `/var/lib/sentrybox/data`, and private readiness and public ingest
 respond as expected. For an installed cloudflared service, the installer
 publishes its protected credential path for the next start. Verify the
 existing shared tunnel and restart it only within the agreed service window.
-
-## Trace the deployed image to its scan
-
-For an automated deployment the host queries the public GitHub Actions API for
-the successful push of the requested commit to `pbuchman/sentrybox` on `main`.
-The release workflow's successful `Approved release sha256:…` job records the
-published OCI index. The deployment journal records the attempt URL and digest.
-The deployer compares that digest to the index returned by the commit-tag pull
-before running preflight or changing routing. The runtime then uses the exact
-`ghcr.io/pbuchman/sentrybox@sha256:…` reference.
-
-An unavailable API, ambiguous or absent approval, or a tag mismatch fails the
-request before maintenance. Check the release attempt and journal before
-retrying. Install this protected control revision after the first image release
-that produces the approval job. Local manual rollback uses the already
-committed image and checkpoint.
-
-A second valid request for the committed SHA verifies the approval and tag
-again. It preserves the existing rollback checkpoint and succeeds only when
-the committed digest matches the running, healthy Compose container and no
-routing recovery is pending. On a mismatch, inspect the running service and
-the deployment journal before reconciling the runtime.

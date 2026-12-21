@@ -448,16 +448,6 @@ async function runRetentionValidation(filename, eventAgeMs) {
 async function runCli() {
   process.umask(0o077);
   const command = process.argv[2];
-  if (command === "runtime-write") {
-    const filename = `/data/.container-preflight.${randomBytes(16).toString("hex")}`;
-    writeFileSync(filename, "ok", {
-      flag: "wx",
-      encoding: "utf8",
-      mode: 0o600,
-    });
-    rmSync(filename);
-    return;
-  }
   if (command === "preflight") {
     validatePreflightDatabase("/data/error-hub.sqlite", process.argv[3]);
     return;
@@ -467,10 +457,6 @@ async function runCli() {
       "/data/error-hub.sqlite",
       "/backup/.predeploy.sqlite.tmp",
     );
-    return;
-  }
-  if (command === "migrate-probe") {
-    await migrateAndValidate("/probe/migration-probe.sqlite");
     return;
   }
   if (command === "provision-inspect") {

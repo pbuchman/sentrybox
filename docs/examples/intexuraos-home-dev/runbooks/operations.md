@@ -1,5 +1,41 @@
 # Home Dev operations
 
+## Check a release after startup
+
+1. Confirm the [approved image and installed control revision](protected-control.md#identify-the-approved-image).
+   Preflight checks the actual configuration, credentials, project bindings,
+   available space, ports and existing database integrity. Deployment places
+   intake in maintenance and captures the [rollback checkpoint](backup-and-recovery.md#pre-deployment-snapshot)
+   before starting Compose.
+2. After startup, the [deployer](../../../../deploy/home-dev/deploy.sh) checks
+   authenticated operator and worker readiness, public liveness and loopback
+   ingest. It restores normal Caddy routing and checks public HTTPS ingest.
+   Each ingest check uses a temporary key on the first enabled project with
+   forwarding and webhook delivery disabled. It verifies one stored event
+   and a suppressed notification, then removes the synthetic issue and key.
+   A project's receipt indicator can therefore change even without a client
+   submission. Do not send an extra error to a customer project.
+3. Only after these checks and checkpoint finalization does the deployer
+   replace `current.env`. It then verifies and reopens project creation where
+   applicable. Confirm the running image matches the approved digest, the
+   service is healthy and routing and provisioning have no pending recovery.
+   Run the monitor below and check storage, retention and delivery alerts.
+   Use authorized read-only access to confirm the console can display the
+   issue list and existing detail where available.
+4. If the candidate fails before commit, the deployer attempts to stop a
+   failed first release or roll back an upgrade. A successful rollback still
+   means the requested release failed. If both rollback attempts fail, the
+   deployer keeps the previous committed state and requests candidate shutdown.
+   Preserve pending markers and [verify maintenance routing and candidate shutdown](backup-and-recovery.md#failed-automatic-recovery)
+   before proceeding.
+
+Report only the release SHA, workflow attempt, approved digest, control
+revision, timestamps and check outcomes. Keep private hostnames, identifiers
+from issues or events, credentials, screenshots and response bodies out of
+the report. Do not export evidence or mutate issues for a deployment check.
+
+## Monitor the running service
+
 Run the Home Dev operational check from the protected control release as root:
 
 ```bash
@@ -92,13 +128,4 @@ The journal reports an unknown data age for legacy checkpoints.
 The operational check intentionally sends fixed metadata only: message,
 priority, component, check name, and alert names. It must never emit an event
 payload, DSN, HMAC, token, downloaded export, request body, URL containing a
-credential, or raw response body. Verify this after changing monitoring:
-
-```bash
-sudo journalctl --output=json --since '26 hours ago' \
-  | jq -c 'select(.SENTRYBOX_COMPONENT == "operations")' \
-  | grep -Eqi 'dsn=|hmac=|token=|downloaded_export=' && exit 1 || true
-```
-
-The command above is a negative check on the monitor's own structured records;
-it does not authorize searching or exporting application event content.
+credential, or raw response body.

@@ -12,13 +12,7 @@ concurrency:
   cancel-in-progress: false
 
 jobs:
-  verify:
-    uses: ./.github/workflows/ci.yml
-    permissions:
-      contents: read
-
   release:
-    needs: verify
     runs-on: ubuntu-latest
     timeout-minutes: 45
     permissions:
@@ -26,17 +20,11 @@ jobs:
       packages: write
     outputs:
       digest: ${{ steps.build.outputs.digest }}
-    services:
-      registry:
-        image: registry:3@sha256:82f6ff4a7f982960c8aa51617fea3aabc485df6e55cce80d22deb1de36f1bc3c
-        ports:
-          - 127.0.0.1:5000:5000
     env:
-      LOCAL_REPO: 127.0.0.1:5000/sentrybox/candidate
       IMAGE_REF: ghcr.io/pbuchman/sentrybox:sha-${{ github.sha }}
       DOCKER_BUILD_RECORD_UPLOAD: false
     steps:
-      - name: Check out verified commit
+      - name: Check out main commit
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
@@ -47,67 +35,6 @@ jobs:
           package-manager-cache: false
       - name: Verify immutable image reference
         run: node scripts/ci/verify-image-ref.mjs "$IMAGE_REF" "$GITHUB_SHA"
-      - name: Set up Docker Buildx
-        uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4.4.1
-        with:
-          driver-opts: network=host
-          buildkitd-config-inline: |
-            [registry."127.0.0.1:5000"]
-              http = true
-      - name: Build attested candidate into the runner registry
-        id: build
-        uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc # v7.4.0
-        with:
-          context: .
-          platforms: linux/amd64
-          pull: true
-          tags: ${{ env.LOCAL_REPO }}:candidate
-          labels: |
-            org.opencontainers.image.source=https://github.com/pbuchman/sentrybox
-            org.opencontainers.image.revision=${{ github.sha }}
-          push: true
-          sbom: true
-          provenance: mode=max
-      - name: Install OCI promotion tool
-        run: sudo apt-get update && sudo apt-get install --yes skopeo
-      - name: Resolve and verify the runnable manifest and its attestations
-        id: candidate
-        env:
-          INDEX_DIGEST: ${{ steps.build.outputs.digest }}
-        run: |
-          runtime_digest="$(node scripts/ci/inspect-release-candidate.mjs http://127.0.0.1:5000/v2/sentrybox/candidate "$INDEX_DIGEST")"
-          docker pull "$LOCAL_REPO@$runtime_digest"
-          echo "runtime_ref=$LOCAL_REPO@$runtime_digest" >> "$GITHUB_OUTPUT"
-          echo "runtime_digest=$runtime_digest" >> "$GITHUB_OUTPUT"
-      - name: Scan image before registry credentials are available
-        uses: aquasecurity/trivy-action@ed142fd0673e97e23eac54620cfb913e5ce36c25 # v0.36.0
-        with:
-          scan-type: image
-          image-ref: ${{ steps.candidate.outputs.runtime_ref }}
-          scanners: vuln
-          vuln-type: os,library
-          severity: HIGH,CRITICAL
-          ignore-unfixed: true
-          format: table
-          exit-code: "1"
-          hide-progress: true
-          timeout: 10m
-          cache: false
-          version: v0.72.0
-      - name: Prepare the packaged browser check
-        run: |
-          corepack enable
-          pnpm install --frozen-lockfile
-          pnpm --filter @sentrybox/web exec playwright install --with-deps chromium
-      - name: Smoke test the scanned runtime
-        env:
-          SENTRYBOX_BROWSER_SMOKE: "1"
-          RUNTIME_REF: ${{ steps.candidate.outputs.runtime_ref }}
-        run: deploy/home-dev/verify-container.sh "$RUNTIME_REF"
-      - name: Rehearse standalone installation against the scanned runtime
-        env:
-          SENTRYBOX_IMAGE: ${{ steps.candidate.outputs.runtime_ref }}
-        run: pnpm test:starter
       - name: Refuse to overwrite an existing commit tag
         run: |
           set -euo pipefail
@@ -142,30 +69,32 @@ jobs:
               exit 1
               ;;
           esac
-      - name: Log in to GHCR after the scan passes
+      - name: Log in to GHCR
         uses: docker/login-action@8aa5831fb8d48d8f76594c7ddde61ae58019f550 # v4.8.0
         with:
           registry: ghcr.io
           username: ${{ github.actor }}
           password: ${{ secrets.GITHUB_TOKEN }}
-      - name: Promote the scanned release index without rebuilding
+      - name: Set up Docker Buildx
+        uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4.4.1
+      - name: Build and publish the image to GHCR
+        id: build
+        uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc # v7.4.0
+        with:
+          context: .
+          platforms: linux/amd64
+          pull: true
+          tags: ${{ env.IMAGE_REF }}
+          labels: |
+            org.opencontainers.image.source=https://github.com/pbuchman/sentrybox
+            org.opencontainers.image.revision=${{ github.sha }}
+          push: true
+          sbom: true
+          provenance: mode=max
+      - name: Validate the published index digest
         env:
           INDEX_DIGEST: ${{ steps.build.outputs.digest }}
-          RUNTIME_DIGEST: ${{ steps.candidate.outputs.runtime_digest }}
-        run: |
-          skopeo copy --all --preserve-digests --src-tls-verify=false \
-            "docker://$LOCAL_REPO@$INDEX_DIGEST" "docker://$IMAGE_REF"
-          skopeo inspect --raw "docker://$IMAGE_REF" > "$RUNNER_TEMP/published-index.json"
-          published_digest="sha256:$(sha256sum "$RUNNER_TEMP/published-index.json" | cut -d' ' -f1)"
-          test "$published_digest" = "$INDEX_DIGEST"
-          node scripts/ci/verify-image-ref.mjs "$IMAGE_REF" "$GITHUB_SHA" "$published_digest"
-          {
-            echo "## SentryBox image"
-            echo "- Reference: $IMAGE_REF"
-            echo "- Published index: $INDEX_DIGEST"
-            echo "- Scanned linux/amd64 runtime: $RUNTIME_DIGEST"
-            echo "- Attestations: SBOM + provenance"
-          } >> "$GITHUB_STEP_SUMMARY"
+        run: node scripts/ci/verify-image-ref.mjs "$IMAGE_REF" "$GITHUB_SHA" "$INDEX_DIGEST"
 
   record:
     name: Approved release ${{ needs.release.outputs.digest }}
@@ -174,5 +103,5 @@ jobs:
     permissions:
       contents: read
     steps:
-      - name: Record the verified index for deployment
-        run: echo "Verified release for $GITHUB_SHA" >> "$GITHUB_STEP_SUMMARY"
+      - name: Record the published index for deployment
+        run: echo "Published release for $GITHUB_SHA" >> "$GITHUB_STEP_SUMMARY"

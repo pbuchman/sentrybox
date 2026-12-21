@@ -1,6 +1,6 @@
 # Report a security issue
 
-The maintainer accepts private reports about the current main branch and published preview releases. Include the affected commit or image digest, the component and the behavior you observed. Identify whether the finding concerns the public collector, the operator interface, or an optional integration.
+The maintainer accepts private reports about the current main branch and published images. Include the affected commit or image digest, the component and the behavior you observed. Identify whether the finding concerns the public collector, the operator interface, or an optional integration.
 
 Use synthetic data in examples. Remove event payloads, DSNs, identifiers, private hostnames and access credentials from attachments. The maintainer can coordinate additional evidence and disclosure in the private advisory.
 

@@ -10,54 +10,39 @@ pnpm build
 
 Choose a check for the behavior you changed.
 
-| Change                                       | Command                                                                                                        |
-| -------------------------------------------- | -------------------------------------------------------------------------------------------------------------- |
-| Protocol parsing, normalization or redaction | `pnpm --filter @sentrybox/protocol test`                                                                       |
-| Runtime, API and SDK compatibility           | `pnpm --filter @sentrybox/server test`                                                                         |
-| React operator UI                            | `pnpm --filter @sentrybox/web test`                                                                            |
-| Desktop and mobile browser interactions      | `pnpm --filter @sentrybox/web exec playwright install chromium` followed by `pnpm --filter @sentrybox/web e2e` |
-| Documentation                                | `pnpm test:docs`                                                                                               |
+| Change                                       | Command                                  |
+| -------------------------------------------- | ---------------------------------------- |
+| Domain logic                                 | `pnpm --filter @sentrybox/domain test`   |
+| Protocol parsing, normalization or redaction | `pnpm --filter @sentrybox/protocol test` |
+| Runtime, API and Envelope fixtures           | `pnpm --filter @sentrybox/server test`   |
+| React operator UI                            | `pnpm --filter @sentrybox/web test`      |
+| Administration scripts                       | `pnpm run test:admin`                    |
+| All application tests                        | `pnpm test`                              |
 
 The runtime tests create temporary SQLite databases and loopback listeners. For an operator UI session with synthetic records use `pnpm dev:web:fixtures` and open the URL displayed by Vite.
 
 For a pull request, describe which observable behavior changed, how to verify it, and any compatibility or migration impact. The [development guide](README.md#development) lists the complete local checks. The [security policy](SECURITY.md) provides a private channel for sensitive reports.
 
-## Dependabot merges
+For read-only development with an authorized private API, keep a dedicated
+`dev` token in a file and the exact approved HTTPS origin on one line in a
+sibling file named `origin`. Use owner-only files (0600) outside the checkout
+in a directory with mode 0700. Set `SENTRYBOX_DEV_TOKEN_FILE` to the absolute
+token path and `SENTRYBOX_DEV_API_TARGET` to that origin. Run `pnpm dev:web`
+and restart Vite after rotation. Use fixtures for writes.
 
-[Merge verified Dependabot updates](.github/workflows/dependabot-merge.yml)
-runs from the default branch after a successful pull-request CI run. It accepts
-signed Dependabot patch/minor updates and Docker digest-only changes. Each major
-in a group must be linked to an open GitHub Dependabot alert for **that PR,
-package and ecosystem**. Titles and labels never authorize a merge. Unclassified
-updates and unrelated edits require manual review. Docker majors remain manual:
-GitHub's advisory ecosystem has no Docker category to verify the exception.
+## Pull request checks
 
-Configure a dedicated GitHub App installed only on this repository. Grant
-**Contents** and **Pull requests** write for normal SHA-guarded merges and branch
-refreshes, **Workflows** write for Actions pins, and **Actions**, **Checks**,
-**Commit statuses** and **Dependabot alerts** read. Do not grant bypass rights.
-Set the Actions variable `SENTRYBOX_DEPENDABOT_CLIENT_ID` and the Actions secret
-`SENTRYBOX_DEPENDABOT_PRIVATE_KEY`. Never commit the key. Without these settings
-the workflow cannot write. The installation token allows a refresh to trigger
-ordinary PR CI and a merge to trigger main CI and image publication; the
-[default workflow token](https://docs.github.com/en/actions/concepts/security/github_token)
-would suppress those runs.
+[CI / quality](.github/workflows/ci.yml) runs on pull requests. It checks
+formatting, lint, types, the application build, tests, production dependency
+licenses, pnpm advisories and committed secrets. The dependency audit covers
+the workspace packages. It does not assess the operating system in the image.
 
-The workflow never checks out PR code. Stale eligible branches request a GitHub
-refresh and wait for fresh CI. Conflicts, human edits and failed checks remain for
-manual resolution. Missing or ambiguous CI-to-PR links cause no action.
+[Dependabot merges](.github/workflows/dependabot-merge.yml) require a successful
+check on an up-to-date branch. Signed patch and minor updates and Docker
+digest-only changes can qualify. Each major update in a group requires a
+matching open Dependabot alert for the PR, package and ecosystem. Docker majors,
+human edits, conflicts and unclassified changes require manual review.
 
-Before enabling, require an active ruleset on `main` with strict **Require
-branches to be up to date** and `quality` from GitHub Actions (integration
-`15368`). The merge API pins only the head. The workflow rechecks this rule
-before writing. Verify that the App cannot bypass it: GitHub hides bypass
-actors from read-only ruleset clients. Only after that verification set the
-Actions variable `SENTRYBOX_DEPENDABOT_POLICY` to `strict-quality-no-bypass`.
-Unset the variable before changing the rules or installation. This workflow
-does not edit repository settings.
-
-Run `node --test test/ci/dependabot-merge.test.mjs` locally. After activation,
-check the workflow log and the resulting `CI` and `Release SentryBox Image` runs
-on the merge SHA. Confirm that a real branch refresh is signed by GitHub as
-the dedicated App and starts fresh CI before merge. An ordinary major must
-stay open.
+A push to `main` triggers [Release SentryBox Image](.github/workflows/release-image.yml).
+Review [deployment and rollback](docs/examples/intexuraos-home-dev/runbooks/protected-control.md)
+before merging changes to packaging, migrations or deployment scripts.

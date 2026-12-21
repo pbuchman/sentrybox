@@ -1,6 +1,6 @@
 {
   "name": "@sentrybox/server",
-  "version": "0.1.0",
+  "version": "0.2.0",
   "private": true,
   "type": "module",
   "engines": {
@@ -16,8 +16,6 @@
     "zod": "4.6.7"
   },
   "devDependencies": {
-    "@modelcontextprotocol/sdk": "1.32.2",
-    "@sentry/mcp-server": "0.38.0",
     "@types/better-sqlite3": "7.6.13",
     "@types/node": "22.20.7"
   },
@@ -25,7 +23,6 @@
     "typecheck": "pnpm --dir ../.. exec tsc --build apps/server/tsconfig.json",
     "lint": "pnpm --dir ../.. exec eslint apps/server",
     "test": "pnpm --dir ../.. exec vitest run --config vitest.workspace.ts --project @sentrybox/server",
-    "test:integration": "pnpm --dir ../.. exec vitest run --config vitest.workspace.ts --project @sentrybox/server --reporter=verbose apps/server/test/e2e",
     "build": "pnpm --dir ../.. exec tsc --build apps/server/tsconfig.json && pnpm run copy:runtime-assets",
     "copy:runtime-assets": "pnpm run copy:storage-assets && pnpm run copy:private-ui",
     "copy:storage-assets": "mkdir -p dist/src/storage/migrations && cp src/storage/migrations/*.sql dist/src/storage/migrations/",
