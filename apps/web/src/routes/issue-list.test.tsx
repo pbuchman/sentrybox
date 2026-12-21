@@ -649,6 +649,45 @@ describe("T12 empty queue and recovery", () => {
     }
   }
 
+  it("T08.2 recovers counts when retrying a failed initial queue read", async () => {
+    const { api, operatorIssues, page } = await emptyApi();
+    const projectCounts = vi
+      .fn(api.projectCounts)
+      .mockRejectedValueOnce(Error("offline"));
+    operatorIssues
+      .mockRejectedValueOnce(Error("offline"))
+      .mockResolvedValue(page);
+    render(<App api={{ ...api, projectCounts }} />);
+    await expectState("Unable to load issues", "alert");
+    const count = () =>
+      screen
+        .getByRole("button", { name: "IntexuraOS" })
+        .querySelector(".project-count")?.textContent;
+    expect(count()).toBe("—");
+    await userEvent.click(button("Retry"));
+    await typeErrorLink(41);
+    expect(projectCounts).toHaveBeenCalledTimes(2);
+    expect(count()).toBe("4");
+  });
+
+  it("T08.1 refreshes counts only for a changed empty poll or a successful explicit refresh", async () => {
+    const { api, operatorIssues, page } = await emptyApi();
+    const projectCounts = vi.fn(api.projectCounts);
+    render(<App api={{ ...api, projectCounts }} />);
+    await expectState(waiting);
+    await pollOnce();
+    expect(projectCounts).toHaveBeenCalledTimes(1);
+    operatorIssues.mockResolvedValue({ ...page, revision: "first-event" });
+    await pollOnce();
+    await typeErrorLink(41);
+    expect(projectCounts).toHaveBeenCalledTimes(2);
+    operatorIssues.mockRejectedValueOnce(Error("offline"));
+    await userEvent.click(button("Refresh issues"));
+    expect(projectCounts).toHaveBeenCalledTimes(2);
+    await userEvent.click(button("Retry refresh"));
+    await waitFor(() => expect(projectCounts).toHaveBeenCalledTimes(3));
+  });
+
   it("T12.2 the first row from a poll replaces waiting and the integration guide", async () => {
     const { api, operatorIssues, ingestState, page } = await emptyApi();
     render(<App api={api} />);
@@ -822,7 +861,7 @@ describe("explicit project scopes", () => {
       main.getByText("Select one project to make changes").closest("header"),
     ).toBe(heading);
     expect(main.getByText("1 issue")).toBeTruthy();
-    expect(projectCounts).not.toHaveBeenCalled();
+    expect(projectCounts).toHaveBeenCalledTimes(1);
     await userEvent.click(
       screen.getByRole("button", { name: "Choose projects" }),
     );

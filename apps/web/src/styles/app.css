@@ -198,11 +198,19 @@ h3 {
   font-weight: 700;
 }
 
-.project-link > span:last-child {
+.project-name {
+  display: grid;
   min-width: 0;
+}
+.project-name > * {
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
+}
+.project-name small {
+  font-size: 11px;
+  font-weight: 400;
+  color: var(--rail-muted);
 }
 
 .project-avatar {
@@ -2568,9 +2576,7 @@ kbd {
 .icon {
   flex: none;
 }
-.project-rail .project-navigation > h2 {
-  color: var(--rail-muted);
-}
+.all-projects,
 .rail-tool,
 .project-link {
   display: flex;
@@ -2590,11 +2596,13 @@ kbd {
   padding: 4px;
 }
 .project-rail .project-link:hover,
+.all-projects:hover,
 .rail-tool:hover {
   background: #3a3654;
   color: white;
 }
 .project-link.is-active,
+.all-projects[aria-current],
 .project-rail .project-link.is-active:hover {
   background: var(--rail-active);
   color: white;
@@ -2624,10 +2632,7 @@ kbd {
 .product-shell.is-collapsed {
   grid-template-columns: 52px minmax(0, 1fr);
 }
-.is-collapsed
-  .project-rail
-  :is(.project-link, .rail-tool, .brand, .system-state)
-  > span {
+.is-collapsed .project-rail :is(.rail-tool, .brand, .system-state) > span {
   position: absolute;
   clip-path: inset(50%);
   width: 1px;
@@ -2841,9 +2846,46 @@ kbd {
   min-width: 0;
   margin-top: 6px;
 }
-.project-navigation > h2 {
-  margin: 20px 8px 8px;
-  letter-spacing: 0.055em;
+.project-tools {
+  display: flex;
+  gap: 4px;
+  flex: none;
+}
+.all-projects {
+  flex: none;
+  margin-block: 8px 4px;
+  font-weight: 600;
+}
+.project-link .project-avatar {
+  width: 36px;
+  font-size: 11px;
+  letter-spacing: -0.02em;
+}
+.project-link .project-count,
+.all-projects .project-count {
+  font-size: 12px;
+  font-weight: 600;
+  max-width: 7em;
+  overflow-wrap: anywhere;
+}
+/* The sticky rail is a stacking context. Lift an open hint above the
+   queue's filters and sticky row header, but below blocking dialogs. */
+.project-rail:has(.project-navigation .project-hint) {
+  z-index: 11;
+}
+.project-navigation .project-hint {
+  position: fixed;
+  pointer-events: none;
+  left: 212px;
+  width: max-content;
+  max-width: min(384px, 100vw - 224px);
+  padding: 8px 12px;
+  border-radius: var(--radius);
+  background: var(--rail);
+  color: white;
+  font-size: 13px;
+  box-shadow: var(--shadow);
+  overflow-wrap: anywhere;
 }
 .project-navigation > ul {
   display: block;
@@ -2860,20 +2902,16 @@ kbd {
   max-width: 100%;
   margin-block: 2px;
 }
-.project-link:focus-visible > span:last-child {
-  white-space: normal;
-  overflow-wrap: anywhere;
-}
 .project-navigation .new-project-button {
-  color: var(--rail-muted);
   flex: none;
-  padding: 4px 8px;
-  font-size: 13px;
+  width: 36px;
+  padding: 4px;
+  justify-content: center;
 }
 .project-navigation .choose-projects {
   background: #3d395a;
   color: #f5f3ff;
-  flex: none;
+  min-width: 0;
 }
 .mobile-scope {
   display: none;
@@ -2947,6 +2985,8 @@ kbd {
 .project-picker label {
   cursor: pointer;
   min-width: 0;
+}
+.project-option label {
   flex: 1;
 }
 .project-option {
@@ -2987,8 +3027,27 @@ kbd {
   .is-collapsed .rail-heading {
     flex-direction: column;
   }
-  .is-collapsed .project-navigation > :is(ul, h2) {
+  .is-collapsed .project-tools {
+    flex-direction: column;
+  }
+  .is-collapsed .project-navigation .project-hint {
+    left: 56px;
+  }
+  .is-collapsed .project-name,
+  .is-collapsed .all-projects svg {
     display: none;
+  }
+  .is-collapsed .project-link,
+  .is-collapsed .all-projects {
+    flex-direction: column;
+    padding: 4px 0;
+    gap: 2px;
+    line-height: 15px;
+  }
+  .is-collapsed :is(.project-link, .all-projects) .project-count {
+    max-width: 100%;
+    margin-left: 0;
+    font-size: 11px;
   }
   .is-collapsed .project-rail .rail-tool {
     width: 36px;
@@ -3031,10 +3090,22 @@ kbd {
     font-size: 11px;
     gap: 4px;
   }
+  .project-tools {
+    display: contents;
+  }
+  .all-projects {
+    gap: 4px;
+    min-width: 44px;
+    min-height: 44px;
+    margin: 0;
+  }
+  .all-projects svg {
+    display: none;
+  }
   .project-navigation {
     grid-column: 1/-1;
     display: grid;
-    grid-template-columns: 44px minmax(0, 1fr) auto;
+    grid-template-columns: 44px auto minmax(0, 1fr) auto;
     gap: 4px;
     margin: 0 0 4px;
   }
@@ -3055,6 +3126,7 @@ kbd {
     color: var(--ink);
   }
   .project-navigation .new-project-button {
+    grid-area: 1 / 4;
     width: auto;
     min-width: 44px;
     color: white;
@@ -3097,17 +3169,13 @@ kbd {
 }
 @media (width > 760px) and (any-pointer: coarse) {
   .project-rail .rail-tool,
+  .project-navigation .all-projects,
   .project-navigation .project-link {
     min-width: 44px;
     min-height: 44px;
   }
   .is-collapsed .project-rail {
     padding-inline: 4px;
-  }
-}
-@media (min-width: 365px) and (max-width: 760px) {
-  .project-navigation .new-project-button span {
-    display: inline;
   }
 }
 .project-create-form,

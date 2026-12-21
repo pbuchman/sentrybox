@@ -4,15 +4,22 @@ import {
   createContext,
   useContext,
   useLayoutEffect,
+  useMemo,
   useRef,
+  useState,
   type RefObject,
   type ReactNode,
 } from "react";
 import type { SystemStatus } from "../api/client.js";
-import type { ProjectNavigation } from "../use-project-catalogue.js";
+import {
+  allProjectCount,
+  projectCount,
+  type ProjectNavigation,
+} from "../use-project-catalogue.js";
+import type { ProjectEntry } from "../api/project-contract.js";
 import { scopeSlugs, scopeLabel, type ScopeState } from "../project-scope.js";
 import { useMedia } from "./use-media.js";
-import { ProjectPicker } from "./project-picker.js";
+import { countDescription, ProjectPicker } from "./project-picker.js";
 import { usePreferences } from "../preferences.js";
 import { CubeMark, Icon } from "./icons.js";
 
@@ -36,14 +43,31 @@ export function AppShell({
   children,
 }: AppShellProps) {
   const { prefs, change, failed, source } = usePreferences();
-  const { apply } = navigation;
+  const { apply, counts, items } = navigation;
   const mobile = useMedia("(max-width: 760px)");
-  const projects = navigation.items ?? [];
+  const projects = items ?? [];
+  const total = allProjectCount(items, counts);
+  const marks = useMemo(() => projectMarks(items ?? []), [items]);
+  const [hint, setHint] = useState<{ title: string; top: number } | null>(null);
+  function showHint(button: HTMLButtonElement | null) {
+    const bounds = list.current?.getBoundingClientRect();
+    const target = button?.getBoundingClientRect();
+    if (
+      !button ||
+      !target ||
+      !bounds ||
+      target.bottom <= bounds.top ||
+      target.top >= bounds.bottom
+    ) {
+      setHint(null);
+      return;
+    }
+    setHint({ title: button.title, top: target.top });
+  }
   const scroll = useContext(ProjectScroll);
   const list = useRef<HTMLUListElement>(null);
   useLayoutEffect(() => {
-    if (list.current && scroll && prefs.expanded)
-      list.current.scrollTop = scroll.current;
+    if (list.current && scroll) list.current.scrollTop = scroll.current;
   }, [scroll, mobile, prefs.expanded, projects.length]);
   const selected = state.scope ? scopeSlugs(state.scope) : [];
   const healthy =
@@ -78,11 +102,48 @@ export function AppShell({
           </button>
         </div>
         <nav className="project-navigation" aria-label="Projects">
-          <ProjectPicker
-            navigation={navigation}
-            scope={state.scope}
-            apply={apply}
-          />
+          <div className="project-tools">
+            <ProjectPicker
+              navigation={navigation}
+              scope={state.scope}
+              apply={apply}
+            />
+            {navigation.onCreate && projects.length > 0 ? (
+              <button
+                type="button"
+                aria-label="New project"
+                className="rail-tool new-project-button"
+                title="New project"
+                onClick={(e) => navigation.onCreate?.(e.currentTarget)}
+              >
+                <svg
+                  width="18"
+                  height="18"
+                  viewBox="0 0 24 24"
+                  aria-hidden="true"
+                  stroke="currentColor"
+                  strokeWidth="1.75"
+                  strokeLinecap="round"
+                >
+                  <path d="M4 12h16M12 4v16" />
+                </svg>
+              </button>
+            ) : null}
+          </div>
+          {projects.length > 0 ? (
+            <button
+              type="button"
+              className="all-projects"
+              aria-label="All projects"
+              aria-description={countDescription(total)}
+              aria-current={state.scope?.kind === "all" ? "page" : undefined}
+              onClick={() => apply({ kind: "all" })}
+            >
+              <Icon name="box" size={18} />
+              <span>All{!mobile && prefs.expanded ? " projects" : ""}</span>
+              <span className="project-count">{total ?? "—"}</span>
+            </button>
+          ) : null}
           {mobile ? (
             <select
               aria-label="Active project"
@@ -92,7 +153,10 @@ export function AppShell({
             >
               {state.scope?.kind !== "single" ? (
                 <option value="" disabled>
-                  {scopeLabel(state)}
+                  {state.scope?.kind === "all" &&
+                  projects.some((p) => p.enabled)
+                    ? "Select project"
+                    : scopeLabel(state)}
                 </option>
               ) : null}
               {projects.map((p) => (
@@ -102,64 +166,69 @@ export function AppShell({
                 </option>
               ))}
             </select>
-          ) : null}
-          {navigation.onCreate && projects.length > 0 ? (
-            <button
-              type="button"
-              aria-label="New project"
-              className="rail-tool new-project-button"
-              title="New project"
-              onClick={(e) => navigation.onCreate?.(e.currentTarget)}
+          ) : (
+            <ul
+              ref={list}
+              onScroll={(event) => {
+                if (scroll) scroll.current = event.currentTarget.scrollTop;
+                // Keyboard focus can scroll a shortcut into view after focus.
+                showHint(event.currentTarget.querySelector("button:focus"));
+              }}
             >
-              <svg
-                width="18"
-                height="18"
-                viewBox="0 0 24 24"
-                aria-hidden="true"
-                stroke="currentColor"
-                strokeWidth="1.75"
-                strokeLinecap="round"
-              >
-                <path d="M4 12h16M12 4v16" />
-              </svg>
-              <span>New project</span>
-            </button>
-          ) : null}
-          {mobile ? null : (
-            <>
-              <h2>Projects</h2>
-              <ul
-                ref={list}
-                onScroll={(event) => {
-                  if (scroll && prefs.expanded)
-                    scroll.current = event.currentTarget.scrollTop;
-                }}
-              >
-                {projects.map((p) => {
-                  const active = selected.includes(p.slug);
-                  const name = p.name + (p.enabled ? "" : " (disabled)");
-                  return (
-                    <li key={p.id}>
-                      <button
-                        className={
-                          active ? "project-link is-active" : "project-link"
-                        }
-                        type="button"
-                        aria-label={name}
-                        title={name + " · " + p.slug}
-                        aria-current={active ? "page" : undefined}
-                        onClick={() => apply({ kind: "single", slug: p.slug })}
-                      >
-                        <span className="project-avatar" aria-hidden="true">
-                          {Array.from(p.name)[0]?.toUpperCase()}
-                        </span>
+              {projects.map((p, index) => {
+                const active = selected.includes(p.slug);
+                const name = p.name + (p.enabled ? "" : " (disabled)");
+                const count = projectCount(counts, p.slug);
+                const title = name + " · " + p.slug;
+                return (
+                  <li key={p.id}>
+                    <button
+                      className={
+                        active ? "project-link is-active" : "project-link"
+                      }
+                      type="button"
+                      aria-label={name}
+                      title={title}
+                      aria-description={
+                        p.slug + " · " + countDescription(count)
+                      }
+                      aria-current={active ? "page" : undefined}
+                      onMouseEnter={(e) => showHint(e.currentTarget)}
+                      onFocus={(e) => showHint(e.currentTarget)}
+                      onMouseLeave={() => setHint(null)}
+                      onBlur={() => setHint(null)}
+                      onKeyDown={(e) => {
+                        if (e.key === "Escape") setHint(null);
+                      }}
+                      onClick={() => apply({ kind: "single", slug: p.slug })}
+                    >
+                      <span className="project-avatar" aria-hidden="true">
+                        {marks[index]}
+                      </span>
+                      <span className="project-name">
                         <span>{name}</span>
-                      </button>
-                    </li>
-                  );
-                })}
-              </ul>
-            </>
+                        {name === p.slug ? null : <small>{p.slug}</small>}
+                      </span>
+                      <span className="project-count">{count ?? "—"}</span>
+                    </button>
+                    {hint?.title === title ? (
+                      <span
+                        role="tooltip"
+                        className="project-hint"
+                        style={{
+                          top:
+                            "clamp(8px, " +
+                            String(hint.top) +
+                            "px, 100dvh - 160px)",
+                        }}
+                      >
+                        {title}
+                      </span>
+                    ) : null}
+                  </li>
+                );
+              })}
+            </ul>
           )}
         </nav>
         {queueStatus}
@@ -188,6 +257,36 @@ export function AppShell({
         {children}
       </div>
     </div>
+  );
+}
+
+function projectMarks(projects: readonly ProjectEntry[]): string[] {
+  const frequency = new Map<string, number>();
+  const choices = projects.map(({ slug, name }) => {
+    const parts = slug.toUpperCase().split("-");
+    // Never invent an environment from a prefix such as "product" or "device".
+    const environment = [
+      ...parts,
+      ...name.toUpperCase().split(/[\s._-]+/u),
+    ].find((part) => part === "DEV" || part === "PROD");
+    const initial = Array.from(name.trim())[0]?.toUpperCase();
+    const candidates = new Set([environment, initial]);
+    for (const word of parts.toReversed()) {
+      if (word.length <= 4) candidates.add(word);
+      else {
+        candidates.add(word.slice(0, 2));
+        candidates.add(word.slice(-2));
+      }
+    }
+    for (const mark of candidates) {
+      if (mark) frequency.set(mark, (frequency.get(mark) ?? 0) + 1);
+    }
+    return [...candidates];
+  });
+  return choices.map(
+    (marks, index) =>
+      marks.find((mark) => mark && frequency.get(mark) === 1) ??
+      "#" + String(index + 1),
   );
 }
 

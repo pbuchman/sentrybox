@@ -135,7 +135,9 @@ function makeApi(overrides: Partial<OperatorApi> = {}): OperatorApi {
     operatorHistory: vi.fn(async (_id: number, query: URLSearchParams) =>
       historyFor(query),
     ),
-    projectCounts: vi.fn(),
+    projectCounts: vi.fn(async () => ({
+      [project.slug]: current.status === "unresolved" ? 1 : 0,
+    })),
     listIssues: vi.fn(),
     getFacets: vi.fn(async () => facets),
     getSystemStatus: vi.fn(async () => ({

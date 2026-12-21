@@ -355,7 +355,7 @@ function VerifiedIssue({
   useLayoutEffect(() => () => setDeleteVersion(null), [setDeleteVersion]);
 
   useLayoutEffect(() => {
-    if (notice)
+    if (notice && !document.activeElement?.closest("dialog[open]"))
       (notice.focusMore ? menuTrigger.current : heading.current)?.focus();
   }, [notice]);
   useEffect(() => {

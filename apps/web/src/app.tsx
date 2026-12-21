@@ -16,6 +16,7 @@ import { ProjectScroll } from "./components/app-shell.js";
 import { CreateProjectDialog } from "./components/create-project-dialog.js";
 import {
   useProjectCatalogue,
+  useProjectCounts,
   type ProjectNavigation,
 } from "./use-project-catalogue.js";
 import { IssueDetail } from "./routes/issue-detail.js";
@@ -134,9 +135,12 @@ function Application({
     setCountRevision((previous) => previous + 1);
   }, []);
   const projectNavigation: ProjectNavigation = {
-    countRevision,
+    counts: useProjectCounts(
+      api.projectCounts,
+      countRevision,
+      catalogue.unavailable ? null : catalogue.items,
+    ),
     invalidateCounts,
-    countsFor: api.projectCounts,
     apply: applyScope,
     items: catalogue.items,
     unavailable: catalogue.unavailable,

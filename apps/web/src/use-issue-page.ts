@@ -55,7 +55,8 @@ export type Queue = ReturnType<typeof useIssuePage>;
 export function useIssuePage(
   api: OperatorApi,
   applied: URLSearchParams,
-  restore?: ReturnPoint,
+  restore: ReturnPoint | undefined,
+  onRefresh: () => void,
 ) {
   const key = applied.toString();
   const { beginArchiveRead } = usePreferences();
@@ -165,6 +166,7 @@ export function useIssuePage(
           depth: rows.size,
         };
         publish(snapshot);
+        if (poll) onRefresh();
         return snapshot;
       } catch (error) {
         if (!signal.aborted)
@@ -181,7 +183,7 @@ export function useIssuePage(
         }
       }
     },
-    [api, key, publish, beginArchiveRead],
+    [api, key, publish, beginArchiveRead, onRefresh],
   );
   useLayoutEffect(() => {
     publish(null);
@@ -228,7 +230,11 @@ export function useIssuePage(
 
   const refresh = useCallback(() => load("refresh"), [load]);
   const loadMore = useCallback(() => load("more"), [load]);
-  const restart = useCallback(() => load("initial"), [load]);
+  const restart = useCallback(async () => {
+    const snapshot = await load("initial");
+    if (snapshot) onRefresh();
+    return snapshot;
+  }, [load, onRefresh]);
   return {
     page,
     busy,

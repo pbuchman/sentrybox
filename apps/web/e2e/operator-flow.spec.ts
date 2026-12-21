@@ -340,6 +340,12 @@ async function installPrivateApi(
           canCreate: false,
         });
       }
+      if (path === "/api/operator/project-counts") {
+        return json(route, {
+          v: 1,
+          counts: { [listIssue.project.slug]: status === "unresolved" ? 1 : 0 },
+        });
+      }
       if (path === "/api/facets") return json(route, facets);
       if (path === "/api/operator/issues" && request.method() === "GET") {
         return json(route, {
@@ -659,6 +665,13 @@ for (const staleStatus of [200, 503]) {
             { ...billing.project, enabled: true },
           ],
           canCreate: false,
+        });
+        return true;
+      }
+      if (url.pathname === "/api/operator/project-counts") {
+        await json(route, {
+          v: 1,
+          counts: { [listIssue.project.slug]: 2, billing: 2 },
         });
         return true;
       }

@@ -8,14 +8,65 @@ const MAX_BACKOFF_MS = 8_000;
 const READ_DEADLINE_MS = 4_000;
 
 export interface ProjectNavigation {
-  readonly countsFor: OperatorApi["projectCounts"];
-  readonly countRevision: number;
+  readonly counts: Record<string, number> | null | undefined;
   readonly invalidateCounts: () => void;
   readonly apply: (scope: Scope) => void;
   readonly items: readonly ProjectEntry[] | null;
   readonly unavailable: boolean;
   readonly onRetry: () => void;
   readonly onCreate: ((trigger: HTMLButtonElement) => void) | undefined;
+}
+
+export function useProjectCounts(
+  countsFor: OperatorApi["projectCounts"],
+  revision: number,
+  items?: ProjectNavigation["items"],
+): ProjectNavigation["counts"] {
+  const [snapshot, setSnapshot] = useState<{
+    countsFor: OperatorApi["projectCounts"];
+    revision: number;
+    items: typeof items;
+    value: Record<string, number> | null;
+  }>();
+  useEffect(() => {
+    if (items === null || items?.length === 0) return;
+    const controller = new AbortController();
+    const { signal } = controller;
+    const publish = (value: Record<string, number> | null) => {
+      if (!signal.aborted) setSnapshot({ countsFor, revision, items, value });
+    };
+    void countsFor(signal).then(publish, () => publish(null));
+    return () => controller.abort();
+  }, [countsFor, revision, items]);
+
+  // A new catalogue or revision must not render the previous count, even
+  // during the render before its replacement request starts.
+  return snapshot?.countsFor === countsFor &&
+    snapshot.revision === revision &&
+    snapshot.items === items
+    ? snapshot.value
+    : undefined;
+}
+
+export function projectCount(
+  counts: ProjectNavigation["counts"],
+  slug: string,
+) {
+  return counts && Object.hasOwn(counts, slug) ? counts[slug] : undefined;
+}
+
+export function allProjectCount(
+  items: ProjectNavigation["items"],
+  counts: ProjectNavigation["counts"],
+): number | undefined {
+  if (!items?.length || !counts) return undefined;
+  let total = 0;
+  for (const slug of new Set(items.map((item) => item.slug))) {
+    const value = projectCount(counts, slug);
+    if (value === undefined) return undefined;
+    total += value;
+  }
+  return total;
 }
 
 export function useProjectCatalogue(api: OperatorApi) {

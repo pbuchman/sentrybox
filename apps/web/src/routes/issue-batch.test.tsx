@@ -630,16 +630,20 @@ describe("open project counts during issue writes", () => {
       expect((option as HTMLInputElement).checked).toBe(true);
     },
   );
-  it("reads fresh counts when the detail route remounts after a write", async () => {
+  it("T08.1 updates the open chooser after a detail write without losing focus", async () => {
     const { projectCounts, openPicker, finish } = await begin("Detail");
     const before = await openPicker();
     await waitFor(() => expect(before.count()).toBe("4"));
+    const dialog = screen.getByRole("dialog", { name: "Choose projects" });
+    before.option.focus();
     await finish();
     await screen.findByLabelText("Selected occurrence metadata");
-    expect(before.option.isConnected).toBe(false);
+    await waitFor(() => expect(before.count()).toBe("3"));
+    expect(dialog.isConnected).toBe(true);
+    expect(before.option.isConnected).toBe(true);
+    expect((before.option as HTMLInputElement).checked).toBe(true);
+    expect(document.activeElement).toBe(before.option);
     expect(projectCounts.mock.calls[0]![0].aborted).toBe(true);
-    const after = await openPicker();
-    await waitFor(() => expect(after.count()).toBe("3"));
     expect(projectCounts).toHaveBeenCalledTimes(2);
   });
   it("discards a delayed count and marks a pending replacement", async () => {
@@ -672,12 +676,21 @@ describe("open project counts during issue writes", () => {
     expect(await screen.findByText(/Counts unavailable/)).not.toBeNull();
     expect(count()).toBe("—");
   });
-  it("waits for a closed picker to open before requesting counts", async () => {
+  it("T08.1 refreshes the rail once per write with the picker closed", async () => {
     const { projectCounts, openPicker, finish } = await begin("Resolve");
-    await finish();
-    expect(projectCounts).not.toHaveBeenCalled();
-    const { count } = await openPicker();
-    await waitFor(() => expect(count()).toBe("3"));
+    const rail = screen.getByRole("button", { name: "IntexuraOS" });
+    const retained = () => rail.querySelector(".project-count")?.textContent;
+    const all = screen.getByRole("button", { name: "All projects" });
+    const total = () => all.querySelector(".project-count")?.textContent;
     expect(projectCounts).toHaveBeenCalledTimes(1);
+    expect(retained()).toBe("4");
+    expect(total()).toBe("7");
+    await finish();
+    await waitFor(() => expect(retained()).toBe("3"));
+    expect(total()).toBe("6");
+    expect(projectCounts).toHaveBeenCalledTimes(2);
+    const { count } = await openPicker();
+    expect(count()).toBe("3");
+    expect(projectCounts).toHaveBeenCalledTimes(2);
   });
 });

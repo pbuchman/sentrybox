@@ -27,16 +27,22 @@ async function installShell(
   await page.route("**/auth/activity", (route) =>
     route.fulfill({ status: 204 }),
   );
+  const items = Array.from({ length: count }, (_, i) => ({
+    id: String(i + 1),
+    slug: i === 0 ? "shop-api" : "project-" + String(i),
+    name: "Synthetic " + "similar name ".repeat(5) + String(i),
+    enabled: true,
+  }));
   await page.route("**/api/projects", (route) =>
+    route.fulfill({ json: { items, canCreate: true } }),
+  );
+  await page.route("**/api/operator/project-counts", (route) =>
     route.fulfill({
       json: {
-        items: Array.from({ length: count }, (_, i) => ({
-          id: String(i + 1),
-          slug: i === 0 ? "shop-api" : "project-" + String(i),
-          name: "Synthetic " + "similar name ".repeat(5) + String(i),
-          enabled: true,
-        })),
-        canCreate: true,
+        v: 1,
+        counts: Object.fromEntries(
+          items.map(({ slug }, i) => [slug, i === 0 ? (large ? 113 : 13) : 0]),
+        ),
       },
     }),
   );
@@ -387,4 +393,27 @@ test("T04.3 the delete confirmation stays interactive outside the inert account 
   await expect(more).toBeFocused();
   await accountButton(page).click();
   await expect(button(page, "Settings")).toBeFocused();
+});
+
+test("T08.3 keeps the account accessible at a short desktop height with 50 project shortcuts", async ({
+  page,
+}) => {
+  await page.setViewportSize({ width: 761, height: 406 });
+  await installShell(page, 50, true);
+  await page.goto("/?" + queueQuery);
+  await expect(rows(page)).toHaveCount(50);
+  for (const action of ["Collapse navigation", "Expand navigation"]) {
+    const last = page.locator(".project-link").last();
+    await last.focus();
+    await expect(last).toBeInViewport({ ratio: 1 });
+    await expect(page.getByRole("tooltip")).toContainText(" · project-49");
+    await expect(page.getByRole("tooltip")).toBeInViewport({ ratio: 1 });
+    await expect(accountButton(page)).toBeInViewport({ ratio: 1 });
+    await expect(button(page, "All projects")).toBeInViewport({ ratio: 1 });
+    await accountButton(page).press("Enter");
+    await expect(page.locator(".project-hint[role=tooltip]")).toHaveCount(0);
+    await expect(button(page, "Settings")).toBeInViewport({ ratio: 1 });
+    await page.keyboard.press("Escape");
+    await button(page, action).click();
+  }
 });

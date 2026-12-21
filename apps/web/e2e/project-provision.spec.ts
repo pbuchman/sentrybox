@@ -97,6 +97,15 @@ async function installApi(context: BrowserContext) {
             json: result,
           });
         }
+      } else if (path === "/api/operator/project-counts") {
+        await route.fulfill({
+          json: {
+            v: 1,
+            counts: Object.fromEntries(
+              state.items.map(({ slug }) => [slug, 0]),
+            ),
+          },
+        });
       } else if (path.endsWith("/ingest-state")) {
         state.checks.push(path);
         if (path !== `/api/operator/projects/${created.id}/ingest-state`) {

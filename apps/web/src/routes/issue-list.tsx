@@ -180,10 +180,12 @@ export function IssueList({
     if (activeProjectSlug !== null) params.set("project", activeProjectSlug);
     return params;
   }, [activeProjectSlug, filters]);
+  const { invalidateCounts } = projectNavigation;
   const queue = useIssuePage(
     api,
     hasActiveProject ? query : new URLSearchParams(),
     restore,
+    invalidateCounts,
   );
   const { page: state, refresh, loadMore, cancel } = queue;
   const refreshing = queue.busy === "refresh";
@@ -368,20 +370,24 @@ export function IssueList({
     if (saved) setSelected(new Set());
   }
 
-  const refreshResults = useCallback(async () => {
-    const incoming = await refresh();
-    if (!incoming) return;
-    setUnknown(new Set());
-    setReopened(new Set());
-    setScopeNeedsRefresh(false);
-  }, [refresh]);
+  const refreshResults = useCallback(
+    async (source: "manual" | "after-write" = "manual") => {
+      const incoming = await refresh();
+      if (!incoming) return;
+      if (source === "manual") invalidateCounts();
+      setUnknown(new Set());
+      setReopened(new Set());
+      setScopeNeedsRefresh(false);
+    },
+    [refresh, invalidateCounts],
+  );
 
   useEffect(() => {
     if (seenAbandonedDrains.current === batchGate.abandonedDrains) return;
     seenAbandonedDrains.current = batchGate.abandonedDrains;
     if (!hasActiveProject) return;
     setScopeNeedsRefresh(true);
-    void refreshResults();
+    void refreshResults("after-write");
   }, [batchGate.abandonedDrains, hasActiveProject, refreshResults]);
 
   const startBatch = async (action: IssueMutation): Promise<void> => {
@@ -477,11 +483,11 @@ export function IssueList({
         )?.target.id ?? "feedback";
       setConfirmation(null);
       setProgress(null);
-      void refreshResults();
+      void refreshResults("after-write");
     } finally {
-      // An interrupted batch can still have committed writes. Refresh an open
-      // chooser once when the entire batch drains, even across a route change.
-      projectNavigation.invalidateCounts();
+      // A batch can commit even if interrupted or its reconciliation fails.
+      // Invalidate once as it drains, including across route changes.
+      invalidateCounts();
       lease.release();
     }
   };
