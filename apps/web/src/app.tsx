@@ -9,6 +9,9 @@ import { flushSync } from "react-dom";
 import { useBatchGate } from "./use-batch-gate.js";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { createApiClient, type OperatorApi } from "./api/client.js";
+import type { Viewer } from "./api/session.js";
+import { AccountContext } from "./components/account-menu.js";
+import { ProjectScroll } from "./components/app-shell.js";
 import { CreateProjectDialog } from "./components/create-project-dialog.js";
 import {
   useProjectCatalogue,
@@ -20,6 +23,7 @@ import "./styles/tokens.css";
 import "./styles/app.css";
 
 interface AppProps {
+  readonly viewer?: Viewer | null;
   readonly logout?: (all: boolean) => Promise<void>;
   readonly api?: OperatorApi;
   readonly source?: Source;
@@ -41,52 +45,51 @@ interface IssueRoute {
 }
 
 export function App(props: AppProps) {
-  const [leaving, setLeaving] = useState<"pending" | "failed" | null>(null);
-  const logout = (all: boolean) => {
-    if (!props.logout || leaving === "pending") return;
-    setLeaving("pending");
-    void props.logout(all).catch(() => setLeaving("failed"));
-  };
+  const projectScroll = useRef(0);
+  const [leaving, setLeaving] = useState<{
+    all: boolean;
+    failed: boolean;
+  } | null>(null);
+  async function logout(all: boolean) {
+    if (!props.logout || (leaving && !leaving.failed)) return;
+    setLeaving({ all, failed: false });
+    try {
+      await props.logout(all);
+    } catch {
+      setLeaving({ all, failed: true });
+    }
+  }
+  if (leaving) {
+    return (
+      <main className="standalone-state">
+        {leaving.failed ? (
+          <>
+            <p role="alert">Sign-out could not be confirmed. Try again.</p>
+            <button
+              type="button"
+              className="button"
+              onClick={() => void logout(leaving.all)}
+            >
+              {leaving.all ? "Log out everywhere" : "Log out"}
+            </button>
+          </>
+        ) : (
+          <p role="status">Signing out…</p>
+        )}
+      </main>
+    );
+  }
   return (
-    <>
-      {props.logout ? (
-        <nav
-          className="toolbar-actions"
-          aria-label="Session"
-          style={{
-            justifyContent: "flex-end",
-            flexWrap: "wrap",
-            padding: "6px 12px",
-          }}
-        >
-          <button
-            className="button button-quiet"
-            type="button"
-            disabled={leaving === "pending"}
-            onClick={() => logout(false)}
-          >
-            Log out
-          </button>
-          <button
-            className="button button-quiet"
-            type="button"
-            disabled={leaving === "pending"}
-            onClick={() => logout(true)}
-          >
-            Log out everywhere
-          </button>
-        </nav>
-      ) : null}
-      {leaving === null ? (
+    <AccountContext
+      value={props.logout ? { viewer: props.viewer ?? null, logout } : null}
+    >
+      <ProjectScroll value={projectScroll}>
         <Application key={props.source ?? "live"} {...props} />
-      ) : leaving === "pending" ? (
-        <p role="status">Signing out…</p>
-      ) : (
-        <p role="alert">Sign-out could not be confirmed. Try again.</p>
-      )}
-    </>
+      </ProjectScroll>
+    </AccountContext>
   );
 }
+
 function Application({
   api: suppliedApi,
   readOnly = false,

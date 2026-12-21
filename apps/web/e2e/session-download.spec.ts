@@ -82,7 +82,7 @@ test("Google session saves a JSON occurrence and a decompressible issue archive"
     );
     await page.goto(origin + "/?project=shop-api&issue=1");
     await expect(
-      page.getByRole("button", { name: "Log out", exact: true }),
+      page.getByRole("button", { name: "Account menu", exact: true }),
     ).toBeVisible();
 
     const occurrence = page.waitForEvent("download");

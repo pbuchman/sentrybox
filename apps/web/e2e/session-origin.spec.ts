@@ -246,8 +246,12 @@ const permalink =
 const listPath = "/?project=shop&status=unresolved&level=error&level=fatal";
 const evidence = (page: Page) =>
   page.getByRole("link", { name: /Download occurrence/ });
-const logout = (page: Page) =>
-  page.getByRole("button", { name: "Log out", exact: true }).click();
+const account = (page: Page) =>
+  page.getByRole("button", { name: "Account menu" });
+async function logout(page: Page) {
+  await account(page).click();
+  await page.getByRole("button", { name: "Log out", exact: true }).click();
+}
 
 async function signIn(page: Page, destination: string) {
   const action = page.getByRole("link");
@@ -299,6 +303,9 @@ for (const transport of ["BroadcastChannel", "storage"]) {
       );
       await page.reload();
       await expect(evidence(page)).toBeVisible();
+      await expect(
+        account(page).getByText("first@example.test", { exact: true }),
+      ).toBeVisible();
       expect(
         await page.evaluate(
           () =>
@@ -355,6 +362,12 @@ for (const transport of ["BroadcastChannel", "storage"]) {
         await expect(
           tab.getByRole("navigation", { name: "Projects" }),
         ).toBeVisible();
+        await expect(
+          account(tab).getByText("second@example.test", { exact: true }),
+        ).toBeVisible();
+        await expect(
+          tab.getByText("first@example.test", { exact: true }),
+        ).toHaveCount(0);
         expect(
           await tab.evaluate(async () => {
             const session = await (await fetch("/auth/session")).json();

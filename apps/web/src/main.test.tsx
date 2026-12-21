@@ -443,6 +443,15 @@ it.each([
     await transport.bootstrap();
     await browser(other).bootstrap();
     render(<App api={createFixtureApi()} logout={transport.logout} />);
+    fireEvent.click(screen.getByRole("button", { name: "Account menu" }));
+    if (label === "Log out everywhere") {
+      expect(screen.queryByRole("button", { name: label })).toBeNull();
+      fireEvent.click(screen.getByRole("button", { name: "Settings" }));
+      expect(
+        screen.getByText(/Account details unavailable. Sign in again/),
+      ).toBeDefined();
+      fireEvent.click(screen.getByRole("button", { name: "Sessions" }));
+    }
     fireEvent.click(screen.getByRole("button", { name: label }));
     await waitFor(() => expect(first).toHaveBeenCalledOnce());
     await waitFor(() =>
@@ -503,6 +512,7 @@ it("keeps sign-out available for an explicit retry after a failed POST", async (
   const transport = browser(expired);
   await transport.bootstrap();
   render(<App api={createFixtureApi()} logout={transport.logout} />);
+  fireEvent.click(screen.getByRole("button", { name: "Account menu" }));
   const logout = () => screen.getByRole("button", { name: "Log out" });
   fireEvent.click(logout());
   const alert = await screen.findByRole("alert");

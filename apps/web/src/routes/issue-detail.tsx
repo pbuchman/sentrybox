@@ -27,6 +27,7 @@ import {
   resolveScope,
 } from "../project-scope.js";
 import {
+  type ReactNode,
   useCallback,
   useEffect,
   useLayoutEffect,
@@ -163,8 +164,17 @@ export function IssueDetail(props: IssueDetailProps) {
       });
     return () => controller.abort();
   }, [api, issueId, retry, linkProblem, beginArchiveRead]);
+  const shell = (children: ReactNode) => (
+    <AppShell
+      navigation={projectNavigation}
+      state={scope}
+      system={state?.system ?? null}
+    >
+      {children}
+    </AppShell>
+  );
   if (linkProblem) {
-    return (
+    return shell(
       <main id="main-content" className="standalone-state" role="alert">
         <h1 ref={detailHeadingRef} tabIndex={-1}>
           Check the issue link
@@ -173,12 +183,12 @@ export function IssueDetail(props: IssueDetailProps) {
         <button type="button" className="button" onClick={exit}>
           Back to issues
         </button>
-      </main>
+      </main>,
     );
   }
   if (error || (state && !scope.items && projectNavigation.unavailable)) {
     const missing = error === "missing";
-    return (
+    return shell(
       <main id="main-content" className="standalone-state" role="alert">
         <Icon name="error" size={34} />
         <h1 ref={detailHeadingRef} tabIndex={-1}>
@@ -207,17 +217,17 @@ export function IssueDetail(props: IssueDetailProps) {
         <button type="button" className="button" onClick={exit}>
           Back to issues
         </button>
-      </main>
+      </main>,
     );
   }
   if (!state || !scope.items)
-    return <StandaloneState label="Loading issue evidence…" />;
+    return shell(<StandaloneState label="Loading issue evidence…" />);
   if (
     !selected ||
     state.issue.id !== issueId ||
     (explicit && !scopeIncludes(scope, state.issue.project))
   )
-    return (
+    return shell(
       <main id="main-content" className="detail-page">
         <h1 ref={detailHeadingRef} tabIndex={-1}>
           Issue outside this project selection
@@ -225,7 +235,7 @@ export function IssueDetail(props: IssueDetailProps) {
         <button type="button" className="button" onClick={exit}>
           Back to issues
         </button>
-      </main>
+      </main>,
     );
   return (
     <VerifiedIssue

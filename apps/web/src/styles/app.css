@@ -114,6 +114,8 @@ h3 {
   top: 0;
   display: flex;
   height: 100vh;
+  height: 100dvh;
+  min-height: 0;
   min-width: 0;
   flex-direction: column;
   padding: 12px 8px 8px;
@@ -141,8 +143,6 @@ h3 {
 .project-navigation {
   min-height: 0;
   flex: 1;
-  margin-top: 16px;
-  overflow: auto;
 }
 
 .project-navigation h2 {
@@ -1244,6 +1244,10 @@ h3 {
   .issue-table-link,
   .queue-time {
     min-height: 44px;
+  }
+  .project-rail .brand {
+    min-width: 44px;
+    justify-content: center;
   }
   .queue-time {
     align-content: center;
@@ -2518,15 +2522,26 @@ kbd {
   font-family: var(--font-code);
   font-weight: 400;
 }
+.rail-heading {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex: none;
+  margin-bottom: 8px;
+}
 .brand {
   height: 36px;
-  margin-bottom: 8px;
+}
+.rail-heading .rail-collapse {
+  width: 36px;
+  flex: none;
+  justify-content: center;
 }
 .brand-icon,
 .icon {
   flex: none;
 }
-.project-rail h2 {
+.project-rail .project-navigation > h2 {
   color: var(--rail-muted);
 }
 .rail-tool,
@@ -2562,6 +2577,7 @@ kbd {
   color: #201e32;
 }
 .project-rail .system-state {
+  flex: none;
   border-color: #524d70;
   padding: 8px;
   color: #ffb4b9;
@@ -2633,6 +2649,132 @@ kbd {
   color: var(--muted);
   line-height: 1.55;
 }
+.account-trigger {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex: none;
+  min-width: 0;
+  min-height: 44px;
+  padding: 6px 4px;
+  background: transparent;
+  color: white;
+  border: none;
+  border-radius: var(--radius);
+  font-size: 13px;
+  font-weight: 550;
+  cursor: pointer;
+}
+.account-trigger:hover {
+  background: var(--rail-active);
+}
+.account-avatar {
+  display: grid;
+  place-items: center;
+  width: 30px;
+  height: 30px;
+  flex: none;
+  border-radius: 50%;
+  background: #c5bcff;
+  color: #201e32;
+  font-size: 12px;
+  font-weight: 700;
+}
+.account-avatar img {
+  width: 100%;
+  height: 100%;
+  border-radius: inherit;
+  object-fit: cover;
+}
+#account-name {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  margin-right: auto;
+}
+.is-collapsed .account-trigger {
+  justify-content: center;
+  padding-inline: 0;
+}
+.is-collapsed .account-trigger > :is(#account-name, .icon) {
+  display: none;
+}
+.account-menu {
+  position: fixed;
+  inset: auto auto 56px 8px;
+  margin: 0;
+  max-height: calc(100dvh - 68px);
+  width: min(224px, calc(100vw - 16px));
+  padding: 0;
+}
+.account-menu::backdrop {
+  background: transparent;
+}
+.account-menu > div {
+  padding: 4px;
+}
+.account-menu button {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  width: 100%;
+  min-height: 40px;
+  padding: 6px 12px;
+  border: none;
+  border-radius: var(--radius);
+  background: transparent;
+  cursor: pointer;
+}
+.account-menu button:hover,
+.account-menu button:focus-visible {
+  background: var(--surface-subtle);
+}
+.account-menu button:last-child {
+  border-top: 1px solid var(--border);
+  color: var(--error-deep);
+}
+.account-settings {
+  width: min(408px, calc(100vw - 24px));
+}
+.account-settings nav {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px;
+  margin-block: 16px;
+}
+.account-settings nav .button {
+  padding-inline: 6px;
+  flex: 1;
+  font-size: 13px;
+}
+.account-settings nav .button[aria-pressed="true"] {
+  border-color: var(--blue);
+  color: var(--blue-deep);
+  background: var(--blue-subtle);
+}
+.account-details {
+  display: grid;
+  gap: 4px;
+  overflow-wrap: anywhere;
+}
+@media (max-width: 760px), (any-pointer: coarse) {
+  .account-menu button {
+    min-height: 44px;
+  }
+}
+@media (max-width: 760px) {
+  .account-trigger {
+    grid-area: 1/4;
+    width: 44px;
+    justify-content: center;
+  }
+  .account-trigger > :is(#account-name, .icon) {
+    display: none;
+  }
+  .account-menu {
+    inset: 48px 8px auto auto;
+  }
+}
 .storage-warning,
 .demo-label {
   padding: 4px 16px;
@@ -2670,7 +2812,6 @@ kbd {
   display: flex;
   flex-direction: column;
   min-width: 0;
-  overflow: visible;
   margin-top: 6px;
 }
 .project-navigation > h2 {
@@ -2679,7 +2820,7 @@ kbd {
 }
 .project-navigation > ul {
   display: block;
-  overflow: auto;
+  overflow-y: auto;
   overscroll-behavior: contain;
   min-width: 0;
   min-height: 0;
@@ -2816,6 +2957,9 @@ kbd {
   color: var(--muted);
 }
 @media (min-width: 761px) {
+  .is-collapsed .rail-heading {
+    flex-direction: column;
+  }
   .is-collapsed .project-navigation > :is(ul, h2) {
     display: none;
   }
@@ -2835,6 +2979,11 @@ kbd {
     position: static;
     gap: 0 6px;
     padding: 0 8px;
+  }
+  .project-rail .rail-heading {
+    grid-area: 1 / 1;
+    margin: 0;
+    min-width: 0;
   }
   .project-rail .brand {
     margin: 0;
@@ -2920,12 +3069,6 @@ kbd {
   }
 }
 @media (width > 760px) and (any-pointer: coarse) {
-  .project-navigation {
-    overflow-y: auto;
-  }
-  .project-navigation > ul {
-    flex: none;
-  }
   .project-rail .rail-tool,
   .project-navigation .project-link {
     min-width: 44px;

@@ -13,6 +13,9 @@ test("uses OS colours, persists a manual override before mount and loads real lo
   await page.goto(path);
   const appearance = page.getByRole("button", { name: "Appearance" });
   await expect(appearance).toBeVisible();
+  await expect(page.getByRole("button", { name: "Account menu" })).toHaveCount(
+    0,
+  );
   const root = page.locator("html");
   await expect(root).toHaveCSS("color-scheme", "dark");
   await page.emulateMedia({ colorScheme: "light" });
@@ -52,7 +55,7 @@ test("uses OS colours, persists a manual override before mount and loads real lo
   await appearance.click();
   await expect(
     page
-      .getByRole("dialog", { name: "Appearance" })
+      .getByRole("dialog", { name: "Preferences" })
       .getByText(/browser profile/i),
   ).toBeVisible();
   await page.getByRole("button", { name: "Clear local preferences" }).click();

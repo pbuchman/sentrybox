@@ -780,17 +780,20 @@ export function IssueList({
     applyFilters(next);
   };
 
-  if (projects === null && !projectNavigation.unavailable) {
-    return <LoadingScreen label="Loading projects…" />;
-  }
   if (projects === null) {
     return (
-      <ErrorScreen
-        headingRef={headingRef}
-        title="Projects could not be loaded"
-        message="SentryBox could not reach the private project catalog."
-        onRetry={projectNavigation.onRetry}
-      />
+      <AppShell navigation={projectNavigation} state={context} system={system}>
+        {projectNavigation.unavailable ? (
+          <ErrorScreen
+            headingRef={headingRef}
+            title="Projects could not be loaded"
+            message="SentryBox could not reach the private project catalog."
+            onRetry={projectNavigation.onRetry}
+          />
+        ) : (
+          <LoadingScreen label="Loading projects…" />
+        )}
+      </AppShell>
     );
   }
 

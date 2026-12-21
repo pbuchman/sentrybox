@@ -159,9 +159,15 @@ test("shortcuts follow native control boundaries, survive resize and can be disa
     await expect(focused).toBeFocused();
     await expect(focused).toBeInViewport();
   }
+  await expect(page.getByRole("button", { name: "Account menu" })).toHaveCount(
+    0,
+  );
   await page.keyboard.press("?");
   const dialog = page.getByRole("dialog", { name: "Keyboard shortcuts" });
   await expect(dialog).toBeVisible();
+  await page.keyboard.press("j");
+  await page.keyboard.press("/");
+  await expect(dialog.getByRole("button", { name: "Close" })).toBeFocused();
   await dialog
     .getByRole("checkbox", { name: /Enable single-key shortcuts/ })
     .uncheck();

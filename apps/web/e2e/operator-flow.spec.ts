@@ -6,6 +6,8 @@ import {
   type Route,
 } from "@playwright/test";
 
+test.use({ trace: "off", screenshot: "off", video: "off" });
+
 const occurredAt = "2026-07-29T11:58:00.000Z";
 const listIssue = {
   id: 41,
@@ -1029,6 +1031,7 @@ test.describe("Google session lifecycle", () => {
     expect(writes).toEqual([]);
     await second.getByRole("button", { name: "Collapse navigation" }).click();
     await expect.poll(() => writes).toEqual(["/auth/activity"]);
+    await second.getByRole("button", { name: "Account menu" }).click();
     await second.getByRole("button", { name: "Log out", exact: true }).click();
     for (const tab of [page, second]) {
       await expect(

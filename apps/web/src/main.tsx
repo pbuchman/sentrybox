@@ -111,7 +111,9 @@ async function start(): Promise<void> {
   consoleRoot.render(
     <App
       api={createApiClient(session, mode)}
-      {...(mode === "google" ? { logout: session.logout } : {})}
+      {...(mode === "google"
+        ? { logout: session.logout, viewer: session.viewer() }
+        : {})}
     />,
   );
 }

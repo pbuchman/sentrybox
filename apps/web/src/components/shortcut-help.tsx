@@ -1,4 +1,4 @@
-import { useEffect, useRef } from "react";
+import { useEffect, useRef, type RefObject } from "react";
 import { usePreferences } from "../preferences.js";
 
 export function ignoresShortcut(event: KeyboardEvent) {
@@ -21,9 +21,14 @@ export function ignoresShortcut(event: KeyboardEvent) {
   );
 }
 
-export function ShortcutHelp() {
+export function ShortcutHelp({
+  dialogRef,
+}: {
+  dialogRef?: RefObject<HTMLDialogElement | null>;
+}) {
   const { prefs, change } = usePreferences();
-  const ref = useRef<HTMLDialogElement>(null);
+  const localRef = useRef<HTMLDialogElement>(null);
+  const ref = dialogRef ?? localRef;
   useEffect(() => {
     function open(e: KeyboardEvent) {
       if (prefs.shortcuts && e.key === "?" && !ignoresShortcut(e)) {
@@ -33,20 +38,22 @@ export function ShortcutHelp() {
     }
     window.addEventListener("keydown", open);
     return () => window.removeEventListener("keydown", open);
-  }, [prefs.shortcuts]);
+  }, [prefs.shortcuts, ref]);
   return (
     <>
-      <button
-        type="button"
-        className="rail-tool shortcuts-trigger"
-        aria-label="Keyboard shortcuts"
-        title="Keyboard shortcuts"
-        aria-haspopup="dialog"
-        onClick={() => ref.current?.showModal()}
-      >
-        <kbd aria-hidden="true">?</kbd>
-        <span>Keyboard shortcuts</span>
-      </button>
+      {dialogRef ? null : (
+        <button
+          type="button"
+          className="rail-tool shortcuts-trigger"
+          aria-label="Keyboard shortcuts"
+          title="Keyboard shortcuts"
+          aria-haspopup="dialog"
+          onClick={() => ref.current?.showModal()}
+        >
+          <kbd aria-hidden="true">?</kbd>
+          <span>Keyboard shortcuts</span>
+        </button>
+      )}
       <dialog
         ref={ref}
         className="preference-dialog shortcut-dialog"
