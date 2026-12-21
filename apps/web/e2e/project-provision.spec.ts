@@ -188,6 +188,55 @@ for (const canCreate of [true, false]) {
   });
 }
 
+test("T11.1 revoking creation while preparing a retry record sends no POST and saves no draft", async ({
+  page,
+  context,
+}) => {
+  const state = await installApi(context);
+  let posts = 0;
+  // Include rejected requests, which the fixture excludes from state.posts.
+  page.on("request", (request) => {
+    if (
+      request.method() === "POST" &&
+      new URL(request.url()).pathname === "/api/projects"
+    )
+      posts++;
+  });
+  await page.goto(existingQuery);
+  await page.getByRole("button", { name: "New project" }).click();
+  const dialog = page.getByRole("dialog", { name: "New project" });
+  await dialog.getByLabel("Project name").fill(created.name);
+  await dialog.getByLabel("Project slug").fill(created.slug);
+  await dialog.getByLabel("Provisioning token").fill(syntheticBearer);
+  await page.evaluate(() => {
+    const digest = crypto.subtle.digest.bind(crypto.subtle);
+    crypto.subtle.digest = async (...args) => {
+      const result = await digest(...args);
+      await new Promise<void>((resume) => {
+        window.addEventListener("resume-digest", () => resume(), {
+          once: true,
+        });
+        document.documentElement.dataset.preparing = "true";
+      });
+      return result;
+    };
+  });
+  await dialog.getByRole("button", { name: "Create project" }).click();
+  await expect(page.locator("html")).toHaveAttribute("data-preparing", "true");
+  state.canCreate = false;
+  await expect(page.locator(".new-project-button")).toHaveCount(0);
+  await page.evaluate(() => window.dispatchEvent(new Event("resume-digest")));
+  await expect(dialog).toHaveCount(0);
+  expect(posts).toBe(0);
+  expect(
+    await page.evaluate(() =>
+      Object.keys(sessionStorage).some((key) =>
+        key.startsWith("sentrybox.project-create.v1."),
+      ),
+    ),
+  ).toBe(false);
+});
+
 for (const timing of ["before", "after"]) {
   test(`T11.3 keeps the one-time receipt when disabled ${timing} the response`, async ({
     context,
