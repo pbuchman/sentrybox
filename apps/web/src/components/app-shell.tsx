@@ -263,30 +263,41 @@ export function AppShell({
 function projectMarks(projects: readonly ProjectEntry[]): string[] {
   const frequency = new Map<string, number>();
   const choices = projects.map(({ slug, name }) => {
-    const parts = slug.toUpperCase().split("-");
-    // Never invent an environment from a prefix such as "product" or "device".
+    const parts = slug.toUpperCase().split("-").filter(Boolean);
+    // Only whole words in the slug or name indicate an environment.
     const environment = [
       ...parts,
       ...name.toUpperCase().split(/[\s._-]+/u),
     ].find((part) => part === "DEV" || part === "PROD");
+    const stem = parts.filter((part) => part !== environment);
+    const candidates = new Set<string>();
     const initial = Array.from(name.trim())[0]?.toUpperCase();
-    const candidates = new Set([environment, initial]);
-    for (const word of parts.toReversed()) {
-      if (word.length <= 4) candidates.add(word);
-      else {
-        candidates.add(word.slice(0, 2));
-        candidates.add(word.slice(-2));
-      }
+    if (environment) candidates.add(environment);
+    else if (initial) candidates.add(initial);
+    const add = (fragment: string) => {
+      if (fragment)
+        candidates.add(
+          environment ? fragment + "-" + environment.charAt(0) : fragment,
+        );
+    };
+    for (const word of stem.toReversed()) {
+      if (!environment && word.length <= 4) add(word);
+      add(word.slice(0, 2));
+      add(word.slice(-2));
     }
-    for (const mark of candidates) {
-      if (mark) frequency.set(mark, (frequency.get(mark) ?? 0) + 1);
-    }
+    // Distinguish shared prefixes and suffixes by trying internal pairs.
+    const compact = stem.join("");
+    for (let i = 1; i < compact.length - 1; i++) add(compact.slice(i, i + 2));
+    for (const mark of candidates)
+      frequency.set(mark, (frequency.get(mark) ?? 0) + 1);
     return [...candidates];
   });
+  // If every fragment collides, use the stable project identifier. Never
+  // tie a shortcut to its position in a mutable catalogue.
   return choices.map(
     (marks, index) =>
-      marks.find((mark) => mark && frequency.get(mark) === 1) ??
-      "#" + String(index + 1),
+      marks.find((mark) => frequency.get(mark) === 1) ??
+      "#" + projects[index]!.id,
   );
 }
 

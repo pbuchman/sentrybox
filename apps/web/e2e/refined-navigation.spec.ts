@@ -199,9 +199,13 @@ async function installProjects(page: Page, items = shopProjects) {
   await page.route("**/api/projects", (route) =>
     route.fulfill({ json: { items, canCreate: true } }),
   );
-  const counts = Object.fromEntries(items.map((p, i) => [p.slug, i + 1]));
   await page.route("**/api/operator/project-counts", (route) =>
-    route.fulfill({ json: { v: 1, counts } }),
+    route.fulfill({
+      json: {
+        v: 1,
+        counts: Object.fromEntries(items.map((p) => [p.slug, Number(p.id)])),
+      },
+    }),
   );
 }
 
@@ -316,6 +320,42 @@ test("T08.3 shows the full focused project above the filter controls", async ({
   ).toBe(true);
   await page.keyboard.press("Escape");
   await expect(hint).toHaveCount(0);
+});
+
+test("T08.3 keeps paired DEV and PROD abbreviations tied to their slugs when the catalogue changes", async ({
+  page,
+}) => {
+  const marks = {
+    "shop-dev": "SH-D",
+    "shop-prod": "SH-P",
+    "sales-dev": "SA-D",
+    "sales-prod": "SA-P",
+  };
+  const items = Object.keys(marks).map((slug, index) => ({
+    id: String(index + 1),
+    name: "Shared service " + slug,
+    slug,
+    enabled: true,
+  }));
+  await installProjects(page, items);
+  await page.goto("/?scope=all");
+  const checkMarks = async () => {
+    for (const [slug, mark] of Object.entries(marks)) {
+      const shortcut = projectButton(page, slug);
+      await expect(shortcut.locator(".project-avatar")).toHaveText(mark);
+    }
+  };
+  await checkMarks();
+  await page.getByRole("button", { name: "Collapse navigation" }).click();
+  items.reverse();
+  items.unshift({ id: "5", name: "Accounts", slug: "accounts", enabled: true });
+  await expect(page.locator(".project-link").first()).toHaveAttribute(
+    "title",
+    "Accounts · accounts",
+  );
+  await checkMarks();
+  await projectButton(page, "sales-prod").press("Enter");
+  await expect(page).toHaveURL("/?project=sales-prod&status=unresolved");
 });
 
 const similar = Array.from({ length: 50 }, (_, i) => ({
