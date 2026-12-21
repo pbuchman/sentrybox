@@ -1,5 +1,5 @@
 export const windows = [
-  ["all", "All retained"],
+  ["all", "All retained events"],
   ["15m", "Last 15 minutes"],
   ["1h", "Last hour"],
   ["6h", "Last 6 hours"],
@@ -15,7 +15,7 @@ export const statusOptions = [
   ["unresolved", "Open"],
   ["resolved", "Resolved"],
   ["all", "All"],
-  ["archived", "Archived here"],
+  ["archived", "Hidden on this browser"],
 ] as const;
 export function outsideFilterNotice(count: number): string {
   if (count === 0) return "";

@@ -750,7 +750,7 @@ test.describe("phone gestures", () => {
     await ready(page);
     const action = (name: string) =>
       page.getByRole("button", { name, exact: true });
-    await action("Archived here").tap();
+    await action("Hidden on this browser").tap();
     await tapNearEdge(page, action("Show open issues"), -20);
     await expect(issueLinks(page)).toHaveCount(50);
     await page.setViewportSize({ width: 844, height: 390 });

@@ -253,10 +253,18 @@ export function FilterBar({
               key={value}
               type="button"
               className={status === value ? "is-active" : undefined}
+              aria-label={label}
               aria-pressed={status === value}
               onClick={() => update((next) => next.set("status", value))}
             >
-              {label}
+              {value === "archived" ? (
+                <>
+                  <span className="short-status">Hidden</span>
+                  <span className="full-status">{label}</span>
+                </>
+              ) : (
+                label
+              )}
             </button>
           ))}
         </div>
@@ -500,8 +508,8 @@ function FilterPanel({
             </p>
           ) : null}
           <p>
-            Retention may shorten the available history. Counts are matching
-            events.
+            Counts include only matching events still available under the
+            retention policy.
           </p>
           {problem ? (
             <p role="alert" className="query-error">

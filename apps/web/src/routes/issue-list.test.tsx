@@ -1,3 +1,6 @@
+import { resultSummary } from "./issue-list.js";
+import { operatorParams, statusOptions, windows } from "../issue-query.js";
+
 import { ApiRequestError } from "../api/client.js";
 import {
   act,
@@ -378,6 +381,10 @@ describe("explicit project scopes", () => {
     render(<App api={{ ...base, projectCounts }} />);
     await screen.findByRole("link", { name: /TimeoutError/ });
     expect(screen.queryByRole("checkbox", { name: /Select issue/ })).toBeNull();
+    const main = within(screen.getByRole("main"));
+    expect(main.getAllByText(/All projects/)).toHaveLength(1);
+    expect(main.getByText("All projects · Read only")).toBeTruthy();
+    expect(main.getByText("1 issue")).toBeTruthy();
     expect(projectCounts).not.toHaveBeenCalled();
     await userEvent.click(
       screen.getByRole("button", { name: "Choose projects" }),
@@ -1149,7 +1156,7 @@ describe("bounded queue", () => {
     await userEvent.click(screen.getByRole("button", { name: "Load more" }));
     await screen.findByRole("link", { name: /Item 2/ });
     await userEvent.click(
-      screen.getByRole("button", { name: "Archived here" }),
+      screen.getByRole("button", { name: "Hidden on this browser" }),
     );
     await screen.findByRole("link", { name: /Item 0/ });
     await userEvent.click(
@@ -1531,5 +1538,28 @@ describe("polling and keyboard navigation", () => {
         name: /Select issue 41:/,
       }).checked,
     ).toBe(false);
+  });
+});
+
+describe("T09 issue list", () => {
+  it("reports the loaded extent only for partial results", () => {
+    expect(resultSummary(3, 3, 0, false)).toBe("3 issues");
+    expect(resultSummary(1, 1, 0, false)).toBe("1 issue");
+    expect(resultSummary(12, 3, 9, true)).toBe(
+      "3 of 12 loaded · 9 hidden on this browser · More available",
+    );
+    expect(resultSummary(1, 1, 0, true)).toBe("1 of 1 loaded · More available");
+  });
+  it("preserves URL and API values for renamed filters", () => {
+    const params = new URLSearchParams({
+      status: statusOptions.find(
+        ([, label]) => label === "Hidden on this browser",
+      )![0],
+      window: windows.find(([, label]) => label === "All retained events")![0],
+    });
+    expect(operatorParams(params).toString()).toBe(
+      "status=unresolved&window=all",
+    );
+    expect(params.toString()).toBe("status=archived&window=all");
   });
 });

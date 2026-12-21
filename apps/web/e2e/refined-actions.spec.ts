@@ -300,15 +300,7 @@ for (const source of ["fixture", "server"] as const) {
             : 0;
         await expect(page.locator("[data-issue-row]")).toHaveCount(remaining);
         await expect(
-          page.getByText(
-            new RegExp(
-              "^" +
-                String(remaining) +
-                " loaded · " +
-                String(remaining) +
-                " visible",
-            ),
-          ),
+          page.getByText(new RegExp("^" + String(remaining) + " issues$")),
         ).toBeVisible();
         await expect(
           page
@@ -883,7 +875,7 @@ for (const route of ["list", "detail"]) {
         if (route === "list") {
           await expect(page.getByText("Resolve: 1 confirmed.")).toBeVisible();
           await expect(page.locator('[data-issue-row="1"]')).toContainText(
-            "Archived here",
+            "Hidden on this browser",
           );
         } else await expect(button(page, "Resolve")).toBeEnabled();
         await observer.reload();

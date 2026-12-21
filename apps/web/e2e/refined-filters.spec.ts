@@ -146,11 +146,15 @@ test("distinguishes retention, resolution, filters and browser-only hiding", asy
   await expect.poll(() => rowIds(page)).toHaveLength(8);
   await page.getByRole("checkbox", { name: /Select displayed/ }).check();
   await page.getByRole("button", { name: "Archive here" }).click();
-  await expect(page.getByText("Loaded issues are archived here")).toBeVisible();
+  await expect(
+    page.getByText("Loaded issues are hidden on this browser"),
+  ).toBeVisible();
   await page.reload();
-  await expect(page.getByText("Loaded issues are archived here")).toBeVisible();
+  await expect(
+    page.getByText("Loaded issues are hidden on this browser"),
+  ).toBeVisible();
   await page
-    .getByRole("button", { name: "Archived here", exact: true })
+    .getByRole("button", { name: "Hidden on this browser", exact: true })
     .click();
   await expect.poll(() => rowIds(page)).toHaveLength(8);
   await page.getByRole("checkbox", { name: /Select displayed/ }).check();
@@ -187,7 +191,7 @@ test("F02 preserves pending and committed search across the 350 ms threshold", a
       expect(applied.get("window")).toBe("30d");
       await expect(search).toHaveValue(term);
       await expect(
-        page.getByText(empty ? /0 loaded · 0 visible/ : /1 loaded · 1 visible/),
+        page.getByText(empty ? /^0 issues$/ : /^1 issue$/),
       ).toBeVisible();
       expect(await rowIds(page)).toEqual(empty ? [] : [42]);
     }

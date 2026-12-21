@@ -329,6 +329,18 @@ h3 {
   padding: 2px;
   gap: 2px;
 }
+.short-status {
+  display: none;
+}
+@container (max-width: 990px) {
+  .short-status {
+    display: inline;
+  }
+  .full-status {
+    display: none;
+  }
+}
+
 .status-tabs button,
 .saved-views li button,
 .query-suggestions button {

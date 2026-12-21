@@ -86,6 +86,20 @@ function outsideCount(rows: readonly OperatorRow[]) {
   );
 }
 
+export function resultSummary(
+  loaded: number,
+  visible: number,
+  hidden: number,
+  hasMore: boolean,
+): string {
+  if (visible === loaded && !hidden && !hasMore)
+    return String(loaded) + (loaded === 1 ? " issue" : " issues");
+  const parts = [String(visible) + " of " + String(loaded) + " loaded"];
+  if (hidden) parts.push(String(hidden) + " hidden on this browser");
+  if (hasMore) parts.push("More available");
+  return parts.join(" · ");
+}
+
 export function IssueList({
   listMessage,
   api,
@@ -746,13 +760,15 @@ export function IssueList({
     ) : null;
 
   const projectName = scopeLabel(context);
-  const resultLabel =
-    String(loaded.length) +
-    " loaded · " +
-    String(visible.length) +
-    " visible · " +
-    String(hiddenCount) +
-    " archived here";
+  const resultLabel = resultSummary(
+    loaded.length,
+    visible.length,
+    hiddenCount,
+    state?.nextCursor != null,
+  );
+  const allReadOnly =
+    context.scope?.kind === "all" &&
+    context.reason === "All projects · Read only";
   const hiddenPage =
     loaded.length > 0 && view === "open" && visible.length === 0;
   const showAll = () => {
@@ -783,7 +799,7 @@ export function IssueList({
       queueStatus={!mobile && context.scope ? refreshNotice : null}
     >
       <main ref={mainRef} id="main-content" className="issues-page">
-        {context.reason ? (
+        {context.reason && !allReadOnly ? (
           <div className="scope-note" role="status">
             {context.reason}{" "}
             {projectNavigation.unavailable ? (
@@ -808,7 +824,9 @@ export function IssueList({
         ) : (
           <>
             <header className="issues-heading">
-              <p className="project-context">{projectName}</p>
+              <p className="project-context" title={projectName}>
+                {allReadOnly ? context.reason : projectName}
+              </p>
               <h1 ref={headingRef} tabIndex={-1}>
                 Issues
               </h1>
@@ -947,7 +965,7 @@ export function IssueList({
                 <p>{resultLabel}</p>
                 {hiddenPage ? (
                   <>
-                    <h2>Loaded issues are archived here</h2>
+                    <h2>Loaded issues are hidden on this browser</h2>
                     <button type="button" className="button" onClick={showAll}>
                       Show all
                     </button>
@@ -973,7 +991,7 @@ export function IssueList({
                   </>
                 ) : view === "archived" && loaded.length ? (
                   <>
-                    <h2>No archived issues in these results</h2>
+                    <h2>No issues hidden on this browser in these results</h2>
                     <button
                       type="button"
                       className="button"

@@ -36,7 +36,7 @@ function stateLabel(
   mixed: boolean,
 ) {
   if (item.status === "resolved") return "Resolved";
-  if (archived) return "Archived here";
+  if (archived) return "Hidden";
   if (item.generation > 1) return "Regressed";
   const age = Date.parse(serverTime) - Date.parse(item.createdAt);
   if (item.generation === 1 && age >= 0 && age < 86400000) return "New";
@@ -102,7 +102,7 @@ export function IssueRow({
   const statusHint =
     state === "Regressed"
       ? "Recurred after resolution. A manual reopen alone does not represent a new event."
-      : state === "Archived here"
+      : state === "Hidden"
         ? "Hidden on this browser. Events and notifications continue."
         : undefined;
   async function copyId() {

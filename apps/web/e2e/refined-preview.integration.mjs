@@ -375,9 +375,7 @@ async function verifyFilterTiming(s, page, facts) {
         assert.equal(applied.get("window"), "30d");
         await expect(term).toHaveValue(query);
         await expect(
-          timed.page.getByText(
-            expected.length ? /1 loaded · 1 visible/ : /0 loaded · 0 visible/,
-          ),
+          timed.page.getByText(expected.length ? /^1 issue$/ : /^0 issues$/),
         ).toBeVisible();
         await checkedRows(timed.page, expected);
       }
@@ -541,9 +539,13 @@ async function verifyCatalogueAndArchive(s, state, facts) {
   await checkedRows(page, facts.filteredIds);
   await page.getByRole("checkbox", { name: /^Select displayed/ }).check();
   await button(page, "Archive here").click();
-  await expect(page.getByText("Loaded issues are archived here")).toBeVisible();
+  await expect(
+    page.getByText("Loaded issues are hidden on this browser"),
+  ).toBeVisible();
   await page.reload();
-  await expect(page.getByText("Loaded issues are archived here")).toBeVisible();
+  await expect(
+    page.getByText("Loaded issues are hidden on this browser"),
+  ).toBeVisible();
   assert.deepEqual(
     (await readJson(s, "/api/operator/project-counts")).counts,
     facts.counts,
@@ -558,7 +560,7 @@ async function verifyCatalogueAndArchive(s, state, facts) {
   } finally {
     await other.context.close();
   }
-  await button(page, "Archived here").click();
+  await button(page, "Hidden on this browser").click();
   await checkedRows(page, facts.filteredIds);
   await page.getByRole("checkbox", { name: /^Select displayed/ }).check();
   await button(page, "Unarchive").click();

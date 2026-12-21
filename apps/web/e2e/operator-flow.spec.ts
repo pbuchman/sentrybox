@@ -499,7 +499,7 @@ test("desktop operator scopes by project, filters, sorts, and inspects evidence"
   await page.goto("/?project=intexuraos-backend&status=unresolved");
 
   await expect(page.getByRole("table", { name: "Issues" })).toBeVisible();
-  await expect(page.getByText(/1 loaded · 1 visible/)).toBeVisible();
+  await expect(page.getByText(/^1 issue$/)).toBeVisible();
   await expect(page.getByText("1 failed deliveries")).toBeVisible();
   await expect(
     page.getByRole("button", { name: "IntexuraOS backend" }),
@@ -697,7 +697,9 @@ for (const staleStatus of [200, 503]) {
     await oldRequest;
     await page.getByRole("button", { name: "Billing Portal" }).click();
     await expect(page.getByRole("link", { name: billing.title })).toBeVisible();
-    await expect(page.getByText(/1 loaded · 1 visible/)).toBeVisible();
+    await expect(
+      page.getByText(/^1 of 1 loaded · More available$/),
+    ).toBeVisible();
     const currentRequest = page.waitForRequest((request) =>
       request.url().includes("cursor=billing-next"),
     );
@@ -713,7 +715,9 @@ for (const staleStatus of [200, 503]) {
         ),
     );
     await expect(page.getByRole("button", { name: "Loading…" })).toBeDisabled();
-    await expect(page.getByText(/1 loaded · 1 visible/)).toBeVisible();
+    await expect(
+      page.getByText(/^1 of 1 loaded · More available$/),
+    ).toBeVisible();
     await expect(page.getByRole("link", { name: oldEntry.title })).toHaveCount(
       0,
     );
@@ -722,7 +726,7 @@ for (const staleStatus of [200, 503]) {
     await expect(
       page.getByRole("link", { name: billingNext.title }),
     ).toBeVisible();
-    await expect(page.getByText(/2 loaded · 2 visible/)).toBeVisible();
+    await expect(page.getByText(/^2 issues$/)).toBeVisible();
     await expect(page.getByRole("button", { name: "Load more" })).toHaveCount(
       0,
     );
