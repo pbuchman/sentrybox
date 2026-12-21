@@ -47,9 +47,10 @@ unit backup, shell history, note, or repository.
 
    `/etc/sentrybox/github-webhook-secret`
 
-2. Install `sentrybox-deploy-webhook.service` and the deployment unit,
-   then run `systemd-analyze verify` on both. Enable the handler only after the
-   deployment unit has passed its fixture tests.
+2. Follow the [protected control installation](protected-control.md#install-for-the-first-time-or-update-protected-control)
+   to install the webhook, request socket and deployment units. Confirm the
+   installed units pass validation before enabling the handler.
+
 3. Configure the GitHub repository webhook with:
 
    - URL: `https://errors-deploy.intexuraos.cloud/github/workflow-run`
@@ -59,12 +60,10 @@ unit backup, shell history, note, or repository.
 
    Use the exact same dedicated secret from step 1. Do not reuse a Cloudflare,
    Code Agent, or Sentry secret.
-4. Send one GitHub test delivery. Require HTTP `202`, one deployment of the
-   exact successful `main` workflow SHA, and a persisted delivery ID. Redeliver
-   the same request and require HTTP `409` with no second deployment.
-5. Verify requests with a missing/invalid signature, stale timestamp, wrong
-   repository/workflow/event/branch/conclusion/SHA, wrong path or method, and a
-   body above one MiB are rejected without invoking the deploy unit.
+4. On the next authorized [release](protected-control.md#identify-the-approved-image),
+   confirm GitHub received HTTP `202` and the delivery ID was recorded.
+   Acceptance only queues the request. Check the [running release](operations.md#check-a-release-after-startup)
+   separately. A repeated delivery ID returns `409`.
 
 ## Evidence without secret disclosure
 

@@ -1,89 +1,34 @@
-# SentryBox product and architecture contract
-
-**Status:** Active product contract
-
-This document defines the stable, deployment-neutral behavior of SentryBox.
-The [Sentry compatibility page](reference/sentry-compatibility.md) is normative
-for every Sentry-shaped protocol, API, webhook, and MCP claim. Concrete hosts,
-tenant configuration, installation paths, and operating commands belong to an
-example deployment rather than this contract.
+# SentryBox product specification
 
 ## 1. Product scope
 
-SentryBox is an independent, self-hosted error tracker for teams that want to
-keep application failure data under operator control. It accepts the supported
-Sentry Envelope event flow, applies server-side redaction and bounds, groups
-events into issues, retains them in local SQLite storage, and exposes a private
-operator UI/API. It can notify one configured automation workflow when an issue
-is created or regresses.
-
-The product supports multiple projects and environments. It provides:
-
-- public, write-only error-event ingest;
-- private issue investigation and lifecycle management;
-- project, release, environment, service, level, and status filtering;
-- redacted event and issue downloads plus filtered export;
-- bounded retention and live-data-directory safety;
-- durable, signed issue-transition delivery; and
-- private health, status, and metrics surfaces.
-
-SentryBox does not aim to reproduce the Sentry platform. Tracing, transactions,
-spans, sessions, profiles, replay, feedback, symbolication services, source-map
-processing, team/account management, a complete Sentry API, and generic alert
-configuration are outside the product scope. Full application logs remain in an
-external logging system; SentryBox stores only admitted diagnostic events.
+SentryBox collects application errors and warnings, groups them into issues
+and can notify one configured receiver on creation or regression. See
+[Sentry compatibility](reference/sentry-compatibility.md) for accepted
+Envelope items, response codes, fidelity limits and read routes.
 
 ## 2. Architecture and trust boundaries
 
-One server process owns two independently registered HTTP applications and one
-SQLite database:
+One process owns SQLite and separate HTTP listeners.
 
-```text
-Sentry SDKs --> public ingest listener --> authenticate + validate
-                                             |             |
-                                             |             +--> redact + normalize
-                                             |                        |
-                                      original Envelope               v
-                                             |                 group + SQLite
-                                             |                        |
-                                             |            private UI/API, outbox, retention
-                                             v
-                          successful local processing + shadow enabled
-                                             |
-                                             v
-                               configured legacy Sentry project
-```
-
-The public listener registers only Envelope `POST`/`OPTIONS` routes and minimal
-liveness. It never registers reads, search, downloads, state changes, exports,
-metrics, detailed readiness, webhook administration, or compatibility reads.
-
-The private listener owns the operator UI, native API, downloads, system status,
-metrics, readiness, and the narrow Sentry-shaped read facade. Network policy is
-expected to expose it only to trusted operators. Private destructive requests
-additionally require an allowed host/origin and JSON content type where applicable.
-
-An optional worker listener serves the five compatibility GET routes and a
-minimal readiness probe. It checks the configured project slug against the
-stored project for every read. An unassigned worker can read no projects.
-
-SQLite is the transactional boundary for event persistence, issue state,
-retained aggregates, and webhook outbox creation. One application writer avoids
-distributed coordination and keeps issue transitions and notifications atomic.
+- Public ingest accepts Envelope POSTs, CORS preflights and minimal
+  `/health/live`. It exposes no operator data.
+- The private operator listener serves the console, API, downloads, metrics
+  and readiness. Restrict its network access. The `local` profile trusts
+  callers who can reach it. In `google` mode, Workspace sign-in grants
+  access to all projects. Browser mutations require same-origin checks
+  and a CSRF token. Use separate, scoped machine credentials for services.
+- The optional worker listener serves five compatibility reads scoped to
+  one assigned project and separate health probes. An unassigned worker
+  has no project access. Operator sessions cannot authorize worker reads.
 
 ## 3. Product data model
 
-| Entity           | Contract                                                                                                                                                                                                             |
-| ---------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| Project          | Numeric DSN identity, slug, display name, and enabled state. Issue grouping never crosses a project boundary.                                                                                                        |
-| Ingest key       | Public-key hash bound to exactly one project and environment, plus its browser-origin allowlist and trusted forwarding/webhook configuration. The key is an identifier and routing authority, not a secret.          |
-| Event            | One admitted, normalized occurrence identified idempotently by `(project_id, event_id)`, with indexed facets, correlation fields, compressed redacted payload, receive time, and SDK occurrence time when preserved. |
-| Issue            | A project- and environment-scoped fingerprint with lifecycle state, generation, retained counts, first/last seen, highest level, and retained facet aggregates.                                                            |
-| Webhook delivery | Immutable serialized body and destination snapshot, signature, transition cause, retry state, attempts, and next-attempt time.                                                                                       |
-
-Each issue belongs to one project and one verified environment. Release
-remains a filterable facet. Missing releases and other nullable facets
-remain explicitly unknown.
+Each project has a numeric ID, a slug and an enabled state. An ingest key
+binds a project to an environment, allowed browser origins and delivery
+configuration. An event identifies one occurrence. Its issue tracks state,
+generation and counts across retained occurrences. Releases can vary within
+one issue. A missing release remains unknown.
 
 ## 4. Ingest contract
 
@@ -104,22 +49,14 @@ to the same enabled project and the event environment equals the environment
 bound to that key. Event tags and payload fields cannot override this routing
 authority. Browser requests must match the configured origin allowlist exactly.
 
-The ingest path has bounded body/decompression size, request time, concurrent
-parsing, source cardinality, and global/source/project rate limits. Credentials,
-origin, every event's environment and ID, storage admission, and complete
-Envelope validity are checked before persistence, forwarding, or outbox
-creation. An Envelope containing an invalid admitted event is rejected before
-writing. Every admitted occurrence in a valid Envelope shares one SQLite
-transaction with its issue changes, facet aggregates, and webhook outbox rows.
-A write failure rolls back the Envelope and returns a retryable `503`.
-Accepted, discarded, and grouping counters are recorded after successful
-processing.
+The server limits request size, decompression, parsing time and concurrency,
+and applies global, source and project rate limits. It checks every event's
+environment and ID before storing any occurrence. A single SQLite transaction
+commits all admitted events, issue changes, facet counts and webhook outbox
+entries. A failed write rolls back the transaction and returns `503`.
 
-SDK retries with the same event ID are idempotent and do not increment the
-occurrence count. Distinct event IDs remain distinct occurrences even when they
-group into one issue. Exact transport states, item handling, admitted levels,
-responses, and tested SDK versions are defined in
-[Sentry compatibility](reference/sentry-compatibility.md).
+A retry of a retained `(project_id, event_id)` does not increase the count.
+Distinct IDs remain separate occurrences even if grouped together.
 
 ### Migration shadow forwarding
 
@@ -226,13 +163,20 @@ or templating algorithm requires a new version. Equivalent structured and plain
 messages use the same base digest. Retries of retained event IDs keep their
 original issue within the project.
 
-**Upgrade to schema 11.** Back up SQLite before upgrading. The migration
-permanently deletes issues with retained events in multiple environments,
-including their occurrences, tags, facets, webhook deliveries and redrives.
-It upgrades each remaining issue and its events in place using the stored
-v1 digest. IDs, lifecycle state and delivery history survive the upgrade.
-No notifications are generated by migration. An older runtime cannot open the
-upgraded database. Use a compatible forward repair to preserve later writes.
+**Before upgrading**, keep a verified SQLite checkpoint and the matching
+image. Review each migration the database will cross.
+
+- **Schema 11 permanently deletes issues spanning multiple retained
+  environments**, including their events, facets, tags, deliveries and
+  redrives. Single-environment issues retain their IDs, lifecycle state
+  and delivery history. The migration sends no notifications.
+- **Schema 12** records first receipt per project. Projects with retained
+  events begin as `received`, other existing projects as `unknown`, and
+  new projects as `waiting`. The first stored event establishes `received`
+  even if retention later removes it. This migration preserves issue history.
+
+An older runtime cannot open a newer schema. Repair forward to preserve
+writes after the checkpoint. Restoring it discards those writes.
 
 Issue states are `unresolved` and `resolved`:
 
@@ -274,21 +218,19 @@ signature. The only Sentry-shaped payload contract is defined in
 SQLite uses WAL mode, foreign keys, a busy timeout, WAL auto-checkpoint,
 incremental auto-vacuum, and ordered forward migrations. Facet, ordering, and
 retention fields use indexed columns or facet rows. Normalized event payload
-JSON is gzip-compressed; normal list and facet queries do not decompress it.
-The optional text query uses `LIKE` matching over normalized issue and event
-columns and is not described as an indexed lookup.
+JSON is gzip-compressed. List queries use stored projections when available.
+The compatibility event list decodes older payloads only for historical
+rows on the requested page. Text search uses `LIKE` over titles, messages,
+exception types and culprits. Use the exact lookup below for an event ID.
 
-Retention is based on `received_at`, not an untrusted SDK timestamp:
+Retention uses the server's receipt time (`received_at`). The sweeper removes
+events older than 30 days in batches of up to 500. After each batch it
+recomputes issue counts, first and last seen times, highest level and facets
+from remaining events. It removes empty issues. Delivered outbox records and
+terminal redrive records (`delivered` or `dead_letter`) expire after seven
+days. A WAL checkpoint and incremental vacuum follow retention changes.
 
-- events older than 30 days are removed in bounded batches;
-- after every batch, issue counts, first/last seen, highest level, and facets are
-  recomputed from retained events;
-- issues with no retained events are removed;
-- delivered outbox records and terminal (`delivered` or `dead_letter`) redrive
-  records expire after 7 days;
-- WAL checkpoint and incremental vacuum follow mutating retention work; and
-- downloads stream and do not create files in the live data directory.
-
+Downloads stream without creating files in the live data directory.
 Issue downloads and filtered exports capture the highest event row ID at the
 start of the request. They stream earlier inserts in occurrence-time, event-ID,
 then row-ID order. Later inserts are excluded even if backdated. Each batch
@@ -297,35 +239,32 @@ change can add or remove matching rows ahead of the cursor. Rows already read
 into a batch can still be delivered. Slow clients apply stream backpressure,
 and no SQLite read transaction spans batches or waits for network I/O.
 
-Age retention is not a promise that every event remains for 30 days. A logical
-payload high-water mark of 4 GiB triggers oldest-first eviction to a 3.6 GiB
-target. The live data directory has a 5 GiB safety budget covering database,
-WAL/SHM, temporary, and other live-data files. At 4.75 GiB physical usage, or
-when free space falls below 256 MiB, storage becomes critical; SentryBox attempts
-reclamation and rejects ingest when safety cannot be established. This budget
-does not describe the size of an installation or external backup storage. See the
-[storage workload and measured availability](reference/storage-workload.md).
+The executable uses fixed [storage thresholds](../apps/server/src/retention/storage-budget.ts).
+Above **4 GiB** of logical payloads it removes the oldest events first until
+usage reaches **3.6 GiB**. History can therefore be shorter than 30 days.
+The **5 GiB** live-directory budget includes SQLite, WAL, SHM and temporary
+files. External backups need separate storage. At **4.75 GiB** physical usage
+or below **256 MiB** free, the server attempts reclamation and blocks ingest
+until it can establish safe headroom.
 
-The shipped executable uses these fixed thresholds and exposes no retention overrides.
-The status API reports physical usage, logical payload bytes, oldest retained
-event, retention outcomes, and whether ingest is accepting traffic.
+Cold start requires a successful retention scan. During a later scan,
+writes can continue within measured headroom after accounting for outstanding
+reservations. New rows beyond the scan boundary contribute their bytes at
+commit. Updates and deletes invalidate scan progress. The physical monitor
+retries an overlapping reading once. A second overlap blocks ingest until
+a stable sample. Cleanup that changes retained data also gates writes.
+
+Private status reports usage, the oldest retained event, retention outcomes
+and ingest availability. Readiness checks database access, migrations,
+retention and storage safety. Liveness alone does not establish readiness.
 
 ## 9. Operator UI and APIs
 
-The private operator surface answers three questions: what is failing, whether
-it is a known issue, and which stored event evidence explains it. The issue list
-and detail views expose precise relative and absolute times, retained counts,
-facets, event evidence, lifecycle actions, downloads, and delivery state.
-
-Native private API categories are:
-
-| Category            | Capabilities                                                                                                        |
-| ------------------- | ------------------------------------------------------------------------------------------------------------------- |
-| Issues              | Cursor-paginated list/detail, combined filters, resolve, reopen, and permanent delete.                              |
-| Events              | Cursor-paginated occurrences, normalized detail, and single-event download.                                         |
-| Facets and exports  | Project/release/environment/service/level/status facets, issue download, and streaming filtered NDJSON gzip export. |
-| System              | Detailed status, readiness/liveness, Prometheus metrics, and webhook redrive.                                       |
-| Compatibility reads | The narrow, read-only Sentry-shaped facade defined by the compatibility matrix.                                     |
+The private API provides issue and event reads, lifecycle changes, facets,
+exports and delivery status. Find an exact occurrence with
+`GET /api/issues/:id/events/by-id?eventId=<encoded SDK event ID>`.
+Its numeric `id` is the row locator used in `GET /api/events/:id/download`.
+The SDK identifier is `eventId`.
 
 Repeated values within one facet are ORed. Different facets are ANDed.
 The original `/api/issues` list and issue event routes retain their
@@ -390,11 +329,6 @@ outside a filter. Each request from the console carries the group's
 change. Existing API callers can omit the header. Batch results report
 individual outcomes. Recheck uncertain outcomes before trying again.
 
-The UI must remain keyboard-operable, use visible focus and semantic structures,
-communicate severity without color alone, expose exact textual timestamps, and
-require labelled confirmation for permanent deletion. Mobile operation must not
-require horizontal page scrolling.
-
 ### Runtime project creation
 
 The ordinary private operator listener exposes a read-only
@@ -408,9 +342,12 @@ required strings `slug` and `name` and an optional `environment` string.
 Only `staging` (the default) and `prod` are accepted. Unknown and duplicate
 fields return `400`. Each environment requires its own provision token.
 A wrong-scope token returns `403`. Requests require a single exact private
-`Origin` and `Host`, a
-separate `Authorization: Bearer …` provision grant, and a client-generated
-lowercase UUIDv4 `Idempotency-Key`. A successful response contains
+`Origin` and `Host`, plus a client-generated lowercase UUIDv4
+`Idempotency-Key`. With a Google session, send the grant in
+`X-SentryBox-Provision-Token` and the session CSRF value in `X-CSRF-Token`.
+In the local profile use `Authorization: Bearer …` for the grant.
+
+A successful response contains
 `{project:{id,slug,name,enabled},ingest:{environment,url,dsn}}`. The caller
 must protect the response; the endpoint does not cache it. The provision
 grant authorizes project creation, not ingestion or worker access. The DSN
@@ -418,7 +355,8 @@ accepts events only for the selected project and environment. Each call creates
 one project with one key, no forwarding, no webhooks and no browser origins.
 Use distinct slugs and operation IDs for separate environments. The dashboard
 and catalogue flag `canCreate` cover staging. Production creation requires the
-API or its CLI client and a separately enabled production grant.
+API and a separately enabled production grant. The provision-only CLI
+requires the local profile.
 See [two-project setup](examples/intexuraos-home-dev/runbooks/onboard-application.md#two-environments-through-the-private-api).
 
 The database commits the new project, key and immutable creation receipt
@@ -426,83 +364,7 @@ together. The existing public receiver uses that committed binding on its
 next request without reload. A same-request eligible retry may recover the
 original DSN (`200` on replay, `201` on creation). Explicit and omitted `staging`
 are equivalent. A change of environment with the same operation ID returns
-`409` when authorized for that environment. A conflicting slug, changed
-request or receiver, or a rotated
-or revoked key cannot yield another DSN via that request. An operator update
+`409` when authorized for that environment. A conflicting slug, changed request or receiver,
+or a rotated or revoked key cannot yield another DSN via that request. An operator update
 to protected manifest settings can fence creation without fencing existing
 ingest. Disabling creation leaves existing project bindings intact.
-
-## 10. Operations and reliability
-
-- `/health/live` reports process liveness only.
-- Private readiness checks database access, migration completion, retention
-  safety, and live-data storage safety.
-- Private metrics cover ingest outcomes, parsing/grouping latency, retention,
-  physical/logical storage, and webhook states.
-- The service does not report its own failures into its own ingest path.
-- Schema changes are forward migrations run under the deployment's exclusive
-  update boundary.
-- Application telemetry failure must not alter the monitored application's
-  business response; SDK transport failures remain telemetry failures.
-- Backups must be consistent SQLite copies, must not extend the event-retention
-  contract, and must use storage outside the live data directory.
-
-Deployment topology, supervision, reverse proxies, credentials, backup tooling,
-and recovery commands are implementation choices documented by each deployment.
-The current example is indexed under
-[Example deployment and operations](README.md#example-deployment-and-operations).
-
-## 11. Acceptance invariants
-
-The following invariants define a conforming SentryBox release:
-
-### Reporting and privacy
-
-- The standalone HTTPS rehearsal checks exact event IDs using the pinned Node
-  SDKs and Chromium browser SDK with their default transports. Tested versions
-  and limitations are recorded in the [compatibility boundary](reference/sentry-compatibility.md).
-- Project and environment authority comes from the verified ingest key; payload
-  metadata cannot cross that boundary.
-- Gzip and identity event Envelopes are bounded before persistence.
-- Unsupported telemetry is never represented as stored error events.
-- The same `(project_id, event_id)` is idempotent.
-- No unredacted request body or original Envelope is persisted as product data.
-- Downloads contain only the redacted normalized representation.
-
-### Grouping and lifecycle
-
-- Grouping never crosses projects or environments and remains explainable by a stored algorithm
-  version.
-- Equivalent events with different IDs can form one issue across releases
-  within the same environment while remaining separate occurrences.
-- Resolve preserves evidence; a later occurrence reopens atomically; permanent
-  deletion removes the issue and its event data atomically.
-- Retained issue aggregates describe only retained events.
-
-### Access and APIs
-
-- Public ingest exposes no event, issue, search, export, admin, metric, detailed
-  status, or compatibility read.
-- Private destructive requests enforce their host/origin/content-type guards.
-- Unsupported Sentry-shaped API routes fail closed as documented.
-- Combined filters and stable cursors cannot skip or duplicate rows within a
-  consistent retained dataset.
-
-### Storage and delivery
-
-- Events beyond the age ceiling are removed, and budget pressure may remove the
-  oldest events earlier.
-- Ingest fails closed when live-data safety is unknown or critical rather than
-  consuming the remaining disk.
-- Issue transitions and their outbox records commit atomically.
-- One issue generation creates at most one dispatchable notification; retries
-  preserve body, signature, and delivery identity.
-- Failed deliveries are observable and explicitly redrivable.
-
-### Operations
-
-- Liveness remains minimal and does not claim dependency readiness.
-- Readiness does not report success when database, migration, retention, or
-  storage safety is unknown.
-- Operational logs and metrics do not expose secret values or normalized event
-  payloads.

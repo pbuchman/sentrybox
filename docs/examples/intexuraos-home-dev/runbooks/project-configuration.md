@@ -225,12 +225,9 @@ Keep both HMAC values and their two-name runtime reference list in place: they
 are the steady-state credential contract. Then start the service and validate it
 with `--environment dev --webhook-mode disabled`.
 
-## Environment-mismatch acceptance check
+## Environment binding
 
-As a post-cutover regression check, send one controlled `dev` envelope through
-a dev DSN and verify one occurrence. Then send a different event through that
-same DSN with
-`environment=prod`. The second request must return a Sentry-compatible `400`,
-and the event, occurrence count, and webhook outbox must remain unchanged.
-Forwarding is disabled for every bundled key. This contract is also covered by
-the server ingest test.
+A dev DSN accepts only its assigned environment. An otherwise valid event
+using that key with `environment=prod` returns `400` and leaves occurrences
+and deliveries unchanged. Forwarding is disabled for every bundled key.
+See the [local ingest tests](../../../../apps/server/src/ingest/route.test.ts).

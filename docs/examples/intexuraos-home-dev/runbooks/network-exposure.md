@@ -6,9 +6,9 @@ network.
 
 | Surface | Address | Allowed operations |
 | --- | --- | --- |
-| Public ingest | `https://errors.intexuraos.cloud` | `POST|OPTIONS /api/{numericProjectId}/envelope/`, `GET /health/live` |
+| Public ingest | `https://errors.intexuraos.cloud` | `POST` and `OPTIONS /api/{numericProjectId}/envelope/`, `GET /health/live` |
 | Private application | Runtime `ERROR_HUB_PRIVATE_ORIGIN` on Tailscale HTTPS port `8443` | Google sign-in, UI, private API, exports, authenticated readiness and metrics |
-| Worker | Private TLS relay to Tailscale Serve on port `18442` | Authenticated project-scoped MCP reads and worker health |
+| Worker | Private TLS relay to Tailscale Serve on port `18442` | Authenticated project-scoped API reads and worker health |
 | Deployment callback | `https://errors-deploy.intexuraos.cloud` | `POST /github/workflow-run` only |
 
 The public hostnames terminate TLS at Cloudflare Tunnel and reach Caddy over
@@ -22,8 +22,8 @@ Never proxy the login or callback through public ingest.
 
 **Block cutover while any required client is unverified.** Stage the complete
 release, clients and credentials before the maintenance window. Keep public
-intake on the current runtime during rehearsal. Restrict operator and worker
-ingress to acceptance clients before touching the live listeners. Pause old
+intake on the current runtime during setup. Restrict operator and worker
+ingress to approved clients before touching the live listeners. Pause old
 monitor and worker checks until their authenticated replacements are ready.
 The control installer starts the new monitor timer even during the upgrade.
 It requires anonymous 401 responses on both private endpoints before using
@@ -33,7 +33,7 @@ Do not enable the relay or either Serve route against a legacy image.
 If the [control installer](protected-control.md#enable-the-worker-relay)
 defers the relay, leave it disabled until the authenticated image passes
 local worker readiness. Then rerun the installer with `--enable-worker-relay`
-before testing the worker path.
+before resuming worker access.
 
 1. Select the reviewed Home Dev Compose file. It fixes `ERROR_HUB_AUTH_MODE=google`.
    Confirm the exact private HTTPS origin including `:8443`. In the dedicated
@@ -59,47 +59,36 @@ before testing the worker path.
    files. Never follow redirects, turn on tracing or pass the bearer in argv.
 4. Run preflight on the exact image. It checks the Google configuration,
    authentication module, registry and the four local probe credentials
-   without contacting Google. Verify unauthenticated and bad credentials
-   return 401, a valid wrong-scope credential returns 403 and each allowed
-   request works. Verify Compose health, the monitor, both installed skills,
-   the actual worker and any external scrapers. Exercise a public SDK event
-   and check persistence. Restore access only after the full matrix passes.
-   On failure follow [isolated recovery](backup-and-recovery.md#isolated-intake-recovery).
+   without contacting Google. Confirm the authenticated clients below are
+   ready and the [startup checks](operations.md#check-a-release-after-startup)
+   pass before restoring access. On failure follow
+   [isolated recovery](backup-and-recovery.md#isolated-intake-recovery).
 
-### Consumer acceptance matrix
+### Client credentials
 
-| Consumer | Listener and identity | Required check |
+| Consumer | Listener and identity | Scope |
 | --- | --- | --- |
-| Browser dashboard and links | Operator, Google session | Sign in, open a deep link, read an issue, download, perform an authorized mutation with same-origin JSON and CSRF, then verify logout invalidates access. |
-| Docker Compose healthcheck | Operator, `probe` ID `probe-operator`, `auth/probe-operator.token` | Node reads the mounted file inside the container. `GET /health/ready` returns 200. |
-| Deploy, rollback, reload, provision fencing, production launcher, control-only verification and Serve setup | Operator, `probe` ID `probe-operator`, `probes/probe-operator.header` | Use a second digest for the same ID. `GET /health/ready` returns 401 anonymously and 200 authenticated. Legacy control-only checks cannot authorize a pre-auth release. |
-| Release worker check and relay startup | Worker, `probe` ID `probe-worker`, `probes/probe-worker.header` | Verify `GET /health/ready` on loopback and through TLS. The dynamic relay user receives its copy through systemd `LoadCredential`. The relay transports TLS unchanged. |
-| IntexuraOS worker probe timer | Worker, separate `probe-worker` digest for readiness and `probe` ID `worker-selector` for selection | Verify the timer can load its own protected headers. Check `GET /health/ready` with the readiness header and `GET /health/probe-issue` with the selector header. Require HTTP 401 anonymously and HTTP 403 with the other header on each route. |
-| IntexuraOS MCP | Worker, `worker` with a dedicated ID such as `worker-mcp` | Check the five compatibility GET routes for project, issue, events, latest event and event by ID using the pinned client. Require cross-project denial and no export. A placeholder bearer blocks cutover. |
-| Monitor and any dashboard scraper | Operator, `monitor` ID `monitor` in `probes/monitor.header` for the timer, a separate ID and token for each additional scraper | Require anonymous 401 on both `GET /health/ready` and `GET /metrics`, then authenticated 200 with the actual client. Dashboard links use the browser session. Grafana Explore links alone require no SentryBox bearer. |
-| Mac and Home Dev skills | Operator, `skill` with distinct installation IDs | Install each token at `~/.config/sentrybox-events/token`. Test GET on projects, operator issues, detail and export, then an explicitly authorized conditional POST to resolve a disposable group. |
-| Optional Vite proxy | Operator, dedicated `dev` ID | Pin `SENTRYBOX_DEV_API_TARGET` in the protected `origin` file beside `SENTRYBOX_DEV_TOKEN_FILE`. Verify permitted GET or HEAD reads and denied writes. |
-| Packaged verifier, standalone and preview | Disposable storage | The verifier exercises Google mode with fictional machine credentials and the starter browser under `local`. Starter and preview stay isolated on loopback. Never point them at Home Dev data. |
-| SDK clients | Public, DSN | Check anonymous `GET /health/live`, CORS and DSN-authenticated envelope intake without any private credential. |
+| Browser | Operator, Google session | Operator access. Mutations need same-origin JSON and CSRF protection. |
+| Compose healthcheck | Operator, `probe` ID `probe-operator`, `auth/probe-operator.token` | Readiness from inside the container. |
+| Deployment and control scripts | Operator, `probe` ID `probe-operator`, `probes/probe-operator.header` | Separate digest for host readiness checks. |
+| Release and relay startup | Worker, `probe` ID `probe-worker`, `probes/probe-worker.header` | Worker readiness. The dynamic relay user receives a copy through systemd `LoadCredential`. |
+| Worker timer | Worker, separate `probe-worker` digest and `probe` ID `worker-selector` | Use distinct headers for `/health/ready` and `/health/probe-issue`. |
+| Worker client | Worker, dedicated `worker` credential | [Five project-scoped reads](../../../reference/sentry-compatibility.md#private-read-api). |
+| Monitor | Operator, `monitor` ID `monitor` in `probes/monitor.header` | Readiness and metrics. Issue a separate ID and token for each additional scraper. |
+| Mac and Home Dev skills | Operator, distinct `skill` IDs in `~/.config/sentrybox-events/token` | Projects, operator issues, detail, export and explicitly authorized resolution. |
+| Vite proxy | Operator, dedicated `dev` ID | [Read-only development](../../../../CONTRIBUTING.md). |
+| SDK clients | Public, DSN | Envelope submission for one project and environment. |
 
-The timer selects the MCP verification target on the Google-profile worker
-listener. `GET /health/probe-issue` returns the configured worker project slug in
-`project` and the most recently seen retained issue in `issueId` as a positive
-integer. `issueId` is `null` when the assigned project has no retained issues.
-Skip the issue check in that case and continue checking readiness. The endpoint
-uses the configured scope and returns HTTP 403 when no project is assigned.
-Use the separately scoped `worker` credential for MCP reads. Replace the timer's
-operator issue-list lookup before enabling the Google profile.
+The worker selector returns the assigned project slug and the latest retained
+issue ID. When `issueId` is null, skip that read and continue monitoring
+readiness. No assigned project means the selector returns `403`. The selector
+credential cannot read issues. Keep operator and worker credentials separate.
 
 The provision-only `manage-ingest-key.mjs create-project` CLI cannot sign in
 to Google. Use the signed-in dashboard with its separate grant for staging.
-For production use the authorized host procedure. The old
-`verify-code-agent-flow.mjs` requires anonymous issue and event reads plus a
-resolve mutation. Keep it disabled on Home Dev. Verify evidence in the
-signed-in console and use the approved skill workflow for an explicitly
-requested resolution. If automation depends on either legacy workflow,
-migrate and test that dependency before switching. Never share a session,
-combine machine grants or forward Code Agent credentials to SentryBox.
+For production use the [authorized host procedure](onboard-application.md#provision-one-explicitly-approved-production-backend).
+Never share a session, combine machine grants or forward Code Agent credentials
+to SentryBox.
 
 ### Issue, rotate and revoke
 
@@ -334,10 +323,9 @@ the project, key and environment before accepting an event.
 2. In **SentryBox public ingest boundary**, permit `POST` and `OPTIONS` on this
    path and `GET /health/live`. Block other requests to this hostname.
 
-Read both rules back and [verify delivery](onboard-application.md#two-environments-through-the-private-api)
-with a synthetic event for each environment. A project created through the
-private API should receive events without a Cloudflare edit. If Cloudflare
-returns an HTML `403` on delivery, check for a stale list of individual paths.
+Confirm both rules cover all numeric project IDs. A new project requires
+no Cloudflare edit. If Cloudflare returns an HTML `403` on delivery, check
+for a stale list of individual paths.
 
 These layers intentionally have distinct denial responses. A request sent
 directly to the Caddy origin for an unlisted path or method receives the fixed
@@ -389,61 +377,11 @@ worker HTTP listener at `127.0.0.1:8142`. Keep `18442` private in the tailnet
 policy and keep its upstream loopback-only.
 The configured private HTTPS origin still supplies the request hostname,
 TLS server name, and certificate name. The worker changes only its connection
-address. For example, from a disposable worker on `code-worker-net`:
+address. The reference Compose setting
+`ERROR_HUB_WORKER_PROJECT_SLUG=intexuraos-backend` limits worker reads to
+that project's retained evidence across environments. An absent or unmatched
+slug permits zero project reads.
 
-```bash
-curl --disable --noproxy '*' --fail --silent --show-error --max-time 8 \
-  --header "@/run/credentials/probe-worker.header" \
-  --connect-to 'example-node.example-tailnet.ts.net:8443:[fd00:172:28::1]:8443' \
-  https://example-node.example-tailnet.ts.net:8443/health/ready
-```
-
-Use the real private origin in both hostname positions. Mount only the
-disposable probe's own header at the example path. Require the worker
-probe to return `{"role":"worker","status":"ready"}`. Run the pinned MCP
-`get_issue_details` and `search_issue_events` against a known fixture issue
-in the assigned project. The reference Compose setting
-`ERROR_HUB_WORKER_PROJECT_SLUG=intexuraos-backend` permits that project's
-retained evidence across its environments. Every accepted worker credential
-is limited to this scope. A standalone deployment enables its worker listener with
-`ERROR_HUB_WORKER_PORT` and can set `ERROR_HUB_WORKER_HOST` (default loopback).
-An absent or unmatched project slug permits zero project reads.
-
-Through the same connection with the MCP bearer, require HTTP 403 from
-`/api/export` and `/api/issues`. Require 404 for a known unrelated issue
-and its project in the compatibility API. Verify operator export and UI on the direct operator
-tailnet endpoint. Repeat connection denial checks through IPv4 and from
-outside the worker bridge. Keep the worker network isolated from alternate
-paths to the operator endpoint, including direct tailnet port `8443`, the
-operator's Compose network and host loopback.
-
-## Boundary acceptance
-
-From a normal Internet client, verify:
-
-```bash
-curl -fsS https://errors.intexuraos.cloud/health/live
-curl -sS -o /dev/null -w '%{http_code}\n' \
-  https://errors.intexuraos.cloud/api/issues                 # 403 (Cloudflare edge)
-curl -sS -o /dev/null -w '%{http_code}\n' -X GET \
-  https://errors.intexuraos.cloud/api/1/envelope/            # 403 (Cloudflare edge)
-curl -sS -o /dev/null -w '%{http_code}\n' \
-  https://errors-deploy.intexuraos.cloud/health/live         # 404
-curl -sS -o /dev/null -w '%{http_code}\n' -X GET \
-  https://errors-deploy.intexuraos.cloud/github/workflow-run # 404
-curl -sS -D - -o /dev/null -X POST \
-  -H 'Content-Type: application/json' --data '{}' \
-  https://errors-deploy.intexuraos.cloud/github/workflow-run
-# 400 plus x-sentrybox-deploy-handler: workflow-run-v1; no deployment starts
-```
-
-Use a disposable key for CORS and body-size tests. A configured browser origin
-must receive a successful preflight, a lookalike origin must receive `400`, and
-a body over one MiB must be rejected without an event or outbox row.
-
-From an allowed tailnet client, open the private origin and verify the UI,
-private API, export, readiness, and metrics. From a client outside the tailnet,
-the private MagicDNS/Tailscale address must not be reachable.
-
-For installations using the worker relay, also complete the disposable-worker
-checks in [Reach private Tailscale Serve from Code Workers](#reach-private-tailscale-serve-from-code-workers).
+Keep the worker network isolated from alternate paths to the operator
+endpoint, including direct tailnet port `8443`, the operator's Compose
+network and host loopback.

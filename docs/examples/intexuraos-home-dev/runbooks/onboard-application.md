@@ -129,37 +129,14 @@ version 1 reference manifest, seed again, or apply a detached standalone
 manifest to the reference database. This path remains separate from routine
 runtime project creation.
 
-## Rehearse on an isolated instance
-
-This procedure requires a SentryBox build that supports the Home Dev mixed
-profile. Run the checked-in rehearsal on a developer machine with the pinned
-Node and pnpm versions and OpenSSL:
-
-```bash
-pnpm install --frozen-lockfile
-pnpm build
-pnpm test:mixed-starter
-```
-
-For the additional private Chromium exercise, use the repository's Playwright
-Chromium and run `SENTRYBOX_MIXED_BROWSER=1 pnpm test:mixed-starter`. The rehearsal
-starts actual SentryBox listeners on ephemeral loopback ports, its own temporary
-SQLite and HTTPS gateways, and the pinned `@sentry/node@10.69.0` default transport.
-It creates a prior reference event, joins another project through the admin
-CLI, verifies both histories after recreation, and removes only its own
-fixture. It never uses the current host database, sends to a live destination,
-or weakens SDK TLS. It does not prove a live deployment or an untested SDK.
-See the [normative compatibility matrix](../../../reference/sentry-compatibility.md).
-
 ## Prepare the manifest and verify the binding
 
 1. Confirm the installed image and protected control scripts both support the
-   mixed profile; take a verified backup and rehearse the cutover on a
-   representative populated copy sanitized with fictional values. Existing
-   configuration, reference credential bindings and alert deliveries must be
-   preserved. Follow [protected controls](protected-control.md), [operations](operations.md)
-   and [backup and recovery](backup-and-recovery.md). Never point a disposable
-   test or its webhooks at the live service.
+   mixed profile. Take a verified backup and preserve the existing configuration,
+   reference credential bindings and alert deliveries. Follow
+   [protected controls](protected-control.md), [operations](operations.md)
+   and [backup and recovery](backup-and-recovery.md).
+
 2. Start from the reviewed, currently applicable reference manifest, preserving
    its origin, projects, keys and destination fields. Make an explicitly new
    manifest with `"version": 3` and `"profile": "home-dev-mixed"`. Add an unused
@@ -245,7 +222,7 @@ Use the approved Node SDK with the protected DSN and an explicit, matching
 environment. The [capture example](../../../../deploy/standalone/capture.mjs)
 uses `staging` and prints only the SDK event ID. This is error capture, not
 tracing, replay, session tracking, attachments or source-map processing.
-Send fictional data only in the rehearsal. For application reporting use a
+Use fictional data for the first capture. For application reporting use a
 small allowlisted event and never send request bodies, tokens, private URLs,
 attachments, or personal content. SentryBox redaction is defense in depth,
 not permission to transmit such data.
@@ -259,8 +236,8 @@ Filter Issues by project, environment and the synthetic title. Follow
 pagination and inspect matching issues' occurrences until the full ID printed
 by the SDK matches. Do not use the first row or assume the displayed issue ID
 is the SDK event ID. For API verification, use `GET /api/issues`, then
-`GET /api/issues/{issueId}/events`, matching the occurrence's `id`; download
-`GET /api/events/{rowId}/download` privately. Check the returned identifier,
+`GET /api/issues/{issueId}/events/by-id?eventId={eventId}`. Match `eventId`
+and use the numeric `id` for `GET /api/events/{rowId}/download` privately. Check the returned identifier,
 project/environment, and normalized content without recording the full event
 in shared logs. Check the occurrence permalink in the UI. A successful flush,
 HTTP 200 or healthy service is not proof of storage. Wrong key or mismatched
@@ -271,9 +248,7 @@ The existing webhook audit records a **suppressed** entry for a new or
 regressed issue; it contains the normalized diagnostic projection, no
 destination or secret reference, and no retry schedule. That is not a
 delivery: mixed custom keys generate zero dispatchable or retriable work,
-and requesting a redrive for a suppressed entry is rejected. The rehearsal
-uses an inert in-process sender and exercises reference transitions with a
-shared `dev` label without enabling delivery for the added application.
+and requesting a redrive for a suppressed entry is rejected.
 
 ## Revoke or roll back
 
@@ -309,12 +284,9 @@ with a checkpoint. Do not select older protected control to bypass these guards.
 This separate local procedure reserves a specific operator-managed ID and
 slug. It does not use either API grant. For an API-managed production project
 use [the private API](#two-environments-through-the-private-api) instead. Roll out the compatible image and schema via
-the normal deployment gate. Before the first migration, independently verify
-the previous immutable image refuses the updated synthetic database and the
-forward-compatible immutable image can disable only the target while preserving
-later events on the same clone. Do not start a migration unless both checks
-have passed; an older image cannot read the expanded schema. Never restore an
-older database over subsequently ingested live events.
+the normal deployment gate. Check the [migration warnings](../../../specification.md#6-grouping-and-issue-lifecycle)
+and retain a verified checkpoint. An older image cannot read the expanded
+schema. Never restore an older database over subsequently ingested live events.
 
 Place an explicitly reviewed, root-owned opt-in at
 `/etc/sentrybox/production-project-operator.json` (single-linked mode `0640`,
@@ -341,12 +313,12 @@ manifest collision fails safely. Persist a fresh lowercase UUIDv4 independently
 of credentials, then issue. A new complete mode-`0600` file is published without
 overwriting, stdout contains status only. After an uncertain attempt, keep the same
 operator scope, seed and operation ID and select a fresh filename. A different
-operation ID or disabled project cannot recover the old key. Release qualification
-must prove ordinary staging project create/retry still works alongside production.
+operation ID or disabled project cannot recover the old key.
+Preserve the existing staging configuration and grant.
 
 Install only the returned `prod` DSN in the exact backend's protected config.
-Verify it with a synthetic occurrence in the intended environment and unchanged
-SentryBox runtime identity, staging behavior and peer access. On rollback, restore
+Confirm the next real occurrence from that backend in the intended environment.
+Check runtime identity, staging behavior and peer access. On rollback, restore
 the consumer's previous compatible configuration/image first; verify its health,
 then call `disable <saved-id>` through the same protected launcher.
 This invalidates only the new production receiver key and keeps the project,

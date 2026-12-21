@@ -2,7 +2,7 @@
 
 This starter runs one SentryBox process, SQLite and a Caddy HTTPS proxy on a Linux amd64 host. It creates the organization `example`, a backend project called `checkout`, and one `staging` ingest key. Webhooks, forwarding and Grafana are disabled. The operator can read, download, resolve and delete issues, so the operator listener is accessible only from the host loopback interface. Every user or trusted process on that host with loopback access can operate SentryBox.
 
-The starter and synthetic preview explicitly select `ERROR_HUB_AUTH_MODE=local`.
+The starter explicitly selects `ERROR_HUB_AUTH_MODE=local`.
 Keep the published ports on `127.0.0.1` and the Compose network private.
 An upgrade must select an authentication profile explicitly. Missing or
 invalid settings prevent startup. Home Dev uses
@@ -11,9 +11,10 @@ Keep that deployment and its data separate from this local trial.
 
 ## Start the two containers
 
-Use Docker Engine with Compose v2 or later, Bash, curl, jq, and Node.js 22 with
-npm for the sample client. Run the following shared setup from the repository
-root, before either image option.
+Use Docker Engine with Compose v2 and Buildx, Bash, curl, jq and Node.js 22
+with npm for the sample client. Run the commands in the same Bash session
+from the repository root. Stop on any failure. Start with an unused state
+directory and a fresh Compose project. Keep shell tracing off.
 
 ```bash
 umask 077
@@ -21,37 +22,8 @@ state="${XDG_STATE_HOME:-$HOME/.local/state}/sentrybox-starter"
 mkdir -p "$state"
 ```
 
-Choose one of the two image options below. Stop if a command fails; continue
-to **Start Compose** only after the selected option succeeds.
-
-### Option A: Use a tagged preview
-
-Check out the matching source for a tagged preview listed in
-[GitHub Releases](https://github.com/pbuchman/sentrybox/releases). The manifest
-selects the exact Linux amd64 image for the checkout.
-
-```bash
-SENTRYBOX_IMAGE="$(
-  preview_tag="$(git describe --tags --exact-match HEAD)" || exit
-  head_sha="$(git rev-parse HEAD)" || exit
-  curl --fail --silent --show-error --location \
-    "https://github.com/pbuchman/sentrybox/releases/download/$preview_tag/release-manifest.json" \
-    --output "$state/release-manifest.json" || exit
-  image="$(jq -er --arg sha "$head_sha" --arg tag "$preview_tag" '
-    select(.commit == $sha and .tag == $tag and .platform == "linux/amd64") |
-    .image | select(test("^ghcr[.]io/pbuchman/sentrybox@sha256:[0-9a-f]{64}$"))
-  ' "$state/release-manifest.json")" || exit
-  docker pull --platform linux/amd64 "$image" >&2 || exit
-  docker image inspect "$image" --format '{{.Os}}/{{.Architecture}}' >&2 || exit
-  printf '%s\n' "$image"
-)" && export SENTRYBOX_IMAGE
-```
-
-### Option B: Build the checkout locally
-
-For a checkout without a matching tagged release, build its Dockerfile with
-Docker Buildx and use its immutable local image ID. A fresh host needs access
-to the build dependencies.
+Build the checkout for Linux amd64 and select the immutable local image ID.
+The build needs access to its dependencies.
 
 ```bash
 SENTRYBOX_IMAGE="$(
@@ -73,7 +45,11 @@ chmod 644 "$SENTRYBOX_PROJECT_CONFIG"
 box() { docker compose -p sentrybox-starter -f deploy/standalone/compose.yaml "$@"; }
 box up -d
 box ps
-until box cp proxy:/data/caddy/pki/authorities/local/root.crt "$state/root.crt"; do sleep 1; done
+for attempt in {1..30}; do
+  box cp proxy:/data/caddy/pki/authorities/local/root.crt "$state/root.crt" && break
+  sleep 1
+done
+test -s "$state/root.crt"
 private() { curl --fail --silent --show-error --cacert "$state/root.crt" "https://localhost:8444$1"; }
 ready() {
   curl --fail --silent --show-error --retry 10 --retry-all-errors --retry-delay 1 \
@@ -106,20 +82,18 @@ event_id="$(node "$state/client/capture.mjs")"
 printf 'SDK event ID %s\n' "$event_id"
 ```
 
-The sample uses the SDK's ordinary `init`, `captureException` and `flush` calls. It sets the environment to `staging` to match the generated key. The isolated integration test runs the same sample through Caddy using both pinned Node SDKs. [Capture example](../../../deploy/standalone/capture.mjs) · [Compatibility matrix](../../reference/sentry-compatibility.md)
+The sample uses the SDK's ordinary `init`, `captureException` and `flush` calls. It sets the environment to `staging` to match the generated key. After checking this sample, use the same DSN and environment in your own backend’s protected configuration. The backend must be able to reach the starter on loopback and trust its local CA. Capture an exception without private data. [Capture example](../../../deploy/standalone/capture.mjs) · [Compatibility matrix](../../reference/sentry-compatibility.md)
 
 ## Find the exact occurrence and download it
 
-On this fresh installation the first capture creates one issue. Read its occurrences and match the ID the SDK printed. Download the normalized record, recreate the server, and read the same occurrence again.
+On this fresh installation the first capture creates one issue. Look up the ID printed by the SDK within that issue. The response field `id` is the numeric row locator for the download. The `eventId` field identifies the occurrence. On an existing installation, page through matching issues instead of assuming the first result is the right one.
 
 ```bash
 issue_id="$(private '/api/issues?project=checkout&environment=staging' | jq -er '.items[0].id')"
-row_id="$(private "/api/issues/$issue_id/events" | jq -er --arg id "$event_id" '.items[] | select(.id == $id) | .rowId')"
+row_id="$(private "/api/issues/$issue_id/events/by-id?eventId=$event_id" |
+  jq -er --arg id "$event_id" 'select(.eventId == $id and .environment == "staging") | .id')"
 private "/api/events/$row_id/download" > "$state/event.json"
 jq -e --arg id "$event_id" '.id == $id and .exception.value == "Checkout example for [REDACTED]"' "$state/event.json"
-box up -d --force-recreate app
-ready
-private "/api/events/$row_id" | jq -e --arg id "$event_id" '.eventId == $id'
 private "/api/0/organizations/${SENTRYBOX_ORGANIZATION:-example}/issues/$issue_id/events/$event_id/" | jq -er '.permalink'
 ```
 
@@ -171,7 +145,7 @@ provision_box() {
 (
   set -euo pipefail
   provision_box up -d --force-recreate app
-  private /health/ready | jq -e '.status == "ready"'
+  ready
   admin validate-project-config
   expected_sha="$(sha256sum -- "$SENTRYBOX_PROJECT_CONFIG")"
   mounted_sha="$(provision_box exec -T app node -e \
@@ -215,19 +189,11 @@ export SENTRY_DSN="$(jq -er '.dsn' "$state/rotate-checkout-1.json")"
 node "$state/client/capture.mjs"
 ```
 
-Use a new receipt filename for each distinct rotation. Keep prepared DSNs and backups in owner-controlled storage. The standalone schema is version 2. Existing Home Dev version 1 configurations keep their reference project, origin and destination checks.
+Use a new receipt filename for each distinct rotation. Keep prepared DSNs and backups in owner-controlled storage. The standalone project manifest uses format version 2. This is separate from the [SQLite schema](../../specification.md#6-grouping-and-issue-lifecycle).
 
 ## Retention and production operation
 
-The shipped executable uses fixed retention defaults. Events age out 30 days after receipt. When logical payloads exceed 4 GiB, oldest-first cleanup targets 3.6 GiB and can shorten that history. The live directory has a 5 GiB safety budget. At 4.75 GiB physical usage, or below 256 MiB free, ingest can close until storage safety is verified. Delivered outbox records and terminal redrives expire after 7 days. Readiness and the private status API report the current storage state. There are no executable retention overrides. [Storage contract](../../specification.md#8-storage-and-retention)
+Review the [storage limits](../../specification.md#8-storage-and-retention)
+before sizing the volume. Storage pressure can shorten the 30-day history.
 
 For production, give ingestion a stable public DNS name and a publicly trusted certificate. Update `publicBaseUrl`, the ingest host setting and the proxy together. Keep the operator on a distinct private origin behind authenticated access such as a VPN or identity-aware proxy. Configure its allowed host through `ERROR_HUB_PRIVATE_ORIGIN`. Use an appropriate protected data volume, consistent SQLite backups and a tested restore procedure. Monitor free space, private readiness, storage, admission and delivery failures. The starter's local CA and loopback addresses are intended for the trial. [Architecture and trust boundaries](../../specification.md#2-architecture-and-trust-boundaries)
-
-To repeat the automated rehearsal, select an image as above and run the following from the checkout. The suite uses a fresh Compose project, temporary CA, ephemeral loopback ports and synthetic data. It removes its own volumes on completion.
-
-```bash
-corepack enable
-pnpm install --frozen-lockfile
-pnpm --filter @sentrybox/web exec playwright install --with-deps chromium
-pnpm test:starter
-```

@@ -68,8 +68,8 @@ public intake in service. Ordinary rollback checks the target image and
 credentials before changing the running service. Pre-auth images cannot
 start through normal rollout, reload or rollback.
 
-If automatic reconciliation failed, the candidate is stopped and Caddy
-retains maintenance routing. Under the deployment lock, the following
+If automatic reconciliation fails, Caddy retains maintenance routing. Confirm
+the candidate has stopped before proceeding. Under the deployment lock, the following
 explicit command can resume **intake only** from the last committed
 pre-auth image in `current.env`. Use it only with an outstanding deployment
 recovery marker, after verifying that no other process writes the live
@@ -86,13 +86,13 @@ listener is confined to its own container loopback. There is no worker
 listener, login state or project provisioning mount. It uses live SQLite
 and the existing delivery credentials. It verifies the listener bindings,
 public liveness and synthetic persistence before restoring normal Caddy
-intake. Check an external SDK submission and verify both private paths
-remain unreachable. If any check fails, keep ingress restricted, preserve
+intake. Confirm public delivery from existing traffic and keep both private paths
+unreachable. If any check fails, keep ingress restricted, preserve
 the live database and repair forward with a compatible image.
 
 Recovery leaves the committed release, provisioning fence and pending marker
 in place. The container has no automatic restart. Keep deployment triggers
-on hold until the repaired digest and authenticated clients pass rehearsal.
+on hold until the repaired digest and authenticated clients are verified.
 Before scheduling a switch, determine whether project creation was ever
 initialized. A failed switch can leave a paused row in SQLite. An ordinary
 deployment will reject that pause. **Keep intake running** and follow the
@@ -128,13 +128,12 @@ mounted manifest needed to reopen project creation.
    ownership of the failed transition and verify the prior manifest digest
    and complete stored bindings. Keep the transition ID local. If any proof
    is missing, preserve the fence and continue isolated intake.
-2. Rehearse a compatible, approved authenticated release on an isolated
-   copy with the same paused state. Require the reviewed procedure to
+2. Require a compatible, approved authenticated release. The repair must
    preserve the pause through the switch, validate the actual mounted
-   manifest and grant, and include a tested return to public intake on
-   failure. The ordinary deploy script cannot take over that transition.
-   Do not reset the row, restore an older checkpoint or bypass release
-   approval.
+   manifest and grant, and include a return to public intake on failure.
+   The ordinary deploy script cannot take over that transition. Do not
+   reset the row, restore an older checkpoint or bypass release approval.
+
 3. Only the approved repair may interrupt intake. Once the new release is
    committed and healthy, verify public SDK persistence and authenticated
    private probes. Follow [paused project-creation recovery](protected-control.md#recover-a-paused-project-creation-fence)
@@ -149,10 +148,12 @@ before running the earlier installer.
 
 Before switching the runtime, deployment captures SQLite through its online
 backup API using the digest of the running release. Each attempt has a private
-directory under `/var/lib/sentrybox/backups/`. The disposable migration probe
-runs the candidate's real migrations and checks integrity and core tables.
-The previous runtime independently opens and validates a fresh copy of its
-original checkpoint. Both run before the runtime switch.
+directory under `/var/lib/sentrybox/backups/`. When a previous release and live database
+exist, deployment requires a nonempty `predeploy.sqlite` that is not a
+symlink. Migrations run at actual application startup. A write or migration
+failure may first appear during that switch. Review the
+[schema 11 and 12 upgrade warnings](../../../specification.md#6-grouping-and-issue-lifecycle)
+before deploying.
 
 The deployment publishes the candidate digest and its rollback generation in
 one atomic replacement of `/var/lib/sentrybox-deploy/current.env` after health,
@@ -179,8 +180,8 @@ A compatible runtime rollback keeps the live database and its writes received
 after capture. A schema newer than the target, detected corruption, or an
 inconclusive probe blocks rollback before it changes routing, stops a healthy
 app, or restores a checkpoint. Preserve SQLite and use a compatible forward
-repair when the previous image cannot open it. This guard must be installed
-before the first runtime with schema 9 can migrate the live volume.
+repair when the previous image cannot open it. A schema 11 runtime, for
+example, cannot open a schema 12 database.
 
 A checkpoint is still useful for a separately authorized disaster recovery
 decision. Restoring it would discard changes after capture, including events,
@@ -229,40 +230,6 @@ its next run. Replacing the checkpoint requires a fresh restore check.
 `SENTRYBOX_SNAPSHOT_DATA_AGE_SECONDS` reports age since the online capture
 began. A scrub does not advance that capture time. Legacy checkpoints report
 `unknown` because their original data time is unavailable.
-
-## Rehearse two schema versions
-
-With two local runtime images containing adjacent migrations, run the following
-from the repository root. The rehearsal creates temporary SQLite data, runs
-both runtimes without network access and checks issue, event and key rows
-through upgrade. It checks that an older incompatible runtime cannot replace
-the newer live database with its checkpoint. For schema 6 and later it also
-resumes a partial retention reconciliation and verifies the compressed byte
-count.
-
-```bash
-deploy/home-dev/test/verify-schema-rollback.sh "$PREVIOUS_IMAGE" "$CANDIDATE_IMAGE"
-```
-
-For a release containing several migrations, specify the expected schema
-versions. Use the reviewed compatible control with the no-rewind rollback
-guard; do not install an earlier control release that could replace SQLite
-with a checkpoint. The checkpoint belongs to the previous image and remains
-an isolated recovery artifact, not permission to discard later writes.
-
-```bash
-deploy/home-dev/test/verify-schema-rollback.sh "$PREVIOUS_IMAGE" "$CANDIDATE_IMAGE" --expect-versions 6 8
-```
-
-For a rehearsal against a release without an available successor, build the
-test-only candidate. It adds a column to the issue table using the runtime's
-migration runner.
-
-```bash
-docker build --network none --build-arg BASE_RUNTIME="$PREVIOUS_IMAGE" \
-  -t sentrybox-schema-rehearsal:local - <deploy/home-dev/test/schema-transition.Dockerfile
-deploy/home-dev/test/verify-schema-rollback.sh "$PREVIOUS_IMAGE" sentrybox-schema-rehearsal:local
-```
 
 ## Installation verification
 
