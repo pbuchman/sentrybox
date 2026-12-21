@@ -46,16 +46,19 @@ interface IssueRoute {
 
 export function App(props: AppProps) {
   const projectScroll = useRef(0);
+  const logoutPending = useRef(false);
   const [leaving, setLeaving] = useState<{
     all: boolean;
     failed: boolean;
   } | null>(null);
   async function logout(all: boolean) {
-    if (!props.logout || (leaving && !leaving.failed)) return;
+    if (!props.logout || logoutPending.current) return;
+    logoutPending.current = true;
     setLeaving({ all, failed: false });
     try {
       await props.logout(all);
     } catch {
+      logoutPending.current = false;
       setLeaving({ all, failed: true });
     }
   }
@@ -64,13 +67,18 @@ export function App(props: AppProps) {
       <main className="standalone-state">
         {leaving.failed ? (
           <>
-            <p role="alert">Sign-out could not be confirmed. Try again.</p>
+            <p role="alert">Sign-out could not be confirmed</p>
+            <p>
+              {leaving.all
+                ? "Retry logging out of SentryBox on all devices."
+                : "Retry logging out of this session."}
+            </p>
             <button
               type="button"
               className="button"
               onClick={() => void logout(leaving.all)}
             >
-              {leaving.all ? "Log out everywhere" : "Log out"}
+              Retry
             </button>
           </>
         ) : (

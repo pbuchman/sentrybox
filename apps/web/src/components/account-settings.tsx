@@ -2,6 +2,7 @@ import { useContext, useLayoutEffect, useRef, useState } from "react";
 import { usePreferences } from "../preferences.js";
 import { AccountContext } from "./account-menu.js";
 import { Icon } from "./icons.js";
+import "../styles/account-settings.css";
 
 const sections = {
   account: "Account",
@@ -31,7 +32,9 @@ export function AccountSettings({
       className="preference-dialog account-settings"
       ref={panel}
       aria-labelledby="settings-title"
-      onClose={onClose}
+      onClose={(event) => {
+        if (event.target === event.currentTarget) onClose();
+      }}
     >
       <div className="dialog-heading">
         <h2 id="settings-title">{account ? "Settings" : "Preferences"}</h2>
@@ -75,15 +78,94 @@ export function AccountSettings({
       ) : null}
       {active === "preferences" ? <Preferences /> : null}
       {active === "sessions" && account ? (
-        <button
-          className="button"
-          type="button"
-          onClick={() => void account.logout(true)}
-        >
-          Log out everywhere
-        </button>
+        <Sessions onConfirm={() => void account.logout(true)} />
       ) : null}
     </dialog>
+  );
+}
+
+function Sessions({ onConfirm }: { onConfirm: () => void }) {
+  const trigger = useRef<HTMLButtonElement>(null);
+  const dialog = useRef<HTMLDialogElement>(null);
+  const cancel = useRef<HTMLButtonElement>(null);
+  function open() {
+    const modal = dialog.current!;
+    if (typeof modal.showModal === "function") modal.showModal();
+    else modal.open = true;
+    cancel.current?.focus();
+  }
+  function dismiss() {
+    const modal = dialog.current!;
+    if (typeof modal.close === "function") modal.close();
+    else modal.open = false;
+    trigger.current?.focus();
+  }
+  return (
+    <>
+      <h3>Current session</h3>
+      <p>
+        Use <strong>Log out</strong> in the account menu to end only this
+        session.
+      </p>
+      <p>
+        Logging out everywhere ends all SentryBox sessions for this account. It
+        does not sign you out of Google.
+      </p>
+      <button
+        ref={trigger}
+        className="button"
+        type="button"
+        aria-haspopup="dialog"
+        onClick={open}
+      >
+        Log out everywhere
+      </button>
+      <dialog
+        ref={dialog}
+        className="preference-dialog"
+        aria-labelledby="logout-prompt"
+        onCancel={(event) => {
+          event.preventDefault();
+          dismiss();
+        }}
+        onClick={(event) => {
+          if (event.target === event.currentTarget) dismiss();
+        }}
+      >
+        <div className="dialog-heading">
+          <h2 id="logout-prompt">
+            Log out of SentryBox on all devices, including this one?
+          </h2>
+          <button
+            type="button"
+            className="button"
+            aria-label="Close confirmation"
+            onClick={dismiss}
+          >
+            <Icon name="close" />
+          </button>
+        </div>
+        <div className="dialog-actions">
+          <button
+            type="button"
+            className="button"
+            ref={cancel}
+            onClick={dismiss}
+          >
+            Cancel
+          </button>
+          <button
+            type="button"
+            className="button button-danger"
+            onClick={(event) => {
+              if (event.detail < 2) onConfirm();
+            }}
+          >
+            Log out everywhere
+          </button>
+        </div>
+      </dialog>
+    </>
   );
 }
 

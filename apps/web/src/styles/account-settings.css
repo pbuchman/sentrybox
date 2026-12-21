@@ -1,0 +1,4 @@
+.account-settings .button-danger:hover {
+  border-color: var(--error-deep);
+  background: var(--error);
+}

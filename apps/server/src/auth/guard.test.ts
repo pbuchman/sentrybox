@@ -463,10 +463,9 @@ it.each([
   expect(response.headers["referrer-policy"]).toBe("no-referrer");
 });
 
-it("shares CSRF per session, denies wrong Origin and missing JSON, and isolates revocation by subject", async () => {
+it("shares CSRF per session, denies wrong Origin and missing JSON", async () => {
   const one = await login();
   const two = await login();
-  const unrelated = browser(sessions.issue("issuer", "another"));
   expect((await get("/auth/session", one)).json().csrf).toBe(
     one["x-csrf-token"],
   );
@@ -490,21 +489,30 @@ it("shares CSRF per session, denies wrong Origin and missing JSON, and isolates 
     ).toBe(415);
     expect((await post(url, { ...browser(), ...json })).statusCode).toBe(403);
   }
-  const logout = await post("/auth/logout", one);
-  expect(logout.statusCode).toBe(204);
-  expect(logout.cookies[0]).toMatchObject({
-    name: "__Host-sentrybox",
-    maxAge: 0,
-  });
-  expect((await get("/auth/session", one)).statusCode).toBe(401);
-  expect((await get("/auth/session", two)).statusCode).toBe(200);
-  const third = await login();
-  const all = await post("/auth/logout-all", two);
-  expect(all.statusCode).toBe(204);
-  expect(all.cookies[0]).toMatchObject({ name: "__Host-sentrybox", maxAge: 0 });
-  expect((await get("/auth/session", third)).statusCode).toBe(401);
-  expect((await get("/auth/session", unrelated)).statusCode).toBe(200);
 });
+
+it.each(["/auth/logout", "/auth/logout-all"])(
+  "T05 · Rozdzielenie dwóch wylogowań — %s respects A1, A2 and B1",
+  async (path) => {
+    const a1 = await login();
+    const a2 = await login();
+    const b1 = browser(sessions.issue("issuer", "another"));
+    const response = await post(path, a1);
+    expect(response.statusCode).toBe(204);
+    expect(response.cookies[0]).toMatchObject({
+      name: "__Host-sentrybox",
+      maxAge: 0,
+    });
+    for (const resource of ["/api/projects", "/auth/session"]) {
+      expect((await get(resource, a1)).statusCode).toBe(401);
+      expect((await get(resource, a2)).statusCode).toBe(
+        path === "/auth/logout-all" ? 401 : 200,
+      );
+      expect((await get(resource, b1)).statusCode).toBe(200);
+    }
+    expect((await post(path, a1)).statusCode).toBe(401);
+  },
+);
 
 it("keeps polling idle and extends only a valid activity request", async () => {
   const idle = await login();

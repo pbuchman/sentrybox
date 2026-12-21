@@ -1,10 +1,12 @@
 import { afterEach, expect, it, vi } from "vitest";
 import {
+  act,
   cleanup,
   fireEvent,
   render,
   screen,
   waitFor,
+  within,
 } from "@testing-library/react";
 import { App } from "./app.js";
 import { createApiClient } from "./api/client.js";
@@ -425,6 +427,57 @@ it("aborts pending downloads, clears private data and stops late reads after a p
   ).toBeNull();
 });
 
+const logoutPrompt = "Log out of SentryBox on all devices, including this one?";
+function openSessions() {
+  fireEvent.click(screen.getByRole("button", { name: "Account menu" }));
+  expect(
+    screen.queryByRole("button", { name: "Log out everywhere" }),
+  ).toBeNull();
+  fireEvent.click(screen.getByRole("button", { name: "Settings" }));
+  fireEvent.click(screen.getByRole("button", { name: "Sessions" }));
+  return screen.getByRole("button", { name: "Log out everywhere" });
+}
+function confirmation() {
+  return within(screen.getByRole("dialog", { name: logoutPrompt }));
+}
+
+it("T05 · Rozdzielenie dwóch wylogowań — cancellation and repeated confirmation", () => {
+  let logoutAllCalls = 0;
+  render(
+    <App
+      api={createFixtureApi()}
+      logout={async (all) => {
+        if (all) logoutAllCalls++;
+      }}
+    />,
+  );
+  const trigger = openSessions();
+  fireEvent.click(trigger);
+  expect(logoutAllCalls).toBe(0);
+  expect(screen.getByText("Current session")).toBeDefined();
+  const cancel = confirmation().getByRole("button", { name: "Cancel" });
+  expect(document.activeElement).toBe(cancel);
+  fireEvent.click(cancel);
+  expect(document.activeElement).toBe(trigger);
+  fireEvent.click(trigger);
+  fireEvent(
+    screen.getByRole("dialog", { name: logoutPrompt }),
+    new Event("cancel", { cancelable: true }),
+  );
+  expect(document.activeElement).toBe(trigger);
+  expect(logoutAllCalls).toBe(0);
+  fireEvent.click(trigger);
+  const confirm = confirmation().getByRole("button", {
+    name: "Log out everywhere",
+  });
+  act(() => {
+    confirm.click();
+    confirm.click();
+  });
+  expect(logoutAllCalls).toBe(1);
+  expect(screen.queryByRole("button")).toBeNull();
+});
+
 it.each([
   ["Log out", "/auth/logout"],
   ["Log out everywhere", "/auth/logout-all"],
@@ -453,6 +506,10 @@ it.each([
       fireEvent.click(screen.getByRole("button", { name: "Sessions" }));
     }
     fireEvent.click(screen.getByRole("button", { name: label }));
+    if (label === "Log out everywhere") {
+      expect(send).toHaveBeenCalledTimes(2);
+      fireEvent.click(confirmation().getByRole("button", { name: label }));
+    }
     await waitFor(() => expect(first).toHaveBeenCalledOnce());
     await waitFor(() =>
       expect(other).toHaveBeenCalledExactlyOnceWith("logout"),
@@ -513,47 +570,81 @@ it("keeps sign-out available for an explicit retry after a failed POST", async (
   await transport.bootstrap();
   render(<App api={createFixtureApi()} logout={transport.logout} />);
   fireEvent.click(screen.getByRole("button", { name: "Account menu" }));
-  const logout = () => screen.getByRole("button", { name: "Log out" });
-  fireEvent.click(logout());
+  fireEvent.click(screen.getByRole("button", { name: "Log out" }));
   const alert = await screen.findByRole("alert");
-  expect(alert.textContent).toContain("Try again");
+  expect(alert.textContent).toBe("Sign-out could not be confirmed");
   expect(
     screen.queryByRole("link", { name: "Skip to main content" }),
   ).toBeNull();
   expect(expired).not.toHaveBeenCalled();
   expect(send).toHaveBeenCalledTimes(2);
-  fireEvent.click(logout());
-  await waitFor(() => expect(expired).toHaveBeenCalledOnce());
-  expect(send).toHaveBeenCalledTimes(3);
+  fireEvent.click(screen.getByRole("button", { name: "Retry" }));
+  await waitFor(() =>
+    expect(expired).toHaveBeenCalledExactlyOnceWith("logout"),
+  );
+  expect(send.mock.calls.map(([url]) => url)).toEqual([
+    "/auth/session",
+    "/auth/logout",
+    "/auth/logout",
+  ]);
 });
 
-it("cancels a stalled logout so the operator can retry", async () => {
-  const timeout = new AbortController();
-  const send = vi
-    .fn<typeof fetch>()
-    .mockResolvedValueOnce(bootstrap())
-    .mockImplementationOnce(
-      async (_input, options) =>
-        new Promise((_, reject) => {
-          options!.signal!.addEventListener("abort", () =>
-            reject(new Error("timeout")),
-          );
-        }),
-    )
-    .mockResolvedValueOnce(noContent());
-  vi.stubGlobal("fetch", send);
-  const expired = vi.fn();
-  const transport = browser(expired);
-  await transport.bootstrap();
-  vi.spyOn(AbortSignal, "timeout").mockReturnValueOnce(timeout.signal);
-  const pending = transport.logout(false);
-  await waitFor(() => expect(send).toHaveBeenCalledTimes(2));
-  timeout.abort();
-  expect(send.mock.calls[1]![1]?.signal?.aborted).toBe(true);
-  await expect(pending).rejects.toThrow();
-  await transport.logout(false);
-  expect(expired).toHaveBeenCalledOnce();
-});
+it.each([204, 401])(
+  "T05 · a stalled global logout requires explicit retry, then handles %i",
+  async (status) => {
+    const timeout = new AbortController();
+    const send = vi
+      .fn<typeof fetch>()
+      .mockResolvedValueOnce(bootstrap())
+      .mockImplementationOnce(
+        async (_input, options) =>
+          new Promise((_, reject) => {
+            options!.signal!.addEventListener("abort", () =>
+              reject(new Error("timeout")),
+            );
+          }),
+      )
+      .mockResolvedValueOnce(new Response(null, { status }));
+    vi.stubGlobal("fetch", send);
+    const expired = vi.fn();
+    const transport = browser(expired);
+    await transport.bootstrap();
+    const deadline = vi
+      .spyOn(AbortSignal, "timeout")
+      .mockReturnValueOnce(timeout.signal);
+    render(<App api={createFixtureApi()} logout={transport.logout} />);
+    fireEvent.click(openSessions());
+    fireEvent.click(
+      confirmation().getByRole("button", { name: "Log out everywhere" }),
+    );
+    await waitFor(() => expect(send).toHaveBeenCalledTimes(2));
+    expect(deadline).toHaveBeenCalledWith(15_000);
+    expect(screen.getByRole("status").textContent).toBe("Signing out…");
+    expect(screen.queryByRole("button")).toBeNull();
+    timeout.abort();
+    expect(send.mock.calls[1]![1]?.signal?.aborted).toBe(true);
+    expect((await screen.findByRole("alert")).textContent).toBe(
+      "Sign-out could not be confirmed",
+    );
+    expect(expired).not.toHaveBeenCalled();
+    expect(send).toHaveBeenCalledTimes(2);
+    fireEvent.click(screen.getByRole("button", { name: "Retry" }));
+    await waitFor(() =>
+      expect(expired).toHaveBeenCalledExactlyOnceWith(
+        status === 204 ? "logout" : "expired",
+      ),
+    );
+    expect(send.mock.calls.map(([url]) => url)).toEqual([
+      "/auth/session",
+      "/auth/logout-all",
+      "/auth/logout-all",
+    ]);
+    if (status === 401) {
+      await expect(transport.logout(true)).rejects.toThrow();
+      expect(send).toHaveBeenCalledTimes(3);
+    }
+  },
+);
 
 it("discards a session bootstrap racing logout in another tab", async () => {
   const late = Promise.withResolvers<Response>();

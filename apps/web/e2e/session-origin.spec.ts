@@ -275,6 +275,175 @@ async function signIn(page: Page, destination: string) {
   }
 }
 
+const logoutPrompt = "Log out of SentryBox on all devices, including this one?";
+const confirmation = (page: Page) =>
+  page.getByRole("dialog", { name: logoutPrompt });
+const everywhere = (page: Page) =>
+  page.getByRole("button", { name: "Log out everywhere" });
+async function openSessionSettings(page: Page) {
+  await account(page).click();
+  await expect(everywhere(page)).toHaveCount(0);
+  await page.getByRole("button", { name: "Settings" }).click();
+  await page.getByRole("button", { name: "Sessions" }).click();
+}
+
+function trackLogouts(page: Page) {
+  const calls: string[] = [];
+  page.on("request", (request) => {
+    const path = new URL(request.url()).pathname;
+    if (path === "/auth/logout" || path === "/auth/logout-all")
+      calls.push(request.method() + " " + path);
+  });
+  return calls;
+}
+
+function buttonContrast(button: Element) {
+  function luminance(rgb: string) {
+    const [r, g, b] = rgb
+      .match(/[0-9.]+/gu)!
+      .map((n) => Number(n) / 255)
+      .map((v) => (v <= 0.04045 ? v / 12.92 : ((v + 0.055) / 1.055) ** 2.4));
+    return 0.2126 * r! + 0.7152 * g! + 0.0722 * b!;
+  }
+  const styles = getComputedStyle(button);
+  const a = luminance(styles.color);
+  const b = luminance(styles.backgroundColor);
+  return (Math.max(a, b) + 0.05) / (Math.min(a, b) + 0.05);
+}
+
+test("T05 · Rozdzielenie dwóch wylogowań — Cancel, Escape and Close preserve the session, confirmation ends it once", async ({
+  page,
+  operator: { origin },
+}) => {
+  await page.goto(origin + eventPath);
+  await signIn(page, eventPath);
+  const calls = trackLogouts(page);
+  await openSessionSettings(page);
+  const dialog = confirmation(page);
+  for (const viewport of [
+    { width: 1280, height: 720 },
+    { width: 320, height: 640 },
+  ]) {
+    await page.setViewportSize(viewport);
+    // A second click can hit the backdrop or the newly opened dialog.
+    await everywhere(page).dblclick();
+    if (await dialog.isVisible()) await page.keyboard.press("Escape");
+    await expect(everywhere(page)).toBeFocused();
+    expect(calls).toEqual([]);
+  }
+  for (const action of ["Cancel", "Escape", "Close confirmation"]) {
+    await everywhere(page).click();
+    await expect(dialog.getByRole("button", { name: "Cancel" })).toBeFocused();
+    expect(calls).toEqual([]);
+    if (action === "Escape") await page.keyboard.press("Escape");
+    else await dialog.getByRole("button", { name: action }).click();
+    await expect(dialog).toHaveCount(0);
+    await expect(everywhere(page)).toBeFocused();
+    expect(calls).toEqual([]);
+  }
+  await everywhere(page).click();
+  const confirm = dialog.getByRole("button", { name: "Log out everywhere" });
+  await expect(confirm).toBeInViewport({ ratio: 1 });
+  await page.keyboard.press("Tab");
+  await expect(confirm).toBeFocused();
+  await expect(confirm).toHaveCSS("outline-style", "solid");
+  for (const colorScheme of ["light", "dark"] as const) {
+    await page.emulateMedia({ colorScheme });
+    await expect(page.locator("html")).toHaveCSS("color-scheme", colorScheme);
+    await page.mouse.move(0, 0);
+    expect(await confirm.evaluate(buttonContrast)).toBeGreaterThanOrEqual(4.5);
+    await confirm.hover();
+    expect(await confirm.evaluate(buttonContrast)).toBeGreaterThanOrEqual(4.5);
+  }
+  await confirm.dblclick();
+  await expect(page).toHaveURL(origin + "/login");
+  expect(calls).toEqual(["POST /auth/logout-all"]);
+});
+
+for (const status of [204, 401]) {
+  test(`T05 · failed local logout removes private data until Retry receives ${status}`, async ({
+    page,
+    operator: { origin, sessions },
+  }) => {
+    await page.goto(origin + eventPath);
+    await signIn(page, eventPath);
+    const calls = trackLogouts(page);
+    const release = Promise.withResolvers<void>();
+    await page.route(
+      "**/auth/logout",
+      async (route) => {
+        await release.promise;
+        await route.fulfill({ status: 503 });
+      },
+      { times: 1 },
+    );
+    try {
+      await logout(page);
+      await expect(page.getByRole("status")).toHaveText("Signing out…");
+      await expect(page.getByRole("button")).toHaveCount(0);
+      await expect(page.locator("#main-content, #account-name")).toHaveCount(0);
+    } finally {
+      release.resolve();
+    }
+    await expect(page.getByRole("alert")).toHaveText(
+      "Sign-out could not be confirmed",
+    );
+    await expect(page.locator("#main-content, #account-name")).toHaveCount(0);
+    await expect(page).toHaveURL(origin + eventPath);
+    expect(calls).toEqual(["POST /auth/logout"]);
+    if (status === 401) sessions.clear();
+    const response = page.waitForResponse(origin + "/auth/logout");
+    await page.getByRole("button", { name: "Retry" }).click();
+    expect((await response).status()).toBe(status);
+    const target =
+      status === 401
+        ? "/login?" + new URLSearchParams({ state: "expired", next: eventPath })
+        : "/login";
+    await expect(page).toHaveURL(origin + target);
+    expect(calls).toEqual(["POST /auth/logout", "POST /auth/logout"]);
+  });
+}
+
+test("T05 · Retry cannot end a different login", async ({
+  page,
+  context,
+  operator: { origin, sessions },
+}) => {
+  await page.goto(origin + eventPath);
+  await signIn(page, eventPath);
+  await page.route(
+    "**/auth/logout-all",
+    (route) => route.fulfill({ status: 503 }),
+    { times: 1 },
+  );
+  await openSessionSettings(page);
+  await everywhere(page).click();
+  await expect(confirmation(page)).toBeVisible();
+  await confirmation(page)
+    .getByRole("button", { name: "Log out everywhere" })
+    .click();
+  const retry = page.getByRole("button", { name: "Retry" });
+  await expect(retry).toBeVisible();
+  await context.addCookies([
+    {
+      name: "__Host-sentrybox",
+      value: sessions.issue("issuer", "second"),
+      url: origin,
+      secure: true,
+      httpOnly: true,
+      sameSite: "Lax",
+    },
+  ]);
+  const response = page.waitForResponse(origin + "/auth/logout-all");
+  await retry.click();
+  expect((await response).status()).toBe(403);
+  await expect(page).toHaveURL(origin + "/?scope=all&status=unresolved");
+  await expect(account(page)).toBeVisible();
+  expect(
+    await page.evaluate(async () => (await fetch("/auth/session")).status),
+  ).toBe(200);
+});
+
 for (const transport of ["BroadcastChannel", "storage"]) {
   test.describe("T02 · Powrót po wygaśnięciu — " + transport, () => {
     test.beforeEach(async ({ context }) => {

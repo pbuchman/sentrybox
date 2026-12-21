@@ -100,7 +100,13 @@ export function AccountMenu() {
                 Keyboard shortcuts
                 <kbd aria-hidden="true">?</kbd>
               </button>
-              <button type="button" onClick={() => void account.logout(false)}>
+              <button
+                type="button"
+                onClick={() => {
+                  closeMenu();
+                  void account.logout(false);
+                }}
+              >
                 Log out
               </button>
             </div>
