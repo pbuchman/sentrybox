@@ -22,12 +22,12 @@
    Run the monitor below and check storage, retention and delivery alerts.
    Use authorized read-only access to confirm the console can display the
    issue list and existing detail where available.
-4. If startup, readiness or routing fails before commit, the deployer
-   attempts to stop a failed first release or roll back an upgrade. If both
-   rollback attempts fail, it requests candidate shutdown and keeps maintenance
-   routing and the previous committed state. Verify shutdown and preserve
-   pending markers. Follow [recovery](backup-and-recovery.md) before retrying.
-   A successful rollback still means the requested release failed.
+4. If the candidate fails before commit, the deployer attempts to stop a
+   failed first release or roll back an upgrade. A successful rollback still
+   means the requested release failed. If both rollback attempts fail, the
+   deployer keeps the previous committed state and requests candidate shutdown.
+   Preserve pending markers and [verify maintenance routing and candidate shutdown](backup-and-recovery.md#failed-automatic-recovery)
+   before proceeding.
 
 Report only the release SHA, workflow attempt, approved digest, control
 revision, timestamps and check outcomes. Keep private hostnames, identifiers

@@ -11,8 +11,10 @@ a DSN change as sufficient; the current evidence boundary is recorded in the
 
 Before the first Home Dev release, the SQLite database must already contain
 the two reference projects and four environment-bound keys below. Preserve
-any additional bindings required by the selected profile. At least one project
-must be enabled.
+any additional bindings required by the selected profile. Admin validation
+requires every manifest-managed project to be enabled. For `home-dev-mixed`,
+preflight also checks that both reference projects are enabled and each has
+separate `dev` and `prod` keys.
 
 - If the database exists, [preflight](../../../../deploy/home-dev/preflight.sh)
   checks its integrity and project/key counts. An empty database fails.

@@ -183,11 +183,12 @@ runtime project creation.
    bindings without changing them, installs maintenance routing, recreates only
    SentryBox and compares the SHA-256 of the mounted manifest without printing
    its contents. It does not publish normal routing before private readiness.
-   A failed replacement leaves maintenance routing in place and the controller
-   attempts a bounded stop. Fix the manifest and retry this same command to
-   verify recovery. The committed release identity and SQLite are not restored
-   or replaced. Stop, backup and monitoring remain independent of profile
-   parsing.
+   If replacement fails, the controller tries to reapply maintenance routing
+   and stop the candidate. Verify both outcomes and preserve pending markers.
+   If project creation remains paused, follow [provisioning recovery](protected-control.md#recover-a-paused-project-creation-fence).
+   Otherwise, fix the manifest and retry this command. The committed release
+   identity and SQLite are not restored or replaced. Stop, backup and
+   monitoring remain independent of profile parsing.
 4. The SQLite mutation must use the mixed manifest and the validated management
    CLI, under the same change window. Use a protected owner-only temporary
    directory for receipts and local audit output, shell tracing off, and the
@@ -274,11 +275,12 @@ rows is not a supported rollback. Never rewind live SQLite merely to remove
 an integration, since that can discard unrelated events. A binary or profile
 downgrade needs separately validated, lossless migration and explicit approval.
 Keep the fixed mixed manifest in place throughout recovery. The protected
-controller rejects a previous image that cannot validate it; after automatic
-reconciliation fails it retains maintenance routing, preserves deployment state
-and attempts to stop the failed candidate. Mixed-profile integrity failure
-requires operator recovery; the rollback controller does not replace live SQLite
-with a checkpoint. Do not select older protected control to bypass these guards.
+controller rejects a previous image that cannot validate it. If automatic
+reconciliation fails, preserve pending markers and
+[verify maintenance routing and candidate shutdown](backup-and-recovery.md#failed-automatic-recovery)
+before proceeding. Mixed-profile integrity failure requires operator recovery.
+The rollback controller does not replace live SQLite with a checkpoint.
+Do not select older protected control to bypass these guards.
 
 ## Provision one explicitly approved production backend
 

@@ -221,9 +221,9 @@ state in its private runtime directory.
 
 This service selects an approved release for an
 [initialized database](project-configuration.md#database-prerequisite).
-Confirm the reference projects and keys are in place and at least one project
-is enabled before provisioning the bootstrap token. If the database is
-missing or empty, stop for a separate initialization review.
+Before provisioning the bootstrap token, confirm that both reference projects
+have their required keys and all manifest-managed projects are enabled.
+If the database is missing or empty, stop for a separate initialization review.
 
 Use a GitHub fine-grained personal access token scoped only to
 `pbuchman/sentrybox`, with **Actions: read**. Provision it atomically as a

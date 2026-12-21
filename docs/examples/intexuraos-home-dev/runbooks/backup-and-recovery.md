@@ -68,10 +68,11 @@ public intake in service. Ordinary rollback checks the target image and
 credentials before changing the running service. Pre-auth images cannot
 start through normal rollout, reload or rollback.
 
-If automatic reconciliation fails, Caddy retains maintenance routing. Confirm
-the candidate has stopped before proceeding. Under the deployment lock, the following
-explicit command can resume **intake only** from the last committed
-pre-auth image in `current.env`. Use it only with an outstanding deployment
+If automatic reconciliation fails, preserve pending markers and
+[verify maintenance routing and candidate shutdown](#failed-automatic-recovery)
+before proceeding. Under the deployment lock, the following command can
+resume **intake only** from the last committed pre-auth image in
+`current.env`. Use it only with an outstanding deployment
 recovery marker, after verifying that no other process writes the live
 database. Check that the committed digest is the intended prior image.
 The command refuses an active Compose service, incompatible live schema,
@@ -188,10 +189,18 @@ decision. Restoring it would discard changes after capture, including events,
 issue updates, and project/key or provision receipt changes. That loss is not a
 deployment rollback or a project-creation recovery option.
 
-If automatic reconciliation fails after deployment has already switched to
-maintenance, Caddy continues to return HTTP 503 and `Retry-After: 120`. The
-systemd post-stop hook honors the pending route decision, including after
-forceful deployment termination.
+## Failed automatic recovery
+
+Normal routing resumes before the public ingest check and checkpoint
+finalization. If either fails, the deployer tries to reapply maintenance
+routing. With `deploy-routing.pending` present, the systemd post-stop hook
+tries again, even after forced termination. Both attempts can fail even
+when the deployer reports that maintenance routing was retained.
+
+Preserve all pending markers. Before proceeding, confirm that the candidate
+has stopped and that Caddy returns HTTP `503` with `Retry-After: 120` for an
+Envelope `OPTIONS` request. If either check fails or is inconclusive, stop
+and have the operator secure intake and verify shutdown before retrying.
 
 ## Isolated restore validation
 

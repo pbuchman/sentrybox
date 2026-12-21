@@ -49,11 +49,15 @@ to the same enabled project and the event environment equals the environment
 bound to that key. Event tags and payload fields cannot override this routing
 authority. Browser requests must match the configured origin allowlist exactly.
 
-The server limits request size, decompression, parsing time and concurrency,
-and applies global, source and project rate limits. It checks every event's
-environment and ID before storing any occurrence. A single SQLite transaction
-commits all admitted events, issue changes, facet counts and webhook outbox
-entries. A failed write rolls back the transaction and returns `503`.
+The server limits compressed and decompressed sizes and concurrent ingest
+requests. It sets HTTP request and connection timeouts and applies global,
+source and project rate limits. It measures parsing duration without enforcing
+a parsing deadline.
+
+The server checks every event's environment and ID before storing any
+occurrence. A single SQLite transaction commits all admitted events, issue
+changes, facet counts and webhook outbox entries. A failed write rolls back
+the transaction and returns `503`.
 
 A retry of a retained `(project_id, event_id)` does not increase the count.
 Distinct IDs remain separate occurrences even if grouped together.

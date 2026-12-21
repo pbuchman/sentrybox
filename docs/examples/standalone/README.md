@@ -82,7 +82,7 @@ event_id="$(node "$state/client/capture.mjs")"
 printf 'SDK event ID %s\n' "$event_id"
 ```
 
-The sample uses the SDK's ordinary `init`, `captureException` and `flush` calls. It sets the environment to `staging` to match the generated key. After checking this sample, use the same DSN and environment in your own backend’s protected configuration. The backend must be able to reach the starter on loopback and trust its local CA. Capture an exception without private data. [Capture example](../../../deploy/standalone/capture.mjs) · [Compatibility matrix](../../reference/sentry-compatibility.md)
+The sample uses the SDK's ordinary `init`, `captureException` and `flush` calls. It sets the environment to `staging` to match the generated key. [Capture example](../../../deploy/standalone/capture.mjs) · [Compatibility matrix](../../reference/sentry-compatibility.md)
 
 ## Find the exact occurrence and download it
 
@@ -98,6 +98,10 @@ private "/api/0/organizations/${SENTRYBOX_ORGANIZATION:-example}/issues/$issue_i
 ```
 
 Open the printed permalink in a browser that trusts the starter CA. The issue link is the same URL up through `/issues/<id>/`. For a remote host, an authenticated SSH tunnel such as `ssh -L 8444:127.0.0.1:8444 user@host` brings the operator port to your workstation. Copy the public CA certificate over that trusted connection and trust it in the browser used for the trial. A normal `box down` preserves the volumes.
+
+## Connect your own backend
+
+After verifying the sample, use the same DSN and `staging` environment in your backend’s protected configuration. The backend must be able to reach the starter on loopback and trust its local CA. Capture an exception without private data. Open the corresponding issue and match the SDK event ID in **History**.
 
 ## Add a project or rotate an ingest key
 

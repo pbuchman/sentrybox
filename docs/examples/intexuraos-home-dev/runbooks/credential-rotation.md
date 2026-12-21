@@ -63,7 +63,9 @@ unit backup, shell history, note, or repository.
 4. On the next authorized [release](protected-control.md#identify-the-approved-image),
    confirm GitHub received HTTP `202` and the delivery ID was recorded.
    Acceptance only queues the request. Check the [running release](operations.md#check-a-release-after-startup)
-   separately. A repeated delivery ID returns `409`.
+   separately. A fresh, otherwise valid delivery with an already recorded ID
+   returns `409`. Workflow runs with `updated_at` more than five minutes old
+   return `400` before the duplicate check.
 
 ## Evidence without secret disclosure
 
