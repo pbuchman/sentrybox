@@ -9,7 +9,7 @@ import {
 } from "./google.js";
 import { renderLogin, type LoginState } from "./login.js";
 import { PROBE_IDS, type Machine, type MachineRegistry } from "./machines.js";
-import type { Human, Sessions } from "./sessions.js";
+import type { Human, Sessions, Viewer } from "./sessions.js";
 
 export type AuthServices =
   | { readonly mode: "local" }
@@ -311,11 +311,11 @@ export function installAuth(app: FastifyInstance, auth: AuthRuntime): void {
   app.get("/auth/google/callback", async (request, reply) => {
     reply.header("set-cookie", googleTransactionCookie(null));
     try {
-      const { human, next } = await google.finish(
+      const { human, viewer, next } = await google.finish(
         new URL(request.url, origin),
         cookie(request, GOOGLE_TRANSACTION_COOKIE) ?? "",
       );
-      const id = sessions.issue(human.issuer, human.sub);
+      const id = sessions.issue(human.issuer, human.sub, viewer);
       return reply
         .header("set-cookie", sessionCookie(id))
         .redirect(loginDestination(next), 303);
@@ -323,10 +323,17 @@ export function installAuth(app: FastifyInstance, auth: AuthRuntime): void {
       return recovery(reply, error);
     }
   });
-  app.get("/auth/session", async (request) => ({
-    mode: "google",
-    csrf: csrf(ids.get(request)!),
-  }));
+  app.get("/auth/session", async (request) => {
+    const id = ids.get(request)!;
+    let viewer: Viewer | null;
+    try {
+      viewer = sessions.viewer(id);
+    } catch {
+      // The request guard already verified the session. Display data is optional.
+      viewer = null;
+    }
+    return { mode: "google", csrf: csrf(id), viewer };
+  });
   for (const action of ["activity", "logout", "logout-all"] as const) {
     app.post("/auth/" + action, async (request, reply) => {
       const id = ids.get(request)!;

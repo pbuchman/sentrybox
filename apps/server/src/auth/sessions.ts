@@ -9,9 +9,16 @@ export interface Human {
   readonly sub: string;
 }
 
+export interface Viewer {
+  readonly email: string;
+  readonly name: string | null;
+  readonly picture: string | null;
+}
+
 export interface Sessions {
-  issue(issuer: string, sub: string): string;
+  issue(issuer: string, sub: string, viewer?: Viewer): string;
   read(id: string): Human | null;
+  viewer(id: string): Viewer | null;
   touch(id: string): void;
   revoke(id: string): void;
   revokeSubject(id: string): void;
@@ -41,6 +48,7 @@ export function openSessions(path: string, now: () => number): Sessions {
     // The host-side revocation command can write while the runtime is open.
     database.pragma("journal_mode = WAL");
     database.pragma("synchronous = FULL");
+    database.pragma("foreign_keys = ON");
     database.exec(`
       CREATE TABLE IF NOT EXISTS operator_sessions (
         digest BLOB NOT NULL PRIMARY KEY,
@@ -51,14 +59,40 @@ export function openSessions(path: string, now: () => number): Sessions {
       ) WITHOUT ROWID, STRICT;
       CREATE INDEX IF NOT EXISTS operator_sessions_subject
         ON operator_sessions (issuer, sub);
+      CREATE TABLE IF NOT EXISTS operator_session_viewers (
+        digest BLOB NOT NULL PRIMARY KEY REFERENCES operator_sessions(digest) ON DELETE CASCADE,
+        email TEXT NOT NULL,
+        name TEXT,
+        picture TEXT
+      ) WITHOUT ROWID, STRICT;
     `);
 
     const issue = database.prepare<[Buffer, string, string, number, number]>(`
       INSERT INTO operator_sessions (digest, issuer, sub, created_at, last_active_at)
       VALUES (?, ?, ?, ?, ?)
     `);
+    const saveViewer = database.prepare<
+      [Buffer, string, string | null, string | null]
+    >(`
+      INSERT INTO operator_session_viewers (digest, email, name, picture) VALUES (?, ?, ?, ?)
+    `);
+    const createSession = database.transaction(
+      (issuer: string, sub: string, viewer?: Viewer) => {
+        const id = randomBytes(32).toString("base64url");
+        const digest = digestSessionId(id);
+        const timestamp = now();
+        issue.run(digest, issuer, sub, timestamp, timestamp);
+        if (viewer)
+          saveViewer.run(digest, viewer.email, viewer.name, viewer.picture);
+        return id;
+      },
+    );
     const read = database.prepare<SessionQuery, Pick<Human, "issuer" | "sub">>(`
       SELECT issuer, sub FROM operator_sessions WHERE digest = @digest AND ${ACTIVE_SESSION}
+    `);
+    const readViewer = database.prepare<SessionQuery, Viewer>(`
+      SELECT email, name, picture FROM operator_sessions JOIN operator_session_viewers USING (digest)
+      WHERE digest = @digest AND ${ACTIVE_SESSION}
     `);
     const touch = database.prepare<SessionQuery & { timestamp: number }>(`
       UPDATE operator_sessions SET last_active_at = MAX(last_active_at, @timestamp)
@@ -92,15 +126,13 @@ export function openSessions(path: string, now: () => number): Sessions {
     }, HOUR_MS).unref();
 
     return {
-      issue(issuer, sub) {
-        const id = randomBytes(32).toString("base64url");
-        const timestamp = now();
-        issue.run(digestSessionId(id), issuer, sub, timestamp, timestamp);
-        return id;
-      },
+      issue: createSession,
       read(id) {
         const session = read.get(sessionQuery(id, now()));
         return session === undefined ? null : { kind: "human", ...session };
+      },
+      viewer(id) {
+        return readViewer.get(sessionQuery(id, now())) ?? null;
       },
       touch(id) {
         const timestamp = now();
@@ -130,6 +162,7 @@ export function clearSessionDatabase(path: string): void {
   const database = openProtectedSessionDatabase(path, false);
   try {
     database.pragma("synchronous = FULL");
+    database.pragma("foreign_keys = ON");
     database.prepare(CLEAR_SESSIONS).run();
   } finally {
     database.close();

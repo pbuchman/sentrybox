@@ -84,17 +84,100 @@ afterEach(() => {
 });
 const bootstrap = () => Response.json({ mode: "google", csrf });
 const noContent = () => new Response(null, { status: 204 });
+const viewer = {
+  email: "alex@example.test",
+  name: "Alex Doe",
+  picture: "https://lh3.googleusercontent.com/a/fixture=s96-c",
+};
+
+it("T03 · Dane konta i granica sesji — exposes only validated display data in memory until invalidation", async () => {
+  vi.stubGlobal(
+    "fetch",
+    vi
+      .fn<typeof fetch>()
+      .mockResolvedValueOnce(
+        Response.json({
+          mode: "google",
+          csrf,
+          viewer: { ...viewer, extra: true },
+        }),
+      )
+      .mockResolvedValueOnce(new Response(null, { status: 401 })),
+  );
+  const session = browser();
+  expect(session.viewer()).toBeNull();
+  expect(await session.bootstrap()).toBe("google");
+  expect(session.viewer()).toEqual(viewer);
+  expect(localStorage.length).toBe(0);
+  expect(sessionStorage.length).toBe(0);
+  await expect(session("/api/operator/issues")).rejects.toThrow();
+  expect(session.viewer()).toBeNull();
+});
+
+it("T03 · Dane konta i granica sesji — a verified address alone is sufficient and disposal clears it", async () => {
+  const minimal = { email: viewer.email, name: null, picture: null };
+  vi.stubGlobal(
+    "fetch",
+    vi
+      .fn<typeof fetch>()
+      .mockResolvedValueOnce(
+        Response.json({ mode: "google", csrf, viewer: minimal }),
+      ),
+  );
+  const session = browser();
+  await session.bootstrap();
+  expect(session.viewer()).toEqual(minimal);
+  session.dispose();
+  expect(session.viewer()).toBeNull();
+});
+
+it.each([
+  undefined,
+  null,
+  123,
+  {},
+  { ...viewer, email: "not-an-email" },
+  { ...viewer, name: false },
+  { ...viewer, name: "Alex\u202eDoe" },
+  { ...viewer, picture: ["invalid"] },
+  {
+    ...viewer,
+    picture: "https://lh3.googleusercontent.com.example.test/a/fixture",
+  },
+  {
+    ...viewer,
+    picture: "https://lh3.googleusercontent.com@example.test/a/fixture",
+  },
+])(
+  "T03 · Dane konta i granica sesji — absent or malformed display data never blocks the queue (#%#)",
+  async (invalid) => {
+    vi.stubGlobal(
+      "fetch",
+      vi
+        .fn<typeof fetch>()
+        .mockResolvedValueOnce(
+          Response.json({ mode: "google", csrf, viewer: invalid }),
+        )
+        .mockResolvedValueOnce(Response.json({ items: [] })),
+    );
+    const session = browser();
+    expect(await session.bootstrap()).toBe("google");
+    expect(session.viewer()).toBeNull();
+    expect((await session("/api/operator/issues")).status).toBe(200);
+  },
+);
 
 it("requires a real bootstrap response before API access and keeps local mode explicit", async () => {
   const send = vi
     .fn<typeof fetch>()
     .mockResolvedValueOnce(new Response("<html>"))
-    .mockResolvedValueOnce(Response.json({ mode: "local" }))
+    .mockResolvedValueOnce(Response.json({ mode: "local", viewer }))
     .mockResolvedValueOnce(noContent());
   vi.stubGlobal("fetch", send);
   await expect(browser().bootstrap()).rejects.toThrow();
   const local = browser();
   expect(await local.bootstrap()).toBe("local");
+  expect(local.viewer()).toBeNull();
   await local("/api/issues/1", { method: "DELETE" });
   expect(new Headers(send.mock.calls[2]![1]?.headers).has("x-csrf-token")).toBe(
     false,
@@ -348,8 +431,9 @@ it("discards a session bootstrap racing logout in another tab", async () => {
   await waitFor(() =>
     expect(expired).toHaveBeenCalledExactlyOnceWith("logout"),
   );
-  late.resolve(bootstrap());
+  late.resolve(Response.json({ mode: "google", csrf, viewer }));
   await expect(pending).rejects.toThrow();
+  expect(second.viewer()).toBeNull();
 });
 
 it("T02 · Powrót po wygaśnięciu — a 401 during bootstrap tells the other tab why it closed", async () => {

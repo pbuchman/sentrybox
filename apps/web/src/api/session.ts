@@ -1,6 +1,44 @@
 import { clearPreferences } from "../preferences.js";
 
 export type SessionEnd = "expired" | "logout";
+export interface Viewer {
+  readonly email: string;
+  readonly name: string | null;
+  readonly picture: string | null;
+}
+
+const DISPLAY_EMAIL =
+  /^[^\s@\p{Cc}\p{Bidi_Control}]+@[^\s@\p{Cc}\p{Bidi_Control}]+$/u;
+const GOOGLE_PICTURE =
+  /^https:\/\/lh3\.googleusercontent\.com\/[^\s\\\p{Cc}\p{Bidi_Control}]+$/u;
+
+function parseViewer(value: unknown): Viewer | null {
+  if (
+    !value ||
+    typeof value !== "object" ||
+    !("email" in value) ||
+    !("name" in value) ||
+    !("picture" in value)
+  )
+    return null;
+  const { email, name, picture } = value;
+  if (
+    typeof email !== "string" ||
+    !DISPLAY_EMAIL.test(email) ||
+    (name !== null &&
+      (typeof name !== "string" ||
+        !name.trim() ||
+        name.length > 256 ||
+        /[\p{Cc}\p{Bidi_Control}]/u.test(name))) ||
+    (picture !== null &&
+      (typeof picture !== "string" ||
+        picture.length > 2048 ||
+        !GOOGLE_PICTURE.test(picture)))
+  )
+    return null;
+  return { email, name, picture };
+}
+
 type Notice = SessionEnd | "cancelled" | `pending:${number}`;
 type Session = { mode: "local" } | { mode: "google"; csrf: string };
 const DEADLINE_MS = 15_000;
@@ -36,6 +74,14 @@ export function createSessionFetch(onExpired: (reason: SessionEnd) => void) {
   const lifetime = new AbortController();
   const active = new AbortController();
   const invalidated = new AbortController();
+  let viewer: Viewer | null = null;
+  active.signal.addEventListener(
+    "abort",
+    () => {
+      viewer = null;
+    },
+    { once: true },
+  );
   let pendingUntil = 0;
   let waiting: number | undefined;
   let signingOut = false;
@@ -163,14 +209,22 @@ export function createSessionFetch(onExpired: (reason: SessionEnd) => void) {
       const session: unknown = await response.json();
       signal.throwIfAborted();
       if (session && typeof session === "object" && "mode" in session) {
-        if (session.mode === "local") return { mode: "local" };
+        if (session.mode === "local") {
+          viewer = null;
+          return { mode: "local" };
+        }
         if (
           session.mode === "google" &&
           "csrf" in session &&
           typeof session.csrf === "string" &&
           /^[a-zA-Z0-9_-]{43}$/u.test(session.csrf)
-        )
+        ) {
+          viewer =
+            !active.signal.aborted && "viewer" in session
+              ? parseViewer(session.viewer)
+              : null;
           return { mode: "google", csrf: session.csrf };
+        }
       }
     }
     throw new Error("Session unavailable");
@@ -261,6 +315,7 @@ export function createSessionFetch(onExpired: (reason: SessionEnd) => void) {
   }
   return Object.assign(request, {
     bootstrap,
+    viewer: () => viewer,
     logout,
     dispose,
     invalidated: invalidated.signal,

@@ -9,7 +9,7 @@ import {
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { gunzipSync } from "node:zlib";
-import { afterAll, expect, it } from "vitest";
+import { afterAll, expect, it, vi } from "vitest";
 import {
   seedClock,
   seedOperatorDatabase,
@@ -66,7 +66,11 @@ const google: GoogleLogin = {
       throw new GoogleLoginError("expired", next);
     if (callback.searchParams.has("outage"))
       throw new GoogleLoginError("unavailable", next);
-    return { human: { kind: "human", issuer: "issuer", sub: "subject" }, next };
+    return {
+      human: { kind: "human", issuer: "issuer", sub: "subject" },
+      viewer: { email: "alex@example.test", name: "Alex Doe", picture: null },
+      next,
+    };
   },
 };
 let now = 0;
@@ -184,9 +188,9 @@ it("keeps the document policy for local mutations without relaxing Origin checks
     expect((await get("/", validHost, local)).headers["referrer-policy"]).toBe(
       "same-origin",
     );
-    expect(
-      (await get("/auth/session", validHost, local)).headers["referrer-policy"],
-    ).toBe("no-referrer");
+    const response = await get("/auth/session", validHost, local);
+    expect(response.headers["referrer-policy"]).toBe("no-referrer");
+    expect(response.json()).toEqual({ mode: "local" });
     const denied = await local.inject({
       url: "/api/issues/1/resolve",
       method: "POST",
@@ -301,7 +305,7 @@ it("T02 · Powrót po wygaśnięciu — a failed provider start retains the vali
   );
 });
 
-it("issues a fresh cookie on callback, strips the query and expires the transaction", async () => {
+it("T03 · Dane konta i granica sesji — issues a fresh cookie, expires the transaction and isolates profile data", async () => {
   const start = await get(
     "/auth/google/start?next=" + encodeURIComponent(next),
   );
@@ -340,6 +344,45 @@ it("issues a fresh cookie on callback, strips the query and expires the transact
     issuer: "issuer",
     sub: "subject",
   });
+  const one = browser(session!.value);
+  const other = { email: "another@example.test", name: null, picture: null };
+  const two = browser(sessions.issue("issuer", "another", other));
+  const response = await get("/auth/session", one);
+  expect(response.headers["cache-control"]).toBe("no-store");
+  const body = response.json();
+  expect(body.viewer).toEqual({
+    email: "alex@example.test",
+    name: "Alex Doe",
+    picture: null,
+  });
+  expect((await get("/auth/session", two)).json().viewer).toEqual(other);
+  expect((await get("/auth/session", old)).json().viewer).toBeNull();
+  expect((await get("/api/projects", one)).body).not.toContain(
+    body.viewer.email,
+  );
+  expect(database.serialize().includes(Buffer.from(body.viewer.email))).toBe(
+    false,
+  );
+  expect((await get("/auth/session", machine("skill"))).statusCode).toBe(403);
+});
+it("T03 · Dane konta i granica sesji — a profile read failure degrades only the display of an authenticated session", async () => {
+  const readViewer = vi.spyOn(sessions, "viewer").mockImplementation(() => {
+    throw new Error("Display details unavailable");
+  });
+  try {
+    expect((await get("/auth/session")).statusCode).toBe(401);
+    expect(readViewer).not.toHaveBeenCalled();
+    const headers = browser();
+    const response = await get("/auth/session", headers);
+    expect(response.statusCode).toBe(200);
+    expect(response.json().viewer).toBeNull();
+    expect(
+      (await get("/api/operator/issues?project=shop-api", headers)).statusCode,
+    ).toBe(200);
+    expect(readViewer).toHaveBeenCalledOnce();
+  } finally {
+    readViewer.mockRestore();
+  }
 });
 it.each([
   ["expired", "expired"],

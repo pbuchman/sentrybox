@@ -1,13 +1,13 @@
 import * as oidc from "openid-client";
 import type { AuthConfig } from "./config.js";
-import type { Human } from "./sessions.js";
+import type { Human, Viewer } from "./sessions.js";
 
 export interface GoogleLogin {
   begin(next: string): Promise<{ url: URL; binding: string }>;
   finish(
     callback: URL,
     binding: string,
-  ): Promise<{ human: Human; next: string }>;
+  ): Promise<{ human: Human; viewer?: Viewer; next: string }>;
 }
 
 export class GoogleLoginError extends Error {
@@ -27,6 +27,8 @@ export class GoogleLoginError extends Error {
 }
 
 const ISSUER = "https://accounts.google.com";
+const GOOGLE_PICTURE =
+  /^https:\/\/lh3\.googleusercontent\.com\/[^\s\\\p{Cc}\p{Bidi_Control}]+$/u;
 const MAX_PENDING = 256;
 const LIFETIME_SECONDS = 600;
 export const GOOGLE_TRANSACTION_COOKIE = "__Host-sentrybox-login";
@@ -83,7 +85,7 @@ export function createGoogle(
         url = oidc.buildAuthorizationUrl(await provider(), {
           redirect_uri: redirect.href,
           response_type: "code",
-          scope: "openid email",
+          scope: "openid email profile",
           prompt: "select_account",
           code_challenge_method: "S256",
           code_challenge: challenge,
@@ -152,8 +154,25 @@ export function createGoogle(
       ) {
         throw new GoogleLoginError("denied", next);
       }
+      const name = typeof claims.name === "string" ? claims.name.trim() : "";
+      const picture = claims.picture;
       return {
         human: { kind: "human", issuer: claims.iss, sub: claims.sub },
+        viewer: {
+          email: claims.email.trim(),
+          name:
+            name &&
+            name.length <= 256 &&
+            !/[\p{Cc}\p{Bidi_Control}]/u.test(name)
+              ? name
+              : null,
+          picture:
+            typeof picture === "string" &&
+            picture.length <= 2048 &&
+            GOOGLE_PICTURE.test(picture)
+              ? picture
+              : null,
+        },
         next,
       };
     },
