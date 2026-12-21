@@ -27,6 +27,7 @@ services:
     platform: linux/amd64
     networks: [only]
     environment:
+      ERROR_HUB_AUTH_MODE: local
       ERROR_HUB_ENV_FILE: /data/private/destinations.env
       ERROR_HUB_REQUIRED_SECRET_REFERENCES: "${SB_RECEIVER_REF-}"
       ERROR_HUB_PROJECT_CONFIG_FILE: /run/config/projects.json

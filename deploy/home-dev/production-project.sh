@@ -100,6 +100,5 @@ if not known <= observed or any(intersects(p, k) for p, _, _ in observed for k i
 
   new_start="$(docker inspect --format '{{.State.StartedAt}}' "${container}")" || return 1
   [[ "${old_start}" == "${new_start}" ]] || { printf 'Live container changed; reconcile the exact operator operation.\n' >&2; return 1; }
-  curl --silent --show-error --fail --max-time 10 --output /dev/null \
-    --header "Host: ${ERROR_HUB_STATE_PRIVATE_ORIGIN#https://}" http://127.0.0.1:8141/health/ready
+  error_hub_probe_ready "${ERROR_HUB_STATE_PRIVATE_ORIGIN}"
 )

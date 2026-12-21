@@ -58,7 +58,14 @@ export function useQueueRefresh(
   }, []);
 
   const check = useCallback(async () => {
-    if (!first || flight.current || suspended || !idle) return;
+    if (
+      !first ||
+      flight.current ||
+      suspended ||
+      !idle ||
+      document.visibilityState === "hidden"
+    )
+      return;
     const controller = new AbortController();
     flight.current = controller;
     try {

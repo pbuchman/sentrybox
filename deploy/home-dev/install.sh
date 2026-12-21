@@ -477,6 +477,18 @@ if [[ -z "${error_hub_prefix}" ]]; then
 fi
 systemd-analyze verify "${staged_units[@]}"
 
+# Quiesce both access paths before switching control. A stopped but enabled
+# socket can rearm on a firewall or bridge restart during migration.
+if (( enable_worker_relay == 1 )); then
+  "${script_directory}/configure-worker-serve.sh" --suspend "${worker_relay_target}"
+  if (( worker_relay_was_enabled == 1 )); then
+    systemctl disable "${worker_relay_socket}" >/dev/null
+  fi
+  if (( worker_relay_was_enabled == 1 )) || systemctl is-active --quiet "${worker_relay_socket}"; then
+    systemctl stop "${worker_relay_socket}" sentrybox-worker-relay.service
+  fi
+fi
+
 private_origin_file="${error_hub_state_directory}/private-origin"
 private_origin_temporary="$(mktemp "${private_origin_file}.tmp.XXXXXX")"
 printf '%s\n' "${private_origin}" >"${private_origin_temporary}"
@@ -502,9 +514,6 @@ if [[ "${release_directory%/*}" == "${error_hub_control_root}/releases" ]]; then
 fi
 publish_asset "${install_staging}/caddy/Caddyfile.d/sentrybox.caddy" "${error_hub_caddy_fragment}"
 publish_asset "${install_staging}/caddy/Caddyfile.d/sentrybox-deploy.caddy" "${error_hub_caddy_deploy_fragment}"
-if (( worker_relay_was_enabled == 1 )); then
-  systemctl stop "${worker_relay_socket}" sentrybox-worker-relay.service
-fi
 for unit in "${units[@]}"; do
   publish_asset "${script_directory}/${unit}" "${systemd_directory}/${unit}"
 done
@@ -576,16 +585,20 @@ done
 error_hub_validate_caddy >/dev/null
 systemctl reload caddy
 if (( enable_worker_relay == 1 )); then
-  "${script_directory}/configure-worker-serve.sh" "${worker_relay_target}"
-  if (( worker_relay_was_enabled == 1 )); then
-    systemctl restart "${worker_relay_socket}"
-  else
+  # Serialize readiness and publication with runtime replacements.
+  flock -n 9
+  if "${script_directory}/configure-worker-serve.sh" "${worker_relay_target}"; then
     systemctl enable --now "${worker_relay_socket}" >/dev/null
-  fi
-  systemctl is-active --quiet "${worker_relay_socket}" || {
-    printf 'SentryBox worker relay socket is not active.\n' >&2
+    systemctl is-active --quiet "${worker_relay_socket}" || {
+      printf 'SentryBox worker relay socket is not active.\n' >&2
+      exit 1
+    }
+  elif [[ "$?" == 75 ]]; then
+    printf 'Worker relay deferred. After authenticated worker rollout, rerun install.sh with --enable-worker-relay.\n' >&2
+  else
     exit 1
-  }
+  fi
+  flock -u 9
 fi
 if [[ -e "${tunnel_migration}" ]]; then
   error_hub_require_root_private_file "${tunnel_migration}" "SentryBox tunnel migration marker"

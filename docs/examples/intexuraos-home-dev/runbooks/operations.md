@@ -28,7 +28,16 @@ sudo journalctl --output=json --since '26 hours ago' \
 
 The monitor reads only the private Tailscale `/health/ready` and `/metrics`
 endpoints, root-private operational state under `/var/lib/sentrybox-deploy`,
-and checkpoint file metadata under `/var/lib/sentrybox/backups`. It alerts for:
+and checkpoint file metadata under `/var/lib/sentrybox/backups`. Each run
+requires anonymous HTTP 401 on **both** endpoints before sending the
+protected monitor header to either. An unexpected status, redirect or
+transport failure raises `monitor_auth_pending`, ends the check and leaves
+the counter baseline unchanged. This can occur while a new control release
+is monitoring a legacy runtime. Keep private ingress restricted and verify
+both anonymous denials before checking the authenticated monitor. An invalid
+local header raises `monitor_credential_invalid`.
+
+After these checks the monitor alerts for:
 
 - failed readiness;
 - physical data above `4.5 GiB` (`4,831,838,208` bytes);

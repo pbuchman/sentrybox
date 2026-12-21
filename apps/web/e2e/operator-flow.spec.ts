@@ -311,6 +311,9 @@ async function installPrivateApi(
     attemptedAt: null,
     lastError: null,
   };
+  await page.route("**/auth/session", (route) =>
+    route.fulfill({ json: { mode: "local" } }),
+  );
   await page.route(
     (url) => url.pathname.startsWith("/api/"),
     async (route) => {
@@ -989,4 +992,48 @@ test("a bounded project picker preserves a cancelled draft, a saved set and a de
     picker.getByRole("checkbox", { name: "Billing Portal" }),
   ).toBeVisible();
   await expectNoDocumentOverflow(page);
+});
+
+test.describe("Google session lifecycle", () => {
+  test("a trusted interaction sends activity once and sign-out clears both private consoles", async ({
+    page,
+    context,
+  }) => {
+    const csrf = "c".repeat(43);
+    const second = await context.newPage();
+    const writes: string[] = [];
+    await context.route("**/login", (route) =>
+      route.fulfill({ contentType: "text/html", body: "<h1>Signed out</h1>" }),
+    );
+    await context.route("**/auth/{activity,logout}", async (route) => {
+      const request = route.request();
+      expect(request.method()).toBe("POST");
+      expect(request.headers()["x-csrf-token"]).toBe(csrf);
+      writes.push(new URL(request.url()).pathname);
+      await route.fulfill({ status: 204 });
+    });
+    for (const tab of [page, second]) {
+      await installPrivateApi(tab);
+      await tab.route("**/auth/session", (route) =>
+        route.fulfill({ json: { mode: "google", csrf } }),
+      );
+      await tab.goto("/?project=intexuraos-backend&status=unresolved");
+      await expect(
+        tab.getByRole("navigation", { name: "Projects" }),
+      ).toBeVisible();
+    }
+    expect(writes).toEqual([]);
+    await second.getByRole("button", { name: "Collapse navigation" }).click();
+    await expect.poll(() => writes).toEqual(["/auth/activity"]);
+    await second.getByRole("button", { name: "Log out", exact: true }).click();
+    for (const tab of [page, second]) {
+      await expect(
+        tab.getByRole("heading", { name: "Signed out" }),
+      ).toBeVisible();
+      await expect(
+        tab.getByRole("navigation", { name: "Projects" }),
+      ).toHaveCount(0);
+    }
+    expect(writes).toEqual(["/auth/activity", "/auth/logout"]);
+  });
 });

@@ -224,9 +224,14 @@ To verify the walkthrough, install Chromium with
 `pnpm dev:web:fixtures` and run `SENTRYBOX_VERIFY_DEMO=1 pnpm test:docs`
 in a second terminal. Stop the demo before running the full browser suite.
 
-For authorized read-only development against a private API, set
-`SENTRYBOX_DEV_API_TARGET` to the approved origin and run `pnpm dev:web`.
-Use the synthetic demo for write actions.
+For authorized read-only development against a private API, put the dedicated
+development token in a file and the exact approved HTTPS origin (scheme, host and
+port if nondefault) on a single line in a sibling file named `origin`. Keep both
+files outside the checkout, owned by your account with mode `0600` in a directory
+with mode `0700`. Set `SENTRYBOX_DEV_TOKEN_FILE` in your shell to the absolute path
+of the token file and `SENTRYBOX_DEV_API_TARGET` to the pinned origin. Run
+`pnpm dev:web` and open `http://127.0.0.1:4173`. Restart Vite to pick up a rotated
+token. Use the synthetic demo for write actions.
 
 Pull-request CI builds the Linux amd64 image and scans its operating system
 and application packages for fixable HIGH and CRITICAL findings. The builder

@@ -11,15 +11,17 @@ readonly verify_gid
 readonly verify_container="sentrybox-verify-$$"
 readonly verify_private_host="verify.sentrybox.invalid:8443"
 verify_temp="$(mktemp -d /tmp/sentrybox-container.XXXXXX)"
+verify_temp="$(cd "${verify_temp}" && pwd -P)"
 
 cleanup() {
   docker rm --force "${verify_container}" >/dev/null 2>&1 || true
   case "${verify_temp}" in
-    /tmp/sentrybox-container.*) rm -rf -- "${verify_temp}" ;;
+    /tmp/sentrybox-container.*|/private/tmp/sentrybox-container.*) rm -rf -- "${verify_temp}" ;;
     *) printf 'Refusing to remove unexpected path: %s\n' "${verify_temp}" >&2 ;;
   esac
 }
 trap cleanup EXIT
+trap 'printf "Fixture check failed at line %s.\n" "${LINENO}" >&2' ERR
 
 if [[ "${verify_uid}" == "0" || "${verify_gid}" == "0" ]]; then
   printf 'Run the container verifier as a non-root user.\n' >&2
@@ -59,68 +61,128 @@ if [[ ! "${image_user}" =~ ^[1-9][0-9]*:[1-9][0-9]*$ ]]; then
   exit 1
 fi
 
-docker run --detach \
-  --name "${verify_container}" \
-  --user "${verify_uid}:${verify_gid}" \
-  --read-only \
-  --tmpfs /tmp:size=64m,mode=1777 \
-  --cap-drop ALL \
-  --security-opt no-new-privileges:true \
-  --pids-limit 128 \
-  --memory 512m \
-  --publish 127.0.0.1::8080 \
-  --publish 127.0.0.1::8081 \
-  --publish 127.0.0.1::8082 \
-  --mount "type=bind,src=${verify_temp}/data,dst=/data" \
-  --mount "type=bind,src=${verify_temp}/env,dst=/run/secrets/sentrybox-env,readonly" \
-  --mount "type=bind,src=${verify_root}/deploy/home-dev/config.example.json,dst=/run/config/sentrybox-projects.json,readonly" \
-  --mount "type=bind,src=${verify_temp}/mixed-projects.json,dst=/run/config/mixed-projects.json,readonly" \
-  --mount "type=bind,src=${verify_temp}/mixed-drift.json,dst=/run/config/mixed-drift.json,readonly" \
-  --env ERROR_HUB_DATABASE_PATH=/data/error-hub.sqlite \
-  --env ERROR_HUB_ENV_FILE=/run/secrets/sentrybox-env \
-  --env ERROR_HUB_PRIVATE_ORIGIN="https://${verify_private_host}" \
-  --env ERROR_HUB_PUBLIC_HOST=0.0.0.0 \
-  --env ERROR_HUB_PUBLIC_PORT=8080 \
-  --env ERROR_HUB_PRIVATE_HOST=0.0.0.0 \
-  --env ERROR_HUB_PRIVATE_PORT=8081 \
-  --env ERROR_HUB_WORKER_HOST=0.0.0.0 \
-  --env ERROR_HUB_WORKER_PORT=8082 \
-  --env ERROR_HUB_WORKER_PROJECT_SLUG=intexuraos-backend \
-  --env ERROR_HUB_PUBLIC_INGEST_HOSTS=errors.intexuraos.cloud \
-  --env ERROR_HUB_REQUIRED_SECRET_REFERENCES= \
-  "${verify_image}" >/dev/null
+# shellcheck source=deploy/home-dev/common.sh disable=SC1091
+source "${verify_root}/deploy/home-dev/common.sh"
 
-public_port="$(docker port "${verify_container}" 8080/tcp | awk -F: 'NR==1 {print $NF}')"
-readonly public_port
-private_port="$(docker port "${verify_container}" 8081/tcp | awk -F: 'NR==1 {print $NF}')"
-readonly private_port
-worker_port="$(docker port "${verify_container}" 8082/tcp | awk -F: 'NR==1 {print $NF}')"
-readonly worker_port
+start_fixture() {
+  docker run --detach \
+    --name "${verify_container}" \
+    --user "${verify_uid}:${verify_gid}" \
+    --read-only \
+    --tmpfs /tmp:size=64m,mode=1777 \
+    --cap-drop ALL \
+    --security-opt no-new-privileges:true \
+    --pids-limit 128 \
+    --memory 512m \
+    --publish 127.0.0.1::8080 \
+    --publish 127.0.0.1::8081 \
+    --publish 127.0.0.1::8082 \
+    --mount "type=bind,src=${verify_temp}/data,dst=/data" \
+    --mount "type=bind,src=${verify_temp}/env,dst=/run/secrets/sentrybox-env,readonly" \
+    --mount "type=bind,src=${verify_root}/deploy/home-dev/config.example.json,dst=/run/config/sentrybox-projects.json,readonly" \
+    --mount "type=bind,src=${verify_temp}/mixed-projects.json,dst=/run/config/mixed-projects.json,readonly" \
+    --mount "type=bind,src=${verify_temp}/mixed-drift.json,dst=/run/config/mixed-drift.json,readonly" \
+    --env ERROR_HUB_DATABASE_PATH=/data/error-hub.sqlite \
+    --env ERROR_HUB_ENV_FILE=/run/secrets/sentrybox-env \
+    "$@" \
+    --env ERROR_HUB_PRIVATE_ORIGIN="https://${verify_private_host}" \
+    --env ERROR_HUB_PUBLIC_HOST=0.0.0.0 \
+    --env ERROR_HUB_PUBLIC_PORT=8080 \
+    --env ERROR_HUB_PRIVATE_HOST=0.0.0.0 \
+    --env ERROR_HUB_PRIVATE_PORT=8081 \
+    --env ERROR_HUB_WORKER_HOST=0.0.0.0 \
+    --env ERROR_HUB_WORKER_PORT=8082 \
+    --env ERROR_HUB_WORKER_PROJECT_SLUG=intexuraos-backend \
+    --env ERROR_HUB_PUBLIC_INGEST_HOSTS=errors.intexuraos.cloud \
+    --env ERROR_HUB_REQUIRED_SECRET_REFERENCES= \
+    "${verify_image}" >/dev/null
 
-ready=false
-for _attempt in {1..40}; do
-  if curl --fail --silent --connect-timeout 1 --max-time 2 \
-    "http://127.0.0.1:${public_port}/health/live" >/dev/null 2>&1 \
-    && curl --fail --silent --connect-timeout 1 --max-time 2 \
-      --header "Host: ${verify_private_host}" \
-      "http://127.0.0.1:${private_port}/health/ready" >/dev/null 2>&1; then
-    ready=true
-    break
-  fi
-  sleep 0.5
-done
-if [[ "${ready}" != "true" ]]; then
-  docker logs "${verify_container}" >&2
-  exit 1
+  public_port="$(docker port "${verify_container}" 8080/tcp | awk -F: 'NR==1 {print $NF}')"
+  private_port="$(docker port "${verify_container}" 8081/tcp | awk -F: 'NR==1 {print $NF}')"
+  worker_port="$(docker port "${verify_container}" 8082/tcp | awk -F: 'NR==1 {print $NF}')"
+
+  for _attempt in {1..40}; do
+    if curl --disable --noproxy '*' --fail --silent --connect-timeout 1 --max-time 2 \
+      "http://127.0.0.1:${public_port}/health/live" >/dev/null 2>&1; then
+      return 0
+    fi
+    sleep 0.5
+  done
+  printf 'Packaged runtime failed public liveness.\n' >&2
+  return 1
+}
+
+# The starter smoke intentionally exercises the explicit local profile.
+if [[ "${SENTRYBOX_BROWSER_SMOKE:-0}" == "1" ]]; then
+  start_fixture --env ERROR_HUB_AUTH_MODE=local
+  node "${verify_root}/apps/web/e2e/packaged-smoke.mjs" "${verify_private_host}" "${private_port}" "${verify_temp}"
+  docker stop --time 20 "${verify_container}" >/dev/null
+  docker rm "${verify_container}" >/dev/null
 fi
 
-curl --fail --silent --show-error --connect-timeout 2 --max-time 5 \
-  --header "Host: ${verify_private_host}" "http://127.0.0.1:${worker_port}/health/ready" \
+# Stage synthetic credentials with the real issuer. No Google request is
+# needed for cold start, readiness, machine requests or the public listener.
+auth="${verify_temp}/auth"
+probes="${verify_temp}/probes"
+mkdir -m 0700 "${auth}" "${probes}" "${verify_temp}/sessions"
+(umask 077; printf '%s\n' '{"domain":"example.test","clientId":"demo.apps.googleusercontent.com","clientSecret":"fixture"}' >"${auth}/google.json")
+issue_fixture() {
+  node "${verify_root}/scripts/admin/issue-machine.mjs" --registry "${auth}/machines.json" \
+    --client "$1" --id "$2" --output "$3" --format "$4" >/dev/null
+}
+issue_fixture probe probe-operator "${auth}/probe-operator.token" token
+issue_fixture probe probe-operator "${probes}/probe-operator.header" header
+issue_fixture probe probe-worker "${probes}/probe-worker.header" header
+for client in monitor worker dev; do issue_fixture "${client}" "${client}" "${probes}/${client}.header" header; done
+(umask 077; printf 'Authorization: Bearer %043d\n' 0 >"${probes}/invalid.header")
+
+check_fixture_config() {
+  error_hub_check_auth_image "${verify_image}" "https://${verify_private_host}" "${verify_uid}:${verify_gid}" "${auth}" "${probes}"
+}
+check_fixture_config
+mv "${probes}/monitor.header" "${probes}/monitor.saved"
+cp "${probes}/invalid.header" "${probes}/monitor.header"
+if check_fixture_config 2>/dev/null; then
+  printf 'Preflight accepted an unregistered probe.\n' >&2
+  exit 1
+fi
+mv "${probes}/monitor.saved" "${probes}/monitor.header"
+
+start_fixture --env ERROR_HUB_AUTH_MODE=google \
+  --mount "type=bind,src=${auth},dst=/run/sentrybox-auth,readonly" \
+  --mount "type=bind,src=${verify_temp}/sessions,dst=/sessions" \
+  --env ERROR_HUB_GOOGLE_CONFIG_FILE=/run/sentrybox-auth/google.json \
+  --env ERROR_HUB_MACHINE_REGISTRY_PATH=/run/sentrybox-auth/machines.json \
+  --env ERROR_HUB_SESSION_PATH=/sessions/sessions.sqlite
+
+healthcheck="$(ERROR_HUB_IMAGE="${verify_image}" ERROR_HUB_PRIVATE_ORIGIN="https://${verify_private_host}" \
+  ERROR_HUB_RUNTIME_ENV_FILE="${verify_temp}/runtime.env" \
+  docker compose --file "${verify_root}/deploy/home-dev/compose.yaml" config --format json \
+  | jq -er '.services.sentrybox.healthcheck.test[3]')"
+docker exec "${verify_container}" node -e "${healthcheck}"
+if docker exec "${verify_container}" test -e /data/sessions.sqlite; then exit 1; fi
+docker exec "${verify_container}" test -s /sessions/sessions.sqlite
+check_status() {
+  local expected="$1" port="$2" path="$3" status
+  shift 3
+  status="$(curl --disable --noproxy '*' --silent --show-error --connect-timeout 2 --max-time 5 \
+    --header "Host: ${verify_private_host}" --output /dev/null --write-out '%{http_code}' \
+    "$@" "http://127.0.0.1:${port}${path}")"
+  [[ "${status}" == "${expected}" ]] || { printf 'Expected HTTP %s, received %s on %s.\n' "${expected}" "${status}" "${path}" >&2; return 1; }
+}
+for port in "${private_port}" "${worker_port}"; do
+  check_status 401 "${port}" /health/ready
+  check_status 401 "${port}" /health/ready --header "@${probes}/invalid.header"
+done
+check_status 200 "${private_port}" /health/ready --header "@${probes}/probe-operator.header"
+check_status 200 "${private_port}" /metrics --header "@${probes}/monitor.header"
+check_status 403 "${private_port}" /metrics --header "@${probes}/probe-operator.header"
+check_status 403 "${worker_port}" /health/ready --header "@${probes}/probe-operator.header"
+check_status 403 "${worker_port}" /api/export --header "@${probes}/worker.header"
+curl --disable --noproxy '*' --fail --silent --show-error --connect-timeout 2 --max-time 5 \
+  --header "@${probes}/probe-worker.header" --header "Host: ${verify_private_host}" \
+  "http://127.0.0.1:${worker_port}/health/ready" \
   | jq -e '. == {"role":"worker","status":"ready"}' >/dev/null
-worker_export_status="$(curl --silent --show-error --connect-timeout 2 --max-time 5 \
-  --header "Host: ${verify_private_host}" --output /dev/null --write-out '%{http_code}' \
-  "http://127.0.0.1:${worker_port}/api/export")"
-[[ "${worker_export_status}" == 404 ]]
 
 runtime_user="$(docker inspect --format '{{.Config.User}}' "${verify_container}")"
 readonly runtime_user
@@ -173,25 +235,18 @@ if [[ ! -s "${verify_temp}/data/error-hub.sqlite" ]]; then
   exit 1
 fi
 
-if [[ "${SENTRYBOX_BROWSER_SMOKE:-0}" == "1" ]]; then
-  node "${verify_root}/apps/web/e2e/packaged-smoke.mjs" "${verify_private_host}" "${private_port}" "${verify_temp}"
-fi
-
 # Seed the disposable database after Chromium has checked the empty operator UI.
 # Discard the fixture's generated ingestion keys.
 docker exec "${verify_container}" node scripts/admin/generate-project-config.mjs \
   --database /data/error-hub.sqlite --config /run/config/sentrybox-projects.json >/dev/null
 readonly project_path=/api/0/projects/intexuraos
-curl --fail --silent --show-error --connect-timeout 2 --max-time 5 \
-  --header "Host: ${verify_private_host}" "http://127.0.0.1:${worker_port}${project_path}/intexuraos-backend/" \
+curl --disable --noproxy '*' --fail --silent --show-error --connect-timeout 2 --max-time 5 \
+  --header "@${probes}/worker.header" --header "Host: ${verify_private_host}" "http://127.0.0.1:${worker_port}${project_path}/intexuraos-backend/" \
   | jq -e '.id == "1" and .slug == "intexuraos-backend"' >/dev/null
-curl --fail --silent --show-error --connect-timeout 2 --max-time 5 \
-  --header "Host: ${verify_private_host}" "http://127.0.0.1:${private_port}${project_path}/intexuraos-web/" \
+curl --disable --noproxy '*' --fail --silent --show-error --connect-timeout 2 --max-time 5 \
+  --header "@${probes}/dev.header" --header "Host: ${verify_private_host}" "http://127.0.0.1:${private_port}${project_path}/intexuraos-web/" \
   | jq -e '.id == "2" and .slug == "intexuraos-web"' >/dev/null
-worker_web_status="$(curl --silent --show-error --connect-timeout 2 --max-time 5 \
-  --header "Host: ${verify_private_host}" --output /dev/null --write-out '%{http_code}' \
-  "http://127.0.0.1:${worker_port}${project_path}/intexuraos-web/")"
-[[ "${worker_web_status}" == 404 ]]
+check_status 404 "${worker_port}" "${project_path}/intexuraos-web/" --header "@${probes}/worker.header"
 
 # Verify that both explicit profiles reject the wrong manifest, and that the
 # mixed operator flow joins, validates and revokes a key on a populated DB.
@@ -237,6 +292,8 @@ readonly prod_fixture_operation="00000000-0000-4000-8000-000000000075"
 prod_fixture_start="$(docker inspect --format '{{.Id}} {{.State.StartedAt}}' "${verify_container}")"
 readonly prod_fixture_start
 mkdir -m 0700 "${prod_fixture_output}"
+# Some host bind mounts inherit the group of the temporary directory.
+chgrp "${verify_gid}" "${prod_fixture_output}"
 : >"${prod_fixture_authority}"
 chmod 0660 "${prod_fixture_authority}"
 prod_fixture_digest="$(sha256sum "${verify_temp}/mixed-projects.json" | cut -d ' ' -f1)"
@@ -278,8 +335,8 @@ run_prod_fixture issue --operation-id "${prod_fixture_operation}" --out receipt.
 [[ "$(stat -c '%a:%u:%g' "${prod_fixture_output}/receipt.json")" == "600:${verify_uid}:${verify_gid}" ]]
 jq -e '.state == "active" and .projectId == "75" and .environment == "prod" and (.dsn | startswith("https://"))' \
   "${prod_fixture_output}/receipt.json" >/dev/null
-curl --fail --silent --show-error --max-time 5 \
-  --header "Host: ${verify_private_host}" "http://127.0.0.1:${private_port}/api/projects" \
+curl --disable --noproxy '*' --fail --silent --show-error --max-time 5 \
+  --header "@${probes}/dev.header" --header "Host: ${verify_private_host}" "http://127.0.0.1:${private_port}/api/projects" \
   | jq -e --arg slug "${prod_fixture_slug}" 'any(.items[]; .slug == $slug and .enabled and .id == "75")' >/dev/null
 run_prod_fixture disable --operation-id "${prod_fixture_operation}" >/dev/null
 project_check home-dev-mixed /run/config/mixed-projects.json --runtime-bindings /data/error-hub.sqlite

@@ -14,7 +14,10 @@ Home Dev uses [one route for every project](network-exposure.md#configure-cloudf
 Once configured, adding a project through the dashboard or API requires no
 Cloudflare changes.
 
-The same operation is available to an approved CLI or API client:
+On the explicit local profile an approved CLI or API client can also use
+the following provision-only bearer flow. Home Dev requires a Google
+session, same-origin CSRF protection and a separate provisioning grant.
+Use the dashboard there. Never substitute a probe or skill token.
 
 ```bash
 node scripts/admin/manage-ingest-key.mjs create-project \
@@ -40,7 +43,9 @@ not part of project creation. Do not bypass it by seeding a populated database.
 
 ### Two environments through the private API
 
-Use the CLI from a release with production API support. It sends
+The CLI example below requires an isolated local profile with production
+API support. On Home Dev use the reviewed host production procedure.
+The CLI alone cannot establish a Google session. It sends
 `POST /api/projects` to the private operator origin. The dashboard still
 creates staging projects. Check the existing catalogue for slug collisions.
 Enable the [two grants](protected-control.md#production-api-grant) before use.

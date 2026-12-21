@@ -113,6 +113,9 @@ async function sendFile(
     if (contentType === undefined) return reply.callNotFound();
     handle = await open(canonicalFile, "r");
     const status = await handle.stat();
+    // With no-referrer, WebKit can send Origin: null on same-origin POSTs.
+    // Override the private default only on the console document.
+    if (html) reply.header("Referrer-Policy", "same-origin");
     reply.header("Content-Type", contentType);
     reply.header("Content-Length", String(status.size));
     reply.header("X-Content-Type-Options", "nosniff");

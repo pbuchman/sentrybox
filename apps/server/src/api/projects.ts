@@ -49,12 +49,17 @@ const fields = new RegExp(
   "u",
 );
 
-export function markProvisionResponse(
-  request: FastifyRequest,
-  reply: FastifyReply,
-): void {
-  if (request.method === "POST" && request.routeOptions.url === PATH)
-    reply.header("cache-control", "no-store");
+// A provisioning grant authorizes this operation only. It cannot authenticate
+// a private request, and the original local profile retains its wire contract.
+function provisionToken(request: FastifyRequest): string | undefined {
+  if (request.identity?.kind === "human") {
+    const value = oneHeader(request, "x-sentrybox-provision-token");
+    return value && /^[0-9a-f]{64}$/u.test(value) ? value : undefined;
+  }
+  if (request.identity?.kind !== "local") return undefined;
+  return /^Bearer ([0-9a-f]{64})$/u.exec(
+    oneHeader(request, "authorization") ?? "",
+  )?.[1];
 }
 
 export function registerProjectRoutes(
@@ -62,7 +67,18 @@ export function registerProjectRoutes(
   options: Options,
 ): void {
   const { database, authority, storageMayAccept } = options;
-  app.get(PATH, async (_request, reply) => {
+  app.get(PATH, async (request, reply) => {
+    if (
+      request.identity?.kind === "machine" &&
+      request.identity.client === "skill"
+    ) {
+      return {
+        items: readProjectCatalogue(database).map(({ slug, enabled }) => ({
+          slug,
+          enabled,
+        })),
+      };
+    }
     reply.header("cache-control", "no-store");
     return database.transaction(() => ({
       items: readProjectCatalogue(database),
@@ -103,15 +119,13 @@ export function registerProjectRoutes(
       {
         bodyLimit: BODY_LIMIT,
         onRequest: async (request, reply) => {
-          const bearer = oneHeader(request, "authorization");
+          const token = provisionToken(request);
           if (
             oneHeader(request, "host") !== options.privateOrigin.host ||
             oneHeader(request, "origin") !== options.privateOrigin.origin ||
-            bearer === undefined ||
-            !/^Bearer [0-9a-f]{64}$/u.test(bearer)
+            token === undefined
           )
             return failure(reply, 403);
-          const token = bearer.slice(7);
           if (authority.staging.authorize(token))
             grantedEnvironment.set(request, "staging");
           else if (authority.prod?.authorize(token))
@@ -180,8 +194,8 @@ export function registerProjectRoutes(
           options.now,
           storageMayAccept,
           () => {
-            const bearer = oneHeader(request, "authorization");
-            return bearer !== undefined && grant.authorize(bearer.slice(7));
+            const token = provisionToken(request);
+            return token !== undefined && grant.authorize(token);
           },
         );
         return reply.code(created ? 201 : 200).send(response);

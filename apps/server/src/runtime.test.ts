@@ -1,4 +1,4 @@
-import { access, mkdtemp, rm, writeFile } from "node:fs/promises";
+import { access, mkdtemp, realpath, rm, writeFile } from "node:fs/promises";
 import { createServer, request } from "node:http";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -31,6 +31,7 @@ describe("Error Hub runtime", () => {
     await writeFile(join(directory, "index.html"), "<h1>Error Hub</h1>");
 
     const runtime = await startRuntime({
+      auth: { mode: "local" },
       databasePath: join(directory, "error-hub.sqlite"),
       dataDirectory: directory,
       staticRoot: directory,
@@ -375,6 +376,7 @@ function seedLiveRuntimeProject(
 
 function baseOptions(directory: string, databasePath: string) {
   return {
+    auth: { mode: "local" as const },
     databasePath,
     dataDirectory: directory,
     staticRoot: directory,
@@ -447,3 +449,46 @@ function safeUsage() {
     freeBytes: 10 * 1024 ** 3,
   };
 }
+
+it("starts the Google profile offline and closes the session store on shutdown and failed startup", async () => {
+  const directory = await mkdtemp(
+    join(await realpath(tmpdir()), "runtime-auth-"),
+  );
+  temporaryDirectories.push(directory);
+  const registryPath = join(directory, "registry");
+  const sessionPath = join(directory, "sessions.sqlite");
+  await writeFile(registryPath, "[]", { mode: 0o600 });
+  const options = {
+    ...baseOptions(directory, join(directory, "events.sqlite")),
+    auth: {
+      mode: "google" as const,
+      domain: "example.test",
+      clientId: "test",
+      clientSecret: "test",
+      registryPath,
+      sessionPath,
+    },
+    worker: { listener: { port: 0 }, projectSlug: "demo" },
+  };
+  const runtime = await startRuntime(options);
+  runtimes.push(runtime);
+  expect((await runtimePrivateRequest(runtime, "/api/projects")).status).toBe(
+    401,
+  );
+  expect((await runtimePrivateRequest(runtime, "/login")).status).toBe(200);
+  expect(
+    (await runtimePrivateRequest(runtime, "/health/ready", runtime.workerUrl!))
+      .status,
+  ).toBe(401);
+  expect((await fetch(new URL("/health/live", runtime.publicUrl))).status).toBe(
+    200,
+  );
+  await access(sessionPath + "-wal");
+  await runtime.close();
+  runtimes.pop();
+  await expect(access(sessionPath + "-wal")).rejects.toThrow();
+  await expect(
+    startRuntime({ ...options, organizationSlug: "!" }),
+  ).rejects.toThrow("organization slug");
+  await expect(access(sessionPath + "-wal")).rejects.toThrow();
+});

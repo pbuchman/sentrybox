@@ -1,6 +1,9 @@
 #!/usr/bin/env bash
 set -euo pipefail
 
+# shellcheck source=deploy/home-dev/common.sh disable=SC1091
+source "$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd -P)/common.sh"
+
 readonly tailscale_bin="${ERROR_HUB_TAILSCALE_BIN:-tailscale}"
 readonly sudo_bin="${ERROR_HUB_SUDO_BIN:-sudo}"
 readonly node_bin="${ERROR_HUB_NODE_BIN:-node}"
@@ -139,6 +142,11 @@ if [[ "${mapping_state}" == "conflict" ]]; then
   exit 1
 fi
 
+if ! error_hub_probe_ready "${private_origin}" operator "${curl_bin}"; then
+  printf 'Private listener failed local authentication checks. Serve mapping unchanged.\n' >&2
+  exit 1
+fi
+
 if [[ "${mapping_state}" == "absent" ]]; then
   mapping_changed=true
   "${sudo_bin}" "${tailscale_bin}" serve --yes --bg "--https=${serve_port}" "${proxy_target}" >/dev/null
@@ -150,8 +158,7 @@ if [[ "$(classify_serve_mapping "${serve_json}")" != "exact" ]]; then
   exit 1
 fi
 
-if ! "${curl_bin}" --fail --silent --show-error --connect-timeout 2 --max-time 5 \
-  "${private_origin}/health/ready" >/dev/null; then
+if ! error_hub_probe_ready "${private_origin}" tailscale "${curl_bin}"; then
   printf 'SentryBox private Tailscale readiness probe failed.\n' >&2
   exit 1
 fi

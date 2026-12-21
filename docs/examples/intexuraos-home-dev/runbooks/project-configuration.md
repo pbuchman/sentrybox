@@ -140,9 +140,7 @@ recover_service() {
     systemctl start sentrybox.service || recovery_status=70
   fi
   systemctl is-active --quiet sentrybox.service || recovery_status=70
-  curl --fail --silent --show-error --connect-timeout 2 --max-time 5 \
-    --header "Host: ${private_origin#https://}" \
-    http://127.0.0.1:8141/health/ready >/dev/null || recovery_status=70
+  error_hub_probe_ready "${private_origin}" || recovery_status=70
   if (( recovery_status != 0 )); then
     printf 'SentryBox could not be recovered before leaving maintenance.\n' >&2
     exit_status="${recovery_status}"

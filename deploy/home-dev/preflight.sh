@@ -10,6 +10,13 @@ readonly database_operations="${script_directory}/database-operations.mjs"
 readonly candidate_image="${1:-}"
 error_hub_require_immutable_image "${candidate_image}"
 
+if [[ "${ERROR_HUB_AUTH_MODE-google}" != "google" ]]; then
+  printf 'Home Dev requires the google authentication profile.\n' >&2
+  exit 1
+fi
+error_hub_require_private_origin "${ERROR_HUB_PRIVATE_ORIGIN:-}"
+export ERROR_HUB_PRIVATE_ORIGIN
+
 for executable in docker df ss stat; do
   error_hub_require_command "${executable}"
 done
@@ -47,12 +54,13 @@ error_hub_require_free_space "${error_hub_service_root}"
 docker info >/dev/null
 docker compose version >/dev/null
 
+error_hub_validate_auth_config "${candidate_image}" "${ERROR_HUB_PRIVATE_ORIGIN}"
+
 listener_output="$(ss -H -ltn 2>/dev/null || true)"
 for port in 8140 8141 8142; do
   if printf '%s\n' "${listener_output}" | awk -v port=":${port}" '$4 ~ port "$" { found=1 } END { exit(found ? 0 : 1) }'; then
     container_id="$(
       ERROR_HUB_IMAGE="${candidate_image}" \
-        ERROR_HUB_PRIVATE_ORIGIN="${ERROR_HUB_PRIVATE_ORIGIN:-https://preflight.invalid}" \
         error_hub_docker_compose ps -q sentrybox
     )"
     if [[ -z "${container_id}" ]]; then

@@ -23,6 +23,7 @@ else
 fi
 readonly error_hub_service_root="${error_hub_prefix}/var/lib/sentrybox"
 readonly error_hub_deploy_credentials_directory="${error_hub_prefix}/etc/sentrybox"
+readonly error_hub_probe_directory="${error_hub_deploy_credentials_directory}/probes"
 readonly error_hub_webhook_credential="${error_hub_deploy_credentials_directory}/github-webhook-secret"
 readonly error_hub_environment_file="${error_hub_service_root}/env"
 readonly error_hub_data_directory="${error_hub_service_root}/data"
@@ -148,8 +149,7 @@ error_hub_verify_and_reopen_project_provision() {
     ERROR_HUB_PROJECT_CONFIG_FILE="${error_hub_project_config}" \
     error_hub_docker_compose exec -T sentrybox sha256sum -- /run/config/sentrybox-projects.json)" || return 1
   [[ "${eh_mounted%% *}" == "${eh_expected}" ]] || return 1
-  curl --silent --show-error --fail --max-time 10 --header "Host: ${eh_origin#https://}" \
-    http://127.0.0.1:8141/health/ready >/dev/null || return 1
+  error_hub_probe_ready "${eh_origin}" || return 1
   # Only optional I/O can degrade to a healthy base with creation paused.
   # Verify the compatible app/manifest first. Also require the actual running
   # container's mount; good host metadata might return after a fallback start.
@@ -271,6 +271,114 @@ error_hub_require_root_private_file() {
     return 1
   fi
 }
+
+error_hub_require_probe_header() {
+  local eh_header="${error_hub_probe_directory}/$1.header"
+  error_hub_require_root_private_directory "${error_hub_deploy_credentials_directory}" "Credential directory" || return 1
+  error_hub_require_root_private_directory "${error_hub_probe_directory}" "Probe directory" || return 1
+  error_hub_require_root_private_file "${eh_header}" "Probe credential" || return 1
+  if [[ "$(stat -c '%s' "${eh_header}")" != 66 ]] ||
+    ! LC_ALL=C grep -Exq 'Authorization: Bearer [A-Za-z0-9_-]{42}[AEIMQUYcgkosw048]' "${eh_header}"; then
+    printf 'Invalid probe credential.\n' >&2
+    return 1
+  fi
+}
+
+# Deny an anonymous response before sending a bearer, including on an upgrade
+# from an older image whose health endpoint did not enforce authentication.
+error_hub_probe_ready() {
+  local eh_origin="$1" eh_listener="${2:-operator}" eh_curl="${3:-curl}" eh_url eh_id eh_status
+  error_hub_require_private_origin "${eh_origin}" || return 1
+  case "${eh_listener}" in
+    operator) eh_url=http://127.0.0.1:8141; eh_id=probe-operator ;;
+    worker) eh_url=http://127.0.0.1:8142; eh_id=probe-worker ;;
+    tailscale) eh_url="${eh_origin}"; eh_id=probe-operator ;;
+    *) return 1 ;;
+  esac
+  error_hub_require_probe_header "${eh_id}" || return 1
+  local -a eh_args=(--disable --noproxy '*' --silent --show-error --connect-timeout 2 --max-time 5
+    --header "Host: ${eh_origin#https://}")
+  eh_status="$("${eh_curl}" "${eh_args[@]}" --output /dev/null --write-out '%{http_code}' "${eh_url}/health/ready")" || return 1
+  [[ "${eh_status}" == 401 ]] || return 1
+  eh_args+=(--header "@${error_hub_probe_directory}/${eh_id}.header")
+  if [[ "${eh_listener}" == worker ]]; then
+    local eh_result
+    eh_result="$("${eh_curl}" "${eh_args[@]}" --write-out '\n%{http_code}' "${eh_url}/health/ready")" || return 1
+    jq -es 'length == 2 and .[1] == 200 and .[0] == {"role":"worker","status":"ready"}' <<<"${eh_result}" >/dev/null
+    return $?
+  fi
+  eh_status="$("${eh_curl}" "${eh_args[@]}" --output /dev/null --write-out '%{http_code}' "${eh_url}/health/ready")" || return 1
+  [[ "${eh_status}" == 200 ]]
+}
+
+# Import the actual guard before any Compose replacement. Older runtimes can
+# silently ignore ERROR_HUB_AUTH_MODE and would publish both private listeners.
+error_hub_validate_auth_config() (
+  local eh_image="$1" eh_origin="$2" eh_directory eh_id
+  local eh_uid="${ERROR_HUB_RUNTIME_UID:-1000}" eh_gid="${ERROR_HUB_RUNTIME_GID:-1000}"
+  [[ "${ERROR_HUB_AUTH_MODE-google}" == google && "${eh_uid}" =~ ^[1-9][0-9]*$ && "${eh_gid}" =~ ^[1-9][0-9]*$ ]] || return 1
+  for eh_directory in "${error_hub_service_root}/auth" "${error_hub_service_root}/sessions"; do
+    if [[ -L "${error_hub_service_root}" || ! -d "${eh_directory}" || -L "${eh_directory}" \
+      || "$(stat -c '%a:%u' "${eh_directory}")" != "700:${eh_uid}" ]]; then
+      printf 'SentryBox auth and session directories must be runtime-owned directories with mode 0700.\n' >&2
+      return 1
+    fi
+  done
+  local eh_sessions="${error_hub_service_root}/sessions/sessions.sqlite"
+  if [[ -e "${eh_sessions}" || -L "${eh_sessions}" ]] &&
+    [[ ! -f "${eh_sessions}" || -L "${eh_sessions}" || "$(stat -c '%a:%u:%h' "${eh_sessions}")" != "600:${eh_uid}:1" ]]; then
+    printf 'Invalid session database metadata.\n' >&2
+    return 1
+  fi
+  for eh_id in probe-operator probe-worker monitor; do
+    error_hub_require_probe_header "${eh_id}" || return 1
+  done
+  error_hub_check_auth_image "${eh_image}" "${eh_origin}" "${eh_uid}:${eh_gid}" \
+    "${error_hub_service_root}/auth" "${error_hub_probe_directory}"
+)
+
+error_hub_check_auth_image() (
+  local eh_image="$1" eh_origin="$2" eh_user="$3" eh_auth="$4" eh_probes="$5" eh_id
+  # Only digests enter the isolated validator through stdin. The host headers
+  # never enter the application container, environment, arguments or output.
+  set -o pipefail
+  for eh_id in probe-operator probe-worker monitor; do
+    cut -c 23-65 "${eh_probes}/${eh_id}.header" | tr -d '\n' | sha256sum | cut -d ' ' -f1 || exit 1
+  done | ERROR_HUB_PRIVATE_ORIGIN="${eh_origin}" docker run --rm --interactive \
+    --user "${eh_user}" --network none --read-only --cap-drop ALL \
+    --security-opt no-new-privileges:true --label sentrybox-check=auth-config \
+    --mount "type=bind,src=${eh_auth},dst=/run/sentrybox-auth,readonly" \
+    --env ERROR_HUB_AUTH_MODE=google --env ERROR_HUB_PRIVATE_ORIGIN \
+    --env ERROR_HUB_GOOGLE_CONFIG_FILE=/run/sentrybox-auth/google.json \
+    --env ERROR_HUB_MACHINE_REGISTRY_PATH=/run/sentrybox-auth/machines.json \
+    --env ERROR_HUB_SESSION_PATH=/sessions/sessions.sqlite \
+    --env ERROR_HUB_DATABASE_PATH=/data/error-hub.sqlite \
+    --entrypoint node "${eh_image}" --input-type=module -e '
+      import { loadAuth } from "./dist/src/auth/config.js";
+      import { installAuth } from "./dist/src/auth/guard.js";
+      import { readMachineEntries, PROBE_IDS, digestMachineToken } from "./dist/src/auth/machines.js";
+      import { lstatSync, readFileSync } from "node:fs";
+      const auth = loadAuth(process.env);
+      if (auth.mode !== "google" || typeof installAuth !== "function") process.exit(1);
+      const registry = readMachineEntries(auth.registryPath);
+      const tokenPath = "/run/sentrybox-auth/probe-operator.token";
+      const file = lstatSync(tokenPath);
+      if (!file.isFile() || file.uid !== process.getuid() || file.nlink !== 1 ||
+          (file.mode & 0o7777) !== 0o600 || file.size !== 44) process.exit(1);
+      const token = readFileSync(tokenPath, "utf8");
+      if (!/^[A-Za-z0-9_-]{42}[AEIMQUYcgkosw048]\n$/.test(token)) process.exit(1);
+      const digests = readFileSync(0, "utf8").trimEnd().split("\n");
+      if (digests.length !== 3) process.exit(1);
+      digests.push(digestMachineToken(token.trimEnd()));
+      const ids = [PROBE_IDS.operator, PROBE_IDS.worker, "monitor", PROBE_IDS.operator];
+      if (new Set(digests).size !== ids.length || !ids.every((id, i) =>
+          registry.some(entry => entry.digest === digests[i] && entry.id === id &&
+            entry.client === (id === "monitor" ? "monitor" : "probe")))) process.exit(1);
+    ' >/dev/null 2>&1 || {
+      printf 'Image or protected credentials failed Google authentication checks. Private listeners must stay isolated.\n' >&2
+      return 1
+    }
+)
 
 error_hub_publish_root_private_file() {
   local eh_temporary_file="$1"
@@ -696,6 +804,7 @@ error_hub_prepare_compose_up() {
   error_hub_require_private_origin "${eh_compose_origin}" || return $?
   error_hub_require_runtime_environment || return $?
   error_hub_validate_project_config "${eh_compose_image}" || return $?
+  error_hub_validate_auth_config "${eh_compose_image}" "${eh_compose_origin}" || return 1
   if [[ "${3:-}" == "remount" ]] &&
     [[ -e "${error_hub_database}" || -L "${error_hub_database}" ]]; then
     error_hub_validate_database_profile "${eh_compose_image}" "${error_hub_project_profile}" reload-integrity || return $?
@@ -910,9 +1019,8 @@ error_hub_health_checks() {
   local eh_health_image="$2"
   error_hub_require_private_origin "${eh_health_origin}"
   error_hub_require_immutable_image "${eh_health_image}"
-  curl --fail --silent --show-error --connect-timeout 2 --max-time 5 \
-    --header "Host: ${eh_health_origin#https://}" \
-    http://127.0.0.1:8141/health/ready >/dev/null || return $?
+  error_hub_probe_ready "${eh_health_origin}" operator || return 1
+  error_hub_probe_ready "${eh_health_origin}" worker || return 1
   curl --fail --silent --show-error --connect-timeout 2 --max-time 5 \
     https://errors.intexuraos.cloud/health/live >/dev/null || return $?
   error_hub_run_synthetic_public_check "${eh_health_image}" loopback

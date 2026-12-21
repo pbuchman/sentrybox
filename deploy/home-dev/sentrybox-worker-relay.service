@@ -5,6 +5,7 @@ After=sentrybox-worker-relay.socket
 
 [Service]
 Type=notify
+LoadCredential=probe-worker.header:/etc/sentrybox/probes/probe-worker.header
 EnvironmentFile=/etc/sentrybox/worker-relay.env
 ExecStartPre=/opt/sentrybox-control/current/deploy/home-dev/wait-worker-endpoint.sh ${SENTRYBOX_WORKER_RELAY_TARGET}
 ExecStart=/usr/lib/systemd/systemd-socket-proxyd --connections-max=128 --exit-idle-time=5min ${SENTRYBOX_WORKER_RELAY_TARGET}

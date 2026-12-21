@@ -318,7 +318,19 @@ const JSON_MUTATION_OPTIONS: RequestInit = {
 
 export function createApiClient(
   fetcher: Fetcher = globalThis.fetch.bind(globalThis),
+  mode: "local" | "google" = "local",
 ): OperatorApi {
+  function download(href: string, filename: string): DownloadSource {
+    if (mode === "local") return { href };
+    return {
+      filename,
+      async createBlob() {
+        const response = await request(fetcher, href, { method: "GET" });
+        return response.blob();
+      },
+    };
+  }
+
   async function readOperator(
     path: string,
     signal: AbortSignal,
@@ -395,7 +407,9 @@ export function createApiClient(
           headers: {
             Accept: "application/json",
             "Content-Type": "application/json",
-            Authorization: `Bearer ${token}`,
+            ...(mode === "google"
+              ? { "X-SentryBox-Provision-Token": token }
+              : { Authorization: `Bearer ${token}` }),
             "Idempotency-Key": operationId,
           },
           body: JSON.stringify({ slug: form.slug, name: form.name }),
@@ -517,10 +531,16 @@ export function createApiClient(
       return receipt;
     },
     eventDownload(rowId) {
-      return { href: `/api/events/${String(rowId)}/download` };
+      return download(
+        `/api/events/${String(rowId)}/download`,
+        `event-${String(rowId)}.json`,
+      );
     },
     issueDownload(id) {
-      return { href: `/api/issues/${String(id)}/download?archive=gzip` };
+      return download(
+        `/api/issues/${String(id)}/download?archive=gzip`,
+        `issue-${String(id)}.ndjson.gz`,
+      );
     },
   };
 }

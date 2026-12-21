@@ -8,6 +8,10 @@ services:
     env_file:
       - "${ERROR_HUB_RUNTIME_ENV_FILE:-/var/lib/sentrybox-deploy/runtime.env}"
     environment:
+      ERROR_HUB_AUTH_MODE: google
+      ERROR_HUB_GOOGLE_CONFIG_FILE: /run/sentrybox-auth/google.json
+      ERROR_HUB_MACHINE_REGISTRY_PATH: /run/sentrybox-auth/machines.json
+      ERROR_HUB_SESSION_PATH: /sessions/sessions.sqlite
       ERROR_HUB_DATABASE_PATH: /data/error-hub.sqlite
       ERROR_HUB_ENV_FILE: /run/secrets/sentrybox-env
       ERROR_HUB_PRIVATE_ORIGIN: "${ERROR_HUB_PRIVATE_ORIGIN:?private origin required}"
@@ -43,6 +47,17 @@ services:
         bind:
           create_host_path: false
       - type: bind
+        source: /var/lib/sentrybox/auth
+        target: /run/sentrybox-auth
+        read_only: true
+        bind:
+          create_host_path: false
+      - type: bind
+        source: /var/lib/sentrybox/sessions
+        target: /sessions
+        bind:
+          create_host_path: false
+      - type: bind
         source: ${ERROR_HUB_PROJECT_CONFIG_FILE:-./config.example.json}
         target: /run/config/sentrybox-projects.json
         read_only: true
@@ -63,9 +78,17 @@ services:
         - node
         - -e
         - >-
-          const http=require('node:http');const host=new
-          URL(process.env.ERROR_HUB_PRIVATE_ORIGIN).host;const
-          request=http.get({hostname:'127.0.0.1',port:8081,path:'/health/ready',headers:{host}},response=>process.exit(response.statusCode===200?0:1));request.on('error',()=>process.exit(1));request.setTimeout(3000,()=>{request.destroy();process.exit(1)});
+          const fs=require('node:fs'),http=require('node:http');
+          try {
+            const path='/run/sentrybox-auth/probe-operator.token',file=fs.lstatSync(path);
+            if(!file.isFile()||file.uid!==process.getuid()||file.nlink!==1||(file.mode&0o7777)!==0o600||file.size!==44) process.exit(1);
+            const token=fs.readFileSync(path,'utf8');
+            if(!/^[A-Za-z0-9_-]{42}[AEIMQUYcgkosw048]\n$/.test(token)) process.exit(1);
+            const host=new URL(process.env.ERROR_HUB_PRIVATE_ORIGIN).host;
+            const request=http.get({hostname:'127.0.0.1',port:8081,path:'/health/ready',
+            headers:{host,authorization:'Bearer '+token.trimEnd()}},response=>process.exit(response.statusCode===200?0:1));
+            request.on('error',()=>process.exit(1));request.setTimeout(3000,()=>process.exit(1));
+          } catch { process.exit(1); }
       interval: 10s
       timeout: 5s
       retries: 6

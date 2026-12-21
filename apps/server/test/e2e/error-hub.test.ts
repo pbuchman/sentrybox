@@ -1,6 +1,6 @@
 import { createServer, request, type Server } from "node:http";
 import { randomUUID } from "node:crypto";
-import { mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
+import { mkdtemp, readFile, realpath, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { gunzipSync } from "node:zlib";
@@ -17,6 +17,7 @@ import {
   WEB_PUBLIC_KEY,
   browserEnvelope855,
   browserFixtureEnvelopeGzip,
+  deploymentAuth,
   nodeEnvelope855,
   nodeFixtureEnvelope,
 } from "./fixtures.js";
@@ -35,6 +36,82 @@ afterEach(async () => {
 });
 
 describe("Error Hub real-network end to end", () => {
+  it("isolates deployment, monitoring and worker credentials without a Google connection", async () => {
+    const directory = await mkdtemp(
+      join(await realpath(tmpdir()), "hub-auth-"),
+    );
+    temporaryDirectories.push(directory);
+    const databasePath = join(directory, "error-hub.sqlite");
+    const { config, tokens, revoke } = await deploymentAuth(directory);
+    const secrets = {
+      references: () => ["error-hub-webhook"],
+      resolve: () => "synthetic-webhook",
+    };
+    seedProject(databasePath, secrets);
+    await writeFile(join(directory, "index.html"), "<h1>Operator</h1>");
+    const runtime = await startRuntime({
+      auth: config,
+      databasePath,
+      dataDirectory: directory,
+      staticRoot: directory,
+      publicListener: { port: 0 },
+      privateListener: { port: 0 },
+      worker: { listener: { port: 0 }, projectSlug: "intexuraos-backend" },
+      privateOrigin: new URL(privateOrigin),
+      organizationSlug: "intexuraos",
+      allowedHosts: ["hub.test:8443"],
+      allowedOrigins: [privateOrigin],
+      publicIngestHosts: ["errors.test"],
+      secrets,
+      readPhysicalUsage: () => safeUsage(),
+      webhookHttp: { send: async () => ({ statusCode: 204 }) },
+    });
+    runtimes.push(runtime);
+    const get = (path: string, token: string, worker = false) =>
+      privateRequest(runtime, path, { token, worker });
+    const ready = "/health/ready";
+    expect((await privateRequest(runtime, ready)).status).toBe(401);
+    expect(
+      (await privateRequest(runtime, ready, { worker: true })).status,
+    ).toBe(401);
+    expect((await get(ready, "A".repeat(43))).status).toBe(401);
+    for (const token of [tokens.deploy, tokens.compose, tokens.monitor]) {
+      expect((await get(ready, token)).status).toBe(200);
+      expect((await get(ready, token, true)).status).toBe(403);
+    }
+    expect((await get("/metrics", tokens.monitor)).status).toBe(200);
+    expect((await get("/metrics", tokens.deploy)).status).toBe(403);
+    expect((await get(ready, tokens.relay, true)).status).toBe(200);
+    expect((await get(ready, tokens.relay)).status).toBe(403);
+    expect((await get("/api/export", tokens.worker, true)).status).toBe(403);
+    const project = "/api/0/projects/intexuraos/";
+    expect(
+      (await get(project + "intexuraos-backend/", tokens.worker, true)).status,
+    ).toBe(200);
+    expect(
+      (await get(project + "intexuraos-web/", tokens.worker, true)).status,
+    ).toBe(404);
+
+    await revoke(tokens.deploy);
+    expect((await get(ready, tokens.deploy)).status).toBe(401);
+    expect((await get(ready, tokens.compose)).status).toBe(200);
+    expect((await get(ready, tokens.relay, true)).status).toBe(200);
+    expect(
+      (await fetch(new URL("/health/live", runtime.publicUrl))).status,
+    ).toBe(200);
+    const url = new URL(
+      `/api/1/envelope/?sentry_key=${PUBLIC_KEY}`,
+      runtime.publicUrl,
+    );
+    const body = nodeFixtureEnvelope({
+      eventId: NODE_EVENT_ID,
+      timestampSeconds: Math.floor(Date.now() / 1000),
+      release: null,
+      service: "deployment",
+    });
+    expect((await ingest(url, body)).status).toBe(200);
+  });
+
   it.each([1, 2])(
     "runs the complete sanitized SDK/runtime flow twice in one process (run %s)",
     async (run) => {
@@ -80,6 +157,7 @@ describe("Error Hub real-network end to end", () => {
 
       seedProject(databasePath, secrets);
       const runtime = await startRuntime({
+        auth: { mode: "local" },
         databasePath,
         dataDirectory: directory,
         staticRoot: directory,
@@ -585,10 +663,18 @@ async function privateJson<T>(
 function privateRequest(
   runtime: ErrorHubRuntime,
   path: string,
-  options: { readonly method?: string; readonly mutation?: boolean } = {},
+  options: {
+    readonly method?: string;
+    readonly mutation?: boolean;
+    readonly token?: string;
+    readonly worker?: boolean;
+  } = {},
 ): Promise<Response> {
-  const url = new URL(path, runtime.privateUrl);
+  const base = options.worker ? runtime.workerUrl : runtime.privateUrl;
+  if (!base) throw new Error("Missing test listener");
+  const url = new URL(path, base);
   const headers: Record<string, string> = { Host: "hub.test:8443" };
+  if (options.token) headers.Authorization = "Bearer " + options.token;
   if (options.mutation === true) {
     headers.Origin = privateOrigin;
     headers["Content-Type"] = "application/json";

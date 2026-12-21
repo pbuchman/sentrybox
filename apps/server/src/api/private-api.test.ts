@@ -67,6 +67,7 @@ describe("private operator API", () => {
     );
     operations.storageSafety.markSuccess(new Date(NOW), { age: 0, budget: 0 });
     app = createPrivateApp({
+      auth: { mode: "local" },
       database,
       privateOrigin: new URL(PRIVATE_ORIGIN),
       organizationSlug: "intexuraos",
@@ -143,6 +144,7 @@ describe("private operator API", () => {
       const { firstIssueId: id } = seedDatabase(first);
       const second = openDatabase(filename);
       const server = createPrivateApp({
+        auth: { mode: "local" },
         database: first,
         privateOrigin: new URL(PRIVATE_ORIGIN),
         organizationSlug: "test",
@@ -866,6 +868,7 @@ describe("private operator API", () => {
 
   it("classifies retry validation, missing/conflict, and internal failures without leaking dependency data", async () => {
     const appWithoutSecrets = createPrivateApp({
+      auth: { mode: "local" },
       database,
       operations: createOperationsContext(),
       privateOrigin: new URL(PRIVATE_ORIGIN),

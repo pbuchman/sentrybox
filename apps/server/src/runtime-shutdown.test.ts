@@ -1,4 +1,5 @@
 import { describe, expect, it, vi } from "vitest";
+import { openSessions } from "./auth/sessions.js";
 import {
   createIdempotentClose,
   runBoundedShutdown,
@@ -7,7 +8,7 @@ import {
 } from "./runtime.js";
 
 describe("bounded runtime shutdown", () => {
-  it("attempts every cleanup after failures and reports them only after private and database close", async () => {
+  it("attempts every cleanup after failures and reports them after closing sessions and the database", async () => {
     const calls: string[] = [];
     const failure = (name: string) => async (): Promise<void> => {
       calls.push(name);
@@ -35,6 +36,10 @@ describe("bounded runtime shutdown", () => {
         calls.push("private-force");
         throw new Error("private force failed");
       },
+      closeSessions: () => {
+        calls.push("sessions");
+        throw new Error("sessions failed");
+      },
       closeDatabase: () => {
         calls.push("database");
         throw new Error("database failed");
@@ -49,7 +54,7 @@ describe("bounded runtime shutdown", () => {
     expect((rejection as RuntimeShutdownError).message).toBe(
       "SentryBox shutdown did not complete cleanly",
     );
-    expect((rejection as RuntimeShutdownError).errors).toHaveLength(10);
+    expect((rejection as RuntimeShutdownError).errors).toHaveLength(11);
     expect(calls).toEqual([
       "public",
       "public-force",
@@ -60,14 +65,17 @@ describe("bounded runtime shutdown", () => {
       "checkpoint",
       "private",
       "private-force",
+      "sessions",
       "database",
     ]);
   });
 
-  it("bounds hanging actions while still aborting loops and closing private listener and database", async () => {
+  it("bounds hanging actions while still aborting loops and closing the private listener, sessions and database", async () => {
     const calls: string[] = [];
     const hanging = () => new Promise<void>(() => undefined);
     const started = Date.now();
+    const sessions = openSessions(":memory:", Date.now);
+    const sessionId = sessions.issue("https://issuer.example", "operator");
     const actions: RuntimeShutdownActions = {
       stopPublicIngress: async () => {
         calls.push("public");
@@ -92,12 +100,21 @@ describe("bounded runtime shutdown", () => {
         await hanging();
       },
       forceStopPrivateListener: () => calls.push("private-force"),
+      closeSessions: () => {
+        calls.push("sessions");
+        sessions.close();
+      },
       closeDatabase: () => calls.push("database"),
     };
 
-    await expect(runBoundedShutdown(actions, 80)).rejects.toBeInstanceOf(
-      RuntimeShutdownError,
-    );
+    try {
+      await expect(runBoundedShutdown(actions, 80)).rejects.toBeInstanceOf(
+        RuntimeShutdownError,
+      );
+      expect(() => sessions.read(sessionId)).toThrow("not open");
+    } finally {
+      sessions.close();
+    }
 
     expect(Date.now() - started).toBeLessThan(300);
     expect(calls[0]).toBe("public");
@@ -110,6 +127,7 @@ describe("bounded runtime shutdown", () => {
       "checkpoint",
       "private",
       "private-force",
+      "sessions",
       "database",
     ]);
   });

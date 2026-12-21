@@ -121,8 +121,11 @@ sudo systemctl show sentrybox.service --property=WorkingDirectory --property=Exe
 
 The selector must read `releases/<reviewed-commit>`. Verify the systemd stop
 command uses `/opt/sentrybox-control/current/deploy/home-dev/runtime.sh`.
-For a control upgrade on a running host, reconcile the container with the new
-protected Compose project by running `sudo systemctl reload sentrybox.service`.
+For a control upgrade on a running host with an authenticated image,
+reconcile the container with the new protected Compose project by running
+`sudo systemctl reload sentrybox.service`. For the first upgrade from a legacy
+image, leave intake running under restricted ingress and deploy the reviewed
+authenticated image before reloading. The new control rejects legacy starts.
 If the installer reports pending routing recovery, resolve the failed
 deployment before retrying the control upgrade. The installer checks this
 under the deployment lock and preserves the active maintenance route.
@@ -160,18 +163,22 @@ before the control selector, installed units or relay target change. The
 installer checks the mapping again before activating the relay. Existing
 mappings on other ports are preserved.
 
-An ordinary control upgrade detects an enabled relay, stops its old socket and
-proxy, and replaces the target with the same MagicDNS hostname on port `18442`.
-The worker still uses its existing HTTPS origin and bridge port `8443`. On
-activation the proxy waits for the exact worker readiness response before
-forwarding. If the matching application image is installed later, a waiting
-activation resumes when the worker listener becomes ready. Loss of the firewall
-or bridge stops both units and closes existing connections.
+An ordinary control upgrade detects an enabled relay. Before replacing control
+it removes only the exact SentryBox worker mapping, disables the socket and
+stops both the socket and proxy. Before publishing the mapping or enabling
+the socket, the installer probes `127.0.0.1:8142/health/ready`. It requires
+an anonymous 401 followed by the worker probe's 200 response with the exact
+worker role and ready status. The proxy also checks the TLS endpoint on
+activation. Loss of the firewall or bridge stops both units.
 
-Reconcile the reviewed control, then deploy the matching image with its new
-Compose loopback port. An image upgrade alone does not update the installed
-relay. Complete the [worker checks](network-exposure.md#reach-private-tailscale-serve-from-code-workers)
-before resuming workers.
+During a first upgrade the legacy image can keep serving public intake.
+If the installer reports **Worker relay deferred**, control installation
+can finish with the mapping absent and the socket disabled. Keep workers
+paused. Deploy the approved authenticated image, verify its worker probe,
+then repeat the installer command above with `--enable-worker-relay`.
+Check that the socket is enabled and active and complete the
+[worker checks](network-exposure.md#reach-private-tailscale-serve-from-code-workers)
+before resuming workers. An image upgrade alone does not activate the relay.
 
 ## Install the project-provisioning guard before schema 9
 

@@ -23,9 +23,28 @@ EOF
   chown 0:0 "${fixture_root}/var/lib/sentrybox-deploy/current.env"
   chmod 0600 "${fixture_root}/var/lib/sentrybox-deploy/current.env"
 
+  install -d -m 0700 "${fixture_root}/etc/sentrybox" "${fixture_root}/etc/sentrybox/probes"
+  export ERROR_HUB_TEST_MONITOR_HEADER="${fixture_root}/etc/sentrybox/probes/monitor.header"
+  printf 'Authorization: Bearer %043d\n' 0 >"${ERROR_HUB_TEST_MONITOR_HEADER}"
+  chmod 0600 "${ERROR_HUB_TEST_MONITOR_HEADER}"
   cat >"${fixture_root}/bin/curl" <<'EOF'
 #!/usr/bin/env bash
 set -euo pipefail
+[[ "$1" == "--disable" && "$*" == *"--noproxy * "* && "$*" != *"--location"* ]] || exit 64
+path="${*: -1}"
+path="${path#https://home-dev.example.ts.net:8443}"
+if [[ "$*" != *"--header "* ]]; then
+  printf 'anonymous %s\n' "${path}" >>"${ERROR_HUB_TEST_ROOT}/requests"
+  [[ "$*" == *"--output /dev/null"* && "$*" == *"--write-out %{http_code}"* ]] || exit 64
+  case "${path}" in
+    /health/ready) printf '%s' "${ERROR_HUB_FAKE_ANON_READY:-401}" ;;
+    /metrics) printf '%s' "${ERROR_HUB_FAKE_ANON_METRICS:-401}" ;;
+    *) exit 64 ;;
+  esac
+  exit "${ERROR_HUB_FAKE_ANON_EXIT:-0}"
+fi
+printf 'authenticated %s\n' "${path}" >>"${ERROR_HUB_TEST_ROOT}/requests"
+[[ "$*" == *"--header @${ERROR_HUB_TEST_MONITOR_HEADER} "* ]] || exit 64
 case "${*: -1}" in
   */health/ready)
     printf '%s\n' "${ERROR_HUB_FAKE_READY_STATUS:-200}"
@@ -143,6 +162,32 @@ write_monitor_baseline() {
     "INGEST_503_TOTAL=${responses_503}" >"${baseline}"
   chown 0:0 "${baseline}"
   chmod 0600 "${baseline}"
+}
+
+@test "monitor refuses an anonymous runtime, partial enforcement or a failed check before sending either credentialed request" {
+  write_metrics 0 0 1 0 0 0 0
+  write_backup_degraded_state
+  write_restore_success
+  for probe in "200 200 0" "401 200 0" "401 302 0" "403 401 0" "401 401 28"; do
+    read -r ERROR_HUB_FAKE_ANON_READY ERROR_HUB_FAKE_ANON_METRICS ERROR_HUB_FAKE_ANON_EXIT <<<"${probe}"
+    export ERROR_HUB_FAKE_ANON_READY ERROR_HUB_FAKE_ANON_METRICS ERROR_HUB_FAKE_ANON_EXIT
+    : >"${ERROR_HUB_MONITOR_LOG}"
+    run "${repository_root}/deploy/home-dev/monitor.sh"
+    [ "${status}" -ne 0 ]
+    grep -Fx 'SENTRYBOX_ALERTS=monitor_auth_pending' "${ERROR_HUB_MONITOR_LOG}"
+    grep -Fx 'anonymous /health/ready' "${fixture_root}/requests"
+    ! grep -F 'authenticated' "${fixture_root}/requests"
+    [ ! -e "${fixture_root}/var/lib/sentrybox-deploy/monitor-baseline" ]
+  done
+}
+
+@test "monitor checks both anonymous responses before any bearer" {
+  write_metrics 0 0 1 0 0 0 0
+  write_backup_degraded_state
+  write_restore_success
+  run "${repository_root}/deploy/home-dev/monitor.sh"
+  [ "${status}" -eq 0 ]
+  [ "$(cat "${fixture_root}/requests")" = $'anonymous /health/ready\nanonymous /metrics\nauthenticated /health/ready\nauthenticated /metrics' ]
 }
 
 @test "monitor emits only structured private metadata for simultaneous operational failures" {

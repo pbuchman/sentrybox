@@ -2,6 +2,13 @@
 
 This starter runs one SentryBox process, SQLite and a Caddy HTTPS proxy on a Linux amd64 host. It creates the organization `example`, a backend project called `checkout`, and one `staging` ingest key. Webhooks, forwarding and Grafana are disabled. The operator can read, download, resolve and delete issues, so the operator listener is accessible only from the host loopback interface. Every user or trusted process on that host with loopback access can operate SentryBox.
 
+The starter and synthetic preview explicitly select `ERROR_HUB_AUTH_MODE=local`.
+Keep the published ports on `127.0.0.1` and the Compose network private.
+An upgrade must select an authentication profile explicitly. Missing or
+invalid settings prevent startup. Home Dev uses
+[Google login and dedicated service credentials](../intexuraos-home-dev/runbooks/network-exposure.md#upgrade-to-authenticated-operators).
+Keep that deployment and its data separate from this local trial.
+
 ## Start the two containers
 
 Use Docker Engine with Compose v2 or later, Bash, curl, jq, and Node.js 22 with

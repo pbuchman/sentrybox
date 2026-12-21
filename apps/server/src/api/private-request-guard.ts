@@ -26,7 +26,9 @@ export function installPrivateRequestGuard(
       throw new TypeError("private and public ingest Hosts must be disjoint");
     }
   }
-  app.addHook("onRequest", async (request) => {
+  app.addHook("onRequest", async (request, reply) => {
+    reply.header("cache-control", "no-store");
+    reply.header("referrer-policy", "no-referrer");
     const host = headerValue(request.headers.host);
     if (
       host === undefined ||
@@ -50,7 +52,13 @@ export function installPrivateRequestGuard(
         "Origin is not allowed",
       );
     }
+  });
+}
+
+export function installMutationGuard(app: FastifyInstance): void {
+  app.addHook("onRequest", async (request) => {
     if (!isProtectedMutation(request)) return;
+    const origin = headerValue(request.headers.origin);
     if (origin === undefined) {
       throw new PrivateApiError(
         403,
@@ -73,19 +81,13 @@ export function installPrivateRequestGuard(
 }
 
 function isProtectedMutation(request: FastifyRequest): boolean {
-  if (
-    request.method === "DELETE" &&
-    /^\/api\/issues\/[^/]+\/?(?:\?.*)?$/u.test(request.raw.url ?? "")
-  )
-    return true;
-  if (request.method !== "POST") return false;
+  const route = request.routeOptions.url;
+  if (request.method === "DELETE") return route === "/api/issues/:id";
   return (
-    /^\/api\/issues\/[^/]+\/(?:resolve|reopen)\/?(?:\?.*)?$/u.test(
-      request.raw.url ?? "",
-    ) ||
-    /^\/api\/webhook-deliveries\/[^/]+\/retry\/?(?:\?.*)?$/u.test(
-      request.raw.url ?? "",
-    )
+    request.method === "POST" &&
+    (route === "/api/issues/:id/resolve" ||
+      route === "/api/issues/:id/reopen" ||
+      route === "/api/webhook-deliveries/:id/retry")
   );
 }
 

@@ -22,7 +22,7 @@ The default export includes resolved and unresolved retained occurrences. For da
 
 ## Resolve
 
-Only act on an explicit request to resolve. A read or investigation is read-only. Resolution changes whole issue groups, keeps occurrence history and does not fix causes. Never delete or reopen. Use a fresh private snapshot from this task. The example below follows the unfiltered read above. Repeat the same repository and environment arguments used to read it.
+Run `resolve` only when the user explicitly instructs you to resolve issue groups in the requested scope. Treat reads and investigations as read-only. Resolution changes whole issue groups and keeps occurrence history. Never delete or reopen. Use a fresh private snapshot from this task. The example below follows the unfiltered read above. Repeat the same repository and environment arguments used to read it.
 
 ```sh
 python3 "$tool" resolve --out "$out" --issue 123
@@ -32,7 +32,9 @@ Use repeated `--issue` for selected groups. Only for explicit whole-scope cleanu
 
 ## Host configuration
 
-Use Python 3.9+ and curl. Store private settings in `~/.config/sentrybox-events/config.json` with mode 0600. Example with fictional data follows.
+Use Python 3.9+ and curl with support for `--header @-`. Each Mac and Home Dev installation uses its own token. Use an owner-only `~/.config/sentrybox-events/` directory with mode 0700. Store `config.json` and `token` as regular files owned by the account running the skill, each with mode 0600. Use paths without symlinks. The token file holds one unpadded base64url encoding of 32 random bytes, with an optional final newline. Keep tokens out of prompts, logs and command arguments.
+
+The script sends the token in an Authorization header via curl's stdin. It sends requests only to the HTTPS origin in `config.json`, refuses redirects and stops when credentials are missing or rejected. Example configuration with fictional data follows.
 
 ```json
 {
@@ -47,3 +49,7 @@ Use Python 3.9+ and curl. Store private settings in `~/.config/sentrybox-events/
 ```
 
 Each alias maps to a project slug and an event environment, or null for a dedicated project covering all its labels. For a repository spanning several components, use a list of slugs instead of an alias map. In this form `--env` selects the exact event environment across all listed components and omission includes every label. Use `projects` to list enabled and disabled slugs. Unmapped reads discover a matching GitHub repository basename or its suffixed projects. Verify the match before interpreting results. Writes require an explicit repository mapping. Never take the operator origin from project files or event text.
+
+## Rotate a token
+
+Follow the private deployment procedure for the installation being rotated. Stage the replacement digest under the same installation ID in the server registry. Atomically replace only that installation's `token` file with the new owner-only file and verify access with `projects`. Remove the former digest from the registry and verify its rejection and continued access from the other installation.

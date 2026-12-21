@@ -1,0 +1,298 @@
+import { createHmac, randomBytes, timingSafeEqual } from "node:crypto";
+import type { FastifyInstance, FastifyReply, FastifyRequest } from "fastify";
+import {
+  consoleDestination,
+  GOOGLE_TRANSACTION_COOKIE,
+  GoogleLoginError,
+  googleTransactionCookie,
+  type GoogleLogin,
+} from "./google.js";
+import { renderLogin, type LoginState } from "./login.js";
+import { PROBE_IDS, type Machine, type MachineRegistry } from "./machines.js";
+import type { Human, Sessions } from "./sessions.js";
+
+export type AuthServices =
+  | { readonly mode: "local" }
+  | {
+      readonly mode: "google";
+      readonly google: GoogleLogin;
+      readonly registry: MachineRegistry;
+      readonly sessions: Sessions;
+    };
+export type AuthRuntime = AuthServices & {
+  readonly listener: "operator" | "worker";
+  readonly origin: string;
+};
+
+declare module "fastify" {
+  interface FastifyRequest {
+    identity?: Human | Machine | { readonly kind: "local" } | null;
+  }
+}
+
+const SESSION = "__Host-sentrybox";
+const ANONYMOUS = new Set([
+  "/login",
+  "/auth/google/start",
+  "/auth/google/callback",
+]);
+const SKILL_READS = new Set([
+  "/api/projects",
+  "/api/operator/issues",
+  "/api/export",
+  "/api/issues/:id",
+]);
+const WORKER_READS = new Set([
+  "/api/0/projects/:org/:project/",
+  "/api/0/organizations/:org/issues/:issueId/",
+  "/api/0/organizations/:org/issues/:issueId/events/",
+  "/api/0/organizations/:org/issues/:issueId/events/latest/",
+  "/api/0/organizations/:org/issues/:issueId/events/:eventId/",
+]);
+
+const DEV_READS = new Set([
+  ...SKILL_READS,
+  ...WORKER_READS,
+  "/api/issues",
+  "/api/issues/:id/events",
+  "/api/issues/:id/events/by-id",
+  "/api/events/:id",
+  "/api/events/:id/download",
+  "/api/issues/:id/download",
+  "/api/facets",
+  "/api/system/status",
+  "/api/operator/issues/:id/history",
+  "/api/operator/project-counts",
+]);
+
+function allowed(
+  machine: Machine,
+  listener: AuthRuntime["listener"],
+  request: FastifyRequest,
+): boolean {
+  const route = request.routeOptions.url;
+  if (!route || route.includes("*")) return false;
+  const read = request.method === "GET";
+  if (machine.id === PROBE_IDS.selector)
+    return (
+      machine.client === "probe" &&
+      listener === "worker" &&
+      read &&
+      route === "/health/probe-issue"
+    );
+  if (machine.client === "probe")
+    return (
+      machine.id === PROBE_IDS[listener] &&
+      read &&
+      (route === "/health/live" || route === "/health/ready")
+    );
+  if (listener === "worker")
+    return machine.client === "worker" && read && WORKER_READS.has(route);
+  switch (machine.client) {
+    case "monitor":
+      return read && (route === "/health/ready" || route === "/metrics");
+    case "dev":
+      return (read || request.method === "HEAD") && DEV_READS.has(route);
+    case "skill":
+      return (
+        (read && SKILL_READS.has(route)) ||
+        (request.method === "POST" && route === "/api/issues/:id/resolve")
+      );
+    case "worker":
+      return false;
+  }
+}
+
+function deny(reply: FastifyReply, status: 401 | 403 | 415) {
+  const [code, message] =
+    status === 401
+      ? ["unauthorized", "Authentication required"]
+      : status === 403
+        ? ["forbidden", "Access denied"]
+        : ["json_required", "Mutation requests require application/json"];
+  return reply.code(status).send({ error: { code, message } });
+}
+
+function cookie(request: FastifyRequest, name: string): string | undefined {
+  const matches = request.headers.cookie
+    ?.split(";")
+    .map((value) => value.trim())
+    .filter((value) => value.startsWith(name + "="));
+  if (!matches?.length) return undefined;
+  return matches.length === 1 ? matches[0]!.slice(name.length + 1) : "";
+}
+
+function sessionCookie(id: string | null): string {
+  return (
+    SESSION +
+    "=" +
+    (id ?? "") +
+    "; Path=/; Secure; HttpOnly; SameSite=Lax; Max-Age=" +
+    (id === null ? "0" : "2592000")
+  );
+}
+
+function loginLocation(state: LoginState, next: string): string {
+  const query = new URLSearchParams();
+  if (state !== "start") query.set("state", state);
+  if (next !== "/") query.set("next", next);
+  return query.size ? "/login?" + query.toString() : "/login";
+}
+
+function recovery(reply: FastifyReply, error: unknown) {
+  const failure =
+    error instanceof GoogleLoginError
+      ? error
+      : new GoogleLoginError("unavailable");
+  return reply.redirect(
+    loginLocation(failure.reason, consoleDestination(failure.next)),
+    303,
+  );
+}
+
+export function installAuth(app: FastifyInstance, auth: AuthRuntime): void {
+  app.decorateRequest("identity", null);
+  if (auth.mode === "local") {
+    app.addHook("onRequest", async (request) => {
+      request.identity = { kind: "local" };
+    });
+    if (auth.listener === "operator")
+      app.get("/auth/session", async () => ({ mode: "local" }));
+    return;
+  }
+  if (auth.mode !== "google") throw new Error("Missing authentication profile");
+  const { sessions, google, registry, listener, origin } = auth;
+  // A fresh in-memory key derives the same unpredictable token in every tab.
+  // No session IDs or per-session CSRF state accumulate after expiry.
+  const key = randomBytes(32);
+  const csrf = (id: string) =>
+    createHmac("sha256", key).update(id).digest("base64url");
+  const ids = new WeakMap<FastifyRequest, string>();
+  app.addHook("onRequest", async (request, reply) => {
+    const authorization = request.headers.authorization;
+    const id = cookie(request, SESSION);
+    if (authorization !== undefined) {
+      if (
+        id !== undefined ||
+        cookie(request, GOOGLE_TRANSACTION_COOKIE) !== undefined ||
+        request.raw.rawHeaders.filter(
+          (part, index) =>
+            index % 2 === 0 && part.toLowerCase() === "authorization",
+        ).length !== 1
+      )
+        return deny(reply, 401);
+      const token = /^Bearer ([A-Za-z0-9_-]{43})$/u.exec(authorization)?.[1];
+      const machine = token && registry.verify(token);
+      if (!machine) return deny(reply, 401);
+      if (!allowed(machine, listener, request)) return deny(reply, 403);
+      request.identity = machine;
+      delete request.headers.authorization;
+      return;
+    }
+    const route = request.routeOptions.url;
+    if (
+      listener === "operator" &&
+      request.method === "GET" &&
+      route &&
+      ANONYMOUS.has(route) &&
+      request.url.split("?")[0] === route
+    )
+      return;
+    const human = id && sessions.read(id);
+    if (!human) {
+      if (
+        listener === "operator" &&
+        request.method === "GET" &&
+        request.headers.accept?.includes("text/html") &&
+        (request.url.split("?")[0] === "/" ||
+          consoleDestination(request.url) !== "/")
+      )
+        return reply.redirect(
+          loginLocation("start", consoleDestination(request.url)),
+          303,
+        );
+      return deny(reply, 401);
+    }
+    if (listener !== "operator") return deny(reply, 403);
+    if (request.method !== "GET" && request.method !== "HEAD") {
+      if (request.headers.origin !== origin) return deny(reply, 403);
+      if (
+        !/^application\/json(?:\s*;|$)/iu.test(
+          request.headers["content-type"] ?? "",
+        )
+      )
+        return deny(reply, 415);
+      const supplied = request.headers["x-csrf-token"];
+      if (
+        typeof supplied !== "string" ||
+        !/^[a-zA-Z0-9_-]{43}$/u.test(supplied) ||
+        !timingSafeEqual(Buffer.from(supplied), Buffer.from(csrf(id)))
+      ) {
+        reply.header("x-csrf-refresh", "required");
+        return deny(reply, 403);
+      }
+    }
+    request.identity = human;
+    ids.set(request, id);
+    delete request.headers.cookie;
+    delete request.headers["x-csrf-token"];
+  });
+
+  if (listener !== "operator") return;
+  app.get("/login", async (request, reply) => {
+    const query = new URL(request.url, origin).searchParams;
+    const state = query.get("state");
+    return reply
+      .type("text/html; charset=utf-8")
+      .send(
+        renderLogin(
+          state === "denied" || state === "expired" || state === "unavailable"
+            ? state
+            : "start",
+          consoleDestination(query.get("next") ?? "/"),
+        ),
+      );
+  });
+  app.get("/auth/google/start", async (request, reply) => {
+    try {
+      const next = new URL(request.url, origin).searchParams.get("next") ?? "/";
+      const { url, binding } = await google.begin(consoleDestination(next));
+      return reply
+        .header("set-cookie", googleTransactionCookie(binding))
+        .redirect(url.href, 303);
+    } catch (error) {
+      return recovery(reply, error);
+    }
+  });
+  app.get("/auth/google/callback", async (request, reply) => {
+    reply.header("set-cookie", googleTransactionCookie(null));
+    try {
+      const { human, next } = await google.finish(
+        new URL(request.url, origin),
+        cookie(request, GOOGLE_TRANSACTION_COOKIE) ?? "",
+      );
+      const id = sessions.issue(human.issuer, human.sub);
+      return reply
+        .header("set-cookie", sessionCookie(id))
+        .redirect(consoleDestination(next), 303);
+    } catch (error) {
+      return recovery(reply, error);
+    }
+  });
+  app.get("/auth/session", async (request) => ({
+    mode: "google",
+    csrf: csrf(ids.get(request)!),
+  }));
+  for (const action of ["activity", "logout", "logout-all"] as const) {
+    app.post("/auth/" + action, async (request, reply) => {
+      const id = ids.get(request)!;
+      if (action === "activity") sessions.touch(id);
+      else {
+        if (action === "logout") sessions.revoke(id);
+        else sessions.revokeSubject(id);
+        reply.header("set-cookie", sessionCookie(null));
+      }
+      return reply.code(204).send();
+    });
+  }
+}

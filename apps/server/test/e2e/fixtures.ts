@@ -1,3 +1,7 @@
+import { randomBytes } from "node:crypto";
+import { mkdir, rename, writeFile } from "node:fs/promises";
+import { join } from "node:path";
+import { digestMachineToken, PROBE_IDS } from "../../src/auth/machines.js";
 import { readFileSync } from "node:fs";
 import { gzipSync } from "node:zlib";
 
@@ -92,4 +96,44 @@ function record(value: unknown): Record<string, unknown> {
   return typeof value === "object" && value !== null && !Array.isArray(value)
     ? { ...(value as Readonly<Record<string, unknown>>) }
     : {};
+}
+
+export async function deploymentAuth(directory: string) {
+  const auth = join(directory, "auth");
+  const sessions = join(directory, "sessions");
+  await mkdir(auth, { mode: 0o700 });
+  await mkdir(sessions, { mode: 0o700 });
+  const registryPath = join(auth, "machines.json");
+  const entries: { id: string; client: string; digest: string }[] = [];
+  function issue(id: string, client: string) {
+    const token = randomBytes(32).toString("base64url");
+    entries.push({ id, client, digest: digestMachineToken(token) });
+    return token;
+  }
+  const tokens = {
+    compose: issue(PROBE_IDS.operator, "probe"),
+    deploy: issue(PROBE_IDS.operator, "probe"),
+    relay: issue(PROBE_IDS.worker, "probe"),
+    worker: issue("mcp", "worker"),
+    monitor: issue("monitor", "monitor"),
+  };
+  await writeFile(registryPath, JSON.stringify(entries), { mode: 0o600 });
+  return {
+    config: {
+      mode: "google" as const,
+      domain: "example.test",
+      clientId: "fixture.apps.googleusercontent.com",
+      clientSecret: "fixture",
+      registryPath,
+      sessionPath: join(sessions, "sessions.sqlite"),
+    },
+    tokens,
+    async revoke(token: string) {
+      const digest = digestMachineToken(token);
+      const next = entries.filter((entry) => entry.digest !== digest);
+      const staging = join(auth, "new.json");
+      await writeFile(staging, JSON.stringify(next), { mode: 0o600 });
+      await rename(staging, registryPath);
+    },
+  };
 }

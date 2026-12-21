@@ -1,18 +1,143 @@
 # Network exposure
 
-SentryBox has three deliberately separate network surfaces. Do not collapse
+SentryBox separates ingestion, operators, workers and release automation. Do not collapse
 them onto one listener or attach the application container to a public Docker
 network.
 
 | Surface | Address | Allowed operations |
 | --- | --- | --- |
 | Public ingest | `https://errors.intexuraos.cloud` | `POST|OPTIONS /api/{numericProjectId}/envelope/`, `GET /health/live` |
-| Private application | Runtime `ERROR_HUB_PRIVATE_ORIGIN` on Tailscale HTTPS port `8443` | UI, private API, exports, MCP/worker reads, readiness, metrics |
+| Private application | Runtime `ERROR_HUB_PRIVATE_ORIGIN` on Tailscale HTTPS port `8443` | Google sign-in, UI, private API, exports, authenticated readiness and metrics |
+| Worker | Private TLS relay to Tailscale Serve on port `18442` | Authenticated project-scoped MCP reads and worker health |
 | Deployment callback | `https://errors-deploy.intexuraos.cloud` | `POST /github/workflow-run` only |
 
 The public hostnames terminate TLS at Cloudflare Tunnel and reach Caddy over
-Home Dev loopback HTTP. The private application is served by Tailscale and has
-no application login because tailnet ACLs are the access boundary.
+Home Dev loopback HTTP. Tailnet ACLs restrict network access. Google verifies
+membership in the configured Workspace domain at login. Each member has full
+operator access to all projects, subject to existing safeguards such as the
+separate project provisioning grant. Service clients use independent bearers.
+Never proxy the login or callback through public ingest.
+
+## Upgrade to authenticated operators
+
+**Block cutover while any required client is unverified.** Stage the complete
+release, clients and credentials before the maintenance window. Keep public
+intake on the current runtime during rehearsal. Restrict operator and worker
+ingress to acceptance clients before touching the live listeners. Pause old
+monitor and worker checks until their authenticated replacements are ready.
+The control installer starts the new monitor timer even during the upgrade.
+It requires anonymous 401 responses on both private endpoints before using
+its credential. Expect [monitor_auth_pending](operations.md) while access
+is restricted or the legacy image is still serving anonymous responses.
+Do not enable the relay or either Serve route against a legacy image.
+If the [control installer](protected-control.md#enable-the-worker-relay)
+defers the relay, leave it disabled until the authenticated image passes
+local worker readiness. Then rerun the installer with `--enable-worker-relay`
+before testing the worker path.
+
+1. Select the reviewed Home Dev Compose file. It fixes `ERROR_HUB_AUTH_MODE=google`.
+   Confirm the exact private HTTPS origin including `:8443`. In the dedicated
+   Google Web client, register that origin plus `/auth/google/callback` as the
+   redirect URI. Use only `openid` and `email`. Require a real sign-in from
+   the tailnet and exact signed domain matching before opening access.
+2. As root create `/var/lib/sentrybox/auth` and `/var/lib/sentrybox/sessions`
+   with mode `0700`, owned by the runtime UID. Keep the parent root-private.
+   Use the protected importer for `auth/google.json` with exactly
+   `domain`, `clientId` and `clientSecret`. The registry `auth/machines.json`
+   contains a JSON array of records with `id`, `client` and `digest` only.
+   Compose mounts the entire auth directory read-only to allow atomic
+   replacement. It stores session state separately at `/sessions/sessions.sqlite`.
+3. Issue a different credential per installation or process in the table
+   below. The root-owned `/etc/sentrybox/probes` directory and its parent
+   require mode `0700`. Use regular, singly linked, owner-only `0600` files
+   with no symlinks. Probe headers contain exactly one Authorization bearer
+   line with a final LF. The Compose credential contains the raw token and LF.
+   Use `curl --disable --noproxy '*' --header @/protected/path` for header
+   files. Never follow redirects, turn on tracing or pass the bearer in argv.
+4. Run preflight on the exact image. It checks the Google configuration,
+   authentication module, registry and the four local probe credentials
+   without contacting Google. Verify unauthenticated and bad credentials
+   return 401, a valid wrong-scope credential returns 403 and each allowed
+   request works. Verify Compose health, the monitor, both installed skills,
+   the actual worker and any external scrapers. Exercise a public SDK event
+   and check persistence. Restore access only after the full matrix passes.
+   On failure follow [isolated recovery](backup-and-recovery.md#isolated-intake-recovery).
+
+### Consumer acceptance matrix
+
+| Consumer | Listener and identity | Required check |
+| --- | --- | --- |
+| Browser dashboard and links | Operator, Google session | Sign in, open a deep link, read an issue, download, perform an authorized mutation with same-origin JSON and CSRF, then verify logout invalidates access. |
+| Docker Compose healthcheck | Operator, `probe` ID `probe-operator`, `auth/probe-operator.token` | Node reads the mounted file inside the container. `GET /health/ready` returns 200. |
+| Deploy, rollback, reload, provision fencing, production launcher, control-only verification and Serve setup | Operator, `probe` ID `probe-operator`, `probes/probe-operator.header` | Use a second digest for the same ID. `GET /health/ready` returns 401 anonymously and 200 authenticated. Legacy control-only checks cannot authorize a pre-auth release. |
+| Release worker check and relay startup | Worker, `probe` ID `probe-worker`, `probes/probe-worker.header` | Verify `GET /health/ready` on loopback and through TLS. The dynamic relay user receives its copy through systemd `LoadCredential`. The relay transports TLS unchanged. |
+| IntexuraOS worker probe timer | Worker, separate `probe-worker` digest for readiness and `probe` ID `worker-selector` for selection | Verify the timer can load its own protected headers. Check `GET /health/ready` with the readiness header and `GET /health/probe-issue` with the selector header. Require HTTP 401 anonymously and HTTP 403 with the other header on each route. |
+| IntexuraOS MCP | Worker, `worker` with a dedicated ID such as `worker-mcp` | Check the five compatibility GET routes for project, issue, events, latest event and event by ID using the pinned client. Require cross-project denial and no export. A placeholder bearer blocks cutover. |
+| Monitor and any dashboard scraper | Operator, `monitor` ID `monitor` in `probes/monitor.header` for the timer, a separate ID and token for each additional scraper | Require anonymous 401 on both `GET /health/ready` and `GET /metrics`, then authenticated 200 with the actual client. Dashboard links use the browser session. Grafana Explore links alone require no SentryBox bearer. |
+| Mac and Home Dev skills | Operator, `skill` with distinct installation IDs | Install each token at `~/.config/sentrybox-events/token`. Test GET on projects, operator issues, detail and export, then an explicitly authorized conditional POST to resolve a disposable group. |
+| Optional Vite proxy | Operator, dedicated `dev` ID | Pin `SENTRYBOX_DEV_API_TARGET` in the protected `origin` file beside `SENTRYBOX_DEV_TOKEN_FILE`. Verify permitted GET or HEAD reads and denied writes. |
+| Packaged verifier, standalone and preview | Disposable storage | The verifier exercises Google mode with fictional machine credentials and the starter browser under `local`. Starter and preview stay isolated on loopback. Never point them at Home Dev data. |
+| SDK clients | Public, DSN | Check anonymous `GET /health/live`, CORS and DSN-authenticated envelope intake without any private credential. |
+
+The timer selects the MCP verification target on the Google-profile worker
+listener. `GET /health/probe-issue` returns the configured worker project slug in
+`project` and the most recently seen retained issue in `issueId` as a positive
+integer. `issueId` is `null` when the assigned project has no retained issues.
+Skip the issue check in that case and continue checking readiness. The endpoint
+uses the configured scope and returns HTTP 403 when no project is assigned.
+Use the separately scoped `worker` credential for MCP reads. Replace the timer's
+operator issue-list lookup before enabling the Google profile.
+
+The provision-only `manage-ingest-key.mjs create-project` CLI cannot sign in
+to Google. Use the signed-in dashboard with its separate grant for staging.
+For production use the authorized host procedure. The old
+`verify-code-agent-flow.mjs` requires anonymous issue and event reads plus a
+resolve mutation. Keep it disabled on Home Dev. Verify evidence in the
+signed-in console and use the approved skill workflow for an explicitly
+requested resolution. If automation depends on either legacy workflow,
+migrate and test that dependency before switching. Never share a session,
+combine machine grants or forward Code Agent credentials to SentryBox.
+
+### Issue, rotate and revoke
+
+Run `node scripts/admin/issue-machine.mjs` from the reviewed checkout with
+Node 22.22.2 or later in the supported 22.x line. Use absolute paths in
+protected directories owned by the account running that step. For example,
+as the credential owner with fresh output paths, issue a deployment header
+and a separate single-entry digest record. The example uses path variables
+only. Keep the token and header with the client.
+
+```bash
+node scripts/admin/issue-machine.mjs --client probe --id probe-operator \
+  --format header --output "$new_header_path" --record "$new_record_path"
+```
+
+Transfer just the record through protected storage to a runtime-owned
+directory. As the registry owner import the record. If the root-private
+parent prevents traversal, use a protected staging directory as that owner.
+Under the deployment lock have root copy the current registry into staging,
+apply one change there and atomically install the validated replacement in
+the auth directory with the runtime owner and mode `0600`. Keep the prior
+record until the replacement has been tested.
+
+```bash
+node scripts/admin/issue-machine.mjs --registry "$registry_path" --import-record "$new_record_path"
+```
+
+Use `--format token` for the Compose token and skill credentials. Atomically
+install each staged file at its canonical path. Restart the relay service
+after replacing its header so systemd refreshes the credential. Check the
+replacement and unaffected clients before retiring the exact old record.
+
+```bash
+node scripts/admin/issue-machine.mjs --registry "$registry_path" --remove-record "$old_record_path"
+```
+
+Registry replacement takes effect on the next machine request. Require 401
+with the retired credential and continued success for other clients. For
+emergency revocation remove the affected record immediately. Keep new files
+local unless explicitly enrolled through the reviewed Home Dev procedure.
+Never put credentials, records, sessions or private deployment settings in Git.
 
 ## Bootstrap service credentials before installation
 
@@ -264,24 +389,26 @@ TLS server name, and certificate name. The worker changes only its connection
 address. For example, from a disposable worker on `code-worker-net`:
 
 ```bash
-curl --fail --silent --show-error --max-time 8 \
+curl --disable --noproxy '*' --fail --silent --show-error --max-time 8 \
+  --header "@/run/credentials/probe-worker.header" \
   --connect-to 'example-node.example-tailnet.ts.net:8443:[fd00:172:28::1]:8443' \
   https://example-node.example-tailnet.ts.net:8443/health/ready
 ```
 
-Use the real private origin in both hostname positions. Require the worker
+Use the real private origin in both hostname positions. Mount only the
+disposable probe's own header at the example path. Require the worker
 probe to return `{"role":"worker","status":"ready"}`. Run the pinned MCP
 `get_issue_details` and `search_issue_events` against a known fixture issue
 in the assigned project. The reference Compose setting
 `ERROR_HUB_WORKER_PROJECT_SLUG=intexuraos-backend` permits that project's
-retained evidence across its environments. All clients on the bridge share
-this scope. A standalone deployment enables its worker listener with
+retained evidence across its environments. Every accepted worker credential
+is limited to this scope. A standalone deployment enables its worker listener with
 `ERROR_HUB_WORKER_PORT` and can set `ERROR_HUB_WORKER_HOST` (default loopback).
 An absent or unmatched project slug permits zero project reads.
 
-Through the same worker connection, require HTTP 404 from `/api/export`,
-`/api/issues`, and both a known unrelated issue and its project in the
-compatibility API. Verify operator export and UI on the direct operator
+Through the same connection with the MCP bearer, require HTTP 403 from
+`/api/export` and `/api/issues`. Require 404 for a known unrelated issue
+and its project in the compatibility API. Verify operator export and UI on the direct operator
 tailnet endpoint. Repeat connection denial checks through IPv4 and from
 outside the worker bridge. Keep the worker network isolated from alternate
 paths to the operator endpoint, including direct tailnet port `8443`, the
