@@ -339,6 +339,9 @@ it("T03 · Dane konta i granica sesji — issues a fresh cookie, expires the tra
     maxAge: 2592000,
   });
   expect("__Host-sentrybox=" + session!.value).not.toBe(old.cookie);
+  expect(
+    callback.cookies.some(({ name }) => name === "__Host-sentrybox-switch"),
+  ).toBe(false);
   expect(sessions.read(session!.value)).toEqual({
     kind: "human",
     issuer: "issuer",
@@ -383,6 +386,57 @@ it("T03 · Dane konta i granica sesji — a profile read failure degrades only t
   } finally {
     readViewer.mockRestore();
   }
+});
+it("T03 · an active document cannot silently follow a shared cookie to a different account", async () => {
+  const first = browser(sessions.issue("issuer", "first"));
+  const session = await get("/auth/session", first);
+  const view = session.headers["x-session-view"];
+  expect(typeof view).toBe("string");
+  const previous = { "x-session-view": String(view) };
+  expect(
+    (await get("/api/projects", { ...first, ...previous })).statusCode,
+  ).toBe(200);
+  const login = await get("/auth/google/callback", {
+    ...first,
+    cookie: first.cookie + "; __Host-sentrybox-login=" + binding,
+  });
+  const id = login.cookies.find(
+    (item) => item.name === "__Host-sentrybox",
+  )!.value;
+  const changed = login.cookies.find(
+    (item) => item.name === "__Host-sentrybox-switch",
+  );
+  expect(changed).toMatchObject({
+    value: "1",
+    httpOnly: true,
+    secure: true,
+    sameSite: "Lax",
+  });
+  const next = {
+    ...validHost,
+    cookie: browser(id).cookie + "; __Host-sentrybox-switch=1",
+  };
+  for (const path of ["/api/projects", "/auth/session"]) {
+    const response = await get(path, { ...next, ...previous });
+    expect(response.statusCode).toBe(403);
+    expect(response.headers["x-session-changed"]).toBe("1");
+    expect(response.cookies).toHaveLength(0);
+  }
+  const current = await get("/auth/session", next);
+  expect(current.headers["x-session-changed"]).toBe("1");
+  expect(current.cookies).toContainEqual(
+    expect.objectContaining({ name: "__Host-sentrybox-switch", maxAge: 0 }),
+  );
+  expect(current.headers["x-session-view"] === view).toBe(false);
+  const denied = await post("/auth/logout", {
+    ...next,
+    ...json,
+    ...previous,
+    "x-csrf-token": current.json().csrf,
+  });
+  expect(denied.statusCode).toBe(403);
+  expect(denied.headers["x-session-changed"]).toBe("1");
+  expect((await get("/auth/session", browser(id))).statusCode).toBe(200);
 });
 it.each([
   ["expired", "expired"],

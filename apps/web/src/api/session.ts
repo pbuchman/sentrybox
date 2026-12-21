@@ -1,6 +1,6 @@
 import { clearPreferences } from "../preferences.js";
 
-export type SessionEnd = "expired" | "logout";
+export type SessionEnd = "expired" | "logout" | "changed";
 export interface Viewer {
   readonly email: string;
   readonly name: string | null;
@@ -75,6 +75,7 @@ export function createSessionFetch(onExpired: (reason: SessionEnd) => void) {
   const active = new AbortController();
   const invalidated = new AbortController();
   let viewer: Viewer | null = null;
+  let view: string | null = null;
   active.signal.addEventListener(
     "abort",
     () => {
@@ -112,7 +113,8 @@ export function createSessionFetch(onExpired: (reason: SessionEnd) => void) {
     }
   }
   function receive(notice: unknown) {
-    if (notice === "expired" || notice === "logout") expire(notice, false);
+    if (notice === "expired" || notice === "logout" || notice === "changed")
+      expire(notice, false);
     else if (notice === "cancelled") {
       pendingUntil = 0;
       if (invalidated.signal.aborted) expire("expired");
@@ -140,6 +142,7 @@ export function createSessionFetch(onExpired: (reason: SessionEnd) => void) {
     lifetime.abort();
     active.abort();
     channel?.close();
+    view = null;
     bootstrapRequest = undefined;
   }
   function expire(reason: SessionEnd, broadcast = true) {
@@ -169,6 +172,7 @@ export function createSessionFetch(onExpired: (reason: SessionEnd) => void) {
       }
     }
     if (broadcast) announce(reason);
+    else if (signingOut && reason === "changed") announce("cancelled");
     signingOut = false;
     dispose();
     onExpired(reason);
@@ -192,12 +196,19 @@ export function createSessionFetch(onExpired: (reason: SessionEnd) => void) {
       lifetime.signal,
       AbortSignal.timeout(DEADLINE_MS),
     ]);
+    const headers = new Headers({ Accept: "application/json" });
+    if (view) headers.set("X-Session-View", view);
     const response = await fetch("/auth/session", {
       ...SAME_ORIGIN,
       signal,
-      headers: { Accept: "application/json" },
+      headers,
     });
     if (response.status === 401) expire("expired");
+    if (
+      response.status === 403 &&
+      response.headers.get("x-session-changed") === "1"
+    )
+      expire("changed", false);
     // Keep the combined signal alive through the body read. WebKit can
     // otherwise lose the deadline while fetch is still waiting for headers.
     signal.throwIfAborted();
@@ -219,6 +230,16 @@ export function createSessionFetch(onExpired: (reason: SessionEnd) => void) {
           typeof session.csrf === "string" &&
           /^[a-zA-Z0-9_-]{43}$/u.test(session.csrf)
         ) {
+          const currentView = response.headers.get("x-session-view");
+          if (view && view !== currentView) {
+            expire("changed", false);
+            lifetime.signal.throwIfAborted();
+          }
+          if (response.headers.get("x-session-changed") === "1") {
+            clearPrivateState();
+            announce("changed");
+          }
+          view = currentView;
           viewer =
             !active.signal.aborted && "viewer" in session
               ? parseViewer(session.viewer)
@@ -248,6 +269,7 @@ export function createSessionFetch(onExpired: (reason: SessionEnd) => void) {
     const profile = await current;
     signal.throwIfAborted();
     const headers = new Headers(init.headers ?? original?.headers);
+    if (profile.mode === "google" && view) headers.set("X-Session-View", view);
     const method = (init.method ?? original?.method ?? "GET").toUpperCase();
     if (method !== "GET" && method !== "HEAD" && profile.mode === "google") {
       headers.set("X-CSRF-Token", profile.csrf);
@@ -261,6 +283,13 @@ export function createSessionFetch(onExpired: (reason: SessionEnd) => void) {
     signal.throwIfAborted();
     if (response.status === 401) {
       expire("expired");
+      signal.throwIfAborted();
+    }
+    if (
+      response.status === 403 &&
+      response.headers.get("x-session-changed") === "1"
+    ) {
+      expire("changed", false);
       signal.throwIfAborted();
     }
     if (

@@ -23,6 +23,7 @@ const test = base.extend<{
     origin: string;
     sessions: ReturnType<typeof openSessions>;
     rejectNextLogin(): void;
+    switchAccount(): void;
     writes: string[];
   };
 }>({
@@ -55,6 +56,7 @@ const test = base.extend<{
       expect(issueId).toBe(41);
       const writes: string[] = [];
       let reject = false;
+      let subject = "first";
       let next = "/";
       const key = join(root, "tls.key");
       const cert = join(root, "tls.crt");
@@ -107,7 +109,12 @@ const test = base.extend<{
                 throw new GoogleLoginError("denied", next);
               }
               return {
-                human: { kind: "human", issuer: "issuer", sub: "subject" },
+                human: { kind: "human", issuer: "issuer", sub: subject },
+                viewer: {
+                  email: subject + "@example.test",
+                  name: null,
+                  picture: null,
+                },
                 next,
               };
             },
@@ -139,6 +146,9 @@ const test = base.extend<{
           writes,
           rejectNextLogin() {
             reject = true;
+          },
+          switchAccount() {
+            subject = "second";
           },
         });
         expect(errors).toEqual([]);
@@ -246,7 +256,9 @@ async function signIn(page: Page, destination: string) {
     "/auth/google/start?next=" + encodeURIComponent(destination),
   );
   await action.click();
-  await expect(page).toHaveURL(new URL(destination, page.url()).href);
+  const expected =
+    destination === "/" ? "/?scope=all&status=unresolved" : destination;
+  await expect(page).toHaveURL(new URL(expected, page.url()).href);
   if (destination === listPath) {
     await expect(page.locator('a[href*="issue="]').first()).toBeVisible();
   } else if (destination === "/") {
@@ -269,6 +281,92 @@ for (const transport of ["BroadcastChannel", "storage"]) {
           });
         });
       }
+    });
+
+    test("T03 · account switch clears both tabs before the new account loads without replay", async ({
+      page,
+      context,
+      operator,
+    }) => {
+      const { origin, writes } = operator;
+      await page.goto(origin + eventPath);
+      await signIn(page, eventPath);
+      await page.evaluate(() =>
+        sessionStorage.setItem(
+          "sentrybox.project-create.v1.pending",
+          "previous",
+        ),
+      );
+      await page.reload();
+      await expect(evidence(page)).toBeVisible();
+      expect(
+        await page.evaluate(
+          () =>
+            sessionStorage.getItem("sentrybox.project-create.v1.pending") ===
+            "previous",
+        ),
+      ).toBe(true);
+      await page.evaluate(() => {
+        localStorage.setItem("sentrybox.v1.live", "previous");
+      });
+      const mutation = Promise.withResolvers<void>();
+      const release = Promise.withResolvers<void>();
+      let attempts = 0;
+      await page.route("**/api/issues/41/resolve", async (route) => {
+        attempts++;
+        mutation.resolve();
+        await release.promise;
+        await route.fulfill({
+          status: 403,
+          headers: { "x-csrf-refresh": "required" },
+        });
+      });
+      await page.getByRole("button", { name: "Resolve", exact: true }).click();
+      await mutation.promise;
+      const next = await context.newPage();
+      await next.goto(origin + "/login");
+      await next.evaluate(() =>
+        sessionStorage.setItem(
+          "sentrybox.project-create.v1.pending",
+          "previous",
+        ),
+      );
+      operator.switchAccount();
+      const wasClean: boolean[] = [];
+      await next.route("**/api/projects", async (route) => {
+        wasClean.push(
+          await next.evaluate(
+            () =>
+              localStorage.getItem("sentrybox.v1.live") !== "previous" &&
+              !sessionStorage.getItem("sentrybox.project-create.v1.pending"),
+          ),
+        );
+        await route.continue();
+      });
+      try {
+        await signIn(next, "/");
+      } finally {
+        release.resolve();
+      }
+      expect(wasClean[0]).toBe(true);
+      await expect(page).toHaveURL(origin + "/?scope=all&status=unresolved");
+      await expect(evidence(page)).toHaveCount(0);
+      for (const tab of [page, next]) {
+        await expect(
+          tab.getByRole("navigation", { name: "Projects" }),
+        ).toBeVisible();
+        expect(
+          await tab.evaluate(async () => {
+            const session = await (await fetch("/auth/session")).json();
+            return (
+              session.viewer?.email === "second@example.test" &&
+              !sessionStorage.getItem("sentrybox.project-create.v1.pending")
+            );
+          }),
+        ).toBe(true);
+      }
+      expect(attempts).toBe(1);
+      expect(writes).toEqual([]);
     });
 
     test("401 during a write returns each tab to its own occurrence without replay", async ({

@@ -31,6 +31,24 @@ declare module "fastify" {
 }
 
 const SESSION = "__Host-sentrybox";
+const ACCOUNT_SWITCH = "__Host-sentrybox-switch";
+
+// A document can check continuity across server restarts without learning
+// the cookie or sending a CSRF token on reads. This value never grants access.
+function sessionView(id: string): string {
+  return createHmac("sha256", id)
+    .update("sentrybox:document")
+    .digest("base64url");
+}
+
+function switchCookie(clear: boolean): string {
+  return (
+    ACCOUNT_SWITCH +
+    (clear ? "=; Max-Age=0" : "=1") +
+    "; Path=/; Secure; HttpOnly; SameSite=Lax"
+  );
+}
+
 const ANONYMOUS = new Set([
   "/login",
   "/auth/google/start",
@@ -256,6 +274,15 @@ export function installAuth(app: FastifyInstance, auth: AuthRuntime): void {
       return deny(reply, 401);
     }
     if (listener !== "operator") return deny(reply, 403);
+    const view = request.headers["x-session-view"];
+    if (view !== undefined && view !== sessionView(id)) {
+      reply.header("x-session-changed", "1");
+      return deny(reply, 403);
+    }
+    if (route === "/auth/session" && cookie(request, ACCOUNT_SWITCH) === "1") {
+      reply.header("set-cookie", switchCookie(true));
+      reply.header("x-session-changed", "1");
+    }
     if (request.method !== "GET" && request.method !== "HEAD") {
       if (request.headers.origin !== origin) return deny(reply, 403);
       if (
@@ -278,6 +305,7 @@ export function installAuth(app: FastifyInstance, auth: AuthRuntime): void {
     ids.set(request, id);
     delete request.headers.cookie;
     delete request.headers["x-csrf-token"];
+    delete request.headers["x-session-view"];
   });
 
   if (listener !== "operator") return;
@@ -315,7 +343,11 @@ export function installAuth(app: FastifyInstance, auth: AuthRuntime): void {
         new URL(request.url, origin),
         cookie(request, GOOGLE_TRANSACTION_COOKIE) ?? "",
       );
+      const previousId = cookie(request, SESSION);
+      const previous = previousId ? sessions.read(previousId) : null;
       const id = sessions.issue(human.issuer, human.sub, viewer);
+      if (previous?.issuer !== human.issuer || previous.sub !== human.sub)
+        reply.header("set-cookie", switchCookie(false));
       return reply
         .header("set-cookie", sessionCookie(id))
         .redirect(loginDestination(next), 303);
@@ -323,8 +355,9 @@ export function installAuth(app: FastifyInstance, auth: AuthRuntime): void {
       return recovery(reply, error);
     }
   });
-  app.get("/auth/session", async (request) => {
+  app.get("/auth/session", async (request, reply) => {
     const id = ids.get(request)!;
+    reply.header("x-session-view", sessionView(id));
     let viewer: Viewer | null;
     try {
       viewer = sessions.viewer(id);

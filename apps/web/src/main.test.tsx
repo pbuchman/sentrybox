@@ -262,6 +262,137 @@ it("refreshes stale CSRF for the next deliberate action without replaying the fi
   );
   expect(onExpired).not.toHaveBeenCalled();
 });
+it.each(["read", "refresh"] as const)(
+  "T03 · a changed session on %s invalidates the old tab before returning new data without replay",
+  async (step) => {
+    const view = "a".repeat(43);
+    const send = vi
+      .fn<typeof fetch>()
+      .mockResolvedValueOnce(
+        Response.json(
+          { mode: "google", csrf, viewer },
+          { headers: { "x-session-view": view } },
+        ),
+      );
+    if (step === "refresh")
+      send.mockResolvedValueOnce(
+        new Response(null, {
+          status: 403,
+          headers: { "x-csrf-refresh": "required" },
+        }),
+      );
+    send.mockResolvedValueOnce(
+      new Response(null, {
+        status: 403,
+        headers: { "x-session-changed": "1" },
+      }),
+    );
+    vi.stubGlobal("fetch", send);
+    const closed = vi.fn();
+    const transport = browser(closed);
+    await transport.bootstrap();
+    localStorage.setItem("sentrybox.v1.live", "previous");
+    sessionStorage.setItem("sentrybox.project-create.v1.pending", "previous");
+    const path = step === "read" ? "/api/projects" : "/api/issues/1/resolve";
+    await expect(
+      transport(path, { method: step === "read" ? "GET" : "POST" }),
+    ).rejects.toThrow();
+    expect(closed).toHaveBeenCalledExactlyOnceWith("changed");
+    expect(transport.invalidated.aborted).toBe(true);
+    expect(transport.viewer()).toBeNull();
+    expect(localStorage.length).toBe(0);
+    expect(sessionStorage.length).toBe(0);
+    await expect(transport("/api/projects")).rejects.toThrow();
+    expect(send.mock.calls.map(([url]) => url)).toEqual(
+      step === "read"
+        ? ["/auth/session", path]
+        : ["/auth/session", path, "/auth/session"],
+    );
+    for (const [, init] of send.mock.calls.slice(1))
+      expect(new Headers(init?.headers).get("x-session-view") === view).toBe(
+        true,
+      );
+  },
+);
+
+it.each([false, true])(
+  "T03 · stale logout (all=%s) cannot refresh or retry against the new session",
+  async (all) => {
+    const view = "a".repeat(43);
+    const send = vi
+      .fn<typeof fetch>()
+      .mockResolvedValueOnce(
+        Response.json(
+          { mode: "google", csrf, viewer },
+          { headers: { "x-session-view": view } },
+        ),
+      )
+      .mockResolvedValueOnce(
+        new Response(null, {
+          status: 403,
+          headers: { "x-session-changed": "1" },
+        }),
+      );
+    vi.stubGlobal("fetch", send);
+    const closed = vi.fn();
+    const transport = browser(closed);
+    await transport.bootstrap();
+    await expect(transport.logout(all)).rejects.toThrow();
+    expect(transport.viewer()).toBeNull();
+    expect(
+      new Headers(send.mock.calls[1]![1]?.headers).get("x-session-view") ===
+        view,
+    ).toBe(true);
+    expect(closed).toHaveBeenCalledExactlyOnceWith("changed");
+    await expect(transport.logout(all)).rejects.toThrow();
+    expect(send.mock.calls.map(([url]) => url)).toEqual([
+      "/auth/session",
+      all ? "/auth/logout-all" : "/auth/logout",
+    ]);
+    expect(localStorage.length).toBe(0);
+  },
+);
+
+it("T03 · a refreshed bootstrap never adopts another login in the existing tab", async () => {
+  const send = vi
+    .fn<typeof fetch>()
+    .mockResolvedValueOnce(
+      Response.json(
+        { mode: "google", csrf, viewer },
+        { headers: { "x-session-view": "a".repeat(43) } },
+      ),
+    )
+    .mockResolvedValueOnce(
+      new Response(null, {
+        status: 403,
+        headers: { "x-csrf-refresh": "required" },
+      }),
+    )
+    .mockResolvedValueOnce(
+      Response.json(
+        {
+          mode: "google",
+          csrf: "b".repeat(43),
+          viewer: { ...viewer, email: "other@example.test" },
+        },
+        { headers: { "x-session-view": "b".repeat(43) } },
+      ),
+    );
+  vi.stubGlobal("fetch", send);
+  const closed = vi.fn();
+  const transport = browser(closed);
+  await transport.bootstrap();
+  await expect(
+    transport("/api/issues/1", { method: "DELETE" }),
+  ).rejects.toThrow();
+  expect(transport.viewer()).toBeNull();
+  expect(closed).toHaveBeenCalledExactlyOnceWith("changed");
+  expect(send.mock.calls.map(([url]) => url)).toEqual([
+    "/auth/session",
+    "/api/issues/1",
+    "/auth/session",
+  ]);
+});
 it("aborts pending downloads, clears private data and stops late reads after a polling 401", async () => {
   const late = Promise.withResolvers<Response>();
   const send = vi
