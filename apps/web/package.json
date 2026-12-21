@@ -11,8 +11,6 @@
     "react-dom": "19.3.1"
   },
   "devDependencies": {
-    "@playwright/test": "1.65.2",
-    "@sentry/react": "8.55.0",
     "@testing-library/react": "16.3.3",
     "@testing-library/user-event": "14.6.15",
     "@types/react": "19.3.3",
@@ -26,7 +24,6 @@
     "lint": "pnpm --dir ../.. exec eslint apps/web",
     "test": "pnpm --dir ../.. exec vitest run --config vitest.workspace.ts --project @sentrybox/web",
     "build": "pnpm --dir ../.. exec tsc --build apps/web/tsconfig.json && pnpm exec vite build",
-    "dev": "pnpm exec vite",
-    "e2e": "pnpm exec playwright test --project=chromium"
+    "dev": "pnpm exec vite"
   }
 }
