@@ -41,7 +41,7 @@ error_hub_provision_image_admitted() { [[ "${scenario}" != wrong_release ]]; }
 error_hub_select_project_config() { :; }
 error_hub_docker_compose() { printf '%s\n' "${fixture_container}"; }
 python3() { cat >/dev/null; [[ "${scenario}" != authority_mounted ]]; }
-curl() { :; }
+error_hub_probe_ready() { [[ "$1" == "${ERROR_HUB_STATE_PRIVATE_ORIGIN}" ]]; }
 docker() {
   case "$1 $2" in
     "image inspect") printf '%s\n' "${image}" ;;

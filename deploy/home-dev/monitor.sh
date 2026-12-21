@@ -202,9 +202,14 @@ read_backup_state() {
   BACKUP_LOCAL_SCRUB_STATUS="${local_scrub_status}"
 }
 
+if ! error_hub_require_probe_header monitor; then
+  emit_monitor_result 3 'SentryBox operational alert' 'monitor_credential_invalid'
+  exit 1
+fi
+readonly monitor_header="@${error_hub_probe_directory}/monitor.header"
 alerts=()
 ready_status="000"
-if ready_status="$(curl --silent --show-error --output /dev/null --write-out '%{http_code}' \
+if ready_status="$(curl --disable --noproxy '*' --header "${monitor_header}" --silent --show-error --output /dev/null --write-out '%{http_code}' \
   --max-time 10 "${private_origin}/health/ready")"; then
   :
 fi
@@ -216,7 +221,7 @@ metrics_available=1
 metrics_curl_status=0
 if (
   ulimit -f "$((metrics_max_bytes / 1024))"
-  curl --silent --show-error --fail --max-time 10 \
+  curl --disable --noproxy '*' --header "${monitor_header}" --silent --show-error --fail --max-time 10 \
     --max-filesize "${metrics_max_bytes}" "${private_origin}/metrics"
 ) >"${metrics_file}"; then
   metrics_file_bytes="$(stat -c '%s' "${metrics_file}")"

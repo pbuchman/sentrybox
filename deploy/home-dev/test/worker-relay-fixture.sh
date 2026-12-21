@@ -14,7 +14,8 @@ readonly key=/fixture/test.key
 [[ "${1:-}" == prepare || -f /.dockerenv ]]
 
 prepare() {
-  install -d -m 0700 /etc/sentrybox
+  install -d -m 0700 /etc/sentrybox /etc/sentrybox/probes
+  (umask 077; printf 'Authorization: Bearer %043d\n' 0 >/etc/sentrybox/probes/probe-worker.header)
   printf 'SENTRYBOX_WORKER_RELAY_TARGET=%s:18442\n' "${hostname}" >/etc/sentrybox/worker-relay.env
   chmod 0600 /etc/sentrybox/worker-relay.env
   cat >/etc/systemd/system/relay-fixture-bridge.service <<'UNIT'
@@ -130,6 +131,10 @@ PYTHON
 }
 
 verify() {
+  # Docker gives this disposable container a private /run tmpfs. Let the
+  # systemd credential helper publish its mount into the unit namespace.
+  [[ "$(findmnt -no FSTYPE /run)" == tmpfs ]]
+  mount --make-shared /run
   systemd --version | sed -n '1p' | grep -E '^systemd 255 '
   wait_until systemctl is-active --quiet relay-fixture-bridge.service
   local bridge_device
@@ -165,6 +170,9 @@ import sys
 
 class Worker(BaseHTTPRequestHandler):
     def do_GET(self):
+        if self.path == "/health/ready" and self.headers.get("Authorization") != "Bearer " + "0" * 43:
+            self.send_error(401)
+            return
         self.send_response(200)
         self.end_headers()
         if self.path == "/health/ready":

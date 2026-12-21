@@ -1,5 +1,10 @@
 # Code Agent automation acceptance
 
+**Google profile upgrade** — The legacy `verify-code-agent-flow.mjs` steps
+below cannot authenticate to Home Dev. Do not start a live run with them.
+Use the [consumer acceptance matrix](network-exposure.md#consumer-acceptance-matrix)
+and keep automation disabled until the actual clients pass.
+
 This runbook proves the development-only SentryBox automation path before any
 production webhook destination is enabled. It uses one deterministic issue per
 operator-chosen run ID and the real `@sentry/node@8.55.0` SDK.

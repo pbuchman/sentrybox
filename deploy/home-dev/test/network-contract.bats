@@ -12,6 +12,23 @@ setup() {
   export FAKE_SERVE_STATE="${fixture_directory}/serve-applied"
   export FAKE_CALL_LOG="${fixture_directory}/calls.log"
   export FAKE_CURL_EXIT_STATUS=0
+  export ERROR_HUB_TEST_MODE=1
+  ERROR_HUB_TEST_ROOT="$(mktemp -d /tmp/sentrybox-network.XXXXXX)"
+  export ERROR_HUB_TEST_ROOT
+  mkdir -p "${ERROR_HUB_TEST_ROOT}/etc/sentrybox/probes"
+  printf 'Authorization: Bearer %043d\n' 0 >"${ERROR_HUB_TEST_ROOT}/etc/sentrybox/probes/probe-operator.header"
+  # This suite also runs as a non-root user on macOS. Linux Bats exercises
+  # the real root ownership and mode checks in the deploy suite.
+  cat >"${fake_bin}/stat" <<'SCRIPT'
+#!/usr/bin/env bash
+case "$2" in
+  '%a:%u:%g') echo 700:0:0 ;;
+  '%a:%u:%g:%h') echo 600:0:0:1 ;;
+  '%s') echo 66 ;;
+  *) exec /usr/bin/stat "$@" ;;
+esac
+SCRIPT
+  chmod +x "${fake_bin}/stat"
   export ERROR_HUB_TAILSCALE_BIN="${fake_bin}/tailscale"
   export ERROR_HUB_SUDO_BIN="${fake_bin}/sudo"
   export ERROR_HUB_CURL_BIN="${fake_bin}/curl"
@@ -69,7 +86,12 @@ SCRIPT
 #!/usr/bin/env bash
 set -euo pipefail
 printf 'curl %s\n' "$*" >>"${FAKE_CALL_LOG}"
-exit "${FAKE_CURL_EXIT_STATUS}"
+if [[ "${*: -1}" == https://* && "${FAKE_CURL_EXIT_STATUS}" != 0 ]]; then exit "${FAKE_CURL_EXIT_STATUS}"; fi
+if [[ "$*" == *"--header @${ERROR_HUB_TEST_ROOT}/etc/sentrybox/probes/probe-operator.header "* ]]; then
+  printf 200
+else
+  printf '%s' "${FAKE_ANONYMOUS_STATUS:-401}"
+fi
 SCRIPT
 
   chmod +x "${ERROR_HUB_SUDO_BIN}" "${ERROR_HUB_TAILSCALE_BIN}" "${ERROR_HUB_CURL_BIN}"
@@ -77,7 +99,7 @@ SCRIPT
 
 teardown() {
   docker rm --force "${maintenance_container_name}" >/dev/null 2>&1 || true
-  rm -rf "${fixture_directory}"
+  rm -rf "${fixture_directory}" "${ERROR_HUB_TEST_ROOT}"
 }
 
 write_exact_serve_mapping() {
@@ -86,7 +108,7 @@ write_exact_serve_mapping() {
 }
 
 run_tailscale_setup() {
-  run "${repository_root}/deploy/home-dev/configure-tailscale.sh"
+  PATH="${fake_bin}:${PATH}" run "${repository_root}/deploy/home-dev/configure-tailscale.sh"
 }
 
 @test "Tailscale Serve derives the private origin from Self.DNSName" {
@@ -117,6 +139,14 @@ run_tailscale_setup() {
   [[ "${output}" == *"required private proxy"* ]]
   grep -Fx "serve apply" "${FAKE_CALL_LOG}"
   grep -Fx "serve rollback" "${FAKE_CALL_LOG}"
+}
+
+@test "an anonymous runtime cannot acquire a new Serve mapping" {
+  export FAKE_ANONYMOUS_STATUS=200
+  run_tailscale_setup
+  [ "${status}" -ne 0 ]
+  ! grep -Fq "serve apply" "${FAKE_CALL_LOG}"
+  ! grep -Fq ".header" "${FAKE_CALL_LOG}"
 }
 
 @test "a failed readiness probe rolls back a newly created Serve mapping" {

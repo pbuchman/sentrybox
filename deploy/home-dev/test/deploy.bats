@@ -34,6 +34,10 @@ setup() {
   chown 1000:1000 "${fixture_root}/var/lib/sentrybox/auth" "${fixture_root}/var/lib/sentrybox/sessions"
   umask 077
   : >"${ERROR_HUB_COMMAND_LOG}"
+  install -d -m 0700 "${fixture_root}/etc/sentrybox" "${fixture_root}/etc/sentrybox/probes"
+  for probe in monitor probe-operator probe-worker; do
+    printf 'Authorization: Bearer %043d\n' 0 >"${fixture_root}/etc/sentrybox/probes/${probe}.header"
+  done
 
   cp "${repository_root}/deploy/home-dev/compose.yaml" \
     "${fixture_root}/opt/sentrybox-control/current/deploy/home-dev/compose.yaml"
@@ -125,6 +129,20 @@ EOF
   cat >"${fixture_root}/fake-bin/docker" <<'EOF'
 #!/bin/sh
 printf 'docker ERROR_HUB_IMAGE=%s %s\n' "${ERROR_HUB_IMAGE:-}" "$*" >>"${ERROR_HUB_COMMAND_LOG}"
+case "$*" in
+  *sentrybox-check=intake-recovery-schema*)
+    [ "${ERROR_HUB_FAKE_RECOVERY_SCHEMA_FAIL:-0}" = 0 ]
+    exit ;;
+  *"--name sentrybox-intake-recovery"*) printf '%064d\n' 7; exit 0 ;;
+  *sentrybox-check=auth-config*)
+    cat >/dev/null
+    if [ "${ERROR_HUB_FAKE_LEGACY_AUTH:-0}" = 1 ]; then exit 1; fi
+    if [ "${ERROR_HUB_FAKE_AUTH_DRIFT:-0}" = 1 ]; then
+      [ ! -e "${ERROR_HUB_FAKE_STATE}/validated-auth" ] || exit 1
+      : >"${ERROR_HUB_FAKE_STATE}/validated-auth"
+    fi
+    exit 0 ;;
+esac
 case "$1 $2 $3" in
   "info  "|"compose version ") exit 0 ;;
 esac
@@ -341,6 +359,15 @@ if [ "${ERROR_HUB_FAKE_READINESS_FAIL:-0}" = 1 ]; then
   [ -f "${ERROR_HUB_FAKE_STATE}/compose-up-count" ] && count="$(cat "${ERROR_HUB_FAKE_STATE}/compose-up-count")"
   [ "${count}" -eq 1 ] && exit 22
 fi
+case "$*" in
+  *127.0.0.1:814[12]/health/ready)
+    case "$*" in
+      *"@"/*/probe-operator.header*8141/*|*"@"/*/probe-worker.header*8142/*) printf '200' ;;
+      *"@"*) exit 1 ;;
+      *) printf '%s' "${ERROR_HUB_ANONYMOUS_STATUS:-401}" ;;
+    esac
+    exit 0 ;;
+esac
 headers_file=''
 output_file=''
 request_method='GET'
@@ -355,12 +382,6 @@ while [ "$#" -gt 0 ]; do
   esac
 done
 case "${request_url}" in
-  http://127.0.0.1:8141/health/ready)
-    if [ "${ERROR_HUB_CONTROL_ONLY_FIXTURE:-0}" = 1 ]; then
-      printf '%s\n' '{"status":"ready"}'
-      exit 0
-    fi
-    ;;
   http://127.0.0.1:9003/github/workflow-run)
     count_file="${ERROR_HUB_FAKE_STATE}/webhook-probe-count"
     count=0
@@ -842,6 +863,7 @@ EOF
 
 @test "install creates only the canonical Home Dev application paths with restrictive permissions" {
   # This install runs before the protected authentication directories are provisioned.
+  rm -r "${fixture_root}/etc/sentrybox/probes"
   rmdir "${fixture_root}/var/lib/sentrybox/auth" "${fixture_root}/var/lib/sentrybox/sessions"
 
   run "${repository_root}/deploy/home-dev/install.sh" \
@@ -1340,6 +1362,9 @@ EOF
   run bash -c ". '${repository_root}/deploy/home-dev/common.sh'; error_hub_health_checks '${ERROR_HUB_PRIVATE_ORIGIN}' '${image}'"
 
   [ "${status}" -eq 0 ]
+  grep -F -- "--header @${fixture_root}/etc/sentrybox/probes/probe-operator.header" "${ERROR_HUB_COMMAND_LOG}" | grep -F '8141/health/ready'
+  grep -F -- "--header @${fixture_root}/etc/sentrybox/probes/probe-worker.header" "${ERROR_HUB_COMMAND_LOG}" | grep -F '8142/health/ready'
+  ! grep -E 'Authorization: Bearer|\.header .*8140|\.header .*errors.intexuraos.cloud' "${ERROR_HUB_COMMAND_LOG}"
   run grep -F 'OPTIONS --header Host: errors.intexuraos.cloud' \
     "${ERROR_HUB_COMMAND_LOG}"
   [ "${status}" -eq 0 ]
@@ -1748,6 +1773,85 @@ PYTHON
   [[ "${output}" == *"Live data was preserved"* ]]
   [ "$(read_events)" = 'original,post-snapshot-event' ]
   ! grep -Eq 'rollback-restore|validate-checkpoint| stop --timeout 30 sentrybox' "${ERROR_HUB_COMMAND_LOG}"
+}
+
+@test "credential drift after preflight leaves the running image and intake untouched" {
+  write_runtime_state
+  export ERROR_HUB_FAKE_AUTH_DRIFT=1
+  run "${repository_root}/deploy/home-dev/deploy.sh"
+  [ "${status}" -ne 0 ]
+  [ "$(grep -c 'sentrybox-check=auth-config' "${ERROR_HUB_COMMAND_LOG}")" = 2 ]
+  ! grep -E ' up -d | stop --timeout|rollback-restore' "${ERROR_HUB_COMMAND_LOG}"
+  [ ! -e "${fixture_root}/var/lib/sentrybox-deploy/deploy-routing.pending" ]
+  cmp "${repository_root}/deploy/home-dev/caddy-sentrybox.caddy" "${fixture_root}/etc/caddy/Caddyfile.d/sentrybox.caddy"
+}
+
+@test "rollback rejects unauthenticated images before touching live intake or provisioning" {
+  write_runtime_state
+  cp "${fixture_root}/var/lib/sentrybox-deploy/current.env" "${fixture_root}/var/lib/sentrybox-deploy/previous.env"
+  export ERROR_HUB_FAKE_LEGACY_AUTH=1
+  run "${repository_root}/deploy/home-dev/rollback.sh"
+  [ "${status}" -ne 0 ]
+  grep -F 'sentrybox-check=auth-config' "${ERROR_HUB_COMMAND_LOG}"
+  ! grep -E 'provision-pause| up -d | stop --timeout|rollback-restore' "${ERROR_HUB_COMMAND_LOG}"
+}
+
+@test "intake-only recovery requires a pending failed switch and an idle compatible database" {
+  write_runtime_state
+  recovery="${repository_root}/deploy/home-dev/rollback.sh"
+  printf 'fixture' >"${fixture_root}/var/lib/sentrybox/data/error-hub.sqlite"
+  run "${recovery}" --intake-only
+  [ "${status}" -ne 0 ]
+  touch "${fixture_root}/var/lib/sentrybox-deploy/deploy-routing.pending"
+  export ERROR_HUB_FAKE_PORTS_BUSY=1
+  run "${recovery}" --intake-only
+  [ "${status}" -ne 0 ]
+  unset ERROR_HUB_FAKE_PORTS_BUSY
+  export ERROR_HUB_FAKE_RECOVERY_SCHEMA_FAIL=1
+  run "${recovery}" --intake-only
+  [ "${status}" -ne 0 ]
+  grep -F 'sentrybox-check=intake-recovery-schema' "${ERROR_HUB_COMMAND_LOG}"
+  ! grep -E 'run --detach| stop | up -d |rollback-restore' "${ERROR_HUB_COMMAND_LOG}"
+}
+
+@test "explicit intake-only recovery publishes only public ingestion and never reopens private services" {
+  write_runtime_state
+  printf 'fixture' >"${fixture_root}/var/lib/sentrybox/data/error-hub.sqlite"
+  touch "${fixture_root}/var/lib/sentrybox-deploy/deploy-routing.pending"
+  before="$(sha256sum "${fixture_root}/var/lib/sentrybox-deploy/current.env")"
+  export ERROR_HUB_FAKE_LEGACY_AUTH=1
+  run "${repository_root}/deploy/home-dev/rollback.sh" --intake-only
+  [ "${status}" -eq 0 ]
+  launch="$(grep -F -- '--name sentrybox-intake-recovery' "${ERROR_HUB_COMMAND_LOG}")"
+  [[ "${launch}" == *"--publish 127.0.0.1:8140:8080 "* ]]
+  [[ "${launch}" == *"--env ERROR_HUB_PRIVATE_HOST=127.0.0.1 "* ]]
+  [[ "${launch}" != *"ERROR_HUB_WORKER_PORT="* && "${launch}" != *"--publish "*"--publish "* ]]
+  [[ "${launch}" != *"/sessions"* && "${launch}" != *"/auth"* && "${launch}" != *"project-provision"* ]]
+  ! grep -E ' up -d |rollback-restore|provision-pause|control.mjs reopen|AUTH_MODE=local' "${ERROR_HUB_COMMAND_LOG}"
+  grep -F 'synthetic-verify' "${ERROR_HUB_COMMAND_LOG}"
+  [ "${before}" = "$(sha256sum "${fixture_root}/var/lib/sentrybox-deploy/current.env")" ]
+  [ -f "${fixture_root}/var/lib/sentrybox-deploy/deploy-routing.pending" ]
+}
+
+@test "preflight rejects loose or malformed credentials before application replacement" {
+  image="ghcr.io/pbuchman/sentrybox@sha256:$(printf 'a%.0s' $(seq 1 64))"
+  header="${fixture_root}/etc/sentrybox/probes/probe-operator.header"
+  chmod 0644 "${header}"
+  run "${repository_root}/deploy/home-dev/preflight.sh" "${image}"
+  [ "${status}" -ne 0 ]
+  chmod 0600 "${header}"
+  printf 'Injected: bad\n' >>"${header}"
+  run "${repository_root}/deploy/home-dev/preflight.sh" "${image}"
+  [ "${status}" -ne 0 ]
+  ! grep -F 'sentrybox-check=auth-config' "${ERROR_HUB_COMMAND_LOG}"
+}
+
+@test "release checks reject private listeners with anonymous readiness" {
+  image="ghcr.io/pbuchman/sentrybox@sha256:$(printf 'a%.0s' $(seq 1 64))"
+  export ERROR_HUB_ANONYMOUS_STATUS=200
+  run bash -c ". '${repository_root}/deploy/home-dev/common.sh'; error_hub_health_checks '${ERROR_HUB_PRIVATE_ORIGIN}' '${image}'"
+  [ "${status}" -ne 0 ]
+  ! grep -F '.header' "${ERROR_HUB_COMMAND_LOG}"
 }
 
 @test "operator rollback uses the locally recorded previous release and the protected Compose" {
@@ -2972,7 +3076,6 @@ commit_candidate_and_repeat_request() {
 @test "mixed runtime reload validates the exact image before forcibly remounting the manifest" {
   write_runtime_state
   touch "${fixture_root}/var/lib/sentrybox-deploy/deployment.lock"
-  mkdir -m 0755 "${fixture_root}/etc/sentrybox"
   chmod 0755 "${fixture_root}/etc"
   mixed="${fixture_root}/etc/sentrybox/mixed-projects.json"
   printf '{"version":3}\n' >"${mixed}"
@@ -2991,7 +3094,6 @@ commit_candidate_and_repeat_request() {
 @test "bad mixed manifest ownership blocks startup but cannot prevent bounded stop" {
   write_runtime_state
   touch "${fixture_root}/var/lib/sentrybox-deploy/deployment.lock"
-  mkdir -m 0755 "${fixture_root}/etc/sentrybox"
   mixed="${fixture_root}/etc/sentrybox/mixed-projects.json"
   touch "${mixed}"
   chmod 0666 "${mixed}"
@@ -3005,7 +3107,6 @@ commit_candidate_and_repeat_request() {
 @test "manual mixed rollback refuses an incompatible previous image before any runtime or database change" {
   write_runtime_state
   cp -p "${fixture_root}/var/lib/sentrybox-deploy/current.env" "${fixture_root}/var/lib/sentrybox-deploy/previous.env"
-  mkdir -m 0755 "${fixture_root}/etc/sentrybox"
   chmod 0755 "${fixture_root}/etc"
   mixed="${fixture_root}/etc/sentrybox/mixed-projects.json"
   printf '{"version":3}\n' >"${mixed}"
@@ -3023,7 +3124,6 @@ commit_candidate_and_repeat_request() {
   previous_image="${image}"
   sha_before="$(sha256sum "${fixture_root}/var/lib/sentrybox-deploy/current.env")"
   printf 'live-database\n' >"${fixture_root}/var/lib/sentrybox/data/error-hub.sqlite"
-  mkdir -m 0755 "${fixture_root}/etc/sentrybox"
   chmod 0755 "${fixture_root}/etc"
   mixed="${fixture_root}/etc/sentrybox/mixed-projects.json"
   printf '{"version":3}\n' >"${mixed}"
@@ -3055,7 +3155,6 @@ commit_candidate_and_repeat_request() {
 @test "failed protected mixed remount stops the unhealthy candidate and retains maintenance routing" {
   write_runtime_state
   touch "${fixture_root}/var/lib/sentrybox-deploy/deployment.lock"
-  mkdir -m 0755 "${fixture_root}/etc/sentrybox"
   chmod 0755 "${fixture_root}/etc"
   mixed="${fixture_root}/etc/sentrybox/mixed-projects.json"
   printf '{"version":3}\n' >"${mixed}"
@@ -3078,7 +3177,6 @@ commit_candidate_and_repeat_request() {
 @test "stored mixed binding drift blocks protected remount before Caddy and Compose mutation" {
   write_runtime_state
   touch "${fixture_root}/var/lib/sentrybox-deploy/deployment.lock"
-  mkdir -m 0755 "${fixture_root}/etc/sentrybox"
   chmod 0755 "${fixture_root}/etc"
   mixed="${fixture_root}/etc/sentrybox/mixed-projects.json"
   printf '{"version":3}\n' >"${mixed}"

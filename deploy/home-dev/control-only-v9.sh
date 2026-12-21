@@ -154,9 +154,7 @@ error_hub_require_v9_old_runtime_healthy() {
   eh_identity="$(docker inspect --type container \
     --format '{{.Config.Image}} {{.State.Status}} {{.State.Health.Status}}' "${eh_container}")"
   [[ "${eh_identity}" == "${ERROR_HUB_STATE_IMAGE} running healthy" ]]
-  curl --noproxy '*' --fail --silent --show-error --connect-timeout 2 --max-time 5 \
-    --header "Host: ${ERROR_HUB_STATE_PRIVATE_ORIGIN#https://}" http://127.0.0.1:8141/health/ready \
-    | jq -e '.status == "ready"' >/dev/null
+  error_hub_probe_ready "${ERROR_HUB_STATE_PRIVATE_ORIGIN}"
 }
 
 error_hub_install_v9_control_only() (

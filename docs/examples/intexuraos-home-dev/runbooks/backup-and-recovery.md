@@ -22,6 +22,88 @@ Do not represent disaster recovery as ready until an encrypted external target,
 checksum verification, seven daily generations, and the 23-day backup scrub are
 implemented and restore-tested.
 
+## Login outages and revocation
+
+A Google outage blocks new logins. Existing sessions, authenticated service
+clients and public ingestion operate locally. Leave the Google profile and
+the network restrictions in place. Check local readiness and public delivery
+separately. Recover the private Google configuration through its protected
+source. Revalidate it with the intended image before restarting.
+
+The server checks Workspace membership at login. A departing member's
+existing session may remain valid for seven idle days or thirty days from
+issue. For immediate removal, restrict private ingress, complete Workspace
+offboarding and invalidate **all** operator sessions from an authorized
+host shell. Use the reviewed checkout on stdin and the running container's
+runtime UID. This command consumes no token or cookie argument.
+
+```bash
+sudo docker compose \
+  --file /opt/sentrybox-control/current/deploy/home-dev/compose.yaml \
+  --env-file /var/lib/sentrybox-deploy/current.env \
+  exec -T sentrybox node --input-type=module - \
+  < scripts/admin/revoke-sessions.mjs
+```
+
+Require a successful command and 401 from a previously signed-in browser
+on an API request. Let outstanding login transactions expire (ten minutes)
+under isolation or clear them with a controlled runtime restart. Verify a
+removed account cannot sign in again before reopening access. Revoke
+compromised machine credentials [individually](network-exposure.md#issue-rotate-and-revoke).
+
+The event backup mounts only the data directory and backup staging.
+Exclude the session directory, SQLite sidecars, Google file, machine registry
+and client credentials from event backups. Restore event data through the
+reviewed recovery procedure. Provision a fresh empty runtime-owned `0700`
+sessions directory, recover current protected configuration separately and
+require fresh login. Never restore a session store or a revoked credential.
+A host snapshot does not imply these new files are enrolled.
+
+## Isolated intake recovery
+
+First restrict both operator and worker ingress. Stop the worker relay
+socket and service and restrict both Serve ports to approved recovery paths.
+Hold automated deployments and reboots during manual recovery. Keep working
+public intake in service. Ordinary rollback checks the target image and
+credentials before changing the running service. Pre-auth images cannot
+start through normal rollout, reload or rollback.
+
+If automatic reconciliation failed, the candidate is stopped and Caddy
+retains maintenance routing. Under the deployment lock, the following
+explicit command can resume **intake only** from the last committed
+pre-auth image in `current.env`. Use it only with an outstanding deployment
+recovery marker, after verifying that no other process writes the live
+database. Check that the committed digest is the intended prior image.
+The command refuses an active Compose service, incompatible live schema,
+invalid project bindings or an authentication-capable image.
+
+```bash
+sudo /opt/sentrybox-control/current/deploy/home-dev/rollback.sh --intake-only
+```
+
+The temporary container publishes only `127.0.0.1:8140`. The legacy private
+listener is confined to its own container loopback. There is no worker
+listener, login state or project provisioning mount. It uses live SQLite
+and the existing delivery credentials. It verifies the listener bindings,
+public liveness and synthetic persistence before restoring normal Caddy
+intake. Check an external SDK submission and verify both private paths
+remain unreachable. If any check fails, keep ingress restricted, preserve
+the live database and repair forward with a compatible image.
+
+Recovery leaves the committed release, provisioning fence and pending marker
+in place. The container has no automatic restart. Keep deployment triggers
+on hold until the repaired digest and authenticated clients pass rehearsal.
+In the next controlled window stop only the recovery container, then follow
+the approved release procedure under isolation.
+
+```bash
+sudo docker stop --time 30 sentrybox-intake-recovery
+```
+
+Verify public delivery, private 401 responses, authenticated probes, worker
+scope and real sign-in before restoring normal ingress. A successful normal
+deployment clears the pending marker.
+
 ## Pre-deployment snapshot
 
 For rollback to a control release that predates the worker relay, follow the

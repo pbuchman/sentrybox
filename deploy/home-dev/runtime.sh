@@ -114,9 +114,7 @@ case "${1:-}" in
         printf 'Mounted project manifest differs from the verified host file.\n' >&2
         exit 1
       fi
-      curl --silent --show-error --fail --max-time 10 \
-        --header "Host: ${ERROR_HUB_STATE_PRIVATE_ORIGIN#https://}" \
-        http://127.0.0.1:8141/health/ready >/dev/null
+      error_hub_probe_ready "${ERROR_HUB_STATE_PRIVATE_ORIGIN}"
       error_hub_apply_caddy_fragment "${error_hub_caddy_normal_source}"
       error_hub_verify_and_reopen_project_provision "${ERROR_HUB_STATE_IMAGE}" "${ERROR_HUB_STATE_PRIVATE_ORIGIN}" "${provision_manifest%% *}"
       trap - EXIT HUP INT TERM

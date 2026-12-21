@@ -78,9 +78,17 @@ services:
         - node
         - -e
         - >-
-          const http=require('node:http');const host=new
-          URL(process.env.ERROR_HUB_PRIVATE_ORIGIN).host;const
-          request=http.get({hostname:'127.0.0.1',port:8081,path:'/health/ready',headers:{host}},response=>process.exit(response.statusCode===200?0:1));request.on('error',()=>process.exit(1));request.setTimeout(3000,()=>{request.destroy();process.exit(1)});
+          const fs=require('node:fs'),http=require('node:http');
+          try {
+            const path='/run/sentrybox-auth/probe-operator.token',file=fs.lstatSync(path);
+            if(!file.isFile()||file.uid!==process.getuid()||file.nlink!==1||(file.mode&0o7777)!==0o600||file.size!==44) process.exit(1);
+            const token=fs.readFileSync(path,'utf8');
+            if(!/^[A-Za-z0-9_-]{42}[AEIMQUYcgkosw048]\n$/.test(token)) process.exit(1);
+            const host=new URL(process.env.ERROR_HUB_PRIVATE_ORIGIN).host;
+            const request=http.get({hostname:'127.0.0.1',port:8081,path:'/health/ready',
+            headers:{host,authorization:'Bearer '+token.trimEnd()}},response=>process.exit(response.statusCode===200?0:1));
+            request.on('error',()=>process.exit(1));request.setTimeout(3000,()=>process.exit(1));
+          } catch { process.exit(1); }
       interval: 10s
       timeout: 5s
       retries: 6

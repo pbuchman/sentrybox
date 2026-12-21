@@ -23,9 +23,14 @@ EOF
   chown 0:0 "${fixture_root}/var/lib/sentrybox-deploy/current.env"
   chmod 0600 "${fixture_root}/var/lib/sentrybox-deploy/current.env"
 
+  install -d -m 0700 "${fixture_root}/etc/sentrybox" "${fixture_root}/etc/sentrybox/probes"
+  export ERROR_HUB_TEST_MONITOR_HEADER="${fixture_root}/etc/sentrybox/probes/monitor.header"
+  printf 'Authorization: Bearer %043d\n' 0 >"${ERROR_HUB_TEST_MONITOR_HEADER}"
+  chmod 0600 "${ERROR_HUB_TEST_MONITOR_HEADER}"
   cat >"${fixture_root}/bin/curl" <<'EOF'
 #!/usr/bin/env bash
 set -euo pipefail
+[[ "$1" == "--disable" && "$*" == *"--header @${ERROR_HUB_TEST_MONITOR_HEADER} "* ]] || exit 64
 case "${*: -1}" in
   */health/ready)
     printf '%s\n' "${ERROR_HUB_FAKE_READY_STATUS:-200}"

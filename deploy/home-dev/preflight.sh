@@ -49,38 +49,12 @@ done
 error_hub_require_runtime_environment
 error_hub_require_service_credentials
 
-readonly auth_directory="${error_hub_service_root}/auth"
-readonly session_directory="${error_hub_service_root}/sessions"
-for directory in "${auth_directory}" "${session_directory}"; do
-  if [[ -L "${error_hub_service_root}" || ! -d "${directory}" || -L "${directory}" \
-    || "$(stat -c '%a:%u' "${directory}")" != "700:${runtime_uid}" ]]; then
-    printf 'SentryBox auth and session directories must be runtime-owned directories with mode 0700.\n' >&2
-    exit 1
-  fi
-done
-
 error_hub_require_free_space "${error_hub_service_root}"
 
 docker info >/dev/null
 docker compose version >/dev/null
 
-docker run --rm \
-  --user "${runtime_uid}:${runtime_gid}" \
-  --network none \
-  --read-only \
-  --cap-drop ALL \
-  --security-opt no-new-privileges:true \
-  --label sentrybox-check=auth-config \
-  --mount "type=bind,src=${auth_directory},dst=/run/sentrybox-auth,readonly" \
-  --env ERROR_HUB_AUTH_MODE=google \
-  --env ERROR_HUB_PRIVATE_ORIGIN \
-  --env ERROR_HUB_GOOGLE_CONFIG_FILE=/run/sentrybox-auth/google.json \
-  --env ERROR_HUB_MACHINE_REGISTRY_PATH=/run/sentrybox-auth/machines.json \
-  --env ERROR_HUB_SESSION_PATH=/sessions/sessions.sqlite \
-  --env ERROR_HUB_DATABASE_PATH=/data/error-hub.sqlite \
-  --entrypoint node \
-  "${candidate_image}" \
-  --input-type=module -e 'import { loadAuth } from "./dist/src/auth/config.js"; loadAuth(process.env);' >/dev/null
+error_hub_validate_auth_config "${candidate_image}" "${ERROR_HUB_PRIVATE_ORIGIN}"
 
 listener_output="$(ss -H -ltn 2>/dev/null || true)"
 for port in 8140 8141 8142; do

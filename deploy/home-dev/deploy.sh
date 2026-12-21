@@ -329,10 +329,13 @@ if (( had_previous == 1 )) && [[ -f "${error_hub_database}" ]]; then
   migration_probe=""
 fi
 
+# Credential rotation or a manifest edit may have occurred during backup.
+# A failed final check must not stop the still-running committed image.
+error_hub_prepare_compose_up "${resolved_image}" "${private_origin}"
 deployment_status=0
 : >"${error_hub_routing_pending}"
 runtime_changed=1
-error_hub_compose_up "${resolved_image}" "${private_origin}" || deployment_status=$?
+error_hub_compose_up_prepared "${resolved_image}" "${private_origin}" || deployment_status=$?
 if (( deployment_status == 0 )); then
   error_hub_health_checks "${private_origin}" "${resolved_image}" || deployment_status=$?
 fi
