@@ -617,6 +617,23 @@ describe("bounded queue", () => {
       items[0]!.matchingEventId,
     );
   });
+  it("T11.1 suppresses creation for an empty read-only console even if the API allows it", async () => {
+    window.history.replaceState({}, "", "/");
+    render(
+      <App
+        readOnly
+        api={{
+          ...createFixtureApi(),
+          listProjects: async () => ({ items: [], canCreate: true }),
+        }}
+      />,
+    );
+    await screen.findByRole("heading", { name: "No projects available" });
+    expect(
+      screen.queryByRole("button", { name: /^(New|Create) project$/ }),
+    ).toBeNull();
+    expect(screen.queryByLabelText("Provisioning token")).toBeNull();
+  });
   it("distinguishes no projects from unavailable results and permits an explicit restart after an invalid cursor", async () => {
     const { api, page, rows } = await synthetic();
     window.history.replaceState({}, "", "/");
@@ -628,7 +645,7 @@ describe("bounded queue", () => {
         }}
       />,
     );
-    await screen.findByRole("heading", { name: "No projects yet" });
+    await screen.findByRole("heading", { name: "No projects available" });
     view.unmount();
     window.history.replaceState({}, "", "/?project=intexuraos");
     const operatorIssues = vi

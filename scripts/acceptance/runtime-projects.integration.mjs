@@ -33,6 +33,11 @@ process.stdout.write(eventId);
 `;
 
 async function sdk(fixture, dsn, environment, name) {
+  assert.ok(
+    fixture.ingest.hostname === "127.0.0.1" &&
+      URL.parse(dsn)?.origin === fixture.ingest.origin,
+    "SDK input must target the isolated ingest listener",
+  );
   const child = spawn(
     process.execPath,
     ["--input-type=module", "-e", sdkCapture],
@@ -251,7 +256,7 @@ for (const profile of ["standalone", "mixed"]) {
       assert.equal(preflight.status, 400);
       const again = await call(fixture.operator, "/api/projects", ca, boundary);
       assert.equal(again.status, 200);
-      assert.equal(again.body, response.body);
+      assert.ok(again.body === response.body, "Retry changed the receipt");
       const againReference = await sdk(
         fixture,
         reference,
@@ -263,6 +268,15 @@ for (const profile of ["standalone", "mixed"]) {
       ]);
       const db = openAdminDatabase(fixture.database);
       try {
+        assert.equal(
+          db
+            .prepare(
+              "SELECT count(*) FROM projects p JOIN project_ingest_keys k ON k.project_id=p.id WHERE p.slug=?",
+            )
+            .pluck()
+            .get(project.slug),
+          1,
+        );
         assert.deepEqual(
           db
             .prepare("SELECT state FROM webhook_outbox WHERE project_id=?")
@@ -413,10 +427,10 @@ const webRequire = createRequire(
 );
 
 test(
-  "two already open browsers see UI and CLI projects through one running HTTPS app",
+  "T11 two browsers see UI and CLI projects and the first staging SDK event through one HTTPS app",
   { timeout: 45_000 },
   async (t) => {
-    const { chromium } = webRequire("@playwright/test");
+    const { chromium, expect } = webRequire("@playwright/test");
     const token = randomBytes(32).toString("hex");
     let reference;
     const fixture = await startMixedFixture({
@@ -494,7 +508,7 @@ test(
     assert.equal(answer.status(), 201);
     const uiReceipt = await answer.json();
     await form
-      .getByRole("heading", { name: "Staging ingest is ready" })
+      .getByRole("heading", { name: "Staging project created" })
       .waitFor();
     assert.ok(
       await a
@@ -502,10 +516,14 @@ test(
         .getByText("Joined UI Fixture", { exact: true })
         .count(),
     );
-    assert.equal(
-      await form.getByTestId("project-dsn").textContent(),
-      uiReceipt.ingest.dsn,
+    const receiptVisible = async () =>
+      (await form.getByTestId("project-dsn").textContent()) ===
+      uiReceipt.ingest.dsn;
+    assert.ok(
+      await receiptVisible(),
+      "The displayed DSN must match the receipt",
     );
+    await expect(form.getByText("Waiting for your first event")).toBeVisible();
     const captureFresh = async (label, receipt) => {
       const inventory = await call(
         fixture.operator,
@@ -522,15 +540,37 @@ test(
       assert.deepEqual(issueRows(fixture, id), [
         { project_id: Number(receipt.project.id), environment: "staging" },
       ]);
+      const queue = await call(
+        fixture.operator,
+        `/api/operator/issues?project=${receipt.project.slug}`,
+        ca,
+      );
+      assert.equal(queue.status, 200);
+      const rows = JSON.parse(queue.body).items;
+      assert.equal(rows.length, 1);
+      assert.equal(rows[0].project.slug, receipt.project.slug);
+      assert.equal(rows[0].matchingEventId, id);
+      assert.equal(rows[0].source.environment, "staging");
     };
     await Promise.all([
       captureFresh("UI", uiReceipt),
-      form.getByRole("button", { name: "Done", exact: true }).click(),
       b
         .getByRole("navigation", { name: "Projects" })
         .getByText("Joined UI Fixture", { exact: true })
         .waitFor({ timeout: 2000 }),
     ]);
+
+    await form.getByRole("button", { name: "Check again" }).click();
+    await expect(a.getByText("First event received")).toBeVisible();
+    await expect(
+      form.getByRole("button", { name: "Open project" }),
+    ).toBeEnabled();
+    assert.ok(
+      await receiptVisible(),
+      "Checking the event must keep the receipt open",
+    );
+    await form.getByRole("button", { name: "Done", exact: true }).click();
+    await expect(a.getByTestId("project-dsn")).toHaveCount(0);
 
     await b.bringToFront();
     assert.equal(await b.evaluate(() => document.visibilityState), "visible");

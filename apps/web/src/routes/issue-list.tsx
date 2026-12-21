@@ -53,6 +53,10 @@ import { IssueSelectionToolbar } from "../components/issue-selection-toolbar.js"
 import { AppShell } from "../components/app-shell.js";
 import { FilterBar } from "../components/filter-bar.js";
 import { Icon } from "../components/icons.js";
+import {
+  IntegrationInstructions,
+  useIngestState,
+} from "../components/integration-guide.js";
 import { QuickLook } from "../components/quick-look.js";
 import { IssueRow, type PreviewTarget } from "../components/issue-row.js";
 import { useMedia } from "../components/use-media.js";
@@ -160,6 +164,7 @@ export function IssueList({
     context.scope?.kind === "single" ? context.scope.slug : null;
   const queryProblem = statusProblem(filters) ?? dateProblem(filters);
   const hasActiveProject =
+    Boolean(projects?.length) &&
     context.scope !== null &&
     (filters.has("scope") || filters.has("project")) &&
     queryProblem === null;
@@ -774,6 +779,19 @@ export function IssueList({
     context.reason === "All projects · Read only";
   const hiddenPage =
     loaded.length > 0 && view === "open" && visible.length === 0;
+  const integrationProject =
+    context.scope?.kind === "all" && projects?.length === 1
+      ? projects[0]
+      : context.owner;
+  const { state: ingestState, check } = useIngestState(
+    api,
+    !preview &&
+      !projectNavigation.unavailable &&
+      state?.empty === "retention" &&
+      integrationProject?.enabled
+      ? integrationProject.id
+      : undefined,
+  );
   const showAll = () => {
     const next = new URLSearchParams(filters);
     next.set("status", "all");
@@ -819,7 +837,14 @@ export function IssueList({
             ) : null}
           </div>
         ) : null}
-        {!context.scope ? (
+        {projects.length === 0 ? (
+          !projectNavigation.unavailable && (!context.reason || allReadOnly) ? (
+            <FirstProject
+              headingRef={headingRef}
+              navigation={projectNavigation}
+            />
+          ) : null
+        ) : !context.scope ? (
           <ProjectChooser
             headingRef={headingRef}
             projects={projects}
@@ -984,17 +1009,39 @@ export function IssueList({
                     </button>
                   </>
                 ) : state.empty === "retention" ? (
-                  <>
-                    <h2>No retained events</h2>
-                    <p>Check your integration or choose a different project.</p>
-                    <button
-                      className="button"
-                      type="button"
-                      onClick={() => void refreshResults()}
-                    >
-                      Check again
-                    </button>
-                  </>
+                  ingestState === "checking" ? (
+                    <p role="status">Checking integration…</p>
+                  ) : ingestState === "failed" ? (
+                    <>
+                      <p role="alert">Unable to verify integration</p>
+                      <button className="button" type="button" onClick={check}>
+                        Retry
+                      </button>
+                    </>
+                  ) : (
+                    <>
+                      {ingestState === "waiting" ? (
+                        <>
+                          <h2>Waiting for your first event</h2>
+                          <IntegrationInstructions
+                            key={integrationProject?.id}
+                          />
+                        </>
+                      ) : (
+                        <h2>No retained events</h2>
+                      )}
+                      <button
+                        className="button"
+                        type="button"
+                        onClick={() => {
+                          check();
+                          void refreshResults();
+                        }}
+                      >
+                        Check again
+                      </button>
+                    </>
+                  )
                 ) : state.empty === "resolved" ? (
                   <>
                     <h2>Only resolved issues</h2>
@@ -1177,6 +1224,50 @@ export function IssueList({
   );
 }
 
+function FirstProject({
+  headingRef,
+  navigation,
+}: {
+  readonly headingRef: IssueListProps["headingRef"];
+  readonly navigation: ProjectNavigation;
+}) {
+  const { onCreate, onRetry } = navigation;
+  return (
+    <section className="project-chooser first-project">
+      <Icon name="box" size={42} />
+      <h1 ref={headingRef} tabIndex={-1}>
+        {onCreate ? "Connect your first application" : "No projects available"}
+      </h1>
+      {onCreate ? (
+        <>
+          <p>
+            Create a project for your staging backend, then send a test error.
+            You’ll need a provisioning token from your installation operator.
+          </p>
+          <button
+            type="button"
+            className="button button-primary"
+            onClick={(event) => onCreate(event.currentTarget)}
+          >
+            Create project
+          </button>
+          <IntegrationInstructions />
+        </>
+      ) : (
+        <>
+          <p>
+            Ask your installation operator to create a project, then refresh
+            this list.
+          </p>
+          <button type="button" className="button" onClick={onRetry}>
+            Refresh projects
+          </button>
+        </>
+      )}
+    </section>
+  );
+}
+
 function ProjectChooser({
   headingRef,
   projects,
@@ -1195,30 +1286,23 @@ function ProjectChooser({
       <p>
         Select one project to work on issues, or choose several to compare them.
       </p>
-      {projects.length === 0 ? (
-        <div className="empty-state">
-          <h2>No projects yet</h2>
-          <p>Projects appear here as soon as they are created.</p>
-        </div>
-      ) : (
-        <div className="project-choice-list">
-          {projects.map((project) => (
-            <button
-              key={project.id}
-              type="button"
-              onClick={() => onSelectProject(project.slug)}
-            >
-              <span className="project-avatar" aria-hidden="true">
-                {project.name.slice(0, 1).toUpperCase()}
-              </span>
-              <span>
-                {project.name}
-                {project.enabled ? "" : " (disabled)"}
-              </span>
-            </button>
-          ))}
-        </div>
-      )}
+      <div className="project-choice-list">
+        {projects.map((project) => (
+          <button
+            key={project.id}
+            type="button"
+            onClick={() => onSelectProject(project.slug)}
+          >
+            <span className="project-avatar" aria-hidden="true">
+              {project.name.slice(0, 1).toUpperCase()}
+            </span>
+            <span>
+              {project.name}
+              {project.enabled ? "" : " (disabled)"}
+            </span>
+          </button>
+        ))}
+      </div>
     </section>
   );
 }

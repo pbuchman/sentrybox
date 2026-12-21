@@ -102,7 +102,7 @@ export function AppShell({
               ))}
             </select>
           ) : null}
-          {navigation.onCreate ? (
+          {navigation.onCreate && projects.length > 0 ? (
             <button
               type="button"
               aria-label="New project"

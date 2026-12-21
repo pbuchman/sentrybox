@@ -108,9 +108,6 @@ function Application({
     useState<HTMLButtonElement | null>(null);
   const catalogue = useProjectCatalogue(api);
   const canCreate = !readOnly && catalogue.enabled;
-  useEffect(() => {
-    if (!canCreate) setProjectTrigger(null);
-  }, [canCreate]);
   function applyScope(scope: Scope) {
     const next = scopeParams(scope);
     const slugs = scopeSlugs(scope);
@@ -139,6 +136,7 @@ function Application({
     setProjectTrigger(null);
     requestAnimationFrame(() => {
       if (projectTrigger?.isConnected) projectTrigger.focus();
+      else document.querySelector<HTMLElement>("#main-content h1")?.focus();
     });
   };
   const focusOnRoute = useRef(issueRoute(location) !== null);
@@ -244,9 +242,10 @@ function Application({
           onNavigate={navigate}
         />
       )}
-      {canCreate && projectTrigger !== null ? (
+      {projectTrigger !== null ? (
         <CreateProjectDialog
           api={api}
+          canCreate={canCreate}
           onCreated={catalogue.mergeCreated}
           onDismiss={dismissCreate}
           onOpenProject={(slug) => applyScope({ kind: "single", slug })}

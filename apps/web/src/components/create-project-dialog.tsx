@@ -17,6 +17,7 @@ import {
   type ProjectReceipt,
 } from "../api/project-contract.js";
 import { Icon } from "./icons.js";
+import { IntegrationGuide } from "./integration-guide.js";
 
 const ATTEMPT_PREFIX = "sentrybox.project-create.v1.";
 const UUID =
@@ -26,6 +27,7 @@ const REQUEST_DEADLINE_MS = 15_000;
 
 interface CreateProjectDialogProps {
   readonly api: OperatorApi;
+  readonly canCreate: boolean;
   readonly onCreated: (project: ProjectEntry) => void;
   readonly onDismiss: () => void;
   readonly onOpenProject: (slug: string) => void;
@@ -33,6 +35,7 @@ interface CreateProjectDialogProps {
 
 export function CreateProjectDialog({
   api,
+  canCreate,
   onCreated,
   onDismiss,
   onOpenProject,
@@ -68,6 +71,12 @@ export function CreateProjectDialog({
   const invalidSlug = Boolean(errors.slug && (submitted || slug.length > 0));
   const invalidToken =
     submitted && !pending && !problem && !/^[a-f0-9]{64}$/u.test(token);
+  useLayoutEffect(() => {
+    // A catalogue refresh can disable new submissions while a successful
+    // response is still in flight. Preserve that response until dismissal.
+    if (!canCreate && !pending && !receipt) onDismiss();
+  }, [canCreate, pending, receipt, onDismiss]);
+
   useEffect(() => {
     if (!receipt) return;
     const controller = new AbortController();
@@ -131,7 +140,7 @@ export function CreateProjectDialog({
 
   const submit = async (event: FormEvent<HTMLFormElement>): Promise<void> => {
     event.preventDefault();
-    if (active.current !== null || receipt !== null) return;
+    if (!canCreate || active.current !== null || receipt !== null) return;
 
     setSubmitted(true);
     setProblem(null);
@@ -239,6 +248,11 @@ export function CreateProjectDialog({
           <Icon name="close" />
         </button>
       </div>
+      <ol className="integration-steps" aria-label="Setup steps">
+        <li>Create project</li>
+        <li>Connect application</li>
+        <li>Verify integration</li>
+      </ol>
       {receipt === null ? (
         <form
           className="project-create-form"
@@ -334,7 +348,7 @@ export function CreateProjectDialog({
             <button
               type="submit"
               className="button button-primary"
-              disabled={pending}
+              disabled={pending || !canCreate}
             >
               Create project
             </button>
@@ -343,13 +357,12 @@ export function CreateProjectDialog({
       ) : (
         <div className="project-create-result">
           <h3 ref={resultHeading} tabIndex={-1}>
-            Staging ingest is ready
+            Staging project created
           </h3>
           <p id={description}>
-            Copy the values into your backend’s protected configuration. Set the
-            SDK environment to <strong>staging</strong>. Use the ingestion URL
-            for requests and the private DSN for SDK setup. Save these values
-            before closing. External delivery is off.
+            <strong>Save the private DSN securely before closing.</strong>{" "}
+            You’ll need it to connect your backend to {receipt.project.name} (
+            {receipt.project.slug}). External delivery is off.
           </p>
           <div className="project-copy-field">
             <span>Ingestion URL</span>
@@ -380,6 +393,7 @@ export function CreateProjectDialog({
           <p className="project-copy-status" role="status">
             {copyMessage}
           </p>
+          <IntegrationGuide api={api} project={receipt.project} />
           {verified === "failed" ? (
             <p role="status">
               Project access could not be verified.{" "}
@@ -388,7 +402,7 @@ export function CreateProjectDialog({
                 type="button"
                 onClick={() => setCheck((n) => n + 1)}
               >
-                Check again
+                Retry project access
               </button>
             </p>
           ) : null}
