@@ -134,9 +134,15 @@ case "$*" in
     [ "${ERROR_HUB_FAKE_RECOVERY_SCHEMA_FAIL:-0}" = 0 ]
     exit ;;
   *"--name sentrybox-intake-recovery"*) printf '%064d\n' 7; exit 0 ;;
+  "inspect --type container "*" sentrybox-intake-recovery")
+    printf '%064d %s %s\n' 7 "ghcr.io/pbuchman/sentrybox@sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa" "${ERROR_HUB_FAKE_INTAKE_STATUS:-running intake-only}"
+    exit 0 ;;
   *sentrybox-check=auth-config*)
     cat >/dev/null
     if [ "${ERROR_HUB_FAKE_LEGACY_AUTH:-0}" = 1 ]; then exit 1; fi
+    if [ "${ERROR_HUB_FAKE_LEGACY_PREVIOUS:-0}" = 1 ]; then
+      case "$*" in *"sentrybox@sha256:aaaaaaaa"*) exit 1 ;; esac
+    fi
     if [ "${ERROR_HUB_FAKE_AUTH_DRIFT:-0}" = 1 ]; then
       [ ! -e "${ERROR_HUB_FAKE_STATE}/validated-auth" ] || exit 1
       : >"${ERROR_HUB_FAKE_STATE}/validated-auth"
@@ -193,6 +199,7 @@ if printf ' %s ' "$*" | grep -q ' exec -T sentrybox node scripts/admin/project-p
   exit 0
 fi
 if [ "$1" = compose ]; then
+  case "$*" in *" stop --timeout 30 sentrybox") rm -f "${ERROR_HUB_FAKE_STATE}/running-image" ;; esac
   runtime_env="${ERROR_HUB_RUNTIME_ENV_FILE:-}"
   [ -n "${runtime_env}" ] && [ -f "${runtime_env}" ] || exit 1
   runtime_refs="$(sed -n 's/^ERROR_HUB_REQUIRED_SECRET_REFERENCES=//p' "${runtime_env}")"
@@ -1893,6 +1900,51 @@ PYTHON
   grep -F 'synthetic-verify' "${ERROR_HUB_COMMAND_LOG}"
   [ "${before}" = "$(sha256sum "${fixture_root}/var/lib/sentrybox-deploy/current.env")" ]
   [ -f "${fixture_root}/var/lib/sentrybox-deploy/deploy-routing.pending" ]
+}
+
+@test "stopping isolated intake refuses a paused transition after a failed upgrade with initialized provisioning" {
+  setup_fenced_previous
+  # The authenticated candidate fails. The pre-auth image cannot be restored by normal rollback.
+  export ERROR_HUB_FAKE_LEGACY_PREVIOUS=1
+  run "${repository_root}/deploy/home-dev/deploy.sh"
+  [ "${status}" -ne 0 ]
+  grep -F 'Automatic rollback reconciliation failed' <<<"${output}"
+  grep -E '^paused [0-9a-f]{64} [0-9a-f-]{36}$' "${ERROR_HUB_FAKE_STATE}/provision"
+  paused="$(cat "${ERROR_HUB_FAKE_STATE}/provision")"
+  unset ERROR_HUB_FAKE_READINESS_FAIL
+  recovery="${repository_root}/deploy/home-dev/rollback.sh"
+  run "${recovery}" --intake-only
+  [ "${status}" -eq 0 ]
+  : >"${ERROR_HUB_COMMAND_LOG}"
+  run "${recovery}" --stop-intake
+  [ "${status}" -eq 1 ]
+  [[ "${output}" == *'separately reviewed forward recovery'* ]]
+  grep -F 'sentrybox-check=provision-inspect' "${ERROR_HUB_COMMAND_LOG}"
+  ! grep -E ' stop | up -d |control.mjs reopen|provision-pause|caddy reload' "${ERROR_HUB_COMMAND_LOG}"
+  [ "$(cat "${ERROR_HUB_FAKE_STATE}/provision")" = "${paused}" ]
+  [ -f "${fixture_root}/var/lib/sentrybox-deploy/deploy-routing.pending" ]
+  grep -Fx 'live-with-newer-event' "${fixture_root}/var/lib/sentrybox/data/error-hub.sqlite"
+}
+
+@test "stopping isolated intake checks the pending marker and the exact recovery container before a normal unfenced release" {
+  write_runtime_state
+  recovery="${repository_root}/deploy/home-dev/rollback.sh"
+  printf 'fixture' >"${fixture_root}/var/lib/sentrybox/data/error-hub.sqlite"
+  run "${recovery}" --stop-intake
+  [ "${status}" -ne 0 ]
+  touch "${fixture_root}/var/lib/sentrybox-deploy/deploy-routing.pending"
+  export ERROR_HUB_FAKE_INTAKE_STATUS='running unknown'
+  run "${recovery}" --stop-intake
+  [ "${status}" -ne 0 ]
+  ! grep -F ' stop ' "${ERROR_HUB_COMMAND_LOG}"
+  unset ERROR_HUB_FAKE_INTAKE_STATUS
+  run "${recovery}" --stop-intake
+  [ "${status}" -eq 0 ]
+  grep -F " stop --time 30 $(printf '%064d' 7)" "${ERROR_HUB_COMMAND_LOG}"
+  [ -f "${fixture_root}/var/lib/sentrybox-deploy/deploy-routing.pending" ]
+  run "${repository_root}/deploy/home-dev/deploy.sh"
+  [ "${status}" -eq 0 ]
+  [ ! -e "${fixture_root}/var/lib/sentrybox-deploy/deploy-routing.pending" ]
 }
 
 @test "preflight rejects loose or malformed credentials before application replacement" {

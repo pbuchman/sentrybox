@@ -156,6 +156,7 @@ export function configureReadProxy(target: URL, tokenPath: string): Plugin {
             path,
             method,
             agent: false,
+            timeout: 15_000,
             rejectUnauthorized: true,
             headers: {
               authorization,
@@ -187,6 +188,7 @@ export function configureReadProxy(target: URL, tokenPath: string): Plugin {
             incoming.pipe(response);
           },
         );
+        upstream.once("timeout", () => upstream.destroy(new Error("Timeout")));
         upstream.on("error", () => {
           if (response.destroyed) return;
           if (response.headersSent) response.destroy();
@@ -223,6 +225,9 @@ export default defineConfig(({ command, isPreview, mode }) => {
     : undefined;
   return {
     define: {
+      "import.meta.env.VITE_SENTRYBOX_FIXTURES": JSON.stringify(
+        fixtures ? "1" : "0",
+      ),
       __SENTRYBOX_READ_ONLY_PROXY__: JSON.stringify(
         dev &&
           (proxy !== undefined || env.VITE_SENTRYBOX_ALLOW_MUTATIONS !== "1"),

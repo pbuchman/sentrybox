@@ -154,8 +154,14 @@ it("protects the entire private surface including unknown routes, static assets 
     expect(denied.headers["cache-control"]).toBe("no-store");
   }
   expect((await post("/api/issues/1/resolve", validHost)).statusCode).toBe(401);
-  expect((await get("/", browser())).body).toBe("Private shell");
-  expect((await get("/assets/console.js", browser())).body).toBe("private");
+  for (const path of ["/", next]) {
+    const shell = await get(path, browser());
+    expect(shell.body).toBe("Private shell");
+    expect(shell.headers["referrer-policy"]).toBe("same-origin");
+  }
+  const asset = await get("/assets/console.js", browser());
+  expect(asset.body).toBe("private");
+  expect(asset.headers["referrer-policy"]).toBe("no-referrer");
   for (const path of [
     "/api/events/1/download",
     "/api/issues/1/download?archive=gzip",
@@ -169,6 +175,28 @@ it("protects the entire private surface including unknown routes, static assets 
   expect(rejected.statusCode).toBe(403);
   expect(rejected.headers["cache-control"]).toBe("no-store");
 });
+it("keeps the document policy for local mutations without relaxing Origin checks", async () => {
+  const local = createPrivateApp({ ...options, auth: { mode: "local" } });
+  registerStaticUi(local, { root, organizationSlug: "demo" });
+  try {
+    expect((await get("/", validHost, local)).headers["referrer-policy"]).toBe(
+      "same-origin",
+    );
+    expect(
+      (await get("/auth/session", validHost, local)).headers["referrer-policy"],
+    ).toBe("no-referrer");
+    const denied = await local.inject({
+      url: "/api/issues/1/resolve",
+      method: "POST",
+      headers: { ...validHost, ...json, origin: "null" },
+      payload: "{}",
+    });
+    expect(denied.statusCode).toBe(403);
+  } finally {
+    await local.close();
+  }
+});
+
 it("denies ambiguous and invalid authentication without falling back to cookies", async () => {
   const customer = browser();
   for (const headers of [
@@ -197,6 +225,7 @@ it("redirects HTML navigation only and retains a validated deep link", async () 
   expect(target.pathname).toBe("/login");
   expect(target.searchParams.get("next")).toBe(next);
   const login = await get(target.pathname + target.search);
+  expect(login.headers["referrer-policy"]).toBe("no-referrer");
   expect(login.body).toContain("Sign in with Google");
   expect(login.body).toContain(encodeURIComponent(next));
   expect(login.body).not.toContain("Private shell");
@@ -214,6 +243,7 @@ it("issues a fresh cookie on callback, strips the query and expires the transact
     "/auth/google/start?next=" + encodeURIComponent(next),
   );
   expect(start.statusCode).toBe(303);
+  expect(start.headers["referrer-policy"]).toBe("no-referrer");
   expect(start.headers.location).toBe("https://accounts.example.test/");
   expect(start.cookies[0]).toMatchObject({
     name: "__Host-sentrybox-login",
@@ -287,6 +317,7 @@ it("shares CSRF per session, denies wrong Origin and missing JSON, and isolates 
     "/auth/logout-all",
     "/api/issues/1/resolve",
   ]) {
+    expect((await post(url, { ...one, origin: "null" })).statusCode).toBe(403);
     expect(
       (await post(url, { ...one, origin: "https://other.test" })).statusCode,
     ).toBe(403);

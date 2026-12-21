@@ -202,18 +202,26 @@ read_backup_state() {
   BACKUP_LOCAL_SCRUB_STATUS="${local_scrub_status}"
 }
 
+# Control can be installed before the authenticated image. Check both routes
+# before sending the monitor credential to either one. Stay within the unit's
+# 30-second limit, including the two authenticated checks below.
+for endpoint in health/ready metrics; do
+  if ! anonymous_status="$(curl --disable --noproxy '*' --silent --max-time 3 \
+    --max-filesize "${metrics_max_bytes}" --output /dev/null --write-out '%{http_code}' \
+    "${private_origin}/${endpoint}")" || [[ "${anonymous_status}" != 401 ]]; then
+    emit_monitor_result 3 'SentryBox operational alert' 'monitor_auth_pending'
+    exit 1
+  fi
+done
+
 if ! error_hub_require_probe_header monitor; then
   emit_monitor_result 3 'SentryBox operational alert' 'monitor_credential_invalid'
   exit 1
 fi
 readonly monitor_header="@${error_hub_probe_directory}/monitor.header"
 alerts=()
-ready_status="000"
-if ready_status="$(curl --disable --noproxy '*' --header "${monitor_header}" --silent --show-error --output /dev/null --write-out '%{http_code}' \
-  --max-time 10 "${private_origin}/health/ready")"; then
-  :
-fi
-if [[ "${ready_status}" != "200" ]]; then
+if ! ready_status="$(curl --disable --noproxy '*' --header "${monitor_header}" --silent --show-error --output /dev/null --write-out '%{http_code}' \
+  --max-time 10 "${private_origin}/health/ready")" || [[ "${ready_status}" != "200" ]]; then
   alerts+=(readiness_failed)
 fi
 

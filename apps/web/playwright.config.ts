@@ -31,7 +31,7 @@ export default defineConfig({
     },
     {
       name: "webkit",
-      testMatch: "login.spec.ts",
+      testMatch: ["login.spec.ts", "session-origin.spec.ts"],
       use: { ...devices["Desktop Safari"] },
     },
   ],

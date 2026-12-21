@@ -78,6 +78,10 @@ async function startProxy() {
         method: request.method,
         url: request.url,
       });
+      if (request.url === "/api/stalled") {
+        setTimeout(() => response.end("{}"), 300);
+        return;
+      }
       if (request.url === "/api/redirect") {
         response
           .writeHead(302, { location: "/api/redirect-destination" })
@@ -102,6 +106,9 @@ async function startProxy() {
     ];
     expect(url.origin).toBe(target.origin);
     expect(options.rejectUnauthorized).toBe(true);
+    // Shorten the actual socket timeout only for the stalled fixture.
+    if (options.path === "/api/stalled" && options.timeout === 15_000)
+      options.timeout = 30;
     return httpRequest("http://127.0.0.1:" + upstreamPort, options, callback);
   });
 
@@ -257,6 +264,12 @@ it("enables the proxy through Vite's normal development configuration", async ()
   );
 });
 
+it("closes a stalled upstream without retrying", async () => {
+  const send = await startProxy();
+  expect((await send("/api/stalled")).status).toBe(502);
+  expect(upstreamRequests.map(({ url }) => url)).toEqual(["/api/stalled"]);
+});
+
 it("refuses upstream redirects without returning a Location header", async () => {
   const send = await startProxy();
   const response = await send("/api/redirect");
@@ -265,7 +278,7 @@ it("refuses upstream redirects without returning a Location header", async () =>
   expect(upstreamRequests.map(({ url }) => url)).toEqual(["/api/redirect"]);
 });
 
-it.each(["0", "1"])(
+it.each([undefined, "0", "1"])(
   "omits development credentials and targets from the built client (fixtures=%s)",
   async (fixtures) => {
     vi.stubEnv("NODE_ENV", "production");
@@ -287,6 +300,7 @@ it.each(["0", "1"])(
     );
     expect(bundled.length).toBeGreaterThan(0);
     for (const content of bundled) {
+      expect(content).not.toContain("%VITE_SENTRYBOX_FIXTURES%");
       expect(content).not.toContain(token);
       expect(content).not.toContain(tokenPath);
       expect(content).not.toContain(target.origin);
@@ -295,7 +309,7 @@ it.each(["0", "1"])(
       entry.type === "chunk" ? [entry.code] : [],
     );
     expect(scripts.some((script) => script.includes("/auth/session"))).toBe(
-      fixtures === "0",
+      fixtures !== "1",
     );
   },
 );

@@ -25,6 +25,10 @@ release, clients and credentials before the maintenance window. Keep public
 intake on the current runtime during rehearsal. Restrict operator and worker
 ingress to acceptance clients before touching the live listeners. Pause old
 monitor and worker checks until their authenticated replacements are ready.
+The control installer starts the new monitor timer even during the upgrade.
+It requires anonymous 401 responses on both private endpoints before using
+its credential. Expect [monitor_auth_pending](operations.md) while access
+is restricted or the legacy image is still serving anonymous responses.
 Do not enable the relay or either Serve route against a legacy image.
 If the [control installer](protected-control.md#enable-the-worker-relay)
 defers the relay, leave it disabled until the authenticated image passes
@@ -69,7 +73,7 @@ before testing the worker path.
 | Release worker check and relay startup | Worker, `probe` ID `probe-worker`, `probes/probe-worker.header` | Verify `GET /health/ready` on loopback and through TLS. The dynamic relay user receives its copy through systemd `LoadCredential`. The relay transports TLS unchanged. |
 | IntexuraOS worker probe timer | Worker, separate `probe-worker` digest | Verify the actual timer can load its own protected header and receives worker readiness. Anonymous probes must fail. |
 | IntexuraOS MCP | Worker, `worker` with a dedicated ID such as `worker-mcp` | Check the five compatibility GET routes for project, issue, events, latest event and event by ID using the pinned client. Require cross-project denial and no export. A placeholder bearer blocks cutover. |
-| Monitor and any dashboard scraper | Operator, `monitor` ID `monitor` in `probes/monitor.header` for the timer, a separate ID and token for each additional scraper | Verify `GET /health/ready` and `GET /metrics` with the actual client. Dashboard links use the browser session. Grafana Explore links alone require no SentryBox bearer. |
+| Monitor and any dashboard scraper | Operator, `monitor` ID `monitor` in `probes/monitor.header` for the timer, a separate ID and token for each additional scraper | Require anonymous 401 on both `GET /health/ready` and `GET /metrics`, then authenticated 200 with the actual client. Dashboard links use the browser session. Grafana Explore links alone require no SentryBox bearer. |
 | Mac and Home Dev skills | Operator, `skill` with distinct installation IDs | Install each token at `~/.config/sentrybox-events/token`. Test GET on projects, operator issues, detail and export, then an explicitly authorized conditional POST to resolve a disposable group. |
 | Optional Vite proxy | Operator, dedicated `dev` ID | Pin `SENTRYBOX_DEV_API_TARGET` in the protected `origin` file beside `SENTRYBOX_DEV_TOKEN_FILE`. Verify permitted GET or HEAD reads and denied writes. |
 | Packaged verifier, standalone and preview | Disposable storage | The verifier exercises Google mode with fictional machine credentials and the starter browser under `local`. Starter and preview stay isolated on loopback. Never point them at Home Dev data. |
