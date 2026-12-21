@@ -14,14 +14,12 @@ import {
 
 const A = "33333333-3333-4333-8333-333333333333";
 const B = "44444444-4444-4444-8444-444444444444";
-const SHA = "9".repeat(64);
 const request = {
   operationId: A,
   slug: "fixture-app",
   name: "  Fixturé App  ",
 };
 const config = {
-  manifestSha256: SHA,
   publicOrigin: "https://receiver.example.test:8443",
   reservations: [{ id: 8, slug: "reserved" }],
 };
@@ -44,9 +42,6 @@ function recordPair(): [ErrorHubDatabase, ErrorHubDatabase] {
   const b = openDatabase(join(dir, "test.sqlite"));
   databases.push(a, b);
   migrateDatabase(a);
-  a.prepare(
-    "INSERT INTO runtime_project_provision_control VALUES(1,'ready',?,NULL)",
-  ).run(SHA);
   return [a, b];
 }
 function counts(db: ErrorHubDatabase): unknown[] {
@@ -55,7 +50,7 @@ function counts(db: ErrorHubDatabase): unknown[] {
   );
 }
 
-it("adds empty provisioning state without auto-promotion", () => {
+it("leaves the legacy control table empty on a fresh database", () => {
   const db = openDatabase(":memory:");
   databases.push(db);
   migrateDatabase(db);
@@ -297,7 +292,7 @@ it("does not reissue on another origin, changed payload/key state, or reuse a sl
   expect(counts(a)).toEqual([1, 1, 1]);
 });
 
-it("never writes with closed/stale authority, reserved or invalid slugs or unsafe IDs", () => {
+it("never writes with reserved or invalid slugs, invalid names or unsafe IDs", () => {
   const add = provisionProject;
   const [a, b] = recordPair();
   expect(() =>
@@ -321,22 +316,6 @@ it("never writes with closed/stale authority, reserved or invalid slugs or unsaf
       date,
     ),
   ).toThrow(expect.objectContaining({ kind: "unavailable" }));
-  a.prepare(
-    "UPDATE runtime_project_provision_control SET state='paused',transition_id=?",
-  ).run(B);
-  expect(() => add(b, request, config, makeKey, date)).toThrow(
-    expect.objectContaining({ kind: "unavailable" }),
-  );
-  a.prepare(
-    "UPDATE runtime_project_provision_control SET state='ready',transition_id=NULL,manifest_sha256=?",
-  ).run("8".repeat(64));
-  expect(() => add(b, request, config, makeKey, date)).toThrow(
-    expect.objectContaining({ kind: "unavailable" }),
-  );
-  a.exec("DELETE FROM runtime_project_provision_control");
-  expect(() => add(b, request, config, makeKey, date)).toThrow(
-    expect.objectContaining({ kind: "unavailable" }),
-  );
   expect(counts(a)).toEqual([0, 0, 0]);
 });
 
@@ -353,4 +332,64 @@ it("blocks every new issue with a seed incompatible with any persisted receipt",
     ),
   ).toThrow(expect.objectContaining({ kind: "unavailable" }));
   expect(counts(b)).toEqual([1, 1, 1]);
+});
+
+it.each([
+  { id: 9, slug: "different" },
+  { id: 10, slug: request.slug },
+  { id: 9, slug: request.slug },
+  { id: 10, slug: "9" },
+])(
+  "rejects a configuration claiming a runtime binding ($id, $slug)",
+  (reservation) => {
+    const [a, b] = recordPair();
+    const derive = makeReceiptDeriver(Buffer.alloc(32, 1));
+    const created = provisionProject(a, request, config, derive, date);
+    const changed = { ...config, reservations: [reservation] };
+    for (const candidate of [
+      request,
+      { ...request, operationId: B, slug: "other" },
+    ]) {
+      expect(() =>
+        provisionProject(b, candidate, changed, derive, date),
+      ).toThrow(expect.objectContaining({ kind: "unavailable" }));
+    }
+    expect(counts(a)).toEqual([1, 1, 1]);
+    expect(provisionProject(b, request, config, derive, date)).toEqual({
+      ...created,
+      created: false,
+    });
+  },
+);
+
+it("respects operator reservations before the operator creates a project", () => {
+  const [a, b] = recordPair();
+  a.prepare(
+    "INSERT INTO operator_production_projects (project_id,slug,name,scope_hash,state) VALUES (8, 'reserved-prod', 'Synthetic Production', ?, 'reserved')",
+  ).run("a".repeat(64));
+  for (const reservation of [
+    { id: 8, slug: "other" },
+    { id: 10, slug: "reserved-prod" },
+    { id: 10, slug: "8" },
+  ]) {
+    expect(() =>
+      provisionProject(
+        b,
+        request,
+        { ...config, reservations: [reservation] },
+        makeKey,
+        date,
+      ),
+    ).toThrow(expect.objectContaining({ kind: "unavailable" }));
+  }
+  expect(counts(a)).toEqual([0, 0, 0]);
+});
+
+it("rechecks storage safety before writing in the immediate transaction", () => {
+  const [a, b] = recordPair();
+  const storageMayAccept = () => !a.inTransaction;
+  expect(() =>
+    provisionProject(a, request, config, makeKey, date, storageMayAccept),
+  ).toThrow(expect.objectContaining({ kind: "unavailable" }));
+  expect(counts(b)).toEqual([0, 0, 0]);
 });

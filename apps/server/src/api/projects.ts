@@ -3,7 +3,7 @@ import type { FastifyInstance, FastifyReply, FastifyRequest } from "fastify";
 import type { ErrorHubDatabase } from "../storage/database.js";
 import {
   ProjectProvisionError,
-  projectProvisionReady,
+  projectReservationsMatch,
   provisionOperationPattern,
   provisionProject,
   readProjectCatalogue,
@@ -84,11 +84,8 @@ export function registerProjectRoutes(
       items: readProjectCatalogue(database),
       canCreate:
         authority !== undefined &&
-        projectProvisionReady(
-          database,
-          authority.configuration.manifestSha256,
-        ) &&
         storageMayAccept() &&
+        projectReservationsMatch(database, authority.configuration) &&
         receiptSeedMatches(database, authority.staging.derive, "staging"),
     }))();
   });

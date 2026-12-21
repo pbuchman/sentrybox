@@ -19,6 +19,8 @@ export function validatePreflightDatabase(filename, profile = "home-dev") {
     assertIntegrity(database);
     if (profile !== "home-dev" && profile !== "home-dev-mixed")
       throw new Error("invalid database profile");
+    // Keep the partition and the totals on one snapshot during concurrent creation.
+    database.exec("BEGIN");
     let runtimeProjects = 0,
       runtimeKeys = 0;
     if (
@@ -459,37 +461,17 @@ async function runCli() {
     );
     return;
   }
-  if (command === "provision-inspect") {
+  if (command === "project-schema") {
     const database = openReadonly("/data/error-hub.sqlite");
     try {
-      const schema = database
-        .prepare(
-          "SELECT 1 FROM sqlite_schema WHERE type='table' AND name='runtime_project_provision_control'",
-        )
+      const runtime = database
+        .prepare("SELECT 1 FROM schema_migrations WHERE version >= 9")
         .get();
-      if (!schema) {
-        if (
-          database
-            .prepare("SELECT 1 FROM schema_migrations WHERE version >=9")
-            .get()
-        )
-          throw new Error("runtime fence unavailable");
-        process.stdout.write("absent");
-      } else {
-        const { getProvisionControl } = await import(
-          pathToFileURL(
-            join(process.cwd(), "scripts/admin/project-provision-control.mjs"),
-          ).href
-        );
-        const row = getProvisionControl(database);
-        process.stdout.write(
-          row
-            ? [row.state, row.manifest_sha256, row.transition_id]
-                .filter(Boolean)
-                .join(" ")
-            : "absent",
-        );
-      }
+      if (runtime)
+        database
+          .prepare("SELECT 1 FROM runtime_project_provisions LIMIT 1")
+          .get();
+      process.stdout.write(runtime ? "runtime" : "legacy");
     } finally {
       database.close();
     }

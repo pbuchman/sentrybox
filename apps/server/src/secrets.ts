@@ -206,14 +206,14 @@ function makeProvisionGrant(
   };
 }
 
-// The protected tools validate the complete profile and admit this exact digest.
+// The protected tools validate the complete profile.
 // The server needs only the validated receiver and every project reservation.
 function readMountedProjectProjection(
   path: string | undefined,
   publicIngestHosts: readonly string[],
 ): ProjectProvisionConfiguration {
   if (path === undefined) throw new Error();
-  const raw = readBoundFile(path, 1024 * 1024, false);
+  const raw = readBoundFile(path, 256 * 1024, false);
   const input = JSON.parse(decodeUtf8(raw)) as unknown;
   if (
     !isRecord(input) ||
@@ -250,7 +250,6 @@ function readMountedProjectProjection(
     return Object.freeze({ id: project.id, slug: project.slug });
   });
   return Object.freeze({
-    manifestSha256: createHash("sha256").update(raw).digest("hex"),
     publicOrigin: url.origin,
     reservations: Object.freeze(reservations),
   });
@@ -282,6 +281,7 @@ function readBoundFile(
       !status.isFile() ||
       status.size < 1 ||
       status.size > maximumBytes ||
+      (!protectedSecret && status.nlink !== 1) ||
       (protectedSecret &&
         (status.uid !== process.getuid?.() || (status.mode & 0o7777) !== 0o600))
     )

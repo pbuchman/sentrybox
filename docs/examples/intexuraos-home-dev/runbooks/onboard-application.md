@@ -185,8 +185,7 @@ runtime project creation.
    its contents. It does not publish normal routing before private readiness.
    If replacement fails, the controller tries to reapply maintenance routing
    and stop the candidate. Verify both outcomes and preserve pending markers.
-   If project creation remains paused, follow [provisioning recovery](protected-control.md#recover-a-paused-project-creation-fence).
-   Otherwise, fix the manifest and retry this command. The committed release
+   Correct any manifest errors before retrying this command. The committed release
    identity and SQLite are not restored or replaced. Stop, backup and
    monitoring remain independent of profile parsing.
 4. The SQLite mutation must use the mixed manifest and the validated management

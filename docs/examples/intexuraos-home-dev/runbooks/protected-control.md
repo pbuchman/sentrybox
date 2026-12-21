@@ -47,6 +47,10 @@ pins require a source change. Publishing an image does not update the host
 scripts. Stage the reviewed revision below, install it and verify the
 selector before relying on changes to deployment or recovery.
 
+Install the matching control scripts before the first deployment of this
+image. Older host scripts depend on an admin command the image no longer
+ships. Existing databases require no manual changes.
+
 ## Stage an exact reviewed release
 
 Review the exact SentryBox commit, including the complete `deploy/home-dev`
@@ -299,14 +303,10 @@ the optional read-only mount under that selected controller. An old restart,
 unmatched future image or simple `enabled` flag starts only the base runtime.
 Do not reset or reuse another release's opt-in to patch a failed activation.
 
-On first activation only, once the new container is healthy and its mounted
-manifest and optional credential target are verified, run the packaged
-`project-provision-control.mjs init` explicitly under the protected deployment
-lock. Verify the catalogue's `canCreate:true`. This can use the single planned
-release startup; no separate app recreate is needed for initialization. Do
-not treat an available catalogue with `canCreate:false` as enabled. Issue
-reads and working existing DSNs do not depend on the optional mount and
-preserve their normal purpose across image changes.
+After startup, verify the mounted manifest and optional credential target.
+Check that the private catalogue reports `canCreate:true` when staging
+creation is enabled. Without the optional grant, the service can still
+deploy, receive events and display issues.
 
 ### Production API grant
 
@@ -324,33 +324,15 @@ Keep the local production operator's credentials separate.
 
 Use the protected rollout above to mount the file at startup with the
 approved image. When adding the production pair to an enabled staging
-installation, keep the existing ready control row. Skip `init` and preserve
-the staging values. The admission flag is specific to the release. A malformed
-file disables optional project creation. Check staging through `canCreate`
+installation, preserve the staging values. The admission flag is specific to
+the release. A malformed file disables optional project creation.
+Check staging through `canCreate`
 and use an authorized Google session for the intended
 [production API request](../../../specification.md#runtime-project-creation).
 The local provision-only CLI cannot authenticate a Home Dev operator.
 Once a production API project exists, use a compatible release for future
 validation and recovery. Older validators only accept staging runtime rows.
 Preserve existing receipts and database history.
-
-### Recover a paused project-creation fence
-
-A failed transition can leave existing ingest available but creation paused.
-An ordinary restart, retry or reinstall is not authority to clear the pause.
-A root-authorized operator must hold the original protected deployment lock,
-prove the exact compatible committed image and operator origin, actual healthy
-container and SQLite schema, and confirm the digest and complete stored
-bindings of the reviewed mounted manifest. Obtain the paused prior digest and
-transition ownership through local protected inspection. Reopen using
-`project-provision-control.mjs reopen` **inside that exact live container**
-with its actual database and mounted manifest, exact previous digest,
-transition ID and mounted SHA-256. A missing optional grant should leave
-creation unavailable. Do not forward the transition ID through chat or logs,
-seed a missing row over existing history, reset the pause or restore SQLite.
-If proof is incomplete or a different transition is in progress, keep
-creation fenced while preserving ingest. Verify the catalogue's `canCreate`
-status after an authorized and successful reopen.
 
 ## Roll back to control without the worker relay
 

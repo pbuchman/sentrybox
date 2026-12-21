@@ -14,7 +14,7 @@ done
 automatic_rollback=0
 intake_only=0
 stop_intake=0
-if (( $# == 6 )) && [[ "$1" == "--automatic" ]]; then
+if (( $# == 5 )) && [[ "$1" == "--automatic" ]]; then
   automatic_rollback=1
 elif (( $# == 1 )) && [[ "$1" == "--intake-only" ]]; then
   intake_only=1
@@ -22,7 +22,7 @@ elif (( $# == 1 )) && [[ "$1" == "--stop-intake" ]]; then
   intake_only=1
   stop_intake=1
 elif (( $# != 0 )); then
-  printf 'Usage: rollback.sh [--intake-only | --stop-intake | --automatic STAGED_GENERATION IMAGE ORIGIN PAUSED_DIGEST TRANSITION].\n' >&2
+  printf 'Usage: rollback.sh [--intake-only | --stop-intake | --automatic STAGED_GENERATION IMAGE ORIGIN MANIFEST_SHA256].\n' >&2
   exit 2
 fi
 readonly automatic_rollback intake_only stop_intake
@@ -77,7 +77,7 @@ if ! error_hub_validate_project_config "${previous_image}"; then
   printf 'Previous image cannot validate the selected project profile. Live data was preserved.\n' >&2
   exit 1
 fi
-# Never pause or replace a working runtime with a pre-auth release.
+# Never replace a working runtime with a pre-auth release.
 if (( ! intake_only )); then
   error_hub_validate_auth_config "${previous_image}" "${previous_origin}"
 fi
@@ -199,13 +199,6 @@ if (( intake_only )); then
     ' >/dev/null 2>&1 || { printf 'Intake-only recovery requires a matching pre-auth runtime and schema.\n' >&2; exit 1; }
 
   if (( stop_intake )); then
-    # A normal deployment cannot adopt an existing provisioning pause. Its
-    # recovery needs a separately approved transition with the grant mounted.
-    if ! provision_state="$(error_hub_provision_state "${current_image}")" ||
-      [[ "${provision_state}" != absent ]]; then
-      printf 'Keep isolated intake running. Provisioning requires separately reviewed forward recovery.\n' >&2
-      exit 1
-    fi
     recovery="$(docker inspect --type container \
       --format '{{.Id}} {{.Config.Image}} {{.State.Status}} {{index .Config.Labels "sentrybox-recovery"}}' sentrybox-intake-recovery)"
     recovery_id="${recovery%% *}"
@@ -256,22 +249,13 @@ if (( intake_only )); then
   exit 0
 fi
 
-if (( automatic_rollback == 1 )); then
-  if ! error_hub_adopt_project_provision_pause "${current_image}" "$5" "$6"; then
-    printf 'Automatic rollback cannot use an unrelated or unverified deployment pause.\n' >&2
-    exit 1
-  fi
-else
-  error_hub_pause_project_provision "${current_image}"
-fi
-provision_manifest="$(sha256sum -- "${error_hub_project_config}")"
-if (( automatic_rollback == 1 )) && [[ -n "${error_hub_provision_transition}" &&
-    "${provision_manifest%% *}" != "${error_hub_provision_previous}" ]]; then
-  printf 'Automatic rollback project manifest does not match the previous deployment.\n' >&2
+if (( automatic_rollback == 1 )) && [[ "$5" != "${error_hub_project_digest}" ]]; then
+  printf 'Automatic rollback project manifest does not match the preflight manifest.\n' >&2
   exit 1
 fi
+error_hub_prepare_compose_up "${previous_image}" "${previous_origin}" "" "${error_hub_project_digest}"
 runtime_changed=1
-error_hub_compose_up "${previous_image}" "${previous_origin}"
+error_hub_compose_up_prepared "${previous_image}" "${previous_origin}"
 error_hub_health_checks "${previous_origin}" "${previous_image}"
 if [[ "${previous_image}" != "${current_image}" \
   || "${previous_origin}" != "${current_origin}" \
@@ -284,6 +268,5 @@ if [[ "${previous_image}" != "${current_image}" \
     "${previous_sha}" "${current_generation}"
 fi
 rollback_committed=1
-error_hub_verify_and_reopen_project_provision "${previous_image}" "${previous_origin}" "${provision_manifest%% *}"
 
 printf 'SentryBox rolled back to %s.\n' "${previous_sha}"

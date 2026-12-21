@@ -14,7 +14,6 @@ import type { AddressInfo } from "node:net";
 const ORIGIN = "https://operator.example.test:8443";
 const HOST = new URL(ORIGIN).host;
 const RECEIVER = "https://receiver.example.test";
-const SHA = "9".repeat(64);
 const TOKEN = "1".repeat(64);
 const PROD_TOKEN = "3".repeat(64);
 const OP = "08888888-0000-4000-8000-000000000004";
@@ -40,11 +39,13 @@ afterEach(async () => {
 });
 
 function fixture({
+  reservations = [],
   enabled = true,
   worker = false,
   authorizeStaging = (token: string) => token === TOKEN,
   authorizeProd,
 }: {
+  reservations?: { id: number; slug: string }[];
   enabled?: boolean;
   worker?: boolean;
   authorizeStaging?: (token: string, db: ErrorHubDatabase) => boolean;
@@ -53,11 +54,6 @@ function fixture({
   const database = openDatabase(":memory:");
   databases.push(database);
   migrateDatabase(database);
-  database
-    .prepare(
-      "INSERT INTO runtime_project_provision_control VALUES(1,'ready',?,NULL)",
-    )
-    .run(SHA);
   const operations = createOperationsContext();
   operations.storageSafety.observeUsage(
     {
@@ -99,9 +95,8 @@ function fixture({
                   },
                 }),
             configuration: {
-              manifestSha256: SHA,
               publicOrigin: RECEIVER,
-              reservations: [],
+              reservations,
             },
           },
         }
@@ -114,7 +109,9 @@ function fixture({
 }
 
 it("returns a secret-free catalogue for empty and newly created projects, and exact read-back on retry", async () => {
-  const { app, database } = fixture();
+  const { app, database } = fixture({
+    reservations: [{ id: 1, slug: "existing" }],
+  });
   database.exec(
     "INSERT INTO projects VALUES(1,'existing','Old project',1,'now','now')",
   );
@@ -373,10 +370,9 @@ it("checks duplicate singleton headers on a real HTTP connection", async () => {
   );
 });
 
-it("only mounts POST on admitted private scope and rejects stale fence without changing the existing catalogue", async () => {
+it("only mounts POST on admitted private scope", async () => {
   const { app: disabled } = fixture({ enabled: false });
   const { app: worker, options } = fixture({ worker: true });
-  const { app: stale, database } = fixture();
   const publicApp = createPublicApp({
     database: options.database,
     operations: options.operations,
@@ -412,30 +408,6 @@ it("only mounts POST on admitted private scope and rejects stale fence without c
       })
     ).statusCode,
   ).toBe(404);
-  database
-    .prepare(
-      "UPDATE runtime_project_provision_control SET state='paused',transition_id=?",
-    )
-    .run(OP);
-  expect(
-    (
-      await stale.inject({
-        method: "POST",
-        url: "/api/projects",
-        headers,
-        payload: PAYLOAD,
-      })
-    ).statusCode,
-  ).toBe(503);
-  expect(
-    (
-      await stale.inject({
-        method: "GET",
-        url: "/api/projects",
-        headers: { host: HOST },
-      })
-    ).json(),
-  ).toEqual({ items: [], canCreate: false });
   expect(
     (
       await disabled.inject({
@@ -538,3 +510,66 @@ it("requires a Google session and an independent provisioning grant without echo
     sessions.close();
   }
 });
+
+it.each(["paused", "ready"] as const)(
+  "ignores legacy %s control state and leaves it untouched",
+  async (state) => {
+    const { app, database } = fixture();
+    database
+      .prepare(
+        "INSERT INTO runtime_project_provision_control VALUES (1, ?, ?, ?)",
+      )
+      .run(state, "9".repeat(64), state === "paused" ? OP : null);
+    const control = database.prepare(
+      "SELECT * FROM runtime_project_provision_control",
+    );
+    const before = control.get();
+    const catalogue = await app.inject({
+      url: "/api/projects",
+      headers: { host: HOST },
+    });
+    expect(catalogue.json()).toEqual({ items: [], canCreate: true });
+    const create = () =>
+      app.inject({
+        method: "POST",
+        url: "/api/projects",
+        headers,
+        payload: PAYLOAD,
+      });
+    const first = await create();
+    expect(first.statusCode).toBe(201);
+    const replay = await create();
+    expect(replay.statusCode).toBe(200);
+    expect(replay.json()).toEqual(first.json());
+    expect(control.get()).toEqual(before);
+  },
+);
+
+it.each([
+  { id: 1, slug: "different" },
+  { id: 2, slug: "existing" },
+])(
+  "rechecks configured project identity ($id, $slug) after catalogue read",
+  async (reservation) => {
+    const { app, database } = fixture({ reservations: [reservation] });
+    const catalogue = () =>
+      app.inject({ url: "/api/projects", headers: { host: HOST } });
+    expect((await catalogue()).json()).toEqual({ items: [], canCreate: true });
+    database.exec(
+      "INSERT INTO projects VALUES(1,'existing','Old project',1,'now','now')",
+    );
+    const result = await app.inject({
+      method: "POST",
+      url: "/api/projects",
+      headers,
+      payload: PAYLOAD,
+    });
+    expect(result.statusCode).toBe(503);
+    expect((await catalogue()).json()).toEqual({
+      items: [
+        { id: "1", slug: "existing", name: "Old project", enabled: true },
+      ],
+      canCreate: false,
+    });
+  },
+);

@@ -135,11 +135,9 @@ token through a protected channel, never the seed. Do not put credentials in
 Compose environment values, terminal output, Git, or chat.
 
 Set `SENTRYBOX_PROJECT_PROVISION_FILE` to the approved absolute path of that
-file. Use the optional override and verify the actual immutable mounted
-manifest before initializing the admission row. When adding the production
-pair to an existing staging setup, preserve both staging values, recreate
-the app with the updated protected file and skip the `init` command below.
-Keep the existing ready row and verify `canCreate` again.
+file. Use the optional override and verify the mounted manifest. When adding
+the production pair to an existing staging setup, preserve both staging
+values and recreate the app with the updated protected file.
 
 ```bash
 provision_box() {
@@ -148,16 +146,13 @@ provision_box() {
 }
 (
   set -euo pipefail
+  admin validate-project-config
   provision_box up -d --force-recreate app
   ready
-  admin validate-project-config
   expected_sha="$(sha256sum -- "$SENTRYBOX_PROJECT_CONFIG")"
   mounted_sha="$(provision_box exec -T app node -e \
     'process.stdout.write(require("node:crypto").createHash("sha256").update(require("node:fs").readFileSync("/run/config/projects.json")).digest("hex"))')"
   test "$mounted_sha" = "${expected_sha%% *}"
-  provision_box exec -T app node scripts/admin/project-provision-control.mjs init \
-    --database /data/error-hub.sqlite --config /run/config/projects.json \
-    --mounted-sha256 "$mounted_sha"
   private /api/projects | jq -e '.canCreate == true'
 )
 ```
@@ -166,9 +161,8 @@ If any check fails, stop and diagnose before running the next command. Use the
 same optional override for lifecycle commands while this configuration is
 enabled, not for ordinary project creation. Do not edit/remount a manifest
 while project creation can run on the old bindings. The manifest-managed
-procedure below assumes the runtime writer is disabled and quiesced. Replacing
-an admitted manifest requires a separately reviewed transition and final
-validation; never reset or create an admission row to bypass a pause.
+procedure below assumes the runtime writer is disabled and quiesced. Verify the mounted
+manifest and the stored bindings before enabling creation again.
 
 ### Manifest-managed projects
 

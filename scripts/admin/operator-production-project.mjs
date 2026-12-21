@@ -14,7 +14,6 @@ import { resolve } from "node:path";
 import { pathToFileURL } from "node:url";
 import { parseArgs } from "node:util";
 import { buildDsn, openAdminDatabase } from "./generate-project-config.mjs";
-import { getProvisionControl } from "./project-provision-control.mjs";
 import { verifyRuntimeProjectPartition } from "./runtime-project-bindings.mjs";
 import { validateProjectConfiguration } from "./validate-project-config.mjs";
 
@@ -44,6 +43,8 @@ export function requireProductionScope(value, manifest, config) {
     /[\p{Cc}\p{Cs}]/u.test(value.name) ||
     typeof value.seed !== "string" ||
     !hex.test(value.seed) ||
+    typeof manifest !== "string" ||
+    !hex.test(manifest) ||
     value.manifestSha256 !== manifest ||
     value.publicOrigin !== config.publicBaseUrl ||
     config.projects.some(
@@ -84,9 +85,6 @@ export function productionProject(
   database.pragma("synchronous = FULL");
   return database
     .transaction(() => {
-      const control = getProvisionControl(database);
-      if (control?.state !== "ready" || control.manifest_sha256 !== manifest)
-        throw stop();
       verifyRuntimeProjectPartition(database, config);
       const row = database
         .prepare(
