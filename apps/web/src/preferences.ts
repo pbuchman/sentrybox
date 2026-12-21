@@ -41,6 +41,7 @@ export type AccountPrefs = Pick<
 >;
 export interface AccountPreferencePort {
   readonly initial: AccountPrefs | null;
+  readonly browserStorage?: () => boolean;
   savePreferences(patch: Partial<AccountPrefs>): Promise<void>;
 }
 
@@ -248,7 +249,7 @@ function accountQueue(
   let tail = Promise.resolve();
   const failed = new Map<string, unknown>();
   const latest = new Map<string, Partial<AccountPrefs>>();
-  function enqueue(patch: Partial<AccountPrefs>) {
+  function enqueue(patch: Partial<AccountPrefs>, retry = false) {
     const entries = Object.entries(patch);
     if (!active || !entries.length) return;
     for (const [field] of entries) {
@@ -258,12 +259,18 @@ function accountQueue(
     reportFailure(failed.size > 0);
     tail = tail.then(async () => {
       if (!active) return;
+      // A retry can wait behind an unrelated in-flight write. Only dispatch
+      // the fields that still represent the operator's latest choice.
+      const current = retry
+        ? entries.filter(([field]) => latest.get(field) === patch)
+        : entries;
+      if (!current.length) return;
       try {
-        await save(patch);
+        await save(Object.fromEntries(current));
       } catch {
         if (!active) return;
         // A later click supersedes a failure even if its own save is queued.
-        for (const [field, value] of entries)
+        for (const [field, value] of current)
           if (latest.get(field) === patch) failed.set(field, value);
         reportFailure(failed.size > 0);
       }
@@ -271,7 +278,7 @@ function accountQueue(
   }
   return {
     enqueue,
-    retry: () => enqueue(Object.fromEntries(failed)),
+    retry: () => enqueue(Object.fromEntries(failed), true),
     stop: () => {
       active = false;
     },
@@ -283,8 +290,20 @@ export function usePreferenceState(
   account?: AccountPreferencePort,
 ) {
   const store = account ? "operator" : source;
+  const browserStorage = account?.browserStorage;
+  const read = useCallback(
+    (choices: AccountPrefs = defaults) => {
+      if (browserStorage && !browserStorage())
+        return {
+          prefs: { ...defaults, ...accountValues(choices) },
+          failed: true,
+        };
+      return load(store, choices);
+    },
+    [store, browserStorage],
+  );
   const [{ prefs, failed }, setState] = useState(() =>
-    load(store, account?.initial ?? defaults),
+    read(account?.initial ?? defaults),
   );
   const [accountFailed, setAccountFailed] = useState(false);
   const queue = useRef<ReturnType<typeof accountQueue> | null>(null);
@@ -302,6 +321,7 @@ export function usePreferenceState(
   const pendingArchive = useRef<Set<string> | null>(null);
   useLayoutEffect(() => {
     function synchronize(event: StorageEvent) {
+      if (browserStorage && !browserStorage()) return;
       if (event.key !== null && event.key !== preferenceKey(store)) return;
       try {
         if (event.storageArea && event.storageArea !== localStorage) return;
@@ -317,18 +337,18 @@ export function usePreferenceState(
       if (pending?.size)
         retainMarkers(pending, decode(event.oldValue, store).prefs.archive);
       // Notifications are historical. Publish only the current preferences.
-      const latest = load(store, current.current);
+      const latest = read(current.current);
       retainMarkers(pending, latest.prefs.archive);
       current.current = latest.prefs;
       setState(latest);
     }
     window.addEventListener("storage", synchronize);
     return () => window.removeEventListener("storage", synchronize);
-  }, [store]);
+  }, [store, read, browserStorage]);
   const change = useCallback(
     (update: Update) => {
       // Changes can arrive before the corresponding cross-tab storage event.
-      const latest = load(store, current.current);
+      const latest = read(current.current);
       const base = latest.failed ? current.current : latest.prefs;
       retainMarkers(pendingArchive.current, base.archive);
       const patch = typeof update === "function" ? update(base) : update;
@@ -368,7 +388,7 @@ export function usePreferenceState(
       setState({ prefs: current.current, failed: latest.failed || !saved });
       return saved;
     },
-    [store],
+    [store, read],
   );
   const cleanArchive = useCallback(
     (
@@ -390,11 +410,11 @@ export function usePreferenceState(
   // The current list or detail accepts one read or guarded action at a time.
   // Its markers can only shrink as removals arrive from this or another tab.
   const trackArchive = useCallback(() => {
-    const { prefs, failed } = load(store);
+    const { prefs, failed } = read();
     const keys = new Set(prefs.archive);
     pendingArchive.current = keys;
     return { keys, failed };
-  }, [store]);
+  }, [read]);
   const beginArchiveRead = useCallback((): ObserveArchive => {
     const { keys } = trackArchive();
     return (rows) => {
@@ -426,7 +446,8 @@ export function usePreferenceState(
     };
   };
   const clear = useCallback(() => {
-    const cleared = clearPreferences(store);
+    const cleared =
+      (!browserStorage || browserStorage()) && clearPreferences(store);
     if (cleared) {
       pendingArchive.current?.clear();
       current.current =
@@ -436,7 +457,7 @@ export function usePreferenceState(
     }
     setState({ prefs: current.current, failed: !cleared });
     return cleared;
-  }, [store]);
+  }, [store, browserStorage]);
   useLayoutEffect(() => {
     document.documentElement.dataset.theme = prefs.theme;
     return () => {

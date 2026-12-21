@@ -463,3 +463,90 @@ it("T07 · rejects extra or noncanonical account data before the first scope sel
   ])
     expect(parseAccountPrefs({ ...good, ...patch })).toBeNull();
 });
+
+it.each([false, true])(
+  "T07 · queued Retry drops a later superseded choice and keeps unrelated failed fields (extra=%s)",
+  async (extra) => {
+    const scope = Promise.withResolvers<void>();
+    const save = vi.fn(
+      async (
+        patch: Partial<{
+          theme: string;
+          expanded: boolean;
+          lastScope: string | null;
+        }>,
+      ) => {
+        if (patch.lastScope) return scope.promise;
+        if (patch.theme) throw new Error("offline");
+      },
+    );
+    const tab = renderHook(() =>
+      usePreferenceState("live", { initial: null, savePreferences: save }),
+    );
+    await act(async () => {
+      tab.result.current.change(
+        extra ? { theme: "dark", expanded: false } : { theme: "dark" },
+      );
+    });
+    expect(tab.result.current.retryAccountSave).toBeDefined();
+    await act(async () => {
+      tab.result.current.change({ lastScope: "project=shop" });
+    });
+    expect(save).toHaveBeenCalledTimes(2);
+    await act(async () => {
+      tab.result.current.retryAccountSave?.();
+      tab.result.current.change({ theme: "light" });
+      scope.resolve();
+    });
+    expect(save.mock.calls.slice(2)).toEqual([
+      ...(extra ? [[{ expanded: false }]] : []),
+      [{ theme: "light" }],
+    ]);
+    expect(tab.result.current.retryAccountSave).toBeDefined();
+    await act(async () => {
+      tab.result.current.retryAccountSave?.();
+    });
+    expect(save.mock.calls.at(-1)).toEqual([{ theme: "light" }]);
+  },
+);
+
+it("T07 · unverified browser storage cannot contribute views, recents or archive on initial load, change or a storage event", async () => {
+  const key = preferenceKey("operator");
+  const existing = { ...readPreferences("live"), ...shared, recent: ["shop"] };
+  savePreferences("operator", existing);
+  const old = localStorage.getItem(key);
+  const get = vi.spyOn(Storage.prototype, "getItem");
+  const save = vi.fn(async () => {});
+  const port = {
+    initial: null,
+    savePreferences: save,
+    browserStorage: () => false,
+  };
+  const tab = renderHook(() => usePreferenceState("live", port));
+  expect(tab.result.current.prefs).toMatchObject({
+    views: [],
+    recent: [],
+    archive: [],
+  });
+  expect(tab.result.current.failed).toBe(true);
+  await act(async () => {
+    window.dispatchEvent(
+      new StorageEvent("storage", {
+        key,
+        newValue: old,
+        storageArea: localStorage,
+      }),
+    );
+    tab.result.current.change({ theme: "dark" });
+    expect(tab.result.current.change(shared)).toBe(false);
+  });
+  expect(tab.result.current.prefs).toMatchObject({
+    views: [],
+    recent: [],
+    archive: [],
+    theme: "dark",
+  });
+  expect(get).not.toHaveBeenCalledWith(key);
+  expect(save.mock.calls).toEqual([[{ theme: "dark" }]]);
+  expect(localStorage.getItem(key)).toBe(old);
+});

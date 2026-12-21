@@ -948,3 +948,136 @@ for (const reason of ["logout", "account switch during CSRF refresh"]) {
     },
   );
 }
+
+for (const interruption of [
+  "missing response body",
+  "storage cleanup unavailable",
+]) {
+  test(
+    "T07 · a second bootstrap isolates the next operator after " + interruption,
+    async ({ page, context, operator }) => {
+      const { origin, sessions } = operator;
+      await page.goto(origin + "/");
+      await signIn(page, "/");
+      await page.goto(origin + "/?project=shop&query=synthetic");
+      await page.getByRole("button", { name: "Saved views" }).click();
+      await page.getByLabel("View name").fill("Previous selection");
+      await page.getByLabel("Include search text").check();
+      await page.getByRole("button", { name: "Save view" }).click();
+      await expect(
+        page.getByRole("button", { name: "Open Previous selection" }),
+      ).toBeVisible();
+      await page.close();
+      sessions.clear();
+      operator.switchAccount();
+      const next = await context.newPage();
+      await next.goto(origin + "/");
+      const hasView = () =>
+        next.evaluate(
+          () =>
+            localStorage
+              .getItem("sentrybox.v1.operator")
+              ?.includes("Previous selection") ?? false,
+        );
+      expect(await hasView()).toBe(true);
+      await next.addInitScript((reason) => {
+        if (location.pathname !== "/" || sessionStorage.getItem("interrupted"))
+          return;
+        sessionStorage.setItem("interrupted", "1");
+        if (reason === "missing response body") {
+          const send = window.fetch;
+          window.fetch = async (...args) => {
+            const response = await send(...args);
+            // Keep the actual browser's header and cookie processing, but
+            // interrupt the body before the application can parse the session.
+            return response.url.endsWith("/auth/session")
+              ? new Response("{", { headers: response.headers })
+              : response;
+          };
+        } else {
+          const remove = Storage.prototype.removeItem;
+          Storage.prototype.removeItem = function (key) {
+            if (key === "sentrybox.v1.operator") throw new Error("blocked");
+            remove.call(this, key);
+          };
+        }
+      }, interruption);
+      const requests: string[] = [];
+      next.on("request", (r) => {
+        if (r.url() === origin + "/auth/session/ready")
+          requests.push(r.method());
+      });
+      await next.getByRole("link").click();
+      if (interruption === "missing response body") {
+        await expect(
+          next.getByText("Cannot verify your session"),
+        ).toBeVisible();
+      } else {
+        await expect(
+          next.getByText(/Local preferences unavailable/),
+        ).toBeVisible();
+        await next.getByRole("button", { name: "Saved views" }).click();
+        await expect(
+          next.getByText("No saved views in this browser."),
+        ).toBeVisible();
+        await next.keyboard.press("Escape");
+        await expectSave(next, () => darkTheme(next));
+      }
+      expect(await hasView()).toBe(true);
+      expect(requests).toEqual([]);
+      await next.goto(origin + "/");
+      await expect(account(next)).toBeVisible();
+      expect(await hasView()).toBe(false);
+      await next.getByRole("button", { name: "Saved views" }).click();
+      await expect(
+        next.getByText("No saved views in this browser."),
+      ).toBeVisible();
+      expect(requests).toEqual(["POST"]);
+      await next.reload();
+      await expect(account(next)).toBeVisible();
+      expect(requests).toEqual(["POST"]);
+    },
+  );
+}
+
+test("T07 · two documents awaiting cleanup for one login retain their own routes without switch echoes", async ({
+  page,
+  context,
+  operator: { origin, sessions },
+}) => {
+  await context.addCookies([
+    {
+      name: "__Host-sentrybox",
+      value: sessions.issue("issuer", "pending"),
+      url: origin,
+      secure: true,
+      httpOnly: true,
+      sameSite: "Lax",
+    },
+  ]);
+  const pending = Promise.withResolvers<void>();
+  const release = Promise.withResolvers<void>();
+  const other = await context.newPage();
+  const acknowledgements: string[] = [];
+  context.on("request", (request) => {
+    if (request.url() === origin + "/auth/session/ready")
+      acknowledgements.push(request.method());
+  });
+  await page.route("**/auth/session/ready", async (route) => {
+    pending.resolve();
+    await release.promise;
+    await route.continue();
+  });
+  try {
+    await page.goto(origin + eventPath);
+    await pending.promise;
+    await other.goto(origin + listPath);
+    await expect(account(other)).toBeVisible();
+  } finally {
+    release.resolve();
+  }
+  await expect(evidence(page)).toBeVisible();
+  await expect(page).toHaveURL(origin + eventPath);
+  await expect(other).toHaveURL(origin + listPath);
+  expect(acknowledgements).toEqual(["POST", "POST"]);
+});

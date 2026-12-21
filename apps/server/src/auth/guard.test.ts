@@ -190,16 +190,18 @@ it("keeps the document policy for local mutations without relaxing Origin checks
     const response = await get("/auth/session", validHost, local);
     expect(response.headers["referrer-policy"]).toBe("no-referrer");
     expect(response.json()).toEqual({ mode: "local" });
-    expect(
-      (
-        await local.inject({
-          method: "POST",
-          url: "/auth/preferences",
-          headers: { ...validHost, ...json },
-          payload: { theme: "dark" },
-        })
-      ).statusCode,
-    ).toBe(404);
+    for (const url of ["/auth/preferences", "/auth/session/ready"]) {
+      expect(
+        (
+          await local.inject({
+            method: "POST",
+            url,
+            headers: { ...validHost, ...json },
+            payload: {},
+          })
+        ).statusCode,
+      ).toBe(404);
+    }
     const denied = await local.inject({
       url: "/api/issues/1/resolve",
       method: "POST",
@@ -412,19 +414,7 @@ it("T03 · an active document cannot silently follow a shared cookie to a differ
   const id = login.cookies.find(
     (item) => item.name === "__Host-sentrybox",
   )!.value;
-  const changed = login.cookies.find(
-    (item) => item.name === "__Host-sentrybox-switch",
-  );
-  expect(changed).toMatchObject({
-    value: "1",
-    httpOnly: true,
-    secure: true,
-    sameSite: "Lax",
-  });
-  const next = {
-    ...validHost,
-    cookie: browser(id).cookie + "; __Host-sentrybox-switch=1",
-  };
+  const next = browser(id);
   for (const path of ["/api/projects", "/auth/session"]) {
     const response = await get(path, { ...next, ...previous });
     expect(response.statusCode).toBe(403);
@@ -433,9 +423,31 @@ it("T03 · an active document cannot silently follow a shared cookie to a differ
   }
   const current = await get("/auth/session", next);
   expect(current.headers["x-session-changed"]).toBe("1");
-  expect(current.cookies).toContainEqual(
-    expect.objectContaining({ name: "__Host-sentrybox-switch", maxAge: 0 }),
+  // Headers may reach a browser that closes before it receives the body.
+  expect((await get("/auth/session", next)).headers["x-session-changed"]).toBe(
+    "1",
   );
+  const confirmation = {
+    ...next,
+    ...json,
+    "x-session-view": String(current.headers["x-session-view"]),
+    "x-csrf-token": current.json().csrf,
+  };
+  expect(
+    (await post("/auth/session/ready", { ...confirmation, ...previous }))
+      .statusCode,
+  ).toBe(403);
+  expect((await get("/auth/session", next)).headers["x-session-changed"]).toBe(
+    "1",
+  );
+  for (let i = 0; i < 2; i++) {
+    const ready = await post("/auth/session/ready", confirmation);
+    expect(ready.statusCode).toBe(204);
+    expect(ready.headers["cache-control"]).toBe("no-store");
+    expect(
+      (await get("/auth/session", next)).headers["x-session-changed"],
+    ).toBeUndefined();
+  }
   expect(current.headers["x-session-view"] === view).toBe(false);
   const denied = await post("/auth/logout", {
     ...next,
@@ -482,6 +494,7 @@ it("shares CSRF per session, denies wrong Origin and missing JSON", async () => 
   for (const url of [
     "/auth/activity",
     "/auth/preferences",
+    "/auth/session/ready",
     "/auth/logout",
     "/auth/logout-all",
     "/api/issues/1/resolve",
@@ -904,6 +917,54 @@ it("T07 · preference writes require a live session and the protected store surv
     });
     reopened.revoke(id);
     expect(reopened.savePreferences(id, { theme: "dark" })).toBe(false);
+  } finally {
+    reopened.close();
+  }
+});
+
+it("T07 · only a live operator document can acknowledge local cleanup, without extending idle time", async () => {
+  const customer = await login(browser(sessions.issue("issuer", "cleanup")));
+  const path = "/auth/session/ready";
+  const session = await get("/auth/session", customer);
+  const headers = {
+    ...customer,
+    "x-session-view": String(session.headers["x-session-view"]),
+  };
+  expect((await post(path, customer)).statusCode).toBe(403);
+  expect((await post(path, validHost)).statusCode).toBe(401);
+  for (const client of clients)
+    expect((await post(path, { ...machine(client), ...json })).statusCode).toBe(
+      403,
+    );
+  expect(
+    (await worker.inject({ method: "POST", url: path, headers, payload: "{}" }))
+      .statusCode,
+  ).toBe(403);
+  now += 6 * 86400000;
+  expect((await post(path, headers)).statusCode).toBe(204);
+  now += 86400000;
+  expect((await get("/auth/session", headers)).statusCode).toBe(401);
+  expect((await post(path, headers)).statusCode).toBe(401);
+});
+
+it("T07 · pending and confirmed browser cleanup survive reopening and follow their session only", () => {
+  const path = join(root, "browser-ready.sqlite");
+  const store = openSessions(path, () => 0);
+  const a = store.issue("issuer", "operator");
+  const b = store.issue("issuer", "operator");
+  try {
+    expect(store.browserReady(a)).toBe(false);
+    expect(store.confirmBrowserReady(a)).toBe(true);
+  } finally {
+    store.close();
+  }
+  const reopened = openSessions(path, () => 0);
+  try {
+    expect(reopened.browserReady(a)).toBe(true);
+    expect(reopened.browserReady(b)).toBe(false);
+    reopened.revoke(a);
+    expect(reopened.browserReady(a)).toBe(false);
+    expect(reopened.confirmBrowserReady(a)).toBe(false);
   } finally {
     reopened.close();
   }

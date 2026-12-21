@@ -825,3 +825,155 @@ it("T02 · Powrót po wygaśnięciu — an abandoned logout cannot leave a 401 w
     vi.useRealTimers();
   }
 });
+
+it("T07 · confirms cleanup only after the session body and local deletion, using the active view and protected transport", async () => {
+  const view = "v".repeat(43);
+  const changed = () =>
+    Response.json(
+      { mode: "google", csrf },
+      { headers: { "x-session-changed": "1", "x-session-view": view } },
+    );
+  const send = vi
+    .fn<typeof fetch>()
+    .mockResolvedValueOnce(new Response("{", { headers: changed().headers }))
+    .mockResolvedValueOnce(changed())
+    .mockImplementationOnce(async () => {
+      expect(localStorage.getItem("sentrybox.v1.operator")).toBeNull();
+      return noContent();
+    });
+  vi.stubGlobal("fetch", send);
+  localStorage.setItem("sentrybox.v1.operator", "previous");
+  const interrupted = browser();
+  await expect(interrupted.bootstrap()).rejects.toThrow();
+  interrupted.dispose();
+  expect(send).toHaveBeenCalledTimes(1);
+  const next = browser();
+  expect(await next.bootstrap()).toBe("google");
+  expect(send.mock.calls.map(([url]) => url)).toEqual([
+    "/auth/session",
+    "/auth/session",
+    "/auth/session/ready",
+  ]);
+  const [, init] = send.mock.calls[2]!;
+  expect(init).toMatchObject({
+    method: "POST",
+    cache: "no-store",
+    mode: "same-origin",
+    credentials: "same-origin",
+    body: "{}",
+  });
+  const headers = new Headers(init?.headers);
+  expect(headers.get("x-session-view") === view).toBe(true);
+  expect(headers.get("x-csrf-token") === csrf).toBe(true);
+});
+
+it("T07 · a blocked cleanup stays unacknowledged without invalidating the same session on CSRF refresh", async () => {
+  const response = () =>
+    Response.json(
+      { mode: "google", csrf },
+      {
+        headers: { "x-session-changed": "1", "x-session-view": "v".repeat(43) },
+      },
+    );
+  const send = vi
+    .fn<typeof fetch>()
+    .mockResolvedValueOnce(response())
+    .mockResolvedValueOnce(
+      new Response(null, {
+        status: 403,
+        headers: { "x-csrf-refresh": "required" },
+      }),
+    )
+    .mockResolvedValueOnce(response())
+    .mockResolvedValueOnce(noContent());
+  vi.stubGlobal("fetch", send);
+  const remove = Storage.prototype.removeItem;
+  vi.spyOn(Storage.prototype, "removeItem").mockImplementation(function (
+    this: Storage,
+    key: string,
+  ) {
+    if (key === "sentrybox.v1.operator") throw new Error("blocked");
+    remove.call(this, key);
+  });
+  const closed = vi.fn();
+  const client = browser(closed);
+  expect(await client.bootstrap()).toBe("google");
+  expect(client.browserStorage()).toBe(false);
+  await expect(client.savePreferences({ theme: "dark" })).rejects.toThrow(
+    "Preferences not saved",
+  );
+  await client.savePreferences({ theme: "light" });
+  expect(closed).not.toHaveBeenCalled();
+  expect(client.browserStorage()).toBe(false);
+  expect(send.mock.calls.map(([url]) => url)).toEqual([
+    "/auth/session",
+    "/auth/preferences",
+    "/auth/session",
+    "/auth/preferences",
+  ]);
+});
+
+it("T07 · suspends browser reads and writes while a peer session change is being checked", async () => {
+  vi.stubGlobal("BroadcastChannel", undefined);
+  const same = () =>
+    Response.json(
+      { mode: "google", csrf },
+      { headers: { "x-session-view": "v".repeat(43) } },
+    );
+  const reply = Promise.withResolvers<Response>();
+  const send = vi
+    .fn<typeof fetch>()
+    .mockResolvedValueOnce(same())
+    .mockReturnValueOnce(reply.promise);
+  vi.stubGlobal("fetch", send);
+  const closed = vi.fn();
+  const client = browser(closed);
+  await client.bootstrap();
+  expect(client.browserStorage()).toBe(true);
+  window.dispatchEvent(
+    new StorageEvent("storage", {
+      key: "sentrybox.logout",
+      newValue: "changed",
+    }),
+  );
+  expect(client.browserStorage()).toBe(false);
+  reply.resolve(same());
+  await waitFor(() => expect(client.browserStorage()).toBe(true));
+  expect(send).toHaveBeenCalledTimes(2);
+  expect(closed).not.toHaveBeenCalled();
+});
+
+it("T07 · does not mount a delayed bootstrap for the old login while a switch check is outstanding", async () => {
+  vi.stubGlobal("BroadcastChannel", undefined);
+  const old = Promise.withResolvers<Response>();
+  const check = Promise.withResolvers<Response>();
+  const send = vi
+    .fn<typeof fetch>()
+    .mockReturnValueOnce(old.promise)
+    .mockReturnValueOnce(check.promise);
+  vi.stubGlobal("fetch", send);
+  const closed = vi.fn();
+  const client = browser(closed);
+  const mounted = vi.fn();
+  const result = client.bootstrap().then(mounted);
+  window.dispatchEvent(
+    new StorageEvent("storage", {
+      key: "sentrybox.logout",
+      newValue: "changed",
+    }),
+  );
+  old.resolve(
+    Response.json(
+      { mode: "google", csrf, viewer },
+      { headers: { "x-session-view": "v".repeat(43) } },
+    ),
+  );
+  await waitFor(() => expect(send).toHaveBeenCalledTimes(2));
+  check.resolve(
+    new Response(null, { status: 403, headers: { "x-session-changed": "1" } }),
+  );
+  await expect(result).rejects.toThrow();
+  expect(mounted).not.toHaveBeenCalled();
+  expect(closed).toHaveBeenCalledExactlyOnceWith("changed");
+  expect(client.viewer()).toBeNull();
+});

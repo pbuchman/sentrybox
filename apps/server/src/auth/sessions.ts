@@ -20,6 +20,8 @@ export interface Sessions {
   issue(issuer: string, sub: string, viewer?: Viewer): string;
   read(id: string): Human | null;
   viewer(id: string): Viewer | null;
+  browserReady(id: string): boolean;
+  confirmBrowserReady(id: string): boolean;
   preferences(id: string): AccountPrefs | null;
   savePreferences(id: string, patch: Partial<AccountPrefs>): boolean;
   touch(id: string): void;
@@ -68,6 +70,9 @@ export function openSessions(path: string, now: () => number): Sessions {
         name TEXT,
         picture TEXT
       ) WITHOUT ROWID, STRICT;
+      CREATE TABLE IF NOT EXISTS operator_session_browser_ready (
+        digest BLOB NOT NULL PRIMARY KEY REFERENCES operator_sessions(digest) ON DELETE CASCADE
+      ) WITHOUT ROWID, STRICT;
       CREATE TABLE IF NOT EXISTS operator_preferences (
         issuer TEXT NOT NULL,
         sub TEXT NOT NULL,
@@ -104,6 +109,16 @@ export function openSessions(path: string, now: () => number): Sessions {
     const readViewer = database.prepare<SessionQuery, Viewer>(`
       SELECT email, name, picture FROM operator_sessions JOIN operator_session_viewers USING (digest)
       WHERE digest = @digest AND ${ACTIVE_SESSION}
+    `);
+    // Missing rows, including sessions created before this table existed,
+    // require cleanup. A GET can be interrupted before its body is processed.
+    const browserReady = database.prepare<SessionQuery>(`
+      SELECT 1 FROM operator_sessions JOIN operator_session_browser_ready USING (digest)
+      WHERE digest = @digest AND ${ACTIVE_SESSION}
+    `);
+    const confirmBrowserReady = database.prepare<SessionQuery>(`
+      INSERT OR IGNORE INTO operator_session_browser_ready (digest)
+      SELECT digest FROM operator_sessions WHERE digest = @digest AND ${ACTIVE_SESSION}
     `);
     const preferences = database.prepare<
       SessionQuery,
@@ -170,6 +185,16 @@ export function openSessions(path: string, now: () => number): Sessions {
       },
       viewer(id) {
         return readViewer.get(sessionQuery(id, now())) ?? null;
+      },
+      browserReady(id) {
+        return browserReady.get(sessionQuery(id, now())) !== undefined;
+      },
+      confirmBrowserReady(id) {
+        const query = sessionQuery(id, now());
+        return (
+          confirmBrowserReady.run(query).changes === 1 ||
+          browserReady.get(query) !== undefined
+        );
       },
       preferences(id) {
         const row = preferences.get(sessionQuery(id, now()));

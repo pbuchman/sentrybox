@@ -32,7 +32,6 @@ declare module "fastify" {
 }
 
 const SESSION = "__Host-sentrybox";
-const ACCOUNT_SWITCH = "__Host-sentrybox-switch";
 
 // A document can check continuity across server restarts without learning
 // the cookie or sending a CSRF token on reads. This value never grants access.
@@ -40,14 +39,6 @@ function sessionView(id: string): string {
   return createHmac("sha256", id)
     .update("sentrybox:document")
     .digest("base64url");
-}
-
-function switchCookie(clear: boolean): string {
-  return (
-    ACCOUNT_SWITCH +
-    (clear ? "=; Max-Age=0" : "=1") +
-    "; Path=/; Secure; HttpOnly; SameSite=Lax"
-  );
 }
 
 const ANONYMOUS = new Set([
@@ -280,8 +271,7 @@ export function installAuth(app: FastifyInstance, auth: AuthRuntime): void {
       reply.header("x-session-changed", "1");
       return deny(reply, 403);
     }
-    if (route === "/auth/session" && cookie(request, ACCOUNT_SWITCH) === "1") {
-      reply.header("set-cookie", switchCookie(true));
+    if (route === "/auth/session" && !sessions.browserReady(id)) {
       reply.header("x-session-changed", "1");
     }
     if (request.method !== "GET" && request.method !== "HEAD") {
@@ -302,6 +292,8 @@ export function installAuth(app: FastifyInstance, auth: AuthRuntime): void {
         return deny(reply, 403);
       }
     }
+    if (route === "/auth/session/ready" && view === undefined)
+      return deny(reply, 403);
     request.identity = human;
     ids.set(request, id);
     delete request.headers.cookie;
@@ -347,8 +339,13 @@ export function installAuth(app: FastifyInstance, auth: AuthRuntime): void {
       const previousId = cookie(request, SESSION);
       const previous = previousId ? sessions.read(previousId) : null;
       const id = sessions.issue(human.issuer, human.sub, viewer);
-      if (previous?.issuer !== human.issuer || previous.sub !== human.sub)
-        reply.header("set-cookie", switchCookie(false));
+      if (
+        previousId &&
+        previous?.issuer === human.issuer &&
+        previous.sub === human.sub &&
+        sessions.browserReady(previousId)
+      )
+        sessions.confirmBrowserReady(id);
       return reply
         .header("set-cookie", sessionCookie(id))
         .redirect(loginDestination(next), 303);
@@ -372,6 +369,11 @@ export function installAuth(app: FastifyInstance, auth: AuthRuntime): void {
       viewer,
       preferences: sessions.preferences(id),
     };
+  });
+  app.post("/auth/session/ready", async (request, reply) => {
+    if (!sessions.confirmBrowserReady(ids.get(request)!))
+      return deny(reply, 401);
+    return reply.code(204).send();
   });
   app.post("/auth/preferences", { bodyLimit: 4096 }, async (request, reply) => {
     if (!isPreferencePatch(request.body)) {

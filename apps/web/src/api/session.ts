@@ -61,8 +61,8 @@ const POST: RequestInit = {
 };
 
 function clearPrivateState() {
-  clearPreferences("live");
-  clearPreferences("operator");
+  const live = clearPreferences("live");
+  const operator = clearPreferences("operator");
   try {
     const prefix = "sentrybox.project-create.v1.";
     for (let i = sessionStorage.length - 1; i >= 0; i--) {
@@ -72,7 +72,9 @@ function clearPrivateState() {
     }
   } catch {
     // Storage may be disabled. Never block sign-out or keep rendering the app.
+    return false;
   }
+  return live && operator;
 }
 
 export function createSessionFetch(onExpired: (reason: SessionEnd) => void) {
@@ -82,6 +84,9 @@ export function createSessionFetch(onExpired: (reason: SessionEnd) => void) {
   let viewer: Viewer | null = null;
   let preferences: AccountPrefs | null = null;
   let googleDocument = false;
+  let browserStorage = true;
+  let cleanupPending = false;
+  const peerChecks = new Set<Promise<void>>();
   let view: string | null = null;
   active.signal.addEventListener(
     "abort",
@@ -120,8 +125,31 @@ export function createSessionFetch(onExpired: (reason: SessionEnd) => void) {
       // BroadcastChannel still works when storage is disabled.
     }
   }
+  async function checkPeerSession() {
+    // Two tabs may bootstrap the same newly issued session before either has
+    // confirmed local cleanup. A notice alone cannot identify the old tab.
+    try {
+      const response = await request("/auth/session", {
+        signal: AbortSignal.timeout(DEADLINE_MS),
+      });
+      if (
+        response.status === 200 &&
+        view &&
+        response.headers.get("x-session-view") === view
+      )
+        return;
+    } catch {
+      // The guard normally invalidates the old document during the request.
+    }
+    expire("changed", false);
+  }
   function receive(notice: unknown) {
-    if (notice === "expired" || notice === "logout" || notice === "changed")
+    if (notice === "changed") {
+      if (!bootstrapRequest) return;
+      const check = checkPeerSession();
+      peerChecks.add(check);
+      void check.then(() => peerChecks.delete(check));
+    } else if (notice === "expired" || notice === "logout")
       expire(notice, false);
     else if (notice === "cancelled") {
       pendingUntil = 0;
@@ -244,12 +272,13 @@ export function createSessionFetch(onExpired: (reason: SessionEnd) => void) {
         ) {
           const currentView = response.headers.get("x-session-view");
           const changed = response.headers.get("x-session-changed") === "1";
-          if (googleDocument && (view !== currentView || changed)) {
+          if (googleDocument && view !== currentView) {
             expire("changed", false);
             lifetime.signal.throwIfAborted();
           }
-          if (changed) {
-            clearPrivateState();
+          if (changed && !googleDocument) {
+            browserStorage = clearPrivateState();
+            cleanupPending = browserStorage;
             announce("changed");
           }
           // A CSRF refresh prepares the next deliberate action. Never reload
@@ -369,6 +398,18 @@ export function createSessionFetch(onExpired: (reason: SessionEnd) => void) {
     const profile = await session();
     invalidated.signal.throwIfAborted();
     if (profile.mode === "google") {
+      if (cleanupPending) {
+        const ready = await request("/auth/session/ready", {
+          ...POST,
+          signal: AbortSignal.timeout(DEADLINE_MS),
+        });
+        if (ready.status !== 204) throw new Error("Session unavailable");
+        cleanupPending = false;
+      }
+      // A response for the old login may finish after a switch notice.
+      // Do not mount that document before its session check completes.
+      while (peerChecks.size) await Promise.all(peerChecks);
+      invalidated.signal.throwIfAborted();
       const options = { signal: lifetime.signal };
       for (const event of ACTIVITY)
         window.addEventListener(event, activity, { ...options, passive: true });
@@ -379,6 +420,8 @@ export function createSessionFetch(onExpired: (reason: SessionEnd) => void) {
     bootstrap,
     viewer: () => viewer,
     preferences: () => preferences,
+    browserStorage: () =>
+      browserStorage && !peerChecks.size && !active.signal.aborted,
     savePreferences,
     logout,
     dispose,

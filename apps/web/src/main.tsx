@@ -117,6 +117,7 @@ async function start(): Promise<void> {
             viewer: session.viewer(),
             accountPreferences: {
               initial: session.preferences(),
+              browserStorage: session.browserStorage,
               savePreferences: session.savePreferences,
             },
           }
