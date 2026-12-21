@@ -362,7 +362,9 @@ fi
 case "$*" in
   *127.0.0.1:814[12]/health/ready)
     case "$*" in
-      *"@"/*/probe-operator.header*8141/*|*"@"/*/probe-worker.header*8142/*) printf '200' ;;
+      *"@"/*/probe-operator.header*8141/*) printf '200' ;;
+      *"@"/*/probe-worker.header*8142/*)
+        printf '{"role":"%s","status":"ready"}\n%s' "${ERROR_HUB_WORKER_ROLE:-worker}" "${ERROR_HUB_WORKER_STATUS:-200}" ;;
       *"@"*) exit 1 ;;
       *) printf '%s' "${ERROR_HUB_ANONYMOUS_STATUS:-401}" ;;
     esac
@@ -485,6 +487,15 @@ EOF
   cat >"${fixture_root}/fake-bin/systemctl" <<'EOF'
 #!/bin/sh
 printf 'systemctl %s\n' "$*" >>"${ERROR_HUB_COMMAND_LOG}"
+if [ "$1" = disable ]; then
+  rm -f "${ERROR_HUB_FAKE_STATE}/enabled-$2"
+  exit 0
+fi
+if [ "$1" = stop ]; then
+  shift
+  for unit in "$@"; do rm -f "${ERROR_HUB_FAKE_STATE}/active-${unit}"; done
+  exit 0
+fi
 if [ "$1" = enable ]; then
   shift
   activate=0
@@ -633,6 +644,8 @@ case "$*" in
     fi
     touch "${ERROR_HUB_FAKE_STATE}/worker-serve-checked"
     exit 0 ;;
+  'serve --yes --https=18442 off')
+    rm -f "${ERROR_HUB_FAKE_STATE}/worker-serve"; exit 0 ;;
   'serve --yes --bg --https=18442 http://127.0.0.1:8142')
     touch "${ERROR_HUB_FAKE_STATE}/worker-serve"; exit 0 ;;
 esac
@@ -728,8 +741,57 @@ EOF
   run "${repository_root}/deploy/home-dev/install.sh" --private-origin "${ERROR_HUB_PRIVATE_ORIGIN}"
 
   [ "${status}" -eq 0 ]
-  grep -Fx 'systemctl restart sentrybox-worker-relay.socket' "${ERROR_HUB_COMMAND_LOG}"
+  grep -Fx 'systemctl enable --now sentrybox-worker-relay.socket' "${ERROR_HUB_COMMAND_LOG}"
   [ -f "${fixture_root}/etc/sentrybox/worker-relay.env" ]
+}
+
+@test "an already enabled relay and exact mapping stay off during a legacy control upgrade until authenticated retry" {
+  local state="${ERROR_HUB_FAKE_STATE}" installer="${repository_root}/deploy/home-dev/install.sh"
+  local socket=sentrybox-worker-relay.socket
+  write_runtime_state
+  touch "${state}/active-sentrybox.service" "${state}/enabled-${socket}" "${state}/active-${socket}" \
+    "${state}/active-sentrybox-worker-relay.service" "${state}/worker-serve"
+  export ERROR_HUB_ANONYMOUS_STATUS=200
+  run "${installer}" --private-origin "${ERROR_HUB_PRIVATE_ORIGIN}"
+  [ "${status}" -eq 0 ]
+  [[ "${output}" == *'Worker relay deferred'* ]]
+  [ -f "${state}/active-sentrybox.service" ]
+  [ ! -f "${state}/enabled-${socket}" ]
+  [ ! -f "${state}/active-${socket}" ]
+  [ ! -f "${state}/active-sentrybox-worker-relay.service" ]
+  [ ! -f "${state}/worker-serve" ]
+  grep -Fx 'tailscale serve --yes --https=18442 off' "${ERROR_HUB_COMMAND_LOG}"
+  ! grep -Eq 'probe-worker.header|--bg --https=18442|^systemctl (enable|restart).*worker-relay' "${ERROR_HUB_COMMAND_LOG}"
+
+  unset ERROR_HUB_ANONYMOUS_STATUS
+  : >"${ERROR_HUB_COMMAND_LOG}"
+  run "${installer}" --private-origin "${ERROR_HUB_PRIVATE_ORIGIN}" --enable-worker-relay
+  [ "${status}" -eq 0 ]
+  [ -f "${state}/active-${socket}" ]
+  [ -f "${state}/enabled-${socket}" ]
+  [ -f "${state}/worker-serve" ]
+  awk '
+    /probe-worker.header.*8142\/health\/ready/ { ready = NR }
+    /serve --yes --bg --https=18442/ { mapped = NR }
+    /systemctl enable --now sentrybox-worker-relay.socket/ { enabled = NR }
+    END { exit !(ready && ready < mapped && mapped < enabled) }
+  ' "${ERROR_HUB_COMMAND_LOG}"
+}
+
+@test "worker Serve rejects denied probes and the wrong role before activating the mapping or socket" {
+  local target=home-dev.example.ts.net:18442
+  export ERROR_HUB_WORKER_STATUS=403
+  run "${repository_root}/deploy/home-dev/configure-worker-serve.sh" "${target}"
+  [ "${status}" -ne 0 ]
+  [ ! -f "${ERROR_HUB_FAKE_STATE}/worker-serve" ]
+  unset ERROR_HUB_WORKER_STATUS
+  export ERROR_HUB_WORKER_ROLE=operator
+  run "${repository_root}/deploy/home-dev/install.sh" --private-origin "${ERROR_HUB_PRIVATE_ORIGIN}" --enable-worker-relay
+  [ "${status}" -eq 0 ]
+  [[ "${output}" == *'Worker relay deferred'* ]]
+  [ ! -f "${ERROR_HUB_FAKE_STATE}/worker-serve" ]
+  [ ! -f "${ERROR_HUB_FAKE_STATE}/active-sentrybox-worker-relay.socket" ]
+  ! grep -Fq 'serve --yes --bg --https=18442' "${ERROR_HUB_COMMAND_LOG}"
 }
 
 @test "an enabled legacy relay migrates to the restricted mapping before reactivation" {

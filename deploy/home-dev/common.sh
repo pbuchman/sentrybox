@@ -297,11 +297,17 @@ error_hub_probe_ready() {
   esac
   error_hub_require_probe_header "${eh_id}" || return 1
   local -a eh_args=(--disable --noproxy '*' --silent --show-error --connect-timeout 2 --max-time 5
-    --header "Host: ${eh_origin#https://}" --output /dev/null --write-out '%{http_code}')
-  eh_status="$("${eh_curl}" "${eh_args[@]}" "${eh_url}/health/ready")" || return 1
+    --header "Host: ${eh_origin#https://}")
+  eh_status="$("${eh_curl}" "${eh_args[@]}" --output /dev/null --write-out '%{http_code}' "${eh_url}/health/ready")" || return 1
   [[ "${eh_status}" == 401 ]] || return 1
-  eh_status="$("${eh_curl}" "${eh_args[@]}" --header "@${error_hub_probe_directory}/${eh_id}.header" \
-    "${eh_url}/health/ready")" || return 1
+  eh_args+=(--header "@${error_hub_probe_directory}/${eh_id}.header")
+  if [[ "${eh_listener}" == worker ]]; then
+    local eh_result
+    eh_result="$("${eh_curl}" "${eh_args[@]}" --write-out '\n%{http_code}' "${eh_url}/health/ready")" || return 1
+    jq -es 'length == 2 and .[1] == 200 and .[0] == {"role":"worker","status":"ready"}' <<<"${eh_result}" >/dev/null
+    return $?
+  fi
+  eh_status="$("${eh_curl}" "${eh_args[@]}" --output /dev/null --write-out '%{http_code}' "${eh_url}/health/ready")" || return 1
   [[ "${eh_status}" == 200 ]]
 }
 

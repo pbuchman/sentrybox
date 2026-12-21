@@ -26,6 +26,10 @@ intake on the current runtime during rehearsal. Restrict operator and worker
 ingress to acceptance clients before touching the live listeners. Pause old
 monitor and worker checks until their authenticated replacements are ready.
 Do not enable the relay or either Serve route against a legacy image.
+If the [control installer](protected-control.md#enable-the-worker-relay)
+defers the relay, leave it disabled until the authenticated image passes
+local worker readiness. Then rerun the installer with `--enable-worker-relay`
+before testing the worker path.
 
 1. Select the reviewed Home Dev Compose file. It fixes `ERROR_HUB_AUTH_MODE=google`.
    Confirm the exact private HTTPS origin including `:8443`. In the dedicated
