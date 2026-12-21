@@ -101,14 +101,16 @@ export function createSessionFetch(onExpired: () => void) {
       headers: { Accept: "application/json" },
     });
     if (response.status === 401) expire();
-    lifetime.signal.throwIfAborted();
+    // Keep the combined signal alive through the body read. WebKit can
+    // otherwise lose the deadline while fetch is still waiting for headers.
+    signal.throwIfAborted();
     if (
       response.status === 200 &&
       !response.redirected &&
       response.headers.get("content-type")?.startsWith("application/json")
     ) {
       const session: unknown = await response.json();
-      lifetime.signal.throwIfAborted();
+      signal.throwIfAborted();
       if (session && typeof session === "object" && "mode" in session) {
         if (session.mode === "local") return { mode: "local" };
         if (
