@@ -79,6 +79,7 @@ export function useIssuePage(
     async (
       operation: Operation,
       point?: ReturnPoint,
+      poll?: { page: IssuePage; observe: ObserveArchive },
     ): Promise<Snapshot | null> => {
       const previous = current.current;
       const more = operation === "more";
@@ -97,7 +98,10 @@ export function useIssuePage(
       const rows = new Map(
         (more ? previous?.items : [])?.map((item) => [item.id, item]),
       );
-      const archiveRead = { from: rows.size, observe: beginArchiveRead() };
+      const archiveRead = {
+        from: rows.size,
+        observe: poll?.observe ?? beginArchiveRead(),
+      };
       let header = more ? previous : null;
       let serverTime: string;
       let cursor = header?.nextCursor ?? null;
@@ -110,7 +114,10 @@ export function useIssuePage(
             seen.add(cursor);
             query.set("cursor", cursor);
           }
-          const incoming = await api.operatorIssues(query, signal);
+          const incoming =
+            poll && !header
+              ? poll.page
+              : await api.operatorIssues(query, signal);
           if (signal.aborted) return null;
           if (
             (query.has("asOf") && query.get("asOf") !== incoming.asOf) ||
@@ -203,6 +210,22 @@ export function useIssuePage(
     },
     [publish],
   );
+  // An empty snapshot has no rows or reading position to preserve. Capture
+  // archive changes before polling and reuse the result only for that snapshot.
+  const beginEmptyPoll = useCallback(
+    (first: IssuePage) => {
+      const snapshot = current.current;
+      if (!snapshot?.empty || snapshot.first !== first || request.current)
+        return null;
+      const observe = beginArchiveRead();
+      return (page: IssuePage) => {
+        if (current.current === snapshot && !request.current)
+          void load("refresh", undefined, { page, observe });
+      };
+    },
+    [beginArchiveRead, load],
+  );
+
   const refresh = useCallback(() => load("refresh"), [load]);
   const loadMore = useCallback(() => load("more"), [load]);
   const restart = useCallback(() => load("initial"), [load]);
@@ -210,6 +233,7 @@ export function useIssuePage(
     page,
     busy,
     failure,
+    beginEmptyPoll,
     refresh,
     loadMore,
     restart,

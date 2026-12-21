@@ -38,6 +38,7 @@ export function useQueueRefresh(
   const [status, setStatus] = useState<SignalState | null>(null);
   const flight = useRef<AbortController | null>(null);
   const first = queue.page?.first;
+  const { beginEmptyPoll } = queue;
   const key = queue.applied.toString();
   const suspended = paused || hidden || offline;
   const idle = queue.busy === null && queue.failure === null;
@@ -71,17 +72,23 @@ export function useQueueRefresh(
     try {
       // Preserve absolute endpoints. Rolling periods are evaluated at the new
       // server time, independently of the immutable displayed bounds.
+      const replaceEmpty = beginEmptyPoll(first);
       const incoming = await api.operatorIssues(
         operatorParams(new URLSearchParams(key)),
         controller.signal,
       );
-      if (!controller.signal.aborted)
-        setStatus({
-          first,
-          serverTime: incoming.serverTime,
-          updates: incoming.revision !== first.revision,
-          stale: false,
-        });
+      if (controller.signal.aborted) return;
+      const updates = incoming.revision !== first.revision;
+      if (updates && replaceEmpty) {
+        replaceEmpty(incoming);
+        return;
+      }
+      setStatus({
+        first,
+        serverTime: incoming.serverTime,
+        updates,
+        stale: false,
+      });
     } catch {
       if (!controller.signal.aborted)
         setStatus((old) => ({
@@ -93,7 +100,7 @@ export function useQueueRefresh(
     } finally {
       if (flight.current === controller) flight.current = null;
     }
-  }, [api, first, idle, key, suspended]);
+  }, [api, beginEmptyPoll, first, idle, key, suspended]);
 
   useLayoutEffect(() => {
     const resumed =

@@ -635,6 +635,41 @@ describe("T12 empty queue and recovery", () => {
     await expectState(retention);
   });
 
+  async function pollOnce() {
+    const interval = screen.getByRole("combobox", {
+      name: "Automatic refresh",
+    });
+    fireEvent.change(interval, { target: { value: "0" } });
+    vi.useFakeTimers();
+    try {
+      fireEvent.change(interval, { target: { value: "15" } });
+      await act(async () => vi.advanceTimersByTimeAsync(15000));
+    } finally {
+      vi.useRealTimers();
+    }
+  }
+
+  it("T12.2 the first row from a poll replaces waiting and the integration guide", async () => {
+    const { api, operatorIssues, ingestState, page } = await emptyApi();
+    render(<App api={api} />);
+    await expectState(waiting);
+    await userEvent.click(button("View integration guide"));
+    expect(screen.getByText(/process.env.SENTRY_DSN/)).toBeTruthy();
+    operatorIssues.mockResolvedValueOnce({
+      ...page,
+      items: page.items.filter((row) => row.id === 41),
+      revision: "first-event",
+    });
+    await pollOnce();
+    expect(screen.queryByText(waiting)).toBeNull();
+    expect(screen.queryByText(/integration guide/i)).toBeNull();
+    expect(screen.queryByText(/process.env.SENTRY_DSN/)).toBeNull();
+    expect(screen.queryByText("Updates available")).toBeNull();
+    await typeErrorLink(41);
+    expect(operatorIssues).toHaveBeenCalledTimes(3);
+    expect(ingestState).toHaveBeenCalledTimes(1);
+  });
+
   it("T12.2 a failed poll cannot report No open issues without a reliable queue", async () => {
     const { api, operatorIssues, page } = await emptyApi();
     const resolved = await createFixtureApi().operatorIssues(
@@ -649,17 +684,7 @@ describe("T12 empty queue and recovery", () => {
     operatorIssues
       .mockRejectedValueOnce(Error("offline"))
       .mockResolvedValue(page);
-    const interval = screen.getByRole("combobox", {
-      name: "Automatic refresh",
-    });
-    fireEvent.change(interval, { target: { value: "0" } });
-    vi.useFakeTimers();
-    try {
-      fireEvent.change(interval, { target: { value: "15" } });
-      await act(async () => vi.advanceTimersByTimeAsync(15000));
-    } finally {
-      vi.useRealTimers();
-    }
+    await pollOnce();
     await expectState("Unable to load issues", "alert");
     await userEvent.click(button("Retry"));
     await typeErrorLink(41);
