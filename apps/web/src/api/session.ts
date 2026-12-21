@@ -60,9 +60,8 @@ const POST: RequestInit = {
   body: "{}",
 };
 
-function clearPrivateState() {
+function clearDocumentState() {
   const live = clearPreferences("live");
-  const operator = clearPreferences("operator");
   try {
     const prefix = "sentrybox.project-create.v1.";
     for (let i = sessionStorage.length - 1; i >= 0; i--) {
@@ -74,7 +73,7 @@ function clearPrivateState() {
     // Storage may be disabled. Never block sign-out or keep rendering the app.
     return false;
   }
-  return live && operator;
+  return live;
 }
 
 export function createSessionFetch(onExpired: (reason: SessionEnd) => void) {
@@ -84,8 +83,7 @@ export function createSessionFetch(onExpired: (reason: SessionEnd) => void) {
   let viewer: Viewer | null = null;
   let preferences: AccountPrefs | null = null;
   let googleDocument = false;
-  let browserStorage = true;
-  let cleanupPending = false;
+  let browserStorage = false;
   const peerChecks = new Set<Promise<void>>();
   let view: string | null = null;
   active.signal.addEventListener(
@@ -125,27 +123,30 @@ export function createSessionFetch(onExpired: (reason: SessionEnd) => void) {
       // BroadcastChannel still works when storage is disabled.
     }
   }
+  async function verifySession(signal: AbortSignal) {
+    const response = await request("/auth/session", { signal });
+    if (
+      response.status !== 200 ||
+      !view ||
+      response.headers.get("x-session-view") !== view
+    )
+      throw new Error("Session unavailable");
+    return response.headers.get("x-session-changed") === "1";
+  }
   async function checkPeerSession() {
     // Two tabs may bootstrap the same newly issued session before either has
     // confirmed local cleanup. A notice alone cannot identify the old tab.
     try {
-      const response = await request("/auth/session", {
-        signal: AbortSignal.timeout(DEADLINE_MS),
-      });
-      if (
-        response.status === 200 &&
-        view &&
-        response.headers.get("x-session-view") === view
-      )
-        return;
+      await verifySession(AbortSignal.timeout(DEADLINE_MS));
     } catch {
-      // The guard normally invalidates the old document during the request.
+      expire("changed", false);
     }
-    expire("changed", false);
   }
   function receive(notice: unknown) {
     if (notice === "changed") {
-      if (!bootstrapRequest) return;
+      // An unsuccessful CSRF refresh drops the cached promise, but the
+      // established document still has its original view and must check it.
+      if (!bootstrapRequest && !googleDocument) return;
       const check = checkPeerSession();
       peerChecks.add(check);
       void check.then(() => peerChecks.delete(check));
@@ -185,7 +186,10 @@ export function createSessionFetch(onExpired: (reason: SessionEnd) => void) {
     if (lifetime.signal.aborted) return;
     if (!invalidated.signal.aborted) {
       active.abort();
-      clearPrivateState();
+      clearDocumentState();
+      // A late switch check can finish after the new account has saved a
+      // view. Only the new login can safely reset the shared slot.
+      if (reason !== "changed") clearPreferences("operator");
       invalidated.abort();
     }
     // A logout revokes the session before the initiator receives its 204.
@@ -276,14 +280,10 @@ export function createSessionFetch(onExpired: (reason: SessionEnd) => void) {
             expire("changed", false);
             lifetime.signal.throwIfAborted();
           }
-          if (changed && !googleDocument) {
-            browserStorage = clearPrivateState();
-            cleanupPending = browserStorage;
-            announce("changed");
-          }
           // A CSRF refresh prepares the next deliberate action. Never reload
           // an old snapshot over an operator's in-flight preference changes.
           if (!googleDocument && !active.signal.aborted) {
+            browserStorage = !changed;
             viewer = "viewer" in session ? parseViewer(session.viewer) : null;
             preferences =
               "preferences" in session
@@ -394,18 +394,46 @@ export function createSessionFetch(onExpired: (reason: SessionEnd) => void) {
       }
     }
   }
+  async function prepareBrowserStorage() {
+    const cleared = clearDocumentState();
+    const signal = AbortSignal.any([
+      active.signal,
+      AbortSignal.timeout(DEADLINE_MS),
+    ]);
+    let acquired = false;
+    try {
+      // The first response may have been delayed while another tab completed
+      // cleanup and saved new data. Recheck under the same lock as deletion
+      // and confirmation. Neither the session promise nor peer checks wait on it.
+      await navigator.locks.request(
+        "sentrybox.browser-preferences",
+        { signal },
+        async () => {
+          acquired = true;
+          if (await verifySession(signal)) {
+            announce("changed");
+            if (!clearPreferences("operator") || !cleared) return;
+            const ready = await request("/auth/session/ready", {
+              ...POST,
+              signal,
+            });
+            if (ready.status !== 204) throw new Error("Session unavailable");
+          }
+          browserStorage = cleared;
+        },
+      );
+    } catch (error) {
+      if (acquired || active.signal.aborted) throw error;
+      // Without a lock, keep account preferences available but leave local
+      // data untouched and inaccessible until a later bootstrap can confirm it.
+      announce("changed");
+    }
+  }
   async function bootstrap() {
     const profile = await session();
     invalidated.signal.throwIfAborted();
     if (profile.mode === "google") {
-      if (cleanupPending) {
-        const ready = await request("/auth/session/ready", {
-          ...POST,
-          signal: AbortSignal.timeout(DEADLINE_MS),
-        });
-        if (ready.status !== 204) throw new Error("Session unavailable");
-        cleanupPending = false;
-      }
+      if (!browserStorage) await prepareBrowserStorage();
       // A response for the old login may finish after a switch notice.
       // Do not mount that document before its session check completes.
       while (peerChecks.size) await Promise.all(peerChecks);

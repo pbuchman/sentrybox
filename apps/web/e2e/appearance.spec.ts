@@ -181,7 +181,7 @@ test.describe("T07 · Account preferences", () => {
     });
     for (const [url, project] of [
       ["/", "shop-api"],
-      ["/?project=billing&query=synthetic", "billing"],
+      ["/?project=billing&query=Webhook", "billing"],
       ["/", null],
     ] as const) {
       if (!project) lastScope = "project=removed";
@@ -190,7 +190,13 @@ test.describe("T07 · Account preferences", () => {
       await expect(
         page.getByRole("navigation", { name: "Projects" }),
       ).toBeVisible();
-      await expect.poll(() => reads.length).toBeGreaterThan(0);
+      const firstRow = page.locator("[data-issue-row]").first();
+      await expect(firstRow).toBeVisible();
+      if (project === "billing") {
+        await expect(firstRow).toContainText("Webhook response missing");
+        expect(new URL(page.url()).searchParams.get("query")).toBe("Webhook");
+        expect(reads[0]?.get("query")).toBe("Webhook");
+      }
       expect(reads.map((params) => params.get("project"))).toEqual([project]);
       if (!project) expect(reads[0]?.get("scope")).toBe("all");
       await expect(page.locator("html")).toHaveAttribute("data-theme", "dark");

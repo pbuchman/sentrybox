@@ -1004,8 +1004,12 @@ for (const interruption of [
       }, interruption);
       const requests: string[] = [];
       next.on("request", (r) => {
-        if (r.url() === origin + "/auth/session/ready")
-          requests.push(r.method());
+        if (
+          [origin + "/auth/session", origin + "/auth/session/ready"].includes(
+            r.url(),
+          )
+        )
+          requests.push(r.method() + " " + new URL(r.url()).pathname);
       });
       await next.getByRole("link").click();
       if (interruption === "missing response body") {
@@ -1024,7 +1028,12 @@ for (const interruption of [
         await expectSave(next, () => darkTheme(next));
       }
       expect(await hasView()).toBe(true);
-      expect(requests).toEqual([]);
+      const readSession = "GET /auth/session";
+      expect(requests.splice(0)).toEqual(
+        interruption === "missing response body"
+          ? [readSession]
+          : [readSession, readSession],
+      );
       await next.goto(origin + "/");
       await expect(account(next)).toBeVisible();
       expect(await hasView()).toBe(false);
@@ -1032,10 +1041,14 @@ for (const interruption of [
       await expect(
         next.getByText("No saved views in this browser."),
       ).toBeVisible();
-      expect(requests).toEqual(["POST"]);
+      expect(requests.splice(0)).toEqual([
+        readSession,
+        readSession,
+        "POST /auth/session/ready",
+      ]);
       await next.reload();
       await expect(account(next)).toBeVisible();
-      expect(requests).toEqual(["POST"]);
+      expect(requests).toEqual([readSession]);
     },
   );
 }
@@ -1071,13 +1084,81 @@ test("T07 · two documents awaiting cleanup for one login retain their own route
   try {
     await page.goto(origin + eventPath);
     await pending.promise;
+    const second = other.waitForResponse("**/auth/session");
     await other.goto(origin + listPath);
-    await expect(account(other)).toBeVisible();
+    expect((await second).headers()["x-session-changed"]).toBe("1");
   } finally {
     release.resolve();
   }
   await expect(evidence(page)).toBeVisible();
+  await expect(account(other)).toBeVisible();
   await expect(page).toHaveURL(origin + eventPath);
   await expect(other).toHaveURL(origin + listPath);
-  expect(acknowledgements).toEqual(["POST", "POST"]);
+  expect(acknowledgements).toEqual(["POST"]);
+});
+
+test("T07 · a delayed session body cannot erase a newly saved view from a second tab", async ({
+  page,
+  context,
+  operator: { origin, sessions },
+}) => {
+  await context.addCookies([
+    {
+      name: "__Host-sentrybox",
+      value: sessions.issue("issuer", "pending"),
+      url: origin,
+      secure: true,
+      httpOnly: true,
+      sameSite: "Lax",
+    },
+  ]);
+  const pending = Promise.withResolvers<void>();
+  const release = Promise.withResolvers<void>();
+  await page.exposeFunction("holdSessionBody", async () => {
+    pending.resolve();
+    await release.promise;
+  });
+  await page.addInitScript(() => {
+    const read = Response.prototype.json;
+    let first = true;
+    Response.prototype.json = async function () {
+      if (
+        first &&
+        this.url.endsWith("/auth/session") &&
+        this.headers.get("x-session-changed") === "1"
+      ) {
+        first = false;
+        await (
+          window as Window &
+            typeof globalThis & { holdSessionBody(): Promise<void> }
+        ).holdSessionBody();
+      }
+      return read.call(this);
+    };
+  });
+  const other = await context.newPage();
+  const acknowledgements: string[] = [];
+  context.on("request", (request) => {
+    if (request.url() === origin + "/auth/session/ready")
+      acknowledgements.push(request.method());
+  });
+  const saved = (tab: Page) =>
+    tab.getByRole("button", { name: "Open Fresh selection" });
+  try {
+    await page.goto(origin + listPath);
+    await pending.promise;
+    await other.goto(origin + listPath);
+    await expect(account(other)).toBeVisible();
+    await other.getByRole("button", { name: "Saved views" }).click();
+    await other.getByLabel("View name").fill("Fresh selection");
+    await other.getByRole("button", { name: "Save view" }).click();
+    await expect(saved(other)).toBeVisible();
+  } finally {
+    release.resolve();
+  }
+  await expect(account(page)).toBeVisible();
+  await page.getByRole("button", { name: "Saved views" }).click();
+  await expect(saved(page)).toBeVisible();
+  await expect(saved(other)).toBeVisible();
+  expect(acknowledgements).toEqual(["POST"]);
 });

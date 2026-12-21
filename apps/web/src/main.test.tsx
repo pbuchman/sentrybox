@@ -4,10 +4,16 @@ import {
   cleanup,
   fireEvent,
   render,
+  renderHook,
   screen,
   waitFor,
   within,
 } from "@testing-library/react";
+import {
+  readPreferences,
+  savePreferences,
+  usePreferenceState,
+} from "./preferences.js";
 import { App } from "./app.js";
 import { createApiClient } from "./api/client.js";
 import { createSessionFetch } from "./api/session.js";
@@ -826,7 +832,22 @@ it("T02 · Powrót po wygaśnięciu — an abandoned logout cannot leave a 401 w
   }
 });
 
+function grantCleanupLock() {
+  vi.stubGlobal("navigator", {
+    locks: {
+      async request(
+        _name: string,
+        _options: unknown,
+        run: () => Promise<void>,
+      ) {
+        await run();
+      },
+    },
+  });
+}
+
 it("T07 · confirms cleanup only after the session body and local deletion, using the active view and protected transport", async () => {
+  grantCleanupLock();
   const view = "v".repeat(43);
   const changed = () =>
     Response.json(
@@ -837,6 +858,13 @@ it("T07 · confirms cleanup only after the session body and local deletion, usin
     .fn<typeof fetch>()
     .mockResolvedValueOnce(new Response("{", { headers: changed().headers }))
     .mockResolvedValueOnce(changed())
+    .mockImplementationOnce(async (_url, init) => {
+      expect(localStorage.getItem("sentrybox.v1.operator")).toBe("previous");
+      expect(new Headers(init?.headers).get("x-session-view") === view).toBe(
+        true,
+      );
+      return changed();
+    })
     .mockImplementationOnce(async () => {
       expect(localStorage.getItem("sentrybox.v1.operator")).toBeNull();
       return noContent();
@@ -852,9 +880,10 @@ it("T07 · confirms cleanup only after the session body and local deletion, usin
   expect(send.mock.calls.map(([url]) => url)).toEqual([
     "/auth/session",
     "/auth/session",
+    "/auth/session",
     "/auth/session/ready",
   ]);
-  const [, init] = send.mock.calls[2]!;
+  const [, init] = send.mock.calls[3]!;
   expect(init).toMatchObject({
     method: "POST",
     cache: "no-store",
@@ -868,6 +897,7 @@ it("T07 · confirms cleanup only after the session body and local deletion, usin
 });
 
 it("T07 · a blocked cleanup stays unacknowledged without invalidating the same session on CSRF refresh", async () => {
+  grantCleanupLock();
   const response = () =>
     Response.json(
       { mode: "google", csrf },
@@ -877,6 +907,7 @@ it("T07 · a blocked cleanup stays unacknowledged without invalidating the same 
     );
   const send = vi
     .fn<typeof fetch>()
+    .mockResolvedValueOnce(response())
     .mockResolvedValueOnce(response())
     .mockResolvedValueOnce(
       new Response(null, {
@@ -906,6 +937,7 @@ it("T07 · a blocked cleanup stays unacknowledged without invalidating the same 
   expect(closed).not.toHaveBeenCalled();
   expect(client.browserStorage()).toBe(false);
   expect(send.mock.calls.map(([url]) => url)).toEqual([
+    "/auth/session",
     "/auth/session",
     "/auth/preferences",
     "/auth/session",
@@ -977,3 +1009,123 @@ it("T07 · does not mount a delayed bootstrap for the old login while a switch c
   expect(closed).toHaveBeenCalledExactlyOnceWith("changed");
   expect(client.viewer()).toBeNull();
 });
+
+it("T07 · fences peer saves after a failed CSRF refresh and an account change", async () => {
+  vi.stubGlobal("BroadcastChannel", undefined);
+  const view = "v".repeat(43);
+  const check = Promise.withResolvers<Response>();
+  const send = vi
+    .fn<typeof fetch>()
+    .mockResolvedValueOnce(
+      Response.json(
+        { mode: "google", csrf, viewer },
+        { headers: { "x-session-view": view } },
+      ),
+    )
+    .mockResolvedValueOnce(
+      new Response(null, {
+        status: 403,
+        headers: { "x-csrf-refresh": "required" },
+      }),
+    )
+    .mockResolvedValueOnce(new Response(null, { status: 503 }))
+    .mockReturnValueOnce(check.promise);
+  vi.stubGlobal("fetch", send);
+  const closed = vi.fn();
+  const client = browser(closed);
+  await client.bootstrap();
+  const state = renderHook(() =>
+    usePreferenceState("live", {
+      initial: client.preferences(),
+      savePreferences: client.savePreferences,
+      browserStorage: client.browserStorage,
+    }),
+  );
+  await expect(client.savePreferences({ theme: "dark" })).rejects.toThrow(
+    "Preferences not saved",
+  );
+  window.dispatchEvent(
+    new StorageEvent("storage", {
+      key: "sentrybox.logout",
+      newValue: "changed",
+    }),
+  );
+  const key = "sentrybox.v1.operator";
+  const views = [
+    {
+      name: "New selection",
+      params: "scope=all&query=synthetic",
+      includeText: true,
+    },
+  ];
+  expect(
+    savePreferences("operator", { ...readPreferences("live"), views }),
+  ).toBe(true);
+  const newValue = localStorage.getItem(key);
+  act(() => {
+    window.dispatchEvent(
+      new StorageEvent("storage", { key, newValue, storageArea: localStorage }),
+    );
+  });
+  expect(state.result.current.prefs.views).toEqual([]);
+  expect(client.browserStorage()).toBe(false);
+  check.resolve(
+    new Response(null, { status: 403, headers: { "x-session-changed": "1" } }),
+  );
+  await waitFor(() =>
+    expect(closed).toHaveBeenCalledExactlyOnceWith("changed"),
+  );
+  expect(client.viewer()).toBeNull();
+  expect(localStorage.getItem(key)).toBe(newValue);
+  expect(send.mock.calls.map(([url]) => url)).toEqual([
+    "/auth/session",
+    "/auth/preferences",
+    "/auth/session",
+    "/auth/session",
+  ]);
+  expect(
+    new Headers(send.mock.calls[3]![1]?.headers).get("x-session-view") === view,
+  ).toBe(true);
+});
+
+it.each(["absent", "rejected"])(
+  "T07 · when the cleanup lock is %s, keep browser data inaccessible and account preferences usable",
+  async (kind) => {
+    vi.stubGlobal(
+      "navigator",
+      kind === "absent"
+        ? {}
+        : {
+            locks: { request: () => Promise.reject(new Error("blocked")) },
+          },
+    );
+    const key = "sentrybox.v1.operator";
+    localStorage.setItem(key, "previous");
+    const initial = { theme: "dark", expanded: false, lastScope: null };
+    const send = vi
+      .fn<typeof fetch>()
+      .mockResolvedValueOnce(
+        Response.json(
+          { mode: "google", csrf, preferences: initial },
+          {
+            headers: {
+              "x-session-changed": "1",
+              "x-session-view": "v".repeat(43),
+            },
+          },
+        ),
+      )
+      .mockResolvedValueOnce(noContent());
+    vi.stubGlobal("fetch", send);
+    const client = browser();
+    expect(await client.bootstrap()).toBe("google");
+    expect(client.browserStorage()).toBe(false);
+    expect(client.preferences()).toEqual(initial);
+    await client.savePreferences({ theme: "light" });
+    expect(localStorage.getItem(key)).toBe("previous");
+    expect(send.mock.calls.map(([url]) => url)).toEqual([
+      "/auth/session",
+      "/auth/preferences",
+    ]);
+  },
+);
