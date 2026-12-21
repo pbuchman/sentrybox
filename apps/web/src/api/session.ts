@@ -4,7 +4,7 @@ import {
   type AccountPrefs,
 } from "../preferences.js";
 
-export type SessionEnd = "expired" | "logout" | "changed";
+export type SessionEnd = "expired" | "logout" | "changed" | "renewed";
 export interface Viewer {
   readonly email: string;
   readonly name: string | null;
@@ -189,7 +189,8 @@ export function createSessionFetch(onExpired: (reason: SessionEnd) => void) {
       clearDocumentState();
       // A late switch check can finish after the new account has saved a
       // view. Only the new login can safely reset the shared slot.
-      if (reason !== "changed") clearPreferences("operator");
+      if (reason === "expired" || reason === "logout")
+        clearPreferences("operator");
       invalidated.abort();
     }
     // A logout revokes the session before the initiator receives its 204.
@@ -230,6 +231,20 @@ export function createSessionFetch(onExpired: (reason: SessionEnd) => void) {
     void request("/auth/activity", POST).catch(() => undefined);
   }
 
+  function checkReplacement(response: Response) {
+    if (
+      response.status !== 403 ||
+      response.headers.get("x-session-changed") !== "1"
+    )
+      return;
+    const renewed =
+      googleDocument &&
+      view &&
+      !signingOut &&
+      pendingUntil <= Date.now() &&
+      response.headers.get("x-session-renewed") === "1";
+    expire(renewed ? "renewed" : "changed", false);
+  }
   async function loadSession(): Promise<Session> {
     lifetime.signal.throwIfAborted();
     const signal = AbortSignal.any([
@@ -244,11 +259,7 @@ export function createSessionFetch(onExpired: (reason: SessionEnd) => void) {
       headers,
     });
     if (response.status === 401) expire("expired");
-    if (
-      response.status === 403 &&
-      response.headers.get("x-session-changed") === "1"
-    )
-      expire("changed", false);
+    checkReplacement(response);
     // Keep the combined signal alive through the body read. WebKit can
     // otherwise lose the deadline while fetch is still waiting for headers.
     signal.throwIfAborted();
@@ -333,13 +344,8 @@ export function createSessionFetch(onExpired: (reason: SessionEnd) => void) {
       expire("expired");
       signal.throwIfAborted();
     }
-    if (
-      response.status === 403 &&
-      response.headers.get("x-session-changed") === "1"
-    ) {
-      expire("changed", false);
-      signal.throwIfAborted();
-    }
+    checkReplacement(response);
+    signal.throwIfAborted();
     if (
       response.status === 403 &&
       response.headers.get("x-csrf-refresh") === "required" &&

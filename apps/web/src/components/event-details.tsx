@@ -7,6 +7,7 @@ import type {
   WebhookDelivery,
 } from "../api/client.js";
 import { MatchingLogs } from "./matching-logs.js";
+import { consoleQuery } from "../issue-query.js";
 import { StackTrace } from "./stack-trace.js";
 import { EventHistory } from "./event-history.js";
 import type { OccurrenceState } from "../use-occurrence.js";
@@ -57,7 +58,7 @@ export function EventDetails({
     });
     try {
       await navigator.clipboard.writeText(
-        location.origin + "/?" + params.toString(),
+        location.origin + "/?" + consoleQuery(params),
       );
       setCopied("Event link copied.");
     } catch {

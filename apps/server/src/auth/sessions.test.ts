@@ -10,7 +10,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import Database from "better-sqlite3";
 import { afterEach, expect, it, vi } from "vitest";
-import { clearSessionDatabase, openSessions } from "./sessions.js";
+import { clearSessionDatabase, openSessions, sessionView } from "./sessions.js";
 
 const HOUR = 3_600_000;
 const DAY = 24 * HOUR;
@@ -108,6 +108,41 @@ it("T03 · Dane konta i granica sesji — upgrades the previous schema twice and
   expect(sessionCount(path, "operator_session_viewers")).toBe(1);
   reopened.clear();
   expect(sessionCount(path, "operator_session_viewers")).toBe(0);
+});
+
+it("T02.1 retains a verified predecessor only while both sessions remain active", () => {
+  const path = sessionPath();
+  const { store, clock } = setup(path);
+  const old = store.issue(ISSUER, SUBJECT);
+  const view = sessionView(old);
+  const unconfirmed = store.issue(ISSUER, SUBJECT, VIEWER, old);
+  expect(store.browserReady(unconfirmed)).toBe(false);
+  expect(store.replacesView(unconfirmed, view)).toBe(false);
+  store.confirmBrowserReady(old);
+  for (const [issuer, sub] of [
+    ["different", SUBJECT],
+    [ISSUER, "different"],
+  ] as const) {
+    const switched = store.issue(issuer, sub, VIEWER, old);
+    expect(store.browserReady(switched)).toBe(false);
+    expect(store.replacesView(switched, view)).toBe(false);
+  }
+  clock.advance(6 * DAY);
+  const fresh = store.issue(ISSUER, SUBJECT, VIEWER, old);
+  expect(store.browserReady(fresh)).toBe(true);
+  expect(store.replacesView(fresh, view)).toBe(true);
+  expect(store.replacesView(fresh, sessionView(unconfirmed))).toBe(false);
+  store.close();
+  const reopened = openSessions(path, clock.now);
+  cleanups.push(reopened.close);
+  expect(reopened.replacesView(fresh, view)).toBe(true);
+  clock.advance(DAY);
+  expect(reopened.read(old)).toBeNull();
+  expect(reopened.read(fresh)).toEqual(OPERATOR);
+  expect(reopened.replacesView(fresh, view)).toBe(false);
+  const afterExpiry = reopened.issue(ISSUER, SUBJECT, VIEWER, old);
+  expect(reopened.browserReady(afterExpiry)).toBe(false);
+  expect(reopened.replacesView(afterExpiry, view)).toBe(false);
 });
 
 it("expires after seven idle days despite polling", () => {

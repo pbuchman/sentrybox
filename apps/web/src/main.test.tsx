@@ -323,6 +323,56 @@ it.each(["read", "refresh"] as const)(
   },
 );
 
+it.each(["read", "write", "refresh", "logout"] as const)(
+  "T02.1 drops the old document on verified renewal during %s without replay",
+  async (step) => {
+    const send = vi
+      .fn<typeof fetch>()
+      .mockResolvedValueOnce(
+        Response.json(
+          { mode: "google", csrf, viewer },
+          { headers: { "x-session-view": "v".repeat(43) } },
+        ),
+      );
+    if (step === "refresh")
+      send.mockResolvedValueOnce(
+        new Response(null, {
+          status: 403,
+          headers: { "x-csrf-refresh": "required" },
+        }),
+      );
+    send.mockResolvedValueOnce(
+      new Response(null, {
+        status: 403,
+        headers: { "x-session-changed": "1", "x-session-renewed": "1" },
+      }),
+    );
+    vi.stubGlobal("fetch", send);
+    const closed = vi.fn();
+    const transport = browser(closed);
+    await transport.bootstrap();
+    sessionStorage.setItem("sentrybox.project-create.v1.pending", "previous");
+    const path = step === "read" ? "/api/projects" : "/api/issues/1/resolve";
+    await expect(
+      step === "logout"
+        ? transport.logout(false)
+        : transport(path, { method: step === "read" ? "GET" : "POST" }),
+    ).rejects.toThrow();
+    expect(closed).toHaveBeenCalledExactlyOnceWith(
+      step === "logout" ? "changed" : "renewed",
+    );
+    expect(transport.invalidated.aborted).toBe(true);
+    expect(transport.viewer()).toBeNull();
+    expect(sessionStorage.length).toBe(0);
+    await expect(transport("/api/projects")).rejects.toThrow();
+    expect(send.mock.calls.map(([url]) => url)).toEqual([
+      "/auth/session",
+      step === "logout" ? "/auth/logout" : path,
+      ...(step === "refresh" ? ["/auth/session"] : []),
+    ]);
+  },
+);
+
 it.each([false, true])(
   "T03 · stale logout (all=%s) cannot refresh or retry against the new session",
   async (all) => {

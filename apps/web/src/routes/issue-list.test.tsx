@@ -110,6 +110,22 @@ describe("project-first issue list", () => {
     expect(new URLSearchParams(location.search).get("issue")).toBe("41");
     await screen.findAllByText(/fixture-41-0/);
   });
+  it.each([
+    ["project=intexuraos&query=%2fcheckout", "%2Fcheckout"],
+    ["query=%2Fcheckout", "%2Fcheckout"],
+    ["query=%252Fcheckout", "%252Fcheckout"],
+    ["query=/checkout&code=%2Fignored", "/checkout"],
+  ])(
+    "T02.1 preserves slash validation during initial list canonicalization for %s",
+    async (input, expected) => {
+      window.history.replaceState({}, "", "/?" + input);
+      render(<App api={createFixtureApi()} />);
+      await screen.findByRole("heading", { name: /^Issues$/u });
+      expect(location.search).toContain("query=" + expected);
+      expect(location.search).not.toContain("code=");
+    },
+  );
+
   it("T06 keeps filter-only links in All from the first request", async () => {
     window.history.replaceState({}, "", "/?level=error");
     const api = createFixtureApi();
@@ -686,6 +702,91 @@ describe("T12 empty queue and recovery", () => {
     expect(projectCounts).toHaveBeenCalledTimes(2);
     await userEvent.click(button("Retry refresh"));
     await waitFor(() => expect(projectCounts).toHaveBeenCalledTimes(3));
+  });
+
+  it.each([
+    ["resolved", "unresolved", "No issues match these filters"],
+    ["unresolved", "resolved", "No open issues"],
+  ] as const)(
+    "T12.2 rechecks an unchanged empty %s poll against a first %s issue without flicker",
+    async (filter, status, title) => {
+      const { api, operatorIssues, ingestState, page } = await emptyApi();
+      const count = status === "unresolved" ? 1 : 0;
+      const projectCounts = vi
+        .fn(api.projectCounts)
+        .mockResolvedValueOnce({ intexuraos: 0 })
+        .mockResolvedValue({ intexuraos: count });
+      const badge = () =>
+        screen
+          .getByRole("button", { name: "IntexuraOS" })
+          .querySelector(".project-count")?.textContent;
+      window.history.replaceState(
+        {},
+        "",
+        "/?project=intexuraos&status=" + filter,
+      );
+      render(<App api={{ ...api, projectCounts }} />);
+      await expectState(waiting);
+      await userEvent.click(button("View integration guide"));
+      const instructions = screen.getByText(/process.env.SENTRY_DSN/);
+      const sample = Promise.withResolvers<typeof page>();
+      const asOf = new Date(Date.parse(page.asOf) + 15000).toISOString();
+      const empty = { ...page, asOf, serverTime: asOf, items: [] };
+      operatorIssues
+        .mockResolvedValueOnce(empty)
+        .mockReturnValueOnce(sample.promise);
+      await pollOnce();
+      expect(operatorIssues).toHaveBeenCalledTimes(4);
+      expect([...operatorIssues.mock.calls[3]![0]]).toEqual([
+        ["project", "intexuraos"],
+        ["limit", "1"],
+        ["asOf", asOf],
+      ]);
+      await expectState(waiting);
+      expect(instructions.isConnected).toBe(true);
+      await act(async () => sample.resolve(empty));
+      await expectState(waiting);
+      expect(instructions.isConnected).toBe(true);
+      expect(projectCounts).toHaveBeenCalledTimes(1);
+      expect(badge()).toBe("0");
+      expect(ingestState).toHaveBeenCalledTimes(1);
+      const later = new Date(Date.parse(asOf) + 15000).toISOString();
+      const poll = { ...empty, asOf: later, serverTime: later };
+      operatorIssues.mockResolvedValueOnce(poll).mockResolvedValueOnce({
+        ...poll,
+        items: [{ ...page.items[0]!, status }],
+      });
+      await pollOnce();
+      await expectState(title);
+      expect(instructions.isConnected).toBe(false);
+      expect(operatorIssues).toHaveBeenCalledTimes(6);
+      expect(operatorIssues.mock.calls[5]![0].get("asOf")).toBe(later);
+      expect(projectCounts).toHaveBeenCalledTimes(2);
+      expect(badge()).toBe(String(count));
+      expect(screen.queryByText("Updates available")).toBeNull();
+    },
+  );
+
+  it("T12.2 ignores late samples from an unchanged empty poll after switching projects", async () => {
+    const { api, operatorIssues, page } = await emptyApi();
+    const projectCounts = vi.fn(api.projectCounts);
+    render(<App api={{ ...api, projectCounts }} />);
+    await expectState(waiting);
+    const held = Promise.withResolvers<typeof page>();
+    operatorIssues
+      .mockResolvedValueOnce({ ...page, items: [] })
+      .mockReturnValueOnce(held.promise);
+    await pollOnce();
+    expect(operatorIssues).toHaveBeenCalledTimes(4);
+    const signal = operatorIssues.mock.calls[3]![1];
+    await userEvent.click(
+      screen.getByRole("button", { name: "Billing Portal" }),
+    );
+    await expectState(waiting);
+    expect(signal.aborted).toBe(true);
+    await act(async () => held.resolve(page));
+    await expectState(waiting);
+    expect(projectCounts).toHaveBeenCalledTimes(1);
   });
 
   it("T12.2 the first row from a poll replaces waiting and the integration guide", async () => {

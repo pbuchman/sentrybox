@@ -420,6 +420,29 @@ test.describe("T08.3 touch project selection", () => {
     isMobile: true,
     viewport: { width: 390, height: 844 },
   });
+  test("distinguishes duplicate names in the native selector and preserves unique labels", async ({
+    page,
+  }) => {
+    await installProjects(page, [
+      ...shopProjects.map((project) => ({ ...project, name: "Shop" })),
+      { id: "3", name: "Billing", slug: "billing", enabled: true },
+      { id: "4", name: "Legacy", slug: "legacy", enabled: false },
+    ]);
+    await page.goto("/?scope=all");
+    const selection = page.getByRole("combobox", { name: "Active project" });
+    await expect(selection.locator("option")).toHaveText([
+      "Select project",
+      "Shop · shop-dev",
+      "Shop · shop-prod",
+      "Billing",
+      "Legacy (disabled)",
+    ]);
+    for (const slug of ["shop-prod", "shop-dev"]) {
+      await selection.selectOption({ label: "Shop · " + slug });
+      await expect(page).toHaveURL("/?project=" + slug + "&status=unresolved");
+      await expect(selection).toHaveValue(slug);
+    }
+  });
   test("shows the full Unicode name and slug and switches to the tapped project", async ({
     page,
   }) => {

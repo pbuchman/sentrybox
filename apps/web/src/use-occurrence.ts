@@ -6,7 +6,7 @@ import {
   type OperatorApi,
 } from "./api/client.js";
 import type { HistoryPage } from "./api/operator-contract.js";
-import { operatorParams } from "./issue-query.js";
+import { consoleQuery, operatorParams } from "./issue-query.js";
 
 type Mode = HistoryPage["mode"];
 type Direction = "older" | "newer";
@@ -55,7 +55,7 @@ function remember(
   history.replaceState(
     { ...history.state, occurrenceMode: mode, asOf },
     "",
-    "/?" + url.toString(),
+    "/?" + consoleQuery(url, location.search),
   );
 }
 

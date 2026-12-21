@@ -94,11 +94,17 @@ export function IntegrationInstructions() {
 export function IntegrationGuide({
   project,
   api,
+  onReceived,
 }: {
   readonly project: ProjectEntry;
   readonly api: OperatorApi;
+  readonly onReceived: () => void;
 }) {
   const { state, check } = useIngestState(api, project.id);
+  useEffect(() => {
+    // Received is terminal for this receipt, even when another queue is open.
+    if (state === "received") onReceived();
+  }, [state, onReceived]);
   return (
     <>
       <SdkInstructions />

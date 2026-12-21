@@ -1,4 +1,5 @@
 import { readReturnPoint } from "./return-point.js";
+import { consoleQuery } from "./issue-query.js";
 import { scopeParams, scopeSlugs, type Scope } from "./project-scope.js";
 import {
   PreferencesContext,
@@ -128,7 +129,7 @@ function Application({
       recent: [...new Set([...slugs, ...recent])].slice(0, 12),
     }));
     next.set("status", "unresolved");
-    navigate("/?" + next.toString());
+    navigate("/?" + consoleQuery(next));
   }
   const [countRevision, setCountRevision] = useState(0);
   const invalidateCounts = useCallback(() => {
@@ -262,6 +263,7 @@ function Application({
           api={api}
           canCreate={canCreate}
           onCreated={catalogue.mergeCreated}
+          onReceived={invalidateCounts}
           onDismiss={dismissCreate}
           onOpenProject={(slug) => applyScope({ kind: "single", slug })}
         />
@@ -300,7 +302,7 @@ function issueRoute(location: LocationState): IssueRoute | null {
     typeof stored === "string" && stored.startsWith("/?")
       ? stored
       : query.has("project") || query.has("scope")
-        ? "/?" + query.toString()
+        ? "/?" + consoleQuery(query, location.search)
         : undefined;
   return { issueId: Number(issueId), eventId, returnPath };
 }

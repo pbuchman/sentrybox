@@ -1,5 +1,6 @@
 import { useRef, useState, type MouseEvent as ReactMouseEvent } from "react";
 import type { OperatorRow } from "../api/operator-contract.js";
+import { consoleQuery } from "../issue-query.js";
 import { Icon } from "./icons.js";
 import { TimeValue } from "./time-value.js";
 import { Activity } from "./activity.js";
@@ -62,7 +63,7 @@ export function IssueRow({
   const next = new URLSearchParams(filters);
   next.set("issue", String(issue.id));
   next.set("event", issue.matchingEventId);
-  const path = "/?" + next.toString();
+  const path = "/?" + consoleQuery(next, window.location.search);
   function navigate(event: ReactMouseEvent<HTMLAnchorElement>) {
     if (
       event.button !== 0 ||

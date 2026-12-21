@@ -29,6 +29,7 @@ interface CreateProjectDialogProps {
   readonly api: OperatorApi;
   readonly canCreate: boolean;
   readonly onCreated: (project: ProjectEntry) => void;
+  readonly onReceived: () => void;
   readonly onDismiss: () => void;
   readonly onOpenProject: (slug: string) => void;
 }
@@ -37,6 +38,7 @@ export function CreateProjectDialog({
   api,
   canCreate,
   onCreated,
+  onReceived,
   onDismiss,
   onOpenProject,
 }: CreateProjectDialogProps) {
@@ -402,7 +404,11 @@ export function CreateProjectDialog({
           <p className="project-copy-status" role="status">
             {copyMessage}
           </p>
-          <IntegrationGuide api={api} project={receipt.project} />
+          <IntegrationGuide
+            api={api}
+            project={receipt.project}
+            onReceived={onReceived}
+          />
           {verified === "failed" ? (
             <p role="status">
               Project access could not be verified.{" "}

@@ -16,7 +16,12 @@ import {
   visibleRows,
   type LocalView,
 } from "../local-archive.js";
-import { dateProblem, statusProblem, viewParams } from "../issue-query.js";
+import {
+  consoleQuery,
+  dateProblem,
+  statusProblem,
+  viewParams,
+} from "../issue-query.js";
 import { usePreferences } from "../preferences.js";
 import {
   resolveScope,
@@ -919,7 +924,7 @@ export function IssueList({
               </div>
               <SavedViews
                 applied={filters}
-                open={(next) => onNavigate("/?" + next.toString())}
+                open={(next) => onNavigate("/?" + consoleQuery(next))}
               />
             </header>
             <FilterBar
@@ -929,11 +934,13 @@ export function IssueList({
               onSwitch={(slug, id) =>
                 onNavigate(
                   "/?" +
-                    new URLSearchParams({
-                      project: slug,
-                      status: "all",
-                      issueId: id,
-                    }).toString(),
+                    consoleQuery(
+                      new URLSearchParams({
+                        project: slug,
+                        status: "all",
+                        issueId: id,
+                      }),
+                    ),
                 )
               }
               facets={state?.facets ?? EMPTY_FACETS}
@@ -1161,7 +1168,7 @@ function defaultFilters(): URLSearchParams {
 }
 
 function updateQuery(filters: URLSearchParams, preserve = false): void {
-  const query = filters.toString();
+  const query = consoleQuery(filters, window.location.search);
   window.history.replaceState(
     preserve ? window.history.state : {},
     "",

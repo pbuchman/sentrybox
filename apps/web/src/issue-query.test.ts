@@ -1,6 +1,7 @@
 import { it, expect } from "vitest";
 import { createFixtureApi } from "./api/fixture-api.js";
 import {
+  consoleQuery,
   dateProblem,
   facetToken,
   operatorParams,
@@ -15,6 +16,15 @@ function parsed(text: string) {
   if (!result.ok) throw new Error(result.message);
   return result.params;
 }
+it("keeps literal slashes only in the generated console query, without decoding nested escapes", () => {
+  const filters = new URLSearchParams({ query: "/a/b & %2F %252f %5C %0a" });
+  expect(consoleQuery(filters)).toBe(
+    "query=/a/b+%26+%252F+%25252f+%255C+%250a",
+  );
+  expect(operatorParams(filters).toString()).toBe(
+    "query=%2Fa%2Fb+%26+%252F+%25252f+%255C+%250a",
+  );
+});
 it("keeps ordinary text, punctuation and unknown fields literal", () => {
   for (const query of [
     "TypeError: Cannot read",

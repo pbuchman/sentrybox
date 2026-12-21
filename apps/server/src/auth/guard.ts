@@ -9,7 +9,12 @@ import {
 } from "./google.js";
 import { renderLogin, type LoginState } from "./login.js";
 import { PROBE_IDS, type Machine, type MachineRegistry } from "./machines.js";
-import type { Human, Sessions, Viewer } from "./sessions.js";
+import {
+  sessionView,
+  type Human,
+  type Sessions,
+  type Viewer,
+} from "./sessions.js";
 import { isPreferencePatch } from "./operator-preferences.js";
 
 export type AuthServices =
@@ -32,14 +37,6 @@ declare module "fastify" {
 }
 
 const SESSION = "__Host-sentrybox";
-
-// A document can check continuity across server restarts without learning
-// the cookie or sending a CSRF token on reads. This value never grants access.
-function sessionView(id: string): string {
-  return createHmac("sha256", id)
-    .update("sentrybox:document")
-    .digest("base64url");
-}
 
 const ANONYMOUS = new Set([
   "/login",
@@ -269,6 +266,10 @@ export function installAuth(app: FastifyInstance, auth: AuthRuntime): void {
     const view = request.headers["x-session-view"];
     if (view !== undefined && view !== sessionView(id)) {
       reply.header("x-session-changed", "1");
+      // The old document must still stop. It may keep its route when
+      // bootstrapping a fresh document for the very same operator.
+      if (typeof view === "string" && sessions.replacesView(id, view))
+        reply.header("x-session-renewed", "1");
       return deny(reply, 403);
     }
     if (route === "/auth/session" && !sessions.browserReady(id)) {
@@ -336,16 +337,12 @@ export function installAuth(app: FastifyInstance, auth: AuthRuntime): void {
         new URL(request.url, origin),
         cookie(request, GOOGLE_TRANSACTION_COOKIE) ?? "",
       );
-      const previousId = cookie(request, SESSION);
-      const previous = previousId ? sessions.read(previousId) : null;
-      const id = sessions.issue(human.issuer, human.sub, viewer);
-      if (
-        previousId &&
-        previous?.issuer === human.issuer &&
-        previous.sub === human.sub &&
-        sessions.browserReady(previousId)
-      )
-        sessions.confirmBrowserReady(id);
+      const id = sessions.issue(
+        human.issuer,
+        human.sub,
+        viewer,
+        cookie(request, SESSION),
+      );
       return reply
         .header("set-cookie", sessionCookie(id))
         .redirect(loginDestination(next), 303);

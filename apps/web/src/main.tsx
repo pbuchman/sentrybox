@@ -48,6 +48,7 @@ function consolePath({ pathname, search }: Location): string {
 
 function loginTarget(reason: SessionEnd, location: Location): string {
   if (reason === "changed") return "/";
+  if (reason === "renewed") return consolePath(location);
   if (reason === "logout") return "/login";
   const params = new URLSearchParams({ state: "expired" });
   const next = consolePath(location);

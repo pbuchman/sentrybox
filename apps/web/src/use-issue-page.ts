@@ -40,6 +40,7 @@ async function classifyEmpty(
   scope.set("limit", "1");
   scope.set("asOf", page.asOf);
   const sample = await api.operatorIssues(scope, signal);
+  if (sample.asOf !== page.asOf) throw new Error("Inconsistent queue snapshot");
   if (!sample.items.length) return "retention";
   return !filtered &&
     (status === "unresolved" || status === "archived") &&
@@ -220,12 +221,40 @@ export function useIssuePage(
       if (!snapshot?.empty || snapshot.first !== first || request.current)
         return null;
       const observe = beginArchiveRead();
-      return (page: IssuePage) => {
-        if (current.current === snapshot && !request.current)
+      return async (page: IssuePage, signal: AbortSignal) => {
+        if (current.current !== snapshot || request.current) return false;
+        if (page.revision !== first.revision) {
           void load("refresh", undefined, { page, observe });
+          return true;
+        }
+        // The revision covers only matching rows. A first issue may already
+        // exist outside the filters. Keep the current guide mounted while
+        // checking the unfiltered scope at this poll's asOf.
+        if (
+          snapshot.empty !== "retention" ||
+          page.items.length ||
+          page.nextCursor
+        )
+          return false;
+        const empty = await classifyEmpty(
+          api,
+          new URLSearchParams(key),
+          page,
+          signal,
+        );
+        if (
+          signal.aborted ||
+          current.current !== snapshot ||
+          request.current ||
+          empty === snapshot.empty
+        )
+          return false;
+        publish({ ...snapshot, ...page, first: page, empty });
+        onRefresh();
+        return true;
       };
     },
-    [beginArchiveRead, load],
+    [api, beginArchiveRead, key, load, onRefresh, publish],
   );
 
   const refresh = useCallback(() => load("refresh"), [load]);

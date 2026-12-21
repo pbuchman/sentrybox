@@ -79,10 +79,9 @@ export function useQueueRefresh(
       );
       if (controller.signal.aborted) return;
       const updates = incoming.revision !== first.revision;
-      if (updates && replaceEmpty) {
-        replaceEmpty(incoming);
+      if (replaceEmpty && (await replaceEmpty(incoming, controller.signal)))
         return;
-      }
+      if (controller.signal.aborted) return;
       setStatus({
         first,
         serverTime: incoming.serverTime,

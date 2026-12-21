@@ -1,4 +1,5 @@
 import { expect, test, type BrowserContext } from "@playwright/test";
+import { createFixtureApi } from "../src/api/fixture-api.js";
 
 // Synthetic inputs stay out of any browser trace or screenshots, even on failure.
 test.use({ trace: "off", screenshot: "off", video: "off" });
@@ -649,6 +650,63 @@ test("keeps the public fields on conflict and does not send a second request whi
   expect(attempts).toBe(1);
   expect(state.posts).toHaveLength(0);
 });
+test("T11.3 refreshes project counts once on first receipt while another scope is open", async ({
+  context,
+  page,
+}) => {
+  const state = await installApi(context);
+  const fixture = await createFixtureApi().operatorIssues(
+    new URLSearchParams("project=intexuraos&status=unresolved"),
+    new AbortController().signal,
+  );
+  let countReads = 0;
+  await page.route("**/api/operator/project-counts", async (route) => {
+    countReads++;
+    const counts = Object.fromEntries(
+      state.items.map(({ slug }) => [
+        slug,
+        slug === original.slug ? 2 : Number(state.ingest === "received"),
+      ]),
+    );
+    await route.fulfill({ json: { v: 1, counts } });
+  });
+  await page.route("**/api/operator/issues?project=empty-project&**", (route) =>
+    route.fulfill({
+      json: {
+        ...fixture,
+        items: [{ ...fixture.items[0], project: created }],
+      },
+    }),
+  );
+  await page.goto(existingQuery);
+  const all = page.locator(".all-projects .project-count");
+  const badge = page.locator(
+    '.project-link[title$=" · empty-project"] .project-count',
+  );
+  await expect(all).toHaveText("2");
+  await page.getByRole("button", { name: "New project" }).click();
+  const form = page.getByRole("dialog", { name: "New project" });
+  await form.getByLabel("Project name").fill(created.name);
+  await form.getByLabel("Project slug").fill(created.slug);
+  await form.getByLabel("Provisioning token").fill(syntheticBearer);
+  await form.getByRole("button", { name: "Create project" }).click();
+  await expect(form.getByText("Waiting for your first event")).toBeVisible();
+  await expect(badge).toHaveText("0");
+  const baseline = countReads;
+  state.ingest = "received";
+  await form.getByRole("button", { name: "Check again" }).click();
+  await expect(form.getByText("First event received")).toBeVisible();
+  await expect(page).toHaveURL(existingQuery);
+  await expect(badge).toHaveText("1");
+  await expect(all).toHaveText("3");
+  await form.getByRole("button", { name: "Open project" }).click();
+  await expect(page).toHaveURL("/?project=empty-project&status=unresolved");
+  await expect(page.locator('a[href*="issue="]')).toHaveCount(1);
+  await expect(badge).toHaveText("1");
+  await expect(all).toHaveText("3");
+  expect(countReads).toBe(baseline + 1);
+});
+
 test("T11.4 separates the URL and DSN and reopens instructions without the key", async ({
   context,
   page,

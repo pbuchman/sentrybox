@@ -48,6 +48,12 @@ export function AppShell({
   const projects = items ?? [];
   const total = allProjectCount(items, counts);
   const marks = useMemo(() => projectMarks(items ?? []), [items]);
+  const nameCounts = useMemo(() => {
+    const counts = new Map<string, number>();
+    for (const { name } of items ?? [])
+      counts.set(name, (counts.get(name) ?? 0) + 1);
+    return counts;
+  }, [items]);
   const [hint, setHint] = useState<{ title: string; top: number } | null>(null);
   function showHint(button: HTMLButtonElement | null) {
     const bounds = list.current?.getBoundingClientRect();
@@ -162,6 +168,7 @@ export function AppShell({
               {projects.map((p) => (
                 <option key={p.id} value={p.slug}>
                   {p.name}
+                  {nameCounts.get(p.name) === 1 ? "" : " · " + p.slug}
                   {p.enabled ? "" : " (disabled)"}
                 </option>
               ))}

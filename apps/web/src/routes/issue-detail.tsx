@@ -43,7 +43,7 @@ import type {
   WebhookDelivery,
 } from "../api/client.js";
 import { ApiRequestError } from "../api/client.js";
-import { statusProblem } from "../issue-query.js";
+import { consoleQuery, statusProblem } from "../issue-query.js";
 import { useOccurrence } from "../use-occurrence.js";
 import { AppShell } from "../components/app-shell.js";
 import { ConfirmDeleteDialog } from "../components/confirm-delete-dialog.js";
@@ -631,7 +631,10 @@ function VerifiedIssue({
                   next.set("issue", String(issueId));
                   const event = occurrence.event?.eventId ?? requestedEventId;
                   if (event) next.set("event", event);
-                  onNavigate("/?" + next.toString(), listPath);
+                  onNavigate(
+                    "/?" + consoleQuery(next, window.location.search),
+                    listPath,
+                  );
                 }}
               >
                 Work in this project
@@ -883,7 +886,7 @@ function issueListPath(
   returnPath: string | undefined,
 ): string {
   const defaults = new URLSearchParams({ project, status: "unresolved" });
-  return returnPath ?? `/?${defaults.toString()}`;
+  return returnPath ?? `/?${consoleQuery(defaults)}`;
 }
 
 function StandaloneState({ label }: { readonly label: string }) {

@@ -1,4 +1,4 @@
-import { createHash, randomBytes } from "node:crypto";
+import { createHash, createHmac, randomBytes } from "node:crypto";
 import { closeSync, lstatSync, openSync } from "node:fs";
 import { dirname } from "node:path";
 import Database from "better-sqlite3";
@@ -17,8 +17,14 @@ export interface Viewer {
 }
 
 export interface Sessions {
-  issue(issuer: string, sub: string, viewer?: Viewer): string;
+  issue(
+    issuer: string,
+    sub: string,
+    viewer?: Viewer,
+    previousId?: string,
+  ): string;
   read(id: string): Human | null;
+  replacesView(id: string, view: string): boolean;
   viewer(id: string): Viewer | null;
   browserReady(id: string): boolean;
   confirmBrowserReady(id: string): boolean;
@@ -37,6 +43,14 @@ const ABSOLUTE_MS = 30 * 24 * HOUR_MS;
 const ACTIVE_SESSION =
   "created_at > @absoluteCutoff AND last_active_at > @idleCutoff";
 const CLEAR_SESSIONS = "DELETE FROM operator_sessions";
+
+// A document can check continuity across server restarts without learning
+// the cookie or sending a CSRF token on reads. This value never grants access.
+export function sessionView(id: string): string {
+  return createHmac("sha256", id)
+    .update("sentrybox:document")
+    .digest("base64url");
+}
 
 type SessionQuery = {
   digest: Buffer;
@@ -73,6 +87,13 @@ export function openSessions(path: string, now: () => number): Sessions {
       CREATE TABLE IF NOT EXISTS operator_session_browser_ready (
         digest BLOB NOT NULL PRIMARY KEY REFERENCES operator_sessions(digest) ON DELETE CASCADE
       ) WITHOUT ROWID, STRICT;
+      CREATE TABLE IF NOT EXISTS operator_session_predecessors (
+        digest BLOB NOT NULL PRIMARY KEY REFERENCES operator_session_browser_ready(digest) ON DELETE CASCADE,
+        previous BLOB NOT NULL REFERENCES operator_session_browser_ready(digest) ON DELETE CASCADE,
+        view_digest BLOB NOT NULL
+      ) WITHOUT ROWID, STRICT;
+      CREATE INDEX IF NOT EXISTS operator_session_predecessors_previous
+        ON operator_session_predecessors (previous);
       CREATE TABLE IF NOT EXISTS operator_preferences (
         issuer TEXT NOT NULL,
         sub TEXT NOT NULL,
@@ -92,14 +113,42 @@ export function openSessions(path: string, now: () => number): Sessions {
     >(`
       INSERT INTO operator_session_viewers (digest, email, name, picture) VALUES (?, ?, ?, ?)
     `);
+    const rememberPredecessor = database.prepare<[Buffer, Buffer, Buffer]>(`
+      INSERT INTO operator_session_predecessors (digest, previous, view_digest) VALUES (?, ?, ?)
+    `);
+    const replacesView = database.prepare<
+      SessionQuery & { viewDigest: Buffer }
+    >(`
+      SELECT 1 FROM operator_session_predecessors p
+      JOIN operator_sessions s ON s.digest = p.previous
+      WHERE p.digest = @digest AND p.view_digest = @viewDigest AND ${ACTIVE_SESSION}
+    `);
     const createSession = database.transaction(
-      (issuer: string, sub: string, viewer?: Viewer) => {
+      (issuer: string, sub: string, viewer?: Viewer, previousId?: string) => {
         const id = randomBytes(32).toString("base64url");
         const digest = digestSessionId(id);
         const timestamp = now();
         issue.run(digest, issuer, sub, timestamp, timestamp);
         if (viewer)
           saveViewer.run(digest, viewer.email, viewer.name, viewer.picture);
+        // Rotate the cookie unconditionally. Only a live, confirmed browser
+        // for the same verified identity can pass on its cleanup status.
+        if (previousId) {
+          const previous = sessionQuery(previousId, timestamp);
+          const human = read.get(previous);
+          if (
+            human?.issuer === issuer &&
+            human.sub === sub &&
+            browserReady.get(previous)
+          ) {
+            confirmBrowserReady.run(sessionQuery(id, timestamp));
+            rememberPredecessor.run(
+              digest,
+              previous.digest,
+              createHash("sha256").update(sessionView(previousId)).digest(),
+            );
+          }
+        }
         return id;
       },
     );
@@ -182,6 +231,16 @@ export function openSessions(path: string, now: () => number): Sessions {
       read(id) {
         const session = read.get(sessionQuery(id, now()));
         return session === undefined ? null : { kind: "human", ...session };
+      },
+      replacesView(id, view) {
+        const query = sessionQuery(id, now());
+        return (
+          browserReady.get(query) !== undefined &&
+          replacesView.get({
+            ...query,
+            viewDigest: createHash("sha256").update(view).digest(),
+          }) !== undefined
+        );
       },
       viewer(id) {
         return readViewer.get(sessionQuery(id, now())) ?? null;

@@ -398,6 +398,60 @@ it("T03 · Dane konta i granica sesji — a profile read failure degrades only t
     readViewer.mockRestore();
   }
 });
+it("T02.1 identifies only a live same-subject predecessor while still denying its reads and writes", async () => {
+  const old = sessions.issue("issuer", "subject");
+  expect(sessions.confirmBrowserReady(old)).toBe(true);
+  const first = browser(old);
+  const session = await get("/auth/session", first);
+  const previous = {
+    "x-session-view": String(session.headers["x-session-view"]),
+  };
+  const callback = await get("/auth/google/callback", {
+    ...first,
+    cookie: first.cookie + "; __Host-sentrybox-login=" + binding,
+  });
+  const id = callback.cookies.find(
+    (item) => item.name === "__Host-sentrybox",
+  )!.value;
+  expect(id === old).toBe(false);
+  const current = browser(id);
+  const fresh = await get("/auth/session", current);
+  expect(fresh.headers["x-session-view"] === previous["x-session-view"]).toBe(
+    false,
+  );
+  expect(fresh.headers["x-session-changed"]).toBeUndefined();
+  const headers = { ...current, ...previous };
+  for (const response of [
+    await get("/api/projects", headers),
+    await get("/auth/session", headers),
+    await post("/auth/preferences", {
+      ...headers,
+      ...json,
+      "x-csrf-token": fresh.json().csrf,
+    }),
+  ]) {
+    expect(response.statusCode).toBe(403);
+    expect(response.headers["x-session-changed"]).toBe("1");
+    expect(response.headers["x-session-renewed"]).toBe("1");
+    expect(response.headers["x-session-view"]).toBeUndefined();
+    expect(response.cookies).toHaveLength(0);
+    expect(response.json().error.code).toBe("forbidden");
+  }
+  const other = sessions.issue("issuer", "subject");
+  sessions.confirmBrowserReady(other);
+  const unrelated = await get("/api/projects", {
+    ...browser(other),
+    ...previous,
+  });
+  expect(unrelated.statusCode).toBe(403);
+  expect(unrelated.headers["x-session-renewed"]).toBeUndefined();
+  sessions.revoke(old);
+  const revoked = await get("/api/projects", headers);
+  expect(revoked.statusCode).toBe(403);
+  expect(revoked.headers["x-session-renewed"]).toBeUndefined();
+  expect((await get("/api/projects", current)).statusCode).toBe(200);
+});
+
 it("T03 · an active document cannot silently follow a shared cookie to a different account", async () => {
   const first = browser(sessions.issue("issuer", "first"));
   const session = await get("/auth/session", first);
@@ -419,6 +473,7 @@ it("T03 · an active document cannot silently follow a shared cookie to a differ
     const response = await get(path, { ...next, ...previous });
     expect(response.statusCode).toBe(403);
     expect(response.headers["x-session-changed"]).toBe("1");
+    expect(response.headers["x-session-renewed"]).toBeUndefined();
     expect(response.cookies).toHaveLength(0);
   }
   const current = await get("/auth/session", next);

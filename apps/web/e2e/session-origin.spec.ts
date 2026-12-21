@@ -42,7 +42,11 @@ const test = base.extend<{
       );
       const { issueId } = new IssueRepository(database).recordOccurrence({
         projectId: 1,
-        event: { ...seed.groups[0]!.events[0]!, id: "e1" },
+        event: {
+          ...seed.groups[0]!.events[0]!,
+          id: "e1",
+          message: "Failed request to /checkout",
+        },
         fingerprint: fingerprintEvent({ fingerprint: ["expiry"] }),
         buildOutbox: () => ({
           deliveryId: "11111111-1111-4111-8111-999999999999",
@@ -607,6 +611,22 @@ for (const transport of ["BroadcastChannel", "storage"]) {
       ).toBeVisible();
       await signIn(page, eventPath);
       await signIn(second, permalink);
+      // Exercise the first tab's document view against the newly rotated
+      // cookie. Its address alone may still be from before the next read.
+      for (const [tab, destination] of [
+        [page, eventPath],
+        [second, permalink],
+      ] as const) {
+        const read = tab.waitForResponse(
+          (response) =>
+            response.url() === origin + "/api/projects" &&
+            response.status() === 200,
+        );
+        await tab.bringToFront();
+        await read;
+        await expect(tab).toHaveURL(origin + destination);
+        await expect(evidence(tab)).toBeVisible();
+      }
       const params = new URL(page.url()).searchParams;
       const project = params.get("project"),
         issue = params.get("issue"),
@@ -761,6 +781,50 @@ test("T02 · Powrót po wygaśnięciu — activity on a list or issue keeps navi
     );
     await signIn(page, destination);
   }
+});
+
+test("T02.1 rejects an escaped slash supplied directly to a signed-in list", async ({
+  page,
+  operator: { origin, sessions },
+}) => {
+  await page.goto(origin + listPath);
+  await signIn(page, listPath);
+  await page.goto(origin + "/?project=shop&query=%2Fcheckout");
+  await expect(page.locator('a[href*="issue=41"]')).toBeVisible();
+  sessions.clear();
+  await page.keyboard.press("Shift");
+  await expect(page).toHaveURL(origin + "/login?state=expired");
+  await signIn(page, "/");
+});
+
+test("T02.1 keeps a slash filter from search through an actual issue click and sign-in", async ({
+  page,
+  operator: { origin, sessions },
+}) => {
+  await page.goto(origin + listPath);
+  await signIn(page, listPath);
+  const search = page.getByRole("searchbox", { name: "Search issues" });
+  await search.fill("/checkout");
+  await search.press("Enter");
+  const list = listPath + "&query=/checkout";
+  const event = list + "&issue=41&event=e1";
+  await expect(page.locator('a[href*="issue="]')).toHaveCount(1);
+  await expect(page).toHaveURL(origin + list);
+  await page.reload();
+  const link = page.locator('a[href*="issue=41"]');
+  await expect(link).toHaveAttribute("href", event);
+  await expect(page).toHaveURL(origin + list);
+  await link.click();
+  await expect(evidence(page)).toBeVisible();
+  await expect(page).toHaveURL(origin + event);
+  sessions.clear();
+  const expired = page.waitForResponse((response) => response.status() === 401);
+  await page.keyboard.press("Shift");
+  await expired;
+  await expect(page).toHaveURL(
+    origin + "/login?" + new URLSearchParams({ state: "expired", next: event }),
+  );
+  await signIn(page, event);
 });
 
 for (const destination of [
