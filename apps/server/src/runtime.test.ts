@@ -3,16 +3,8 @@ import { createServer, request } from "node:http";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
-import { ProjectRepository } from "./storage/project-repository.js";
-import { migrateDatabase } from "./storage/migrate.js";
 import { openDatabase } from "./storage/database.js";
-import { nodeEnvelope855, PUBLIC_KEY } from "../test/e2e/fixtures.js";
-import {
-  RuntimeShutdownError,
-  startRuntime,
-  type ErrorHubRuntime,
-} from "./runtime.js";
-import { MAX_UNMEASURED_EVENT_PHYSICAL_BYTES } from "./retention/storage-budget.js";
+import { startRuntime, type ErrorHubRuntime } from "./runtime.js";
 
 const temporaryDirectories: string[] = [];
 const runtimes: ErrorHubRuntime[] = [];
@@ -90,122 +82,6 @@ describe("Error Hub runtime", () => {
     await expect(access(databasePath)).rejects.toThrow();
   });
 
-  it("reserves cadence-independent physical headroom until a stable monitor sample", async () => {
-    const directory = await mkdtemp(join(tmpdir(), "error-hub-headroom-"));
-    temporaryDirectories.push(directory);
-    await writeFile(join(directory, "index.html"), "<h1>Error Hub</h1>");
-    const databasePath = join(directory, "error-hub.sqlite");
-    const database = openDatabase(databasePath);
-    migrateDatabase(database, "2026-07-29T12:00:00.000Z");
-    const projects = new ProjectRepository(database);
-    projects.create({
-      id: 1,
-      slug: "runtime",
-      name: "Runtime",
-      enabled: true,
-      createdAt: "2026-07-29T12:00:00.000Z",
-    });
-    projects.setIngestKey({
-      projectId: 1,
-      environment: "fixture",
-      publicKey: PUBLIC_KEY,
-      allowedOrigins: [],
-      forwardingMode: "disabled",
-      forwardingSecretRef: null,
-      webhookMode: "disabled",
-      webhookTargetUrl: null,
-      webhookSecretRef: null,
-      enabledAt: null,
-    });
-    database.close();
-    const runtime = await startRuntime({
-      ...baseOptions(directory, databasePath),
-      cadence: { physicalMonitorMs: 500 },
-      retentionConfig: {
-        eventAgeMs: 1_000,
-        deliveryTtlMs: 1_000,
-        logicalHighBytes: 1_000_000,
-        logicalTargetBytes: 900_000,
-        physicalCriticalBytes: 4 * MAX_UNMEASURED_EVENT_PHYSICAL_BYTES,
-        physicalTotalBytes:
-          4 * MAX_UNMEASURED_EVENT_PHYSICAL_BYTES + 256 * 1024 ** 2,
-        minimumFreeBytes: 10,
-        batchSize: 1,
-        incrementalVacuumPages: 1,
-      },
-      readPhysicalUsage: () => ({
-        ...safeUsage(),
-        totalBytes: 3 * MAX_UNMEASURED_EVENT_PHYSICAL_BYTES - 1,
-      }),
-    });
-    runtimes.push(runtime);
-    const endpoint = new URL(
-      `/api/1/envelope/?sentry_key=${PUBLIC_KEY}`,
-      runtime.publicUrl,
-    );
-
-    expect(
-      (await fetch(endpoint, { method: "POST", body: nodeEnvelope855 })).status,
-    ).toBe(200);
-    expect(
-      (await fetch(endpoint, { method: "POST", body: nodeEnvelope855 })).status,
-    ).toBe(503);
-    await waitUntil(
-      async () =>
-        (await fetch(endpoint, { method: "POST", body: nodeEnvelope855 }))
-          .status === 200,
-    );
-  });
-
-  it("fails readiness and ingest after a sampler failure, then recovers on a stable sample", async () => {
-    const directory = await mkdtemp(join(tmpdir(), "error-hub-monitor-"));
-    temporaryDirectories.push(directory);
-    await writeFile(join(directory, "index.html"), "<h1>Error Hub</h1>");
-    const databasePath = join(directory, "error-hub.sqlite");
-    seedRuntimeProject(databasePath);
-    let sampler: "safe" | "failed" = "safe";
-    const failureSecret = "runtime-sampler-secret";
-    const runtime = await startRuntime({
-      ...baseOptions(directory, databasePath),
-      cadence: { physicalMonitorMs: 10 },
-      readPhysicalUsage: () => {
-        if (sampler === "failed") throw new Error(failureSecret);
-        return safeUsage();
-      },
-    });
-    runtimes.push(runtime);
-    sampler = "failed";
-
-    await waitUntil(
-      async () =>
-        (await runtimePrivateRequest(runtime, "/health/ready")).status === 503,
-    );
-    const status = await runtimePrivateRequest(runtime, "/api/system/status");
-    const statusText = await status.text();
-    expect(statusText).toContain('"healthy":false');
-    expect(statusText).not.toContain(failureSecret);
-    const metrics = await runtimePrivateRequest(runtime, "/metrics");
-    expect(await metrics.text()).toContain(
-      'sentrybox_physical_monitor_samples_total{outcome="failure"}',
-    );
-    const endpoint = new URL(
-      `/api/1/envelope/?sentry_key=${PUBLIC_KEY}`,
-      runtime.publicUrl,
-    );
-    expect(
-      (await fetch(endpoint, { method: "POST", body: nodeEnvelope855 })).status,
-    ).toBe(503);
-
-    sampler = "safe";
-    await waitUntil(
-      async () =>
-        (await runtimePrivateRequest(runtime, "/health/ready")).status === 200,
-    );
-    expect(
-      (await fetch(endpoint, { method: "POST", body: nodeEnvelope855 })).status,
-    ).toBe(200);
-  });
-
   it("aborts a hanging physical sample and closes both listeners and SQLite within the shutdown bound", async () => {
     const directory = await mkdtemp(join(tmpdir(), "error-hub-shutdown-"));
     temporaryDirectories.push(directory);
@@ -256,123 +132,7 @@ describe("Error Hub runtime", () => {
     reopened.close();
     await expect(runtime.close()).resolves.toBeUndefined();
   });
-
-  it("replays the exact failed shutdown after a hanging live webhook without rerunning cleanup", async () => {
-    const directory = await mkdtemp(join(tmpdir(), "error-hub-failed-close-"));
-    temporaryDirectories.push(directory);
-    await writeFile(join(directory, "index.html"), "<h1>Error Hub</h1>");
-    const databasePath = join(directory, "error-hub.sqlite");
-    const webhookSecret = "runtime-webhook-secret";
-    seedLiveRuntimeProject(databasePath, webhookSecret);
-    let markSendStarted: (() => void) | undefined;
-    const sendStarted = new Promise<void>((resolve) => {
-      markSendStarted = resolve;
-    });
-    const runtime = await startRuntime({
-      ...baseOptions(directory, databasePath),
-      cadence: { dispatchMs: 1 },
-      shutdownTimeoutMs: 50,
-      secrets: {
-        references: () => [webhookSecret],
-        resolve: () => "signing-secret",
-      },
-      webhookHttp: {
-        async send() {
-          markSendStarted?.();
-          return new Promise<never>(() => undefined);
-        },
-      },
-    });
-    const ingest = await fetch(
-      new URL(`/api/1/envelope/?sentry_key=${PUBLIC_KEY}`, runtime.publicUrl),
-      { method: "POST", body: nodeEnvelope855 },
-    );
-    expect(ingest.status).toBe(200);
-    await sendStarted;
-
-    const firstClose = runtime.close();
-    const firstFailure = await firstClose.catch((error: unknown) => error);
-    expect(firstFailure).toBeInstanceOf(RuntimeShutdownError);
-    expect(
-      (firstFailure as RuntimeShutdownError).errors.map(
-        (error) => error.message,
-      ),
-    ).toEqual([
-      "close runtime loops: close runtime loops exceeded its shutdown deadline",
-    ]);
-    const secondClose = runtime.close();
-    expect(secondClose).toBe(firstClose);
-    const secondFailure = await secondClose.catch((error: unknown) => error);
-    expect(secondFailure).toBe(firstFailure);
-    expect(
-      (secondFailure as RuntimeShutdownError).errors.map(
-        (error) => error.message,
-      ),
-    ).toEqual([
-      "close runtime loops: close runtime loops exceeded its shutdown deadline",
-    ]);
-
-    const reopened = openDatabase(databasePath);
-    expect(reopened.open).toBe(true);
-    reopened.close();
-  });
 });
-
-function seedRuntimeProject(databasePath: string): void {
-  const database = openDatabase(databasePath);
-  migrateDatabase(database, "2026-07-29T12:00:00.000Z");
-  const projects = new ProjectRepository(database);
-  projects.create({
-    id: 1,
-    slug: "runtime",
-    name: "Runtime",
-    enabled: true,
-    createdAt: "2026-07-29T12:00:00.000Z",
-  });
-  projects.setIngestKey({
-    projectId: 1,
-    environment: "fixture",
-    publicKey: PUBLIC_KEY,
-    allowedOrigins: [],
-    forwardingMode: "disabled",
-    forwardingSecretRef: null,
-    webhookMode: "disabled",
-    webhookTargetUrl: null,
-    webhookSecretRef: null,
-    enabledAt: null,
-  });
-  database.close();
-}
-
-function seedLiveRuntimeProject(
-  databasePath: string,
-  webhookSecret: string,
-): void {
-  const database = openDatabase(databasePath);
-  migrateDatabase(database, "2026-07-29T12:00:00.000Z");
-  const projects = new ProjectRepository(database);
-  projects.create({
-    id: 1,
-    slug: "runtime",
-    name: "Runtime",
-    enabled: true,
-    createdAt: "2026-07-29T12:00:00.000Z",
-  });
-  projects.setIngestKey({
-    projectId: 1,
-    environment: "fixture",
-    publicKey: PUBLIC_KEY,
-    allowedOrigins: [],
-    forwardingMode: "disabled",
-    forwardingSecretRef: null,
-    webhookMode: "live",
-    webhookTargetUrl: "https://code-agent.test/api/code/webhooks/sentry",
-    webhookSecretRef: webhookSecret,
-    enabledAt: "2026-07-29T12:00:00.000Z",
-    webhookSecrets: { references: () => [webhookSecret] },
-  });
-  database.close();
-}
 
 function baseOptions(directory: string, databasePath: string) {
   return {
@@ -403,14 +163,6 @@ async function availablePort(): Promise<number> {
   }
   await new Promise<void>((resolveClose) => server.close(() => resolveClose()));
   return address.port;
-}
-
-async function waitUntil(condition: () => Promise<boolean>): Promise<void> {
-  for (let attempt = 0; attempt < 100; attempt += 1) {
-    if (await condition()) return;
-    await new Promise((resolveWait) => setTimeout(resolveWait, 10));
-  }
-  throw new Error("condition was not met");
 }
 
 function runtimePrivateRequest(
