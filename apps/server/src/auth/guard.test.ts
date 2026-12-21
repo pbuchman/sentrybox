@@ -36,6 +36,7 @@ const clients = [
   "dev",
   "probe-operator",
   "probe-worker",
+  "worker-selector",
 ];
 const tokens = new Map(
   clients.map((id) => [id, randomBytes(32).toString("base64url")]),
@@ -45,7 +46,8 @@ writeFileSync(
   JSON.stringify(
     Array.from(tokens, ([id, token]) => ({
       id,
-      client: id.startsWith("probe-") ? "probe" : id,
+      client:
+        id.startsWith("probe-") || id === "worker-selector" ? "probe" : id,
       digest: digestMachineToken(token),
     })),
   ),
@@ -70,7 +72,7 @@ const google: GoogleLogin = {
 let now = 0;
 const sessions = openSessions(":memory:", () => now);
 const database = openDatabase(":memory:");
-seedOperatorDatabase(database, seedClock, "queue");
+const seed = seedOperatorDatabase(database, seedClock, "queue");
 const options = {
   auth: {
     mode: "google" as const,
@@ -469,6 +471,94 @@ it("isolates worker, probe, monitoring and development credentials", async () =>
     "/api/0/not-registered",
   ])
     expect((await get(path, machine("dev"))).statusCode).toBe(403);
+});
+
+it("selects the latest retained issue only from the configured worker project", async () => {
+  const response = await get(
+    "/health/probe-issue?project=billing",
+    machine("worker-selector"),
+    worker,
+  );
+  expect(response.statusCode).toBe(200);
+  expect(response.json()).toEqual({
+    project: "shop-api",
+    issueId: seed.groups[1]!.id,
+  });
+  expect(response.headers["cache-control"]).toBe("no-store");
+});
+
+it("returns a null issue when the assigned project has no retained events", async () => {
+  const isolated = openDatabase(":memory:");
+  const { groups } = seedOperatorDatabase(isolated, seedClock, "queue");
+  const billing = groups.find(({ slug }) => slug === "billing")!;
+  isolated.prepare("DELETE FROM events WHERE issue_id = ?").run(billing.id);
+  const server = createPrivateApp({
+    ...options,
+    database: isolated,
+    workerScope: { projectSlug: "billing" },
+  });
+  try {
+    const response = await get(
+      "/health/probe-issue",
+      machine("worker-selector"),
+      server,
+    );
+    expect(response.statusCode).toBe(200);
+    expect(response.json()).toEqual({ project: "billing", issueId: null });
+  } finally {
+    await server.close();
+    isolated.close();
+  }
+});
+
+it("denies the selector on a worker without an assigned project", async () => {
+  const unassigned = createPrivateApp({
+    ...options,
+    workerScope: { projectSlug: null },
+  });
+  try {
+    const response = await get(
+      "/health/probe-issue",
+      machine("worker-selector"),
+      unassigned,
+    );
+    expect(response.statusCode).toBe(403);
+  } finally {
+    await unassigned.close();
+  }
+});
+
+it("authorizes only the selector probe on the exact Google worker GET route", async () => {
+  const path = "/health/probe-issue";
+  const selector = machine("worker-selector");
+  expect((await get(path, validHost, worker)).statusCode).toBe(401);
+  expect((await get(path, browser(), worker)).statusCode).toBe(403);
+  for (const id of clients.filter((id) => id !== "worker-selector"))
+    expect((await get(path, machine(id), worker)).statusCode, id).toBe(403);
+  expect((await get(path, selector)).statusCode).toBe(403);
+  for (const url of [
+    "/health/live",
+    "/health/ready",
+    "/api/0/projects/demo/shop-api/",
+    "/api/0/organizations/demo/issues/1/",
+  ])
+    expect((await get(url, selector, worker)).statusCode, url).toBe(403);
+  for (const method of ["HEAD", "POST"] as const)
+    expect(
+      (await worker.inject({ url: path, method, headers: selector }))
+        .statusCode,
+    ).toBe(403);
+
+  const local = createPrivateApp({
+    ...options,
+    auth: { mode: "local" },
+    workerScope: { projectSlug: "shop-api" },
+  });
+  try {
+    expect((await get(path, selector, local)).statusCode).toBe(404);
+  } finally {
+    await local.close();
+  }
 });
 
 it("denies future API routes by default while retaining registered development HEAD requests", async () => {

@@ -71,13 +71,22 @@ before testing the worker path.
 | Docker Compose healthcheck | Operator, `probe` ID `probe-operator`, `auth/probe-operator.token` | Node reads the mounted file inside the container. `GET /health/ready` returns 200. |
 | Deploy, rollback, reload, provision fencing, production launcher, control-only verification and Serve setup | Operator, `probe` ID `probe-operator`, `probes/probe-operator.header` | Use a second digest for the same ID. `GET /health/ready` returns 401 anonymously and 200 authenticated. Legacy control-only checks cannot authorize a pre-auth release. |
 | Release worker check and relay startup | Worker, `probe` ID `probe-worker`, `probes/probe-worker.header` | Verify `GET /health/ready` on loopback and through TLS. The dynamic relay user receives its copy through systemd `LoadCredential`. The relay transports TLS unchanged. |
-| IntexuraOS worker probe timer | Worker, separate `probe-worker` digest | Verify the actual timer can load its own protected header and receives worker readiness. Anonymous probes must fail. |
+| IntexuraOS worker probe timer | Worker, separate `probe-worker` digest for readiness and `probe` ID `worker-selector` for selection | Verify the timer can load its own protected headers. Check `GET /health/ready` with the readiness header and `GET /health/probe-issue` with the selector header. Require HTTP 401 anonymously and HTTP 403 with the other header on each route. |
 | IntexuraOS MCP | Worker, `worker` with a dedicated ID such as `worker-mcp` | Check the five compatibility GET routes for project, issue, events, latest event and event by ID using the pinned client. Require cross-project denial and no export. A placeholder bearer blocks cutover. |
 | Monitor and any dashboard scraper | Operator, `monitor` ID `monitor` in `probes/monitor.header` for the timer, a separate ID and token for each additional scraper | Require anonymous 401 on both `GET /health/ready` and `GET /metrics`, then authenticated 200 with the actual client. Dashboard links use the browser session. Grafana Explore links alone require no SentryBox bearer. |
 | Mac and Home Dev skills | Operator, `skill` with distinct installation IDs | Install each token at `~/.config/sentrybox-events/token`. Test GET on projects, operator issues, detail and export, then an explicitly authorized conditional POST to resolve a disposable group. |
 | Optional Vite proxy | Operator, dedicated `dev` ID | Pin `SENTRYBOX_DEV_API_TARGET` in the protected `origin` file beside `SENTRYBOX_DEV_TOKEN_FILE`. Verify permitted GET or HEAD reads and denied writes. |
 | Packaged verifier, standalone and preview | Disposable storage | The verifier exercises Google mode with fictional machine credentials and the starter browser under `local`. Starter and preview stay isolated on loopback. Never point them at Home Dev data. |
 | SDK clients | Public, DSN | Check anonymous `GET /health/live`, CORS and DSN-authenticated envelope intake without any private credential. |
+
+The timer selects the MCP verification target on the Google-profile worker
+listener. `GET /health/probe-issue` returns the configured worker project slug in
+`project` and the most recently seen retained issue in `issueId` as a positive
+integer. `issueId` is `null` when the assigned project has no retained issues.
+Skip the issue check in that case and continue checking readiness. The endpoint
+uses the configured scope and returns HTTP 403 when no project is assigned.
+Use the separately scoped `worker` credential for MCP reads. Replace the timer's
+operator issue-list lookup before enabling the Google profile.
 
 The provision-only `manage-ingest-key.mjs create-project` CLI cannot sign in
 to Google. Use the signed-in dashboard with its separate grant for staging.

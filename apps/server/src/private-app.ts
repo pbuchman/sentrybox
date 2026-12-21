@@ -107,6 +107,25 @@ export function createPrivateApp(options: PrivateAppOptions): FastifyInstance {
       options.database.prepare("SELECT 1").get();
       return { role: "worker", status: "ready" };
     });
+    if (options.auth.mode === "google") {
+      const project = options.workerScope.projectSlug;
+      app.get("/health/probe-issue", async () => {
+        if (!project)
+          throw new PrivateApiError(403, "forbidden", "Access denied");
+        const row = options.database
+          .prepare(
+            `SELECT issues.id
+             FROM projects JOIN issues ON issues.project_id = projects.id
+             WHERE projects.slug = ?
+               AND issues.id BETWEEN 1 AND ?
+               AND EXISTS (SELECT 1 FROM events WHERE events.issue_id = issues.id)
+             ORDER BY issues.last_seen DESC, issues.id DESC
+             LIMIT 1`,
+          )
+          .get(project, Number.MAX_SAFE_INTEGER) as { id: number } | undefined;
+        return { project, issueId: row?.id ?? null };
+      });
+    }
     return app;
   }
   const health = new HealthStatusService({

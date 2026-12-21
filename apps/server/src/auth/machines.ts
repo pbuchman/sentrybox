@@ -20,6 +20,7 @@ const TOKEN = /^[A-Za-z0-9_-]{42}[AEIMQUYcgkosw048]$/u;
 export const PROBE_IDS = {
   operator: "probe-operator",
   worker: "probe-worker",
+  selector: "worker-selector",
 } as const;
 
 export interface Machine {

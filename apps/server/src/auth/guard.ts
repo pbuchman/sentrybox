@@ -73,6 +73,13 @@ function allowed(
   const route = request.routeOptions.url;
   if (!route || route.includes("*")) return false;
   const read = request.method === "GET";
+  if (machine.id === PROBE_IDS.selector)
+    return (
+      machine.client === "probe" &&
+      listener === "worker" &&
+      read &&
+      route === "/health/probe-issue"
+    );
   if (machine.client === "probe")
     return (
       machine.id === PROBE_IDS[listener] &&
