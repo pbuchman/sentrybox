@@ -22,6 +22,6 @@
     "build": "pnpm --dir ../.. exec tsc --build packages/protocol/tsconfig.json"
   },
   "devDependencies": {
-    "@types/node": "^22.20.7"
+    "@types/node": "^26.6.12"
   }
 }
