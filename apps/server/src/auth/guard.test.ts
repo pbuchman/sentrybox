@@ -240,6 +240,65 @@ it("redirects HTML navigation only and retains a validated deep link", async () 
   expect((await post("/login", validHost)).statusCode).toBe(401);
 });
 
+it.each([
+  "/?scope=set&project=shop&project=shop-api&status=unresolved&level=error&level=fatal",
+  "/?project=shop&issue=41",
+  "/?project=shop&issue=41&event=e1",
+  "/organizations/demo/issues/41/events/e1/?project=shop&window=1h&asOf=2026-07-30T12%3A00%3A00.000Z",
+])(
+  "T02 · Powrót po wygaśnięciu — keeps only console parameters on HTML entry and retry at %s",
+  async (destination) => {
+    const mixed =
+      destination +
+      "&code=unused%2Fvalue&state=unused&draft=unused&next=unused";
+    const redirect = await get(mixed, { ...validHost, accept: "text/html" });
+    expect(redirect.statusCode).toBe(303);
+    expect(redirect.headers["cache-control"]).toBe("no-store");
+    const target = new URL(String(redirect.headers.location), origin);
+    expect(target.searchParams.get("next")).toBe(destination);
+    const retry = await get(
+      "/login?state=expired&next=" + encodeURIComponent(mixed),
+    );
+    expect(retry.body).toContain("Sign-in expired");
+    expect(retry.body).toContain(
+      'href="/auth/google/start?next=' + encodeURIComponent(destination) + '"',
+    );
+    expect(retry.body).not.toContain("unused");
+  },
+);
+
+it("T02 · Powrót po wygaśnięciu — filters direct login starts and rejects unsupported return paths", async () => {
+  const start = await get(
+    "/auth/google/start?next=" +
+      encodeURIComponent(next + "&code=unused&state=unused"),
+  );
+  expect(start.headers.location).toBe("https://accounts.example.test/");
+  for (const invalid of [
+    "//other.test/",
+    "/api/projects",
+    "/auth/google/callback",
+    "/?project=shop#fragment",
+    "/?query=%252f",
+    "/?query=" + "a".repeat(4096),
+  ]) {
+    const page = await get(
+      "/login?state=expired&next=" + encodeURIComponent(invalid),
+    );
+    expect(page.body).toContain('href="/auth/google/start?next=%2F"');
+  }
+});
+it("T02 · Powrót po wygaśnięciu — a failed provider start retains the validated destination for retry", async () => {
+  const destination = "/?project=shop&issue=41&event=e1";
+  const response = await get(
+    "/auth/google/start?next=" + encodeURIComponent(destination),
+  );
+  expect(response.statusCode).toBe(303);
+  expect(response.headers.location).toBe(
+    "/login?" +
+      new URLSearchParams({ state: "unavailable", next: destination }),
+  );
+});
+
 it("issues a fresh cookie on callback, strips the query and expires the transaction", async () => {
   const start = await get(
     "/auth/google/start?next=" + encodeURIComponent(next),

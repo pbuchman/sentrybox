@@ -2,7 +2,7 @@ import { createRoot } from "react-dom/client";
 import { App } from "./app.js";
 import { createApiClient, createReadOnlyApi } from "./api/client.js";
 import { viewParams } from "./issue-query.js";
-import { createSessionFetch } from "./api/session.js";
+import { createSessionFetch, type SessionEnd } from "./api/session.js";
 
 const root = document.getElementById("root");
 if (root === null) throw new Error("SentryBox root element is missing");
@@ -25,11 +25,25 @@ function consolePath({ pathname, search }: Location): string {
     )
   )
     return "/";
-  const current = new URLSearchParams(search);
-  const params = viewParams(current, true);
-  for (const key of ["issue", "event"])
-    for (const value of current.getAll(key)) params.append(key, value);
-  return params.size ? pathname + "?" + params.toString() : pathname;
+  const params = new URLSearchParams(search);
+  const filters = viewParams(params, true);
+  for (const key of [...params.keys()]) {
+    if (!filters.has(key) && !["issue", "event", "asOf"].includes(key))
+      params.delete(key);
+  }
+  const next = params.size ? pathname + "?" + params.toString() : pathname;
+  // Match consoleDestination on the server, including nested escapes.
+  return next.length > 4096 || /%(?:25)*(?:2f|5c|0a|0d)/iu.test(next)
+    ? "/"
+    : next;
+}
+
+function loginTarget(reason: SessionEnd, location: Location): string {
+  if (reason === "logout") return "/login";
+  const params = new URLSearchParams({ state: "expired" });
+  const next = consolePath(location);
+  if (next !== "/") params.set("next", next);
+  return "/login?" + params.toString();
 }
 
 async function start(): Promise<void> {
@@ -44,10 +58,10 @@ async function start(): Promise<void> {
     );
     return;
   }
-  const session = createSessionFetch(() => {
+  const session = createSessionFetch((reason) => {
     expired = true;
     consoleRoot.unmount();
-    window.location.replace("/login");
+    window.location.replace(loginTarget(reason, window.location));
   });
   consoleRoot.render(
     <main className="standalone-state">
@@ -58,11 +72,27 @@ async function start(): Promise<void> {
     session.dispose();
     throw error;
   });
-  if (!expired)
-    consoleRoot.render(
-      <App
-        api={createApiClient(session, mode)}
-        {...(mode === "google" ? { logout: session.logout } : {})}
-      />,
+  if (expired) return;
+  if (mode === "google") {
+    // Drop private DOM before freezing. A cached page can miss a logout in
+    // another tab, so always revalidate through the server on restoration.
+    window.addEventListener(
+      "pagehide",
+      (event) => {
+        if (!event.persisted || expired) return;
+        session.dispose();
+        consoleRoot.unmount();
+      },
+      { once: true },
     );
+    window.addEventListener("pageshow", (event) => {
+      if (event.persisted) window.location.reload();
+    });
+  }
+  consoleRoot.render(
+    <App
+      api={createApiClient(session, mode)}
+      {...(mode === "google" ? { logout: session.logout } : {})}
+    />,
+  );
 }

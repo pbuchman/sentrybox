@@ -1,5 +1,6 @@
 import { clearPreferences } from "../preferences.js";
 
+export type SessionEnd = "expired" | "logout";
 type Session = { mode: "local" } | { mode: "google"; csrf: string };
 const DEADLINE_MS = 15_000;
 const CHANNEL = "sentrybox.logout";
@@ -30,7 +31,7 @@ function clearPrivateState() {
   }
 }
 
-export function createSessionFetch(onExpired: () => void) {
+export function createSessionFetch(onExpired: (reason: SessionEnd) => void) {
   const lifetime = new AbortController();
   const active = new AbortController();
   let bootstrapRequest: Promise<Session> | undefined;
@@ -40,13 +41,16 @@ export function createSessionFetch(onExpired: () => void) {
     typeof BroadcastChannel !== "undefined"
       ? new BroadcastChannel(CHANNEL)
       : null;
+  function receive(reason: unknown) {
+    if (reason === "expired" || reason === "logout") expire(reason, false);
+  }
   if (channel) {
-    channel.onmessage = () => expire(false);
+    channel.onmessage = (event) => receive(event.data);
   } else {
     window.addEventListener(
       "storage",
       (event) => {
-        if (event.key === CHANNEL && event.newValue === "logout") expire(false);
+        if (event.key === CHANNEL) receive(event.newValue);
       },
       { signal: lifetime.signal },
     );
@@ -59,13 +63,13 @@ export function createSessionFetch(onExpired: () => void) {
     channel?.close();
     bootstrapRequest = undefined;
   }
-  function expire(broadcast = true) {
+  function expire(reason: SessionEnd, broadcast = true) {
     if (lifetime.signal.aborted) return;
     if (broadcast) {
-      if (channel) channel.postMessage("logout");
+      if (channel) channel.postMessage(reason);
       else {
         try {
-          localStorage.setItem(CHANNEL, "logout");
+          localStorage.setItem(CHANNEL, reason);
           localStorage.removeItem(CHANNEL);
         } catch {
           /* Other tabs also expire on their next private request. */
@@ -74,7 +78,7 @@ export function createSessionFetch(onExpired: () => void) {
     }
     dispose();
     clearPrivateState();
-    onExpired();
+    onExpired(reason);
   }
   function activity(event: Event) {
     const time = Date.now();
@@ -100,7 +104,7 @@ export function createSessionFetch(onExpired: () => void) {
       signal,
       headers: { Accept: "application/json" },
     });
-    if (response.status === 401) expire();
+    if (response.status === 401) expire("expired");
     // Keep the combined signal alive through the body read. WebKit can
     // otherwise lose the deadline while fetch is still waiting for headers.
     signal.throwIfAborted();
@@ -155,7 +159,7 @@ export function createSessionFetch(onExpired: () => void) {
     });
     signal.throwIfAborted();
     if (response.status === 401) {
-      expire();
+      expire("expired");
       signal.throwIfAborted();
     }
     if (
@@ -184,7 +188,7 @@ export function createSessionFetch(onExpired: () => void) {
       lifetime.signal,
     );
     if (response.status !== 204) throw new Error("Sign-out was not confirmed");
-    expire();
+    expire("logout");
   }
   async function bootstrap() {
     const profile = await session();
@@ -192,14 +196,6 @@ export function createSessionFetch(onExpired: () => void) {
       const options = { signal: lifetime.signal };
       for (const event of ACTIVITY)
         window.addEventListener(event, activity, { ...options, passive: true });
-      // A frozen page can miss the logout notification from another tab.
-      window.addEventListener(
-        "pageshow",
-        (event) => {
-          if (event.persisted) window.location.reload();
-        },
-        options,
-      );
     }
     return profile.mode;
   }

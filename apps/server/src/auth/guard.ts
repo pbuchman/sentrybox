@@ -132,6 +132,42 @@ function sessionCookie(id: string | null): string {
   );
 }
 
+// Keep only the console filters and occurrence selectors used by the web UI.
+// Never round-trip provider callback parameters or arbitrary form data.
+const NAVIGATION_PARAMS = new Set([
+  "project",
+  "scope",
+  "status",
+  "issueId",
+  "query",
+  "from",
+  "to",
+  "window",
+  "sort",
+  "service",
+  "environment",
+  "release",
+  "level",
+  "issue",
+  "event",
+  "asOf",
+]);
+
+function loginDestination(value: string): string {
+  const split = value.indexOf("?");
+  if (split === -1 || value.includes("#")) return consoleDestination(value);
+  // Discard unknown fields before validation. An escaped slash in a provider
+  // code must not invalidate an otherwise valid console link.
+  const path = value.slice(0, split);
+  const fields = value
+    .slice(split + 1)
+    .split("&")
+    .filter((field) => NAVIGATION_PARAMS.has(field.split("=", 1)[0]!));
+  return consoleDestination(
+    fields.length ? path + "?" + fields.join("&") : path,
+  );
+}
+
 function loginLocation(state: LoginState, next: string): string {
   const query = new URLSearchParams();
   if (state !== "start") query.set("state", state);
@@ -139,13 +175,16 @@ function loginLocation(state: LoginState, next: string): string {
   return query.size ? "/login?" + query.toString() : "/login";
 }
 
-function recovery(reply: FastifyReply, error: unknown) {
+function recovery(reply: FastifyReply, error: unknown, destination?: string) {
   const failure =
     error instanceof GoogleLoginError
       ? error
       : new GoogleLoginError("unavailable");
   return reply.redirect(
-    loginLocation(failure.reason, consoleDestination(failure.next)),
+    loginLocation(
+      failure.reason,
+      destination ?? loginDestination(failure.next),
+    ),
     303,
   );
 }
@@ -190,12 +229,13 @@ export function installAuth(app: FastifyInstance, auth: AuthRuntime): void {
       return;
     }
     const route = request.routeOptions.url;
+    const path = request.url.split("?", 1)[0]!;
     if (
       listener === "operator" &&
       request.method === "GET" &&
       route &&
       ANONYMOUS.has(route) &&
-      request.url.split("?")[0] === route
+      path === route
     )
       return;
     const human = id && sessions.read(id);
@@ -204,11 +244,10 @@ export function installAuth(app: FastifyInstance, auth: AuthRuntime): void {
         listener === "operator" &&
         request.method === "GET" &&
         request.headers.accept?.includes("text/html") &&
-        (request.url.split("?")[0] === "/" ||
-          consoleDestination(request.url) !== "/")
+        (path === "/" || consoleDestination(path) !== "/")
       )
         return reply.redirect(
-          loginLocation("start", consoleDestination(request.url)),
+          loginLocation("start", loginDestination(request.url)),
           303,
         );
       return deny(reply, 401);
@@ -249,19 +288,21 @@ export function installAuth(app: FastifyInstance, auth: AuthRuntime): void {
           state === "denied" || state === "expired" || state === "unavailable"
             ? state
             : "start",
-          consoleDestination(query.get("next") ?? "/"),
+          loginDestination(query.get("next") ?? "/"),
         ),
       );
   });
   app.get("/auth/google/start", async (request, reply) => {
+    const next = loginDestination(
+      new URL(request.url, origin).searchParams.get("next") ?? "/",
+    );
     try {
-      const next = new URL(request.url, origin).searchParams.get("next") ?? "/";
-      const { url, binding } = await google.begin(consoleDestination(next));
+      const { url, binding } = await google.begin(next);
       return reply
         .header("set-cookie", googleTransactionCookie(binding))
         .redirect(url.href, 303);
     } catch (error) {
-      return recovery(reply, error);
+      return recovery(reply, error, next);
     }
   });
   app.get("/auth/google/callback", async (request, reply) => {
@@ -274,7 +315,7 @@ export function installAuth(app: FastifyInstance, auth: AuthRuntime): void {
       const id = sessions.issue(human.issuer, human.sub);
       return reply
         .header("set-cookie", sessionCookie(id))
-        .redirect(consoleDestination(next), 303);
+        .redirect(loginDestination(next), 303);
     } catch (error) {
       return recovery(reply, error);
     }

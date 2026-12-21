@@ -203,7 +203,7 @@ it("aborts pending downloads, clears private data and stops late reads after a p
   await expect(result).rejects.toThrow();
   await expect(transport("/api/projects")).rejects.toThrow();
   expect(send).toHaveBeenCalledTimes(3);
-  expect(expired).toHaveBeenCalledOnce();
+  expect(expired).toHaveBeenCalledExactlyOnceWith("expired");
   expect(localStorage.getItem("sentrybox.v1.live")).toBeNull();
   expect(localStorage.getItem("sentrybox.v1.fixture")).toBe("demo");
   expect(
@@ -231,7 +231,10 @@ it.each([
     render(<App api={createFixtureApi()} logout={transport.logout} />);
     fireEvent.click(screen.getByRole("button", { name: label }));
     await waitFor(() => expect(first).toHaveBeenCalledOnce());
-    await waitFor(() => expect(other).toHaveBeenCalledOnce());
+    await waitFor(() =>
+      expect(other).toHaveBeenCalledExactlyOnceWith("logout"),
+    );
+    expect(first).toHaveBeenCalledExactlyOnceWith("logout");
     expect(send.mock.calls[2]![0]).toBe(path);
     const init = send.mock.calls[2]![1]!;
     expect(init.method).toBe("POST");
@@ -342,7 +345,67 @@ it("discards a session bootstrap racing logout in another tab", async () => {
   const second = browser(expired);
   const pending = second.bootstrap();
   await first.logout(false);
-  await waitFor(() => expect(expired).toHaveBeenCalledOnce());
+  await waitFor(() =>
+    expect(expired).toHaveBeenCalledExactlyOnceWith("logout"),
+  );
   late.resolve(bootstrap());
   await expect(pending).rejects.toThrow();
+});
+
+it("T02 · Powrót po wygaśnięciu — a 401 during bootstrap tells the other tab why it closed", async () => {
+  const send = vi
+    .fn<typeof fetch>()
+    .mockResolvedValueOnce(bootstrap())
+    .mockResolvedValueOnce(new Response(null, { status: 401 }));
+  vi.stubGlobal("fetch", send);
+  const first = vi.fn(),
+    second = vi.fn();
+  const active = browser(first);
+  await active.bootstrap();
+  await expect(browser(second).bootstrap()).rejects.toThrow();
+  expect(second).toHaveBeenCalledExactlyOnceWith("expired");
+  await waitFor(() => expect(first).toHaveBeenCalledExactlyOnceWith("expired"));
+  await expect(active("/api/projects")).rejects.toThrow();
+  expect(send).toHaveBeenCalledTimes(2);
+});
+
+it("T02 · Powrót po wygaśnięciu — the storage listener accepts only session end reasons", async () => {
+  vi.stubGlobal("BroadcastChannel", undefined);
+  const closed = vi.fn();
+  browser(closed);
+  const notify = (newValue: string | null) =>
+    window.dispatchEvent(
+      new StorageEvent("storage", {
+        key: "sentrybox.logout",
+        newValue,
+      }),
+    );
+  notify(null);
+  notify("unexpected");
+  expect(closed).not.toHaveBeenCalled();
+  notify("expired");
+  notify("logout");
+  expect(closed).toHaveBeenCalledExactlyOnceWith("expired");
+});
+
+it("T02 · Powrót po wygaśnięciu — a forbidden mutation neither ends the session nor retries the write", async () => {
+  const send = vi
+    .fn<typeof fetch>()
+    .mockResolvedValueOnce(bootstrap())
+    .mockResolvedValueOnce(new Response(null, { status: 403 }))
+    .mockResolvedValueOnce(Response.json({}));
+  vi.stubGlobal("fetch", send);
+  const expired = vi.fn();
+  const transport = browser(expired);
+  await transport.bootstrap();
+  expect(
+    (await transport("/api/issues/41/resolve", { method: "POST" })).status,
+  ).toBe(403);
+  expect((await transport("/api/projects")).status).toBe(200);
+  expect(send.mock.calls.map(([url]) => url)).toEqual([
+    "/auth/session",
+    "/api/issues/41/resolve",
+    "/api/projects",
+  ]);
+  expect(expired).not.toHaveBeenCalled();
 });
