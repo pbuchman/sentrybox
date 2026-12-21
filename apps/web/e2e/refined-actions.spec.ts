@@ -283,7 +283,9 @@ for (const source of ["fixture", "server"] as const) {
         await expect(link).toHaveCount(0);
         if (kind === "final" || (!demo && kind === "resolved"))
           await expect(
-            page.getByRole("heading", { name: "No retained events" }),
+            page.getByRole("heading", {
+              name: "No events in the retention period",
+            }),
           ).toBeVisible();
         else if (demo && kind === "reopened")
           await expect(

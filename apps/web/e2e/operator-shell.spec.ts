@@ -253,7 +253,7 @@ test("T04.3 account actions remain available when the project catalogue or issue
   );
   await page.goto("/?" + queueQuery);
   await expect(
-    page.getByRole("heading", { name: "Projects could not be loaded" }),
+    page.getByRole("alert", { name: "Projects are unavailable" }),
   ).toBeVisible();
   await accountButton(page).click();
   await expect(button(page, "Log out")).toBeVisible();
@@ -295,6 +295,51 @@ test("T04.1 opening All projects keeps the queue visible below the operator navi
     if (width >= 1280) expect(metrics.first).toBeLessThanOrEqual(220);
     expect(metrics.visible).toBeGreaterThanOrEqual(minimum);
     expect(metrics.overflow).toBe(0);
+  }
+});
+
+test("T06.3 and T09.1 keep one aggregate restriction inside the heading at narrow widths", async ({
+  page,
+}) => {
+  await installSeed(page);
+  for (const [query, label] of [
+    ["scope=all", "All projects"],
+    ["scope=set&project=shop-api&project=billing", "shop-api, billing"],
+  ] as const) {
+    await page.goto("/?" + query);
+    await expect(rows(page).first()).toBeVisible();
+    await page.evaluate(() => document.fonts.ready);
+    const main = page.getByRole("main");
+    const header = main.locator(".issues-heading");
+    const note = "Select one project to make changes";
+    await expect(main.getByText(label, { exact: true })).toHaveCount(1);
+    await expect(main.getByText(note, { exact: true })).toHaveCount(1);
+    await expect(main.getByText(/Read only/)).toHaveCount(0);
+    for (const [width, height] of [
+      [1280, 800],
+      [640, 400],
+      [390, 844],
+      [320, 568],
+    ] as const) {
+      await page.setViewportSize({ width, height });
+      await expect(header.getByText(label, { exact: true })).toBeInViewport({
+        ratio: 1,
+      });
+      await expect(header.getByText(note, { exact: true })).toBeInViewport({
+        ratio: 1,
+      });
+      const fits = await header
+        .locator(".project-context")
+        .evaluate(
+          (context) =>
+            [context, ...context.children].every(
+              (el) =>
+                el.scrollWidth <= el.clientWidth &&
+                el.scrollHeight <= el.clientHeight,
+            ) && document.documentElement.scrollWidth <= innerWidth,
+        );
+      expect(fits, label + " at " + String(width)).toBe(true);
+    }
   }
 });
 

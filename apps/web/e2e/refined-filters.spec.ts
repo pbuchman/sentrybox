@@ -123,18 +123,37 @@ test("each server order returns exactly three stable pages without loading ahead
   }
   expect(reads.length).toBe(21);
 });
-test("distinguishes retention, resolution, filters and browser-only hiding", async ({
+test("T12 distinguishes waiting, retention, resolution, filters and browser-only hiding", async ({
   page,
 }) => {
   const { reads, requests } = await installSeed(page);
   await page.goto("/?project=empty");
   await expect(
-    page.getByRole("heading", { name: "No retained events" }),
+    page.getByRole("heading", { name: "Waiting for your first event" }),
   ).toBeVisible();
   expect(reads.at(-1)?.get("limit")).toBe("1");
+  const endpoint = "**/api/operator/projects/5/ingest-state";
+  await page.getByRole("button", { name: "View integration guide" }).click();
+  await expect(page.getByText(/process.env.SENTRY_DSN/)).toBeVisible();
+  for (const state of ["unknown", "received"]) {
+    await page.route(
+      endpoint,
+      (route) => route.fulfill({ json: { v: 1, state } }),
+      { times: 1 },
+    );
+    const check = page.waitForResponse(endpoint);
+    await page.getByRole("button", { name: "Check again" }).click();
+    await check;
+    await expect(
+      page.getByRole("heading", { name: "No events in the retention period" }),
+    ).toBeVisible();
+    await expect(
+      page.getByRole("button", { name: "View integration guide" }),
+    ).toHaveCount(0);
+  }
   await page.goto("/?project=done");
   await expect(
-    page.getByRole("heading", { name: "Only resolved issues" }),
+    page.getByRole("heading", { name: "No open issues" }),
   ).toBeVisible();
   await page.getByRole("button", { name: "Show all", exact: true }).click();
   await expect.poll(() => rowIds(page)).toHaveLength(1);
@@ -142,6 +161,9 @@ test("distinguishes retention, resolution, filters and browser-only hiding", asy
   await expect(
     page.getByRole("heading", { name: "No issues match these filters" }),
   ).toBeVisible();
+  await page.getByRole("button", { name: "Clear filters" }).click();
+  await expect(page).toHaveURL("/?" + queueQuery);
+  await expect.poll(() => rowIds(page)).toHaveLength(13);
   await page.goto("/?" + eightFilters);
   await expect.poll(() => rowIds(page)).toHaveLength(8);
   await page.getByRole("checkbox", { name: /Select displayed/ }).check();
@@ -159,7 +181,10 @@ test("distinguishes retention, resolution, filters and browser-only hiding", asy
   await expect.poll(() => rowIds(page)).toHaveLength(8);
   await page.getByRole("checkbox", { name: /Select displayed/ }).check();
   await page.getByRole("button", { name: "Unarchive", exact: true }).click();
-  await page.getByRole("button", { name: "Open", exact: true }).click();
+  await expect(
+    page.getByRole("heading", { name: "No hidden issues in these results" }),
+  ).toBeVisible();
+  await page.getByRole("button", { name: "Show open issues" }).click();
   await expect.poll(() => rowIds(page)).toHaveLength(8);
   expect(requests.every((url) => !url.pathname.endsWith("/resolve"))).toBe(
     true,

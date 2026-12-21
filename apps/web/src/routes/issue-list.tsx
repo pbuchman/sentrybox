@@ -52,16 +52,12 @@ import {
 import { IssueSelectionToolbar } from "../components/issue-selection-toolbar.js";
 import { AppShell } from "../components/app-shell.js";
 import { FilterBar } from "../components/filter-bar.js";
-import { Icon } from "../components/icons.js";
-import {
-  IntegrationInstructions,
-  useIngestState,
-} from "../components/integration-guide.js";
+import { useIngestState } from "../components/integration-guide.js";
+import { QueueEmpty } from "../components/queue-empty.js";
 import { QuickLook } from "../components/quick-look.js";
 import { IssueRow, type PreviewTarget } from "../components/issue-row.js";
 import { useMedia } from "../components/use-media.js";
 import { issueSort } from "../issue-sort.js";
-import type { ProjectEntry } from "../api/project-contract.js";
 import type { ProjectNavigation } from "../use-project-catalogue.js";
 
 interface IssueListProps {
@@ -163,9 +159,14 @@ export function IssueList({
   const activeProjectSlug =
     context.scope?.kind === "single" ? context.scope.slug : null;
   const queryProblem = statusProblem(filters) ?? dateProblem(filters);
-  const hasActiveProject =
-    Boolean(projects?.length) &&
+  const hasQueue =
+    projects !== null &&
+    projects.length > 0 &&
     context.scope !== null &&
+    (context.scope.kind !== "all" ||
+      projects.some((project) => project.enabled));
+  const hasActiveProject =
+    hasQueue &&
     (filters.has("scope") || filters.has("project")) &&
     queryProblem === null;
   // A draft suspends new actions. Only a change of authority or applied
@@ -185,7 +186,6 @@ export function IssueList({
     restore,
   );
   const { page: state, refresh, loadMore, cancel } = queue;
-  const error = queue.failure === "initial";
   const refreshing = queue.busy === "refresh";
   const loadingMore = queue.busy === "more";
   const refreshFailed = queue.failure === "refresh";
@@ -739,33 +739,35 @@ export function IssueList({
   }, [prefs.shortcuts, holdPreview]);
 
   const dockNotice = mobile && !readOnly && targets.length > 0;
-  const refreshNotice =
-    signal.stale || signal.offline ? (
-      <p role="status" className="queue-signal">
-        {signal.offline
-          ? "Offline. Results may be stale."
-          : "Refresh unavailable. Results may be stale."}{" "}
-        <button
-          type="button"
-          className="button"
-          disabled={signal.offline || paused}
-          onClick={() => void signal.check()}
-        >
-          Retry
-        </button>
-      </p>
-    ) : signal.updates ? (
-      <div role="status" className="queue-signal">
-        <button
-          className="button"
-          type="button"
-          disabled={interactionDisabled || editing}
-          onClick={manualRefresh}
-        >
-          Updates available
-        </button>
-      </div>
-    ) : null;
+  // An empty snapshot has no rows to keep alongside a stale-data warning.
+  const failedEmptyPoll = !visible.length && signal.stale;
+  const warnAboutResults = signal.stale || signal.offline;
+  const refreshNotice = failedEmptyPoll ? null : warnAboutResults ? (
+    <p role="status" className="queue-signal">
+      {signal.offline
+        ? "Offline. Results may be stale."
+        : "Refresh unavailable. Results may be stale."}{" "}
+      <button
+        type="button"
+        className="button"
+        disabled={signal.offline || paused}
+        onClick={() => void signal.check()}
+      >
+        Retry
+      </button>
+    </p>
+  ) : signal.updates ? (
+    <div role="status" className="queue-signal">
+      <button
+        className="button"
+        type="button"
+        disabled={interactionDisabled || editing}
+        onClick={manualRefresh}
+      >
+        Updates available
+      </button>
+    </div>
+  ) : null;
 
   const projectName = scopeLabel(context);
   const resultLabel = resultSummary(
@@ -774,46 +776,52 @@ export function IssueList({
     hiddenCount,
     state?.nextCursor != null,
   );
-  const allReadOnly =
-    context.scope?.kind === "all" &&
-    context.reason === "All projects · Read only";
-  const hiddenPage =
-    loaded.length > 0 && view === "open" && visible.length === 0;
+  const aggregate =
+    context.scope?.kind === "all" || context.scope?.kind === "set";
   const integrationProject =
     context.scope?.kind === "all" && projects?.length === 1
       ? projects[0]
       : context.owner;
-  const { state: ingestState, check } = useIngestState(
+  // Suspend checks during refresh. Only a fresh, still-empty snapshot
+  // should trigger another check, never the previous scope or a loaded list.
+  const ingest = useIngestState(
     api,
     !preview &&
       !projectNavigation.unavailable &&
+      !queue.busy &&
+      !queue.failure &&
+      !failedEmptyPoll &&
+      view !== "archived" &&
       state?.empty === "retention" &&
       integrationProject?.enabled
       ? integrationProject.id
       : undefined,
   );
-  const showAll = () => {
+  const showStatus = (status: "all" | "unresolved") => {
     const next = new URLSearchParams(filters);
-    next.set("status", "all");
+    next.set("status", status);
     applyFilters(next);
   };
-
-  if (projects === null) {
-    return (
-      <AppShell navigation={projectNavigation} state={context} system={system}>
-        {projectNavigation.unavailable ? (
-          <ErrorScreen
-            headingRef={headingRef}
-            title="Projects could not be loaded"
-            message="SentryBox could not reach the private project catalog."
-            onRetry={projectNavigation.onRetry}
-          />
-        ) : (
-          <LoadingScreen label="Loading projects…" />
-        )}
-      </AppShell>
-    );
-  }
+  const empty = (
+    <QueueEmpty
+      headingRef={headingRef}
+      navigation={projectNavigation}
+      context={context}
+      filters={filters}
+      queue={queue}
+      failedPoll={failedEmptyPoll}
+      loaded={loaded.length}
+      hiddenCount={hiddenCount}
+      resultLabel={resultLabel}
+      ingest={ingest}
+      clearFilters={clearFilters}
+      showAll={() => showStatus("all")}
+      showOpen={() => showStatus("unresolved")}
+      refreshResults={() => void refreshResults()}
+      interactionDisabled={interactionDisabled}
+    />
+  );
+  const showScopeNote = projectNavigation.unavailable || !aggregate;
 
   return (
     <AppShell
@@ -823,40 +831,40 @@ export function IssueList({
       queueStatus={!mobile && context.scope ? refreshNotice : null}
     >
       <main ref={mainRef} id="main-content" className="issues-page">
-        {context.reason && !allReadOnly ? (
-          <div className="scope-note" role="status">
-            {context.reason}{" "}
-            {projectNavigation.unavailable ? (
-              <button
-                className="button"
-                type="button"
-                onClick={projectNavigation.onRetry}
-              >
-                Retry
-              </button>
-            ) : null}
-          </div>
-        ) : null}
-        {projects.length === 0 ? (
-          !projectNavigation.unavailable && (!context.reason || allReadOnly) ? (
-            <FirstProject
-              headingRef={headingRef}
-              navigation={projectNavigation}
-            />
-          ) : null
-        ) : !context.scope ? (
-          <ProjectChooser
-            headingRef={headingRef}
-            projects={projects}
-            onSelectProject={(slug) =>
-              projectNavigation.apply({ kind: "single", slug })
-            }
-          />
+        {!hasQueue || (projectNavigation.unavailable && !visible.length) ? (
+          empty
         ) : (
           <>
+            {showScopeNote && context.reason ? (
+              <div className="scope-note" role="status">
+                {context.reason}{" "}
+                {projectNavigation.unavailable ? (
+                  <button
+                    className="button"
+                    type="button"
+                    onClick={projectNavigation.onRetry}
+                  >
+                    Retry
+                  </button>
+                ) : null}
+              </div>
+            ) : null}
             <header className="issues-heading">
-              <p className="project-context" title={projectName}>
-                {allReadOnly ? context.reason : projectName}
+              <p
+                className={
+                  aggregate
+                    ? "project-context aggregate-context"
+                    : "project-context"
+                }
+              >
+                <span title={projectName}>{projectName}</span>{" "}
+                {aggregate && !projectNavigation.unavailable ? (
+                  <span className="scope-guidance">
+                    {preview
+                      ? "Read only"
+                      : "Select one project to make changes"}
+                  </span>
+                ) : null}
               </p>
               <h1 ref={headingRef} tabIndex={-1}>
                 Issues
@@ -927,13 +935,6 @@ export function IssueList({
               onApply={applyFilters}
               onClear={clearFilters}
             />
-            {!preview &&
-            !projectNavigation.unavailable &&
-            (context.scope.kind === "all" || context.scope.kind === "set") ? (
-              <div className="project-context">
-                Select one project to make changes
-              </div>
-            ) : null}
             {notice ? (
               <p role="status" className="action-feedback">
                 {notice}
@@ -947,7 +948,9 @@ export function IssueList({
                   ? null
                   : `${progress.action === "resolve" ? "Resolving" : progress.action === "reopen" ? "Reopening" : "Deleting"} issues: ${String(progress.completed)} of ${String(progress.total)} processed.`
               }
-              refreshFailed={refreshFailed}
+              refreshFailed={
+                refreshFailed && (visible.length > 0 || feedback !== null)
+              }
               onRefresh={() => void refreshResults()}
             />
             {batchGate.busy && progress === null ? (
@@ -967,22 +970,6 @@ export function IssueList({
                 onConfirm={() => void startBatch("delete")}
               />
             ) : null}
-            {state === null && !error && !refreshFailed && !queryProblem ? (
-              <IssueSkeleton
-                label={
-                  filters.has("sort")
-                    ? "Loading and sorting this project…"
-                    : "Loading current issues…"
-                }
-              />
-            ) : null}
-            {error ? (
-              <ErrorPanel
-                title="Issues could not be loaded"
-                message="Check the private deployment connection and try again."
-                onRetry={() => void queue.restart()}
-              />
-            ) : null}
             {archiveFailure ? (
               <p role="alert">
                 {archiveFailure === "unverified"
@@ -995,86 +982,9 @@ export function IssueList({
                 Hidden on this browser. Events and notifications continue.
               </p>
             ) : null}
-            {state !== null &&
-            !visible.length &&
-            !refreshing &&
-            !refreshFailed ? (
-              <div className="empty-state">
-                <p>{resultLabel}</p>
-                {hiddenPage ? (
-                  <>
-                    <h2>Loaded issues are hidden on this browser</h2>
-                    <button type="button" className="button" onClick={showAll}>
-                      Show all
-                    </button>
-                  </>
-                ) : state.empty === "retention" ? (
-                  ingestState === "checking" ? (
-                    <p role="status">Checking integration…</p>
-                  ) : ingestState === "failed" ? (
-                    <>
-                      <p role="alert">Unable to verify integration</p>
-                      <button className="button" type="button" onClick={check}>
-                        Retry
-                      </button>
-                    </>
-                  ) : (
-                    <>
-                      {ingestState === "waiting" ? (
-                        <>
-                          <h2>Waiting for your first event</h2>
-                          <IntegrationInstructions
-                            key={integrationProject?.id}
-                          />
-                        </>
-                      ) : (
-                        <h2>No retained events</h2>
-                      )}
-                      <button
-                        className="button"
-                        type="button"
-                        onClick={() => {
-                          check();
-                          void refreshResults();
-                        }}
-                      >
-                        Check again
-                      </button>
-                    </>
-                  )
-                ) : state.empty === "resolved" ? (
-                  <>
-                    <h2>Only resolved issues</h2>
-                    <button type="button" className="button" onClick={showAll}>
-                      Show all
-                    </button>
-                  </>
-                ) : view === "archived" && loaded.length ? (
-                  <>
-                    <h2>No issues hidden on this browser in these results</h2>
-                    <button
-                      type="button"
-                      className="button"
-                      onClick={clearFilters}
-                    >
-                      Show open issues
-                    </button>
-                  </>
-                ) : (
-                  <>
-                    <h2>No issues match these filters</h2>
-                    <p>Clear filters to return to open issues.</p>
-                    <button
-                      className="button button-primary"
-                      type="button"
-                      onClick={clearFilters}
-                    >
-                      Clear filters
-                    </button>
-                  </>
-                )}
-              </div>
-            ) : null}
+            {!visible.length && !queryProblem && !(refreshFailed && feedback)
+              ? empty
+              : null}
             {state !== null && visible.length > 0 ? (
               <div
                 role={mobile ? "region" : "table"}
@@ -1203,8 +1113,7 @@ export function IssueList({
                   Try again
                 </button>
               </div>
-            ) : state?.nextCursor === null ||
-              state?.nextCursor === undefined ? null : (
+            ) : !visible.length || !state?.nextCursor ? null : (
               <div className="pagination">
                 <button
                   className="button"
@@ -1221,153 +1130,6 @@ export function IssueList({
         )}
       </main>
     </AppShell>
-  );
-}
-
-function FirstProject({
-  headingRef,
-  navigation,
-}: {
-  readonly headingRef: IssueListProps["headingRef"];
-  readonly navigation: ProjectNavigation;
-}) {
-  const { onCreate, onRetry } = navigation;
-  return (
-    <section className="project-chooser first-project">
-      <Icon name="box" size={42} />
-      <h1 ref={headingRef} tabIndex={-1}>
-        {onCreate ? "Connect your first application" : "No projects available"}
-      </h1>
-      {onCreate ? (
-        <>
-          <p>
-            Create a project for your staging backend, then send a test error.
-            You’ll need a provisioning token from your installation operator.
-          </p>
-          <button
-            type="button"
-            className="button button-primary"
-            onClick={(event) => onCreate(event.currentTarget)}
-          >
-            Create project
-          </button>
-          <IntegrationInstructions />
-        </>
-      ) : (
-        <>
-          <p>
-            Ask your installation operator to create a project, then refresh
-            this list.
-          </p>
-          <button type="button" className="button" onClick={onRetry}>
-            Refresh projects
-          </button>
-        </>
-      )}
-    </section>
-  );
-}
-
-function ProjectChooser({
-  headingRef,
-  projects,
-  onSelectProject,
-}: {
-  readonly headingRef: IssueListProps["headingRef"];
-  readonly projects: readonly ProjectEntry[];
-  readonly onSelectProject: (slug: string) => void;
-}) {
-  return (
-    <section className="project-chooser">
-      <Icon name="box" size={42} />
-      <h1 ref={headingRef} tabIndex={-1}>
-        Choose a project
-      </h1>
-      <p>
-        Select one project to work on issues, or choose several to compare them.
-      </p>
-      <div className="project-choice-list">
-        {projects.map((project) => (
-          <button
-            key={project.id}
-            type="button"
-            onClick={() => onSelectProject(project.slug)}
-          >
-            <span className="project-avatar" aria-hidden="true">
-              {project.name.slice(0, 1).toUpperCase()}
-            </span>
-            <span>
-              {project.name}
-              {project.enabled ? "" : " (disabled)"}
-            </span>
-          </button>
-        ))}
-      </div>
-    </section>
-  );
-}
-
-function IssueSkeleton({ label }: { readonly label: string }) {
-  return (
-    <div className="issue-skeleton" role="status" aria-live="polite">
-      <span>{label}</span>
-      {[1, 2, 3, 4].map((row) => (
-        <span key={row} className="skeleton-row" aria-hidden="true" />
-      ))}
-    </div>
-  );
-}
-
-function LoadingScreen({ label }: { readonly label: string }) {
-  return (
-    <main id="main-content" className="standalone-state" role="status">
-      <Icon name="box" size={38} />
-      <p>{label}</p>
-    </main>
-  );
-}
-
-function ErrorScreen({
-  headingRef,
-  title,
-  message,
-  onRetry,
-}: {
-  readonly headingRef: IssueListProps["headingRef"];
-  readonly title: string;
-  readonly message: string;
-  readonly onRetry: () => void;
-}) {
-  return (
-    <main id="main-content" className="standalone-state" role="alert">
-      <h1 ref={headingRef} tabIndex={-1}>
-        {title}
-      </h1>
-      <p>{message}</p>
-      <button className="button button-primary" type="button" onClick={onRetry}>
-        Try again
-      </button>
-    </main>
-  );
-}
-
-function ErrorPanel({
-  title,
-  message,
-  onRetry,
-}: {
-  readonly title: string;
-  readonly message: string;
-  readonly onRetry: () => void;
-}) {
-  return (
-    <div className="empty-state state-error" role="alert">
-      <h2>{title}</h2>
-      <p>{message}</p>
-      <button className="button button-primary" type="button" onClick={onRetry}>
-        Try again
-      </button>
-    </div>
   );
 }
 

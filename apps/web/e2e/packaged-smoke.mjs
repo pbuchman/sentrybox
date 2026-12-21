@@ -78,10 +78,41 @@ try {
   const enabled = catalogue.items.filter((project) => project.enabled);
   if (enabled.length > 0) {
     await page.getByRole("heading", { name: "Issues", level: 1 }).waitFor();
-    await page.getByRole("heading", { name: "No retained events" }).waitFor();
+    let waiting = false;
+    if (catalogue.items.length === 1) {
+      const history = await page.evaluate(async (id) => {
+        const response = await globalThis.fetch(
+          "/api/operator/projects/" + id + "/ingest-state",
+          { cache: "no-store" },
+        );
+        if (!response.ok) throw new Error("Cannot verify project history");
+        return response.json();
+      }, enabled[0].id);
+      assert.equal(history.v, 1);
+      assert.ok(["waiting", "unknown", "received"].includes(history.state));
+      waiting = history.state === "waiting";
+    }
+    await page
+      .getByRole("heading", {
+        name: waiting
+          ? "Waiting for your first event"
+          : "No events in the retention period",
+      })
+      .waitFor();
+    assert.equal(
+      await page
+        .getByRole("button", { name: "View integration guide" })
+        .count(),
+      waiting ? 1 : 0,
+    );
   } else {
     await page
-      .getByRole("heading", { name: "Choose a project", level: 1 })
+      .getByRole("heading", {
+        name: catalogue.items.length
+          ? "No active projects"
+          : "No projects available",
+        level: 1,
+      })
       .waitFor();
   }
   await page.evaluate(() => document.fonts.ready);

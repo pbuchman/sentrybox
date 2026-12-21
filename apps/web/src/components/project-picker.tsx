@@ -1,5 +1,6 @@
 import {
   useEffect,
+  useId,
   useLayoutEffect,
   useRef,
   useState,
@@ -11,6 +12,7 @@ import type { ProjectNavigation } from "../use-project-catalogue.js";
 import { Icon } from "./icons.js";
 
 interface PickerProps {
+  readonly variant?: "rail" | "primary";
   readonly navigation: ProjectNavigation;
   readonly scope: Scope | null;
   readonly apply: (scope: Scope) => void;
@@ -26,7 +28,11 @@ export function ProjectPicker(props: PickerProps): ReactElement {
   return (
     <>
       <button
-        className="rail-tool choose-projects"
+        className={
+          props.variant === "primary"
+            ? "button button-primary"
+            : "rail-tool choose-projects"
+        }
         ref={trigger}
         title="Choose projects"
         aria-label="Choose projects"
@@ -51,6 +57,7 @@ function Chooser({
   const { prefs, change } = usePreferences();
   const { countsFor, countRevision, items } = navigation;
   const modal = useRef<HTMLDialogElement>(null);
+  const heading = useId();
   const [text, setText] = useState("");
   const [selected, setSelected] = useState<readonly string[]>(() =>
     scope ? scopeSlugs(scope) : [],
@@ -107,7 +114,7 @@ function Chooser({
   return (
     <dialog
       className="project-picker"
-      aria-labelledby="chooser-title"
+      aria-labelledby={heading}
       ref={modal}
       onCancel={(event) => {
         event.preventDefault();
@@ -121,7 +128,7 @@ function Chooser({
       }}
     >
       <div className="dialog-heading">
-        <h2 id="chooser-title">Choose projects</h2>
+        <h2 id={heading}>Choose projects</h2>
         <button
           className="button"
           type="button"

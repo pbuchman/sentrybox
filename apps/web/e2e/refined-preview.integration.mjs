@@ -524,8 +524,8 @@ async function verifyCatalogueAndArchive(s, state, facts) {
   const { page, writes } = state;
   const initial = writes.length;
   for (const [project, title] of [
-    ["done", "Only resolved issues"],
-    ["empty", "No retained events"],
+    ["done", "No open issues"],
+    ["empty", "No events in the retention period"],
   ]) {
     await page.goto("/?project=" + project);
     await expect(page.getByRole("heading", { name: title })).toBeVisible();
@@ -1201,7 +1201,7 @@ async function removeGroup(s, state, g, reopen = false) {
   await expect(rows(page)).toHaveCount(reopen ? 7 : 0);
   if (!reopen)
     await expect(
-      page.getByRole("heading", { name: "No retained events" }),
+      page.getByRole("heading", { name: "No events in the retention period" }),
     ).toBeVisible();
   assert.equal((await s.operator(path)).status, 404);
   assert.deepEqual(writes.slice(before), [

@@ -286,49 +286,6 @@ describe("project-first issue list", () => {
     const query = operatorIssues.mock.calls.at(-1)?.[0];
     expect(query?.get("project")).toBe("intexuraos");
   });
-
-  it("explains an empty result and restores the project default", async () => {
-    window.history.replaceState(
-      {},
-      "",
-      "/?project=intexuraos&status=unresolved&level=fatal&query=missing",
-    );
-    render(<App api={createFixtureApi()} />);
-    expect(
-      await screen.findByRole("heading", {
-        name: "No issues match these filters",
-      }),
-    ).not.toBeNull();
-
-    await userEvent.click(
-      screen.getByRole("button", { name: "Clear filters" }),
-    );
-
-    expect(await typeErrorLink(41)).not.toBeNull();
-    expect(window.location.search).toBe(
-      "?project=intexuraos&status=unresolved",
-    );
-  });
-
-  it("names a project-catalog failure and recovers without reloading the page", async () => {
-    const base = createFixtureApi();
-    const listProjects = vi
-      .fn(base.listProjects)
-      .mockRejectedValueOnce(new Error("offline"));
-    render(<App api={{ ...base, listProjects }} />);
-
-    expect(
-      await screen.findByRole("heading", {
-        name: "Projects could not be loaded",
-      }),
-    ).not.toBeNull();
-    await userEvent.click(screen.getByRole("button", { name: "Try again" }));
-
-    expect(
-      await screen.findByRole("heading", { name: "Issues" }),
-    ).not.toBeNull();
-    expect(listProjects).toHaveBeenCalledTimes(2);
-  });
 });
 
 async function typeErrorLink(id: number) {
@@ -343,6 +300,457 @@ async function typeErrorLink(id: number) {
   if (!link) throw new Error("Expected stable TypeError identity");
   return link;
 }
+describe("T12 empty queue and recovery", () => {
+  const engine = {
+    id: "1",
+    name: "IntexuraOS",
+    slug: "intexuraos",
+    enabled: true,
+  };
+  const path = "/?project=intexuraos&status=unresolved";
+  const waiting = "Waiting for your first event";
+  const retention = "No events in the retention period";
+  const titles = [
+    "Loading projects…",
+    "Loading issues…",
+    "Projects are unavailable",
+    "Unable to load issues",
+    "Checking integration…",
+    "Unable to verify integration",
+    "Project unavailable",
+    "Connect your first application",
+    "No projects available",
+    "No active projects",
+    "Loaded issues are hidden on this browser",
+    "No hidden issues in these results",
+    waiting,
+    retention,
+    "No open issues",
+    "No issues match these filters",
+  ];
+  const button = (name: string) =>
+    within(screen.getByRole("main")).getByRole("button", { name });
+  async function expectState(title: string, role = "heading") {
+    const element = await screen.findByRole(role, { name: title });
+    expect(element.hidden).toBe(false);
+    for (const other of titles)
+      if (title !== other) expect(screen.queryByText(other)).toBeNull();
+    if (role === "alert")
+      expect(screen.queryByText("No open issues")).toBeNull();
+  }
+  async function emptyApi() {
+    const api = createFixtureApi();
+    const page = await api.operatorIssues(
+      new URLSearchParams("project=intexuraos&status=unresolved"),
+      new AbortController().signal,
+    );
+    const empty = { ...page, items: [] };
+    const operatorIssues = vi
+      .fn<typeof api.operatorIssues>()
+      .mockResolvedValue(empty);
+    const ingestState = vi
+      .fn<NonNullable<typeof api.ingestState>>()
+      .mockResolvedValue("waiting");
+    return {
+      api: { ...api, operatorIssues, ingestState },
+      operatorIssues,
+      ingestState,
+      page,
+    };
+  }
+  beforeEach(() => {
+    window.history.replaceState({}, "", path);
+  });
+  afterEach(() => {
+    cleanup();
+    localStorage.clear();
+    vi.restoreAllMocks();
+  });
+
+  it.each([
+    ["listProjects", "Loading projects…", "Projects are unavailable"],
+    ["operatorIssues", "Loading issues…", "Unable to load issues"],
+  ] as const)(
+    "T12.1 %s waits, reports failure and retries the failed read",
+    async (method, pending, title) => {
+      const base = createFixtureApi();
+      const held = Promise.withResolvers<never>();
+      const listProjects = vi.fn(base.listProjects);
+      const operatorIssues = vi.fn(base.operatorIssues);
+      const failed = method === "listProjects" ? listProjects : operatorIssues;
+      failed.mockReturnValueOnce(held.promise);
+      render(<App api={{ ...base, listProjects, operatorIssues }} />);
+      await expectState(pending, "status");
+      expect(
+        screen.queryByRole("button", { name: "Create project" }),
+      ).toBeNull();
+      await act(async () => held.reject(new Error("offline")));
+      await expectState(title, "alert");
+      await userEvent.click(button("Retry"));
+      await typeErrorLink(41);
+      expect(failed).toHaveBeenCalledTimes(2);
+      expect(
+        method === "listProjects" ? operatorIssues : listProjects,
+      ).toHaveBeenCalledTimes(1);
+      expect(screen.queryByRole("alert")).toBeNull();
+    },
+  );
+
+  it.each([
+    ["Connect your first application", true, "Create project"],
+    ["No projects available", false, "Refresh projects"],
+  ] as const)("T12.1 %s", async (title, canCreate, action) => {
+    window.history.replaceState({}, "", "/");
+    const api = createFixtureApi();
+    const listProjects = vi
+      .fn(api.listProjects)
+      .mockResolvedValueOnce({ items: [], canCreate });
+    render(<App api={{ ...api, listProjects }} />);
+    await expectState(title);
+    if (!canCreate) {
+      expect(screen.getByText(/Ask your installation operator/)).toBeTruthy();
+      expect(
+        screen.queryByRole("button", { name: "Create project" }),
+      ).toBeNull();
+      expect(screen.queryByLabelText("Provisioning token")).toBeNull();
+    }
+    await userEvent.click(button(action));
+    if (canCreate) {
+      expect(screen.getByRole("dialog", { name: "New project" })).toBeTruthy();
+      expect(screen.getByLabelText("Provisioning token")).toBeTruthy();
+    } else await typeErrorLink(41);
+  });
+
+  it.each([true, false])(
+    "T12.1 Project unavailable with empty catalogue %s keeps the explicit URL until a choice",
+    async (empty) => {
+      window.history.replaceState(
+        {},
+        "",
+        "/?project=missing&status=unresolved",
+      );
+      const api = createFixtureApi();
+      const listProjects = vi.fn(api.listProjects);
+      if (empty)
+        listProjects.mockResolvedValueOnce({ items: [], canCreate: true });
+      const operatorIssues = vi.fn(api.operatorIssues);
+      render(<App api={{ ...api, listProjects, operatorIssues }} />);
+      await expectState("Project unavailable");
+      expect(
+        screen.queryByRole("button", { name: "Create project" }),
+      ).toBeNull();
+      expect(screen.getByText(/missing/)).toBeTruthy();
+      if (empty) {
+        await userEvent.click(button("Refresh projects"));
+        await screen.findByRole("button", { name: "IntexuraOS" });
+      }
+      await userEvent.click(button("Choose projects"));
+      const dialog = within(
+        screen.getByRole("dialog", { name: "Choose projects" }),
+      );
+      expect(location.search).toBe("?project=missing&status=unresolved");
+      expect(operatorIssues).not.toHaveBeenCalled();
+      await userEvent.click(
+        dialog.getByRole("checkbox", { name: "IntexuraOS" }),
+      );
+      await userEvent.click(dialog.getByRole("button", { name: "Apply" }));
+      await typeErrorLink(41);
+      expect(location.search).toBe(path.slice(1));
+    },
+  );
+
+  it.each(["/", "/?scope=all"])(
+    "T12.1 No active projects at %s allows inspection without writes",
+    async (url) => {
+      window.history.replaceState({}, "", url);
+      const api = createFixtureApi();
+      const ingestState = vi.fn<NonNullable<typeof api.ingestState>>();
+      render(
+        <App
+          api={{
+            ...api,
+            ingestState,
+            listProjects: async () => ({
+              items: [{ ...engine, enabled: false }],
+              canCreate: false,
+            }),
+          }}
+        />,
+      );
+      await expectState("No active projects");
+      await userEvent.click(button("IntexuraOS (disabled)"));
+      await typeErrorLink(41);
+      expect(
+        screen.getByText(/IntexuraOS is disabled · Read only/),
+      ).toBeTruthy();
+      expect(
+        screen.queryByRole("checkbox", { name: /Select issue/ }),
+      ).toBeNull();
+      expect(ingestState).not.toHaveBeenCalled();
+    },
+  );
+
+  it.each([true, false])(
+    "T12.1 stale catalogue (empty %s) blocks writes and retries without setup",
+    async (empty) => {
+      if (empty) window.history.replaceState({}, "", "/");
+      const api = createFixtureApi();
+      const listProjects = vi.fn(api.listProjects);
+      if (empty)
+        listProjects.mockResolvedValueOnce({ items: [], canCreate: false });
+      render(<App api={{ ...api, listProjects }} />);
+      if (empty) await expectState("No projects available");
+      else await typeErrorLink(41);
+      listProjects.mockRejectedValueOnce(Error("offline"));
+      fireEvent(document, new Event("visibilitychange"));
+      if (empty) await expectState("Projects are unavailable", "alert");
+      else {
+        await screen.findByText(/Project catalogue is stale/);
+        expect(await typeErrorLink(41)).toBeTruthy();
+      }
+      expect(
+        screen.queryByRole("button", { name: /^(New|Create) project$/ }),
+      ).toBeNull();
+      expect(
+        screen.queryByRole("checkbox", { name: /Select issue/ }),
+      ).toBeNull();
+      await userEvent.click(button("Retry"));
+      await typeErrorLink(41);
+      expect(screen.queryByText(/Project catalogue is stale/)).toBeNull();
+      expect(listProjects).toHaveBeenCalledTimes(3);
+    },
+  );
+
+  it.each([
+    ["waiting", "single", waiting],
+    ["waiting", "one in all", waiting],
+    ["unknown", "single", retention],
+    ["received", "single", retention],
+    ["waiting", "many", retention],
+    ["waiting", "set", retention],
+    ["waiting", "disabled", retention],
+    ["waiting", "preview", retention],
+    ["waiting", "preview all", retention],
+  ] as const)(
+    "T12.1 history %s in %s shows %s and refreshes the same queue",
+    async (history, scope, title) => {
+      const { api, ingestState, operatorIssues, page } = await emptyApi();
+      ingestState.mockResolvedValue(history);
+      const aggregate =
+        scope === "many" || scope === "one in all" || scope === "preview all";
+      if (aggregate)
+        window.history.replaceState({}, "", "/?scope=all&status=unresolved");
+      if (scope === "set")
+        window.history.replaceState(
+          {},
+          "",
+          "/?scope=set&project=intexuraos&project=billing-portal&status=unresolved",
+        );
+      if (scope === "one in all")
+        api.listProjects = async () => ({ items: [engine], canCreate: false });
+      if (scope === "disabled")
+        api.listProjects = async () => ({
+          items: [{ ...engine, enabled: false }],
+          canCreate: false,
+        });
+      const url = location.search;
+      render(<App api={api} readOnly={scope.startsWith("preview")} />);
+      await expectState(title);
+      if (scope === "preview all") {
+        expect(screen.getByText("Read only")).toBeTruthy();
+        expect(
+          screen.queryByText("Select one project to make changes"),
+        ).toBeNull();
+      }
+      expect(operatorIssues.mock.calls[1]![0].get("asOf")).toBe(page.asOf);
+      const verifies = scope === "single" || scope === "one in all";
+      expect(ingestState.mock.calls.map(([id]) => id)).toEqual(
+        verifies ? ["1"] : [],
+      );
+      if (title === waiting) {
+        await userEvent.click(button("View integration guide"));
+        expect(screen.getByText(/process.env.SENTRY_DSN/)).toBeTruthy();
+        expect(screen.queryByTestId("project-dsn")).toBeNull();
+        ingestState.mockResolvedValue("received");
+        await userEvent.click(button("Check again"));
+        await expectState(retention);
+        expect(ingestState.mock.calls.map(([id]) => id)).toEqual(["1", "1"]);
+      }
+      expect(
+        screen.queryByRole("button", { name: "View integration guide" }),
+      ).toBeNull();
+      operatorIssues.mockResolvedValue(page);
+      await userEvent.click(button("Check again"));
+      await typeErrorLink(41);
+      expect(location.search).toBe(url);
+      expect(ingestState).toHaveBeenCalledTimes(
+        verifies ? (title === waiting ? 2 : 1) : 0,
+      );
+      expect(screen.queryByText(retention)).toBeNull();
+    },
+  );
+
+  it("T12.1 waits for verification and retries only the integration read on failure", async () => {
+    const { api, ingestState, operatorIssues } = await emptyApi();
+    const held = Promise.withResolvers<never>();
+    ingestState.mockReturnValueOnce(held.promise);
+    render(<App api={api} />);
+    await expectState("Checking integration…", "status");
+    await act(async () => held.reject(Error("offline")));
+    await expectState("Unable to verify integration", "alert");
+    await userEvent.click(button("Retry"));
+    await expectState(waiting);
+    expect(ingestState.mock.calls.map(([id]) => id)).toEqual(["1", "1"]);
+    expect(operatorIssues).toHaveBeenCalledTimes(2);
+    expect(screen.queryByRole("dialog")).toBeNull();
+  });
+
+  it("T12.2 ignores a late check after switching projects", async () => {
+    const { api, ingestState } = await emptyApi();
+    const held = Promise.withResolvers<"waiting">();
+    ingestState.mockReturnValueOnce(held.promise).mockResolvedValue("received");
+    render(<App api={api} />);
+    await expectState("Checking integration…", "status");
+    await userEvent.click(
+      screen.getByRole("button", { name: "Billing Portal" }),
+    );
+    await expectState(retention);
+    expect(ingestState.mock.calls.map(([id]) => id)).toEqual(["1", "2"]);
+    expect(ingestState.mock.calls[0]![1].aborted).toBe(true);
+    await act(async () => held.resolve("waiting"));
+    await expectState(retention);
+  });
+
+  it("T12.2 cancels a previous check when refreshing the same project", async () => {
+    const { api, ingestState } = await emptyApi();
+    const held = Promise.withResolvers<"waiting">();
+    ingestState.mockReturnValueOnce(held.promise).mockResolvedValue("received");
+    render(<App api={api} />);
+    await expectState("Checking integration…", "status");
+    await userEvent.click(button("Refresh issues"));
+    await expectState(retention);
+    expect(ingestState.mock.calls.map(([id]) => id)).toEqual(["1", "1"]);
+    expect(ingestState.mock.calls[0]![1].aborted).toBe(true);
+    await act(async () => held.resolve("waiting"));
+    await expectState(retention);
+  });
+
+  it("T12.2 a failed poll cannot report No open issues without a reliable queue", async () => {
+    const { api, operatorIssues, page } = await emptyApi();
+    const resolved = await createFixtureApi().operatorIssues(
+      new URLSearchParams("project=intexuraos&status=resolved"),
+      new AbortController().signal,
+    );
+    operatorIssues
+      .mockResolvedValueOnce({ ...page, items: [] })
+      .mockResolvedValueOnce(resolved);
+    render(<App api={api} />);
+    await expectState("No open issues");
+    operatorIssues
+      .mockRejectedValueOnce(Error("offline"))
+      .mockResolvedValue(page);
+    const interval = screen.getByRole("combobox", {
+      name: "Automatic refresh",
+    });
+    fireEvent.change(interval, { target: { value: "0" } });
+    vi.useFakeTimers();
+    try {
+      fireEvent.change(interval, { target: { value: "15" } });
+      await act(async () => vi.advanceTimersByTimeAsync(15000));
+    } finally {
+      vi.useRealTimers();
+    }
+    await expectState("Unable to load issues", "alert");
+    await userEvent.click(button("Retry"));
+    await typeErrorLink(41);
+  });
+
+  it("T12.2 retries an empty queue failure without presenting a previous success", async () => {
+    const { api, operatorIssues, page } = await emptyApi();
+    render(<App api={api} />);
+    await expectState(waiting);
+    operatorIssues
+      .mockRejectedValueOnce(Error("offline"))
+      .mockResolvedValue(page);
+    await userEvent.click(button("Check again"));
+    await expectState("Unable to load issues", "alert");
+    await userEvent.click(button("Retry"));
+    await typeErrorLink(41);
+    expect(screen.queryByRole("alert")).toBeNull();
+  });
+
+  it.each([
+    [
+      "unresolved",
+      "Loaded issues are hidden on this browser",
+      "Show all",
+      "all",
+    ],
+    [
+      "archived",
+      "No hidden issues in these results",
+      "Show open issues",
+      "unresolved",
+    ],
+    [
+      "archived&query=missing",
+      "No hidden issues in these results",
+      "Show open issues",
+      "unresolved",
+    ],
+    [
+      "unresolved&level=fatal&query=missing",
+      "No issues match these filters",
+      "Clear filters",
+      "unresolved",
+    ],
+    [
+      "resolved",
+      "No issues match these filters",
+      "Clear filters",
+      "unresolved",
+    ],
+    ["open-empty", "No open issues", "Show all", "all"],
+  ] as const)(
+    "T12.1 %s offers %s then %s",
+    async (query, title, action, next) => {
+      const { api, ingestState, operatorIssues, page } = await emptyApi();
+      const fixture = createFixtureApi();
+      const onlyResolved = query === "open-empty";
+      window.history.replaceState(
+        {},
+        "",
+        "/?project=intexuraos&status=" + (onlyResolved ? "unresolved" : query),
+      );
+      if (query === "unresolved") updateArchive(page.items.map(archiveKey));
+      if (onlyResolved) {
+        const resolved = await fixture.operatorIssues(
+          new URLSearchParams("project=intexuraos&status=resolved"),
+          new AbortController().signal,
+        );
+        operatorIssues
+          .mockResolvedValueOnce({ ...page, items: [] })
+          .mockResolvedValue(resolved);
+      } else if (query === "resolved") {
+        operatorIssues
+          .mockResolvedValueOnce({ ...page, items: [] })
+          .mockResolvedValue(page);
+      } else operatorIssues.mockImplementation(fixture.operatorIssues);
+      render(<App api={api} />);
+      await expectState(title);
+      await userEvent.click(button(action));
+      if (onlyResolved)
+        await screen.findByRole("link", {
+          name: /Authentication token is no longer valid/,
+        });
+      else await typeErrorLink(41);
+      expect(location.search).toBe("?project=intexuraos&status=" + next);
+      expect(ingestState).not.toHaveBeenCalled();
+      expect(screen.queryByText(title)).toBeNull();
+    },
+  );
+});
+
 describe("explicit project scopes", () => {
   afterEach(() => {
     cleanup();
@@ -382,7 +790,12 @@ describe("explicit project scopes", () => {
     expect(screen.queryByRole("checkbox", { name: /Select issue/ })).toBeNull();
     const main = within(screen.getByRole("main"));
     expect(main.getAllByText(/All projects/)).toHaveLength(1);
-    expect(main.getByText("All projects · Read only")).toBeTruthy();
+    const heading = document.querySelector<HTMLElement>(".issues-heading")!;
+    expect(within(heading).getByText("All projects")).toBeTruthy();
+    expect(main.queryByText(/Read only/)).toBeNull();
+    expect(
+      main.getByText("Select one project to make changes").closest("header"),
+    ).toBe(heading);
     expect(main.getByText("1 issue")).toBeTruthy();
     expect(projectCounts).not.toHaveBeenCalled();
     await userEvent.click(
@@ -401,6 +814,22 @@ describe("explicit project scopes", () => {
     );
     expect(window.location.search).toContain("scope=all");
     expect(projectCounts).toHaveBeenCalledTimes(1);
+  });
+  it("T06.3 and T09.1 describe a set and its write restriction once in the header", async () => {
+    window.history.replaceState(
+      {},
+      "",
+      "/?scope=set&project=intexuraos&project=billing-portal",
+    );
+    render(<App api={createFixtureApi()} />);
+    await typeErrorLink(41);
+    const main = within(screen.getByRole("main"));
+    const label = main.getByText("intexuraos, billing-portal");
+    const note = main.getByText("Select one project to make changes");
+    expect(label.closest("header")).toBeTruthy();
+    expect(note.closest("header")).toBe(label.closest("header"));
+    expect(main.queryByText(/Read only|Multiple projects/)).toBeNull();
+    expect(main.queryByRole("checkbox", { name: /Select issue/ })).toBeNull();
   });
   it("revokes an active selection and confirmation on a conflicting catalogue refresh", async () => {
     window.history.replaceState({}, "", "/?project=intexuraos");
@@ -656,8 +1085,8 @@ describe("bounded queue", () => {
       })
       .mockRejectedValueOnce(Error("offline"));
     render(<App api={{ ...api, operatorIssues }} />);
-    await screen.findByRole("heading", { name: "Issues could not be loaded" });
-    await userEvent.click(screen.getByRole("button", { name: "Try again" }));
+    await screen.findByRole("alert", { name: "Unable to load issues" });
+    await userEvent.click(screen.getByRole("button", { name: "Retry" }));
     await userEvent.click(
       await screen.findByRole("button", { name: "Load more" }),
     );
@@ -1152,7 +1581,7 @@ describe("bounded queue", () => {
     expect(issue()?.checked).toBe(false);
     expect(mutateIssue).toHaveBeenCalledTimes(1);
   });
-  it("keeps paging available after archiving an entire page without lifecycle mutations", async () => {
+  it("T12.3 keeps paging available after archiving an entire page without lifecycle mutations", async () => {
     const { api, page, rows } = await synthetic();
     const mutateIssue = vi.fn(api.mutateIssue);
     const operatorIssues = vi.fn(async (params: URLSearchParams) =>
@@ -1169,6 +1598,16 @@ describe("bounded queue", () => {
       /Hidden on this browser. Events and notifications continue/,
     );
     expect(screen.queryByRole("link", { name: /Item 0/ })).toBeNull();
+    expect(
+      screen.getByRole("heading", {
+        name: "Loaded issues are hidden on this browser",
+      }).hidden,
+    ).toBe(false);
+    expect(
+      screen.getByText(
+        "0 of 2 loaded · 2 hidden on this browser · More available",
+      ),
+    ).toBeTruthy();
     await userEvent.click(screen.getByRole("button", { name: "Load more" }));
     await screen.findByRole("link", { name: /Item 2/ });
     await userEvent.click(
@@ -1315,6 +1754,11 @@ describe("polling and keyboard navigation", () => {
       expect(row.getByText(age)).not.toBeNull();
       expect(screen.queryByText("Updates available")).toBeNull();
       await advance(15000);
+      expect(
+        screen.getByText(/Refresh unavailable. Results may be stale/),
+      ).toBeTruthy();
+      expect(screen.queryByText("No open issues")).toBeNull();
+      expect(rows()).toEqual(initial);
       expect(row.getByText(age)).not.toBeNull();
       await advance(15000);
       expect(screen.getByText("Updates available")).not.toBeNull();
