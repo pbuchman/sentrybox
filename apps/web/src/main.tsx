@@ -1,3 +1,4 @@
+import { flushSync } from "react-dom";
 import { createRoot } from "react-dom/client";
 import { App } from "./app.js";
 import { createApiClient, createReadOnlyApi } from "./api/client.js";
@@ -25,15 +26,22 @@ function consolePath({ pathname, search }: Location): string {
     )
   )
     return "/";
-  const params = new URLSearchParams(search);
-  const filters = viewParams(params, true);
-  for (const key of [...params.keys()]) {
-    if (!filters.has(key) && !["issue", "event", "asOf"].includes(key))
-      params.delete(key);
-  }
-  const next = params.size ? pathname + "?" + params.toString() : pathname;
+  // Decode keys for the allowlist, but preserve each original field. For
+  // example, a literal slash in a filter is allowed while %2F is rejected.
+  const filters = viewParams(new URLSearchParams(search), true);
+  const fields = search
+    .slice(1)
+    .split("&")
+    .filter((field) => {
+      const key = new URLSearchParams(field).keys().next().value;
+      return (
+        key !== undefined &&
+        (filters.has(key) || ["issue", "event", "asOf"].includes(key))
+      );
+    });
+  const next = fields.length ? pathname + "?" + fields.join("&") : pathname;
   // Match consoleDestination on the server, including nested escapes.
-  return next.length > 4096 || /%(?:25)*(?:2f|5c|0a|0d)/iu.test(next)
+  return next.length > 4096 || /[^!-~]|\\|%(?:25)*(?:2f|5c|0a|0d)/iu.test(next)
     ? "/"
     : next;
 }
@@ -58,18 +66,28 @@ async function start(): Promise<void> {
     );
     return;
   }
+  const checking = (
+    <main className="standalone-state">
+      <p role="status">Checking your session…</p>
+    </main>
+  );
   const session = createSessionFetch((reason) => {
-    expired = true;
     consoleRoot.unmount();
     window.location.replace(loginTarget(reason, window.location));
   });
-  consoleRoot.render(
-    <main className="standalone-state">
-      <p role="status">Checking your session…</p>
-    </main>,
+  // Hide private content immediately, even when another tab is still
+  // waiting for the server to confirm logout.
+  session.invalidated.addEventListener(
+    "abort",
+    () => {
+      expired = true;
+      flushSync(() => consoleRoot.render(checking));
+    },
+    { once: true },
   );
+  consoleRoot.render(checking);
   const mode = await session.bootstrap().catch((error: unknown) => {
-    session.dispose();
+    if (!expired) session.dispose();
     throw error;
   });
   if (expired) return;

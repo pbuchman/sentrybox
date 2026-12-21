@@ -384,7 +384,6 @@ it("T02 · Powrót po wygaśnięciu — the storage listener accepts only sessio
   notify("unexpected");
   expect(closed).not.toHaveBeenCalled();
   notify("expired");
-  notify("logout");
   expect(closed).toHaveBeenCalledExactlyOnceWith("expired");
 });
 
@@ -408,4 +407,105 @@ it("T02 · Powrót po wygaśnięciu — a forbidden mutation neither ends the se
     "/api/projects",
   ]);
   expect(expired).not.toHaveBeenCalled();
+});
+
+it.each([204, 503])(
+  "T02 · Powrót po wygaśnięciu — a peer 401 before logout response %i closes only after confirmation or failure",
+  async (status) => {
+    const delayed = Promise.withResolvers<Response>();
+    const send = vi
+      .fn<typeof fetch>()
+      .mockResolvedValueOnce(bootstrap())
+      .mockResolvedValueOnce(bootstrap())
+      .mockReturnValueOnce(delayed.promise)
+      .mockResolvedValueOnce(new Response(null, { status: 401 }));
+    vi.stubGlobal("fetch", send);
+    const closed = vi.fn(),
+      other = vi.fn();
+    const first = browser(closed),
+      peer = browser(other);
+    await first.bootstrap();
+    await peer.bootstrap();
+    localStorage.setItem("sentrybox.v1.live", "private");
+    const pending = first.logout(false);
+    await waitFor(() => expect(send).toHaveBeenCalledTimes(3));
+    await expect(peer("/api/projects")).rejects.toThrow();
+    expect(localStorage.getItem("sentrybox.v1.live")).toBeNull();
+    expect(other).not.toHaveBeenCalled();
+    await expect(peer("/api/projects")).rejects.toThrow();
+    expect(send).toHaveBeenCalledTimes(4);
+    delayed.resolve(new Response(null, { status }));
+    if (status === 204) await pending;
+    else await expect(pending).rejects.toThrow("Sign-out was not confirmed");
+    const reason = status === 204 ? "logout" : "expired";
+    await waitFor(() => expect(other).toHaveBeenCalledExactlyOnceWith(reason));
+    await waitFor(() => expect(closed).toHaveBeenCalledExactlyOnceWith(reason));
+    expect(localStorage.length).toBe(0);
+  },
+);
+
+it("T02 · Powrót po wygaśnięciu — failed logout leaves later expiry independent", async () => {
+  const send = vi
+    .fn<typeof fetch>()
+    .mockResolvedValueOnce(bootstrap())
+    .mockResolvedValueOnce(bootstrap())
+    .mockRejectedValueOnce(new Error("offline"))
+    .mockResolvedValueOnce(new Response(null, { status: 401 }));
+  vi.stubGlobal("fetch", send);
+  const first = browser(),
+    other = vi.fn(),
+    peer = browser(other);
+  await first.bootstrap();
+  await peer.bootstrap();
+  await expect(first.logout(true)).rejects.toThrow("offline");
+  expect(localStorage.length).toBe(0);
+  await expect(peer("/api/projects")).rejects.toThrow();
+  await waitFor(() => expect(other).toHaveBeenCalledExactlyOnceWith("expired"));
+});
+
+it("T02 · Powrót po wygaśnięciu — disposing a pending logout clears its marker", async () => {
+  const delayed = Promise.withResolvers<Response>();
+  const send = vi
+    .fn<typeof fetch>()
+    .mockResolvedValueOnce(bootstrap())
+    .mockReturnValueOnce(delayed.promise);
+  vi.stubGlobal("fetch", send);
+  const transport = browser();
+  await transport.bootstrap();
+  const logout = transport.logout(false);
+  await waitFor(() => expect(send).toHaveBeenCalledTimes(2));
+  transport.dispose();
+  delayed.reject(new Error("closed"));
+  await expect(logout).rejects.toThrow();
+  expect(localStorage.length).toBe(0);
+});
+
+it("T02 · Powrót po wygaśnięciu — an abandoned logout cannot leave a 401 waiting past its deadline", async () => {
+  vi.useFakeTimers();
+  try {
+    vi.stubGlobal("BroadcastChannel", undefined);
+    vi.stubGlobal(
+      "fetch",
+      vi
+        .fn<typeof fetch>()
+        .mockResolvedValueOnce(bootstrap())
+        .mockResolvedValueOnce(new Response(null, { status: 401 })),
+    );
+    const closed = vi.fn();
+    const peer = browser(closed);
+    await peer.bootstrap();
+    localStorage.setItem(
+      "sentrybox.logout",
+      "pending:" + (Date.now() + 15_000),
+    );
+    await expect(peer("/api/projects")).rejects.toThrow();
+    expect(peer.invalidated.aborted).toBe(true);
+    vi.advanceTimersByTime(14_999);
+    expect(closed).not.toHaveBeenCalled();
+    vi.advanceTimersByTime(1);
+    expect(closed).toHaveBeenCalledExactlyOnceWith("expired");
+    expect(localStorage.length).toBe(0);
+  } finally {
+    vi.useRealTimers();
+  }
 });

@@ -327,6 +327,51 @@ for (const transport of ["BroadcastChannel", "storage"]) {
       expect(replayedWrites).toBe(0);
     });
 
+    test("a peer 401 while the 204 is in flight cannot keep its destination", async ({
+      page,
+      context,
+      operator: { origin },
+    }) => {
+      const peer = await context.newPage();
+      await page.goto(origin + eventPath);
+      await signIn(page, eventPath);
+      await peer.goto(origin + permalink);
+      await expect(evidence(peer)).toBeVisible();
+      const revoked = Promise.withResolvers<number>();
+      const release = Promise.withResolvers<void>();
+      await page.route("**/auth/logout", async (route) => {
+        const response = await route.fetch();
+        revoked.resolve(response.status());
+        await release.promise;
+        await route.fulfill({ response });
+      });
+      try {
+        await page.bringToFront();
+        await logout(page);
+        expect(await revoked.promise).toBe(204);
+        const unauthorized = peer.waitForResponse(
+          (response) => response.status() === 401,
+        );
+        await peer.bringToFront();
+        await peer.keyboard.press("Shift");
+        await unauthorized;
+        await expect(evidence(peer)).toHaveCount(0);
+        await expect(peer.getByRole("status")).toHaveText(
+          "Checking your session…",
+        );
+        await expect(peer).toHaveURL(origin + permalink);
+      } finally {
+        release.resolve();
+      }
+      for (const tab of [page, peer]) {
+        await expect(tab).toHaveURL(origin + "/login");
+        await expect(tab.getByRole("link")).toHaveAttribute(
+          "href",
+          "/auth/google/start?next=%2F",
+        );
+      }
+    });
+
     test("confirmed logout clears both destinations and Back cannot restore a private view", async ({
       page,
       context,
@@ -394,9 +439,12 @@ test("T02 · Powrót po wygaśnięciu — activity on a list or issue keeps navi
   for (const [location, destination] of [
     [listPath, listPath],
     [detail, detail],
+    [eventPath + "&query=%2Fcheckout", "/"],
+    [eventPath + "&query=%252Fcheckout", "/"],
     ["/not-a-console?project=shop", "/"],
   ] as const) {
-    if (location === detail) await page.goto(origin + detail);
+    if (location !== listPath)
+      await page.goto(origin + (location === detail ? detail : eventPath));
     if (location === listPath) {
       await expect(
         page.getByRole("heading", { name: "Issues", exact: true }),
@@ -424,3 +472,35 @@ test("T02 · Powrót po wygaśnięciu — activity on a list or issue keeps navi
     await signIn(page, destination);
   }
 });
+
+for (const destination of [
+  eventPath + "&query=/checkout",
+  "/?%70roject=shop&%69ssue=41&ev%65nt=e1",
+]) {
+  test(
+    "T02 · Powrót po wygaśnięciu — preserves raw fields at " + destination,
+    async ({ page, operator: { origin, sessions } }) => {
+      await page.goto(origin + destination);
+      await signIn(page, destination);
+      await page.evaluate(() =>
+        history.replaceState(
+          null,
+          "",
+          location.search + "&%63ode=unused&st%61te=unused#fragment",
+        ),
+      );
+      sessions.clear();
+      await page.keyboard.press("Shift");
+      await expect(
+        page.getByRole("heading", { name: "Sign-in expired" }),
+      ).toBeVisible();
+      await expect(page).toHaveURL(
+        origin +
+          "/login?" +
+          new URLSearchParams({ state: "expired", next: destination }),
+      );
+      await signIn(page, destination);
+      await expect(page).toHaveURL(origin + destination);
+    },
+  );
+}

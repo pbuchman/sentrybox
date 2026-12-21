@@ -244,13 +244,15 @@ it.each([
   "/?scope=set&project=shop&project=shop-api&status=unresolved&level=error&level=fatal",
   "/?project=shop&issue=41",
   "/?project=shop&issue=41&event=e1",
+  "/?project=shop&issue=41&event=e1&query=/checkout",
+  "/?%70roject=shop&%69ssue=41&ev%65nt=e1",
   "/organizations/demo/issues/41/events/e1/?project=shop&window=1h&asOf=2026-07-30T12%3A00%3A00.000Z",
 ])(
   "T02 · Powrót po wygaśnięciu — keeps only console parameters on HTML entry and retry at %s",
   async (destination) => {
     const mixed =
       destination +
-      "&code=unused%2Fvalue&state=unused&draft=unused&next=unused";
+      "&code=unused%2Fvalue&state=unused&draft=unused&next=unused&%63ode=unused&st%61te=unused";
     const redirect = await get(mixed, { ...validHost, accept: "text/html" });
     expect(redirect.statusCode).toBe(303);
     expect(redirect.headers["cache-control"]).toBe("no-store");

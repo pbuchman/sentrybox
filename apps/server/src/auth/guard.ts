@@ -162,7 +162,10 @@ function loginDestination(value: string): string {
   const fields = value
     .slice(split + 1)
     .split("&")
-    .filter((field) => NAVIGATION_PARAMS.has(field.split("=", 1)[0]!));
+    .filter((field) => {
+      const key = new URLSearchParams(field).keys().next().value;
+      return key !== undefined && NAVIGATION_PARAMS.has(key);
+    });
   return consoleDestination(
     fields.length ? path + "?" + fields.join("&") : path,
   );

@@ -1,6 +1,7 @@
 import { clearPreferences } from "../preferences.js";
 
 export type SessionEnd = "expired" | "logout";
+type Notice = SessionEnd | "cancelled" | `pending:${number}`;
 type Session = { mode: "local" } | { mode: "google"; csrf: string };
 const DEADLINE_MS = 15_000;
 const CHANNEL = "sentrybox.logout";
@@ -34,6 +35,10 @@ function clearPrivateState() {
 export function createSessionFetch(onExpired: (reason: SessionEnd) => void) {
   const lifetime = new AbortController();
   const active = new AbortController();
+  const invalidated = new AbortController();
+  let pendingUntil = 0;
+  let waiting: number | undefined;
+  let signingOut = false;
   let bootstrapRequest: Promise<Session> | undefined;
   // Subscribe before bootstrap. A second tab may be logging out while this
   // document is still waiting for its session response.
@@ -41,8 +46,33 @@ export function createSessionFetch(onExpired: (reason: SessionEnd) => void) {
     typeof BroadcastChannel !== "undefined"
       ? new BroadcastChannel(CHANNEL)
       : null;
-  function receive(reason: unknown) {
-    if (reason === "expired" || reason === "logout") expire(reason, false);
+  function pendingDeadline(value: unknown) {
+    if (typeof value !== "string" || !value.startsWith("pending:")) return 0;
+    const deadline = Number(value.slice("pending:".length));
+    return Number.isSafeInteger(deadline) &&
+      deadline <= Date.now() + DEADLINE_MS
+      ? deadline
+      : 0;
+  }
+  function announce(notice: Notice) {
+    channel?.postMessage(notice);
+    try {
+      // A peer may receive a 401 before its message task runs. Store only
+      // the deadline of an in-flight logout and remove it on every outcome.
+      localStorage.setItem(CHANNEL, notice);
+      if (!notice.startsWith("pending:")) localStorage.removeItem(CHANNEL);
+    } catch {
+      // BroadcastChannel still works when storage is disabled.
+    }
+  }
+  function receive(notice: unknown) {
+    if (notice === "expired" || notice === "logout") expire(notice, false);
+    else if (notice === "cancelled") {
+      pendingUntil = 0;
+      if (invalidated.signal.aborted) expire("expired");
+    } else {
+      pendingUntil = Math.max(pendingUntil, pendingDeadline(notice));
+    }
   }
   if (channel) {
     channel.onmessage = (event) => receive(event.data);
@@ -58,6 +88,9 @@ export function createSessionFetch(onExpired: (reason: SessionEnd) => void) {
   let lastActivity = -Infinity;
 
   function dispose() {
+    if (lifetime.signal.aborted) return;
+    if (signingOut) announce("cancelled");
+    window.clearTimeout(waiting);
     lifetime.abort();
     active.abort();
     channel?.close();
@@ -65,19 +98,33 @@ export function createSessionFetch(onExpired: (reason: SessionEnd) => void) {
   }
   function expire(reason: SessionEnd, broadcast = true) {
     if (lifetime.signal.aborted) return;
-    if (broadcast) {
-      if (channel) channel.postMessage(reason);
-      else {
-        try {
-          localStorage.setItem(CHANNEL, reason);
-          localStorage.removeItem(CHANNEL);
-        } catch {
-          /* Other tabs also expire on their next private request. */
-        }
+    if (!invalidated.signal.aborted) {
+      active.abort();
+      clearPrivateState();
+      invalidated.abort();
+    }
+    // A logout revokes the session before the initiator receives its 204.
+    // Stop access now but keep the listener until that outcome is known.
+    if (reason === "expired") {
+      if (signingOut) return;
+      try {
+        pendingUntil = Math.max(
+          pendingUntil,
+          pendingDeadline(localStorage.getItem(CHANNEL)),
+        );
+      } catch {
+        // Use the deadline received by BroadcastChannel.
+      }
+      const remaining = pendingUntil - Date.now();
+      if (remaining > 0) {
+        window.clearTimeout(waiting);
+        waiting = window.setTimeout(() => expire("expired"), remaining);
+        return;
       }
     }
+    if (broadcast) announce(reason);
+    signingOut = false;
     dispose();
-    clearPrivateState();
     onExpired(reason);
   }
   function activity(event: Event) {
@@ -181,17 +228,30 @@ export function createSessionFetch(onExpired: (reason: SessionEnd) => void) {
   const request: typeof fetch = (input, init = {}) =>
     send(input, init, active.signal);
   async function logout(all: boolean) {
+    lifetime.signal.throwIfAborted();
     active.abort();
-    const response = await send(
-      all ? "/auth/logout-all" : "/auth/logout",
-      { ...POST, signal: AbortSignal.timeout(DEADLINE_MS) },
-      lifetime.signal,
-    );
-    if (response.status !== 204) throw new Error("Sign-out was not confirmed");
-    expire("logout");
+    signingOut = true;
+    announce(`pending:${Date.now() + DEADLINE_MS}`);
+    try {
+      const response = await send(
+        all ? "/auth/logout-all" : "/auth/logout",
+        { ...POST, signal: AbortSignal.timeout(DEADLINE_MS) },
+        lifetime.signal,
+      );
+      if (response.status !== 204)
+        throw new Error("Sign-out was not confirmed");
+      expire("logout");
+    } finally {
+      signingOut = false;
+      if (!lifetime.signal.aborted) {
+        announce("cancelled");
+        if (invalidated.signal.aborted) expire("expired");
+      }
+    }
   }
   async function bootstrap() {
     const profile = await session();
+    invalidated.signal.throwIfAborted();
     if (profile.mode === "google") {
       const options = { signal: lifetime.signal };
       for (const event of ACTIVITY)
@@ -199,5 +259,10 @@ export function createSessionFetch(onExpired: (reason: SessionEnd) => void) {
     }
     return profile.mode;
   }
-  return Object.assign(request, { bootstrap, logout, dispose });
+  return Object.assign(request, {
+    bootstrap,
+    logout,
+    dispose,
+    invalidated: invalidated.signal,
+  });
 }
