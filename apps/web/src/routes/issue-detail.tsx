@@ -34,6 +34,7 @@ import {
   useRef,
   useState,
 } from "react";
+import { createPortal } from "react-dom";
 import type {
   IssueDetail as IssueDetailModel,
   OperatorApi,
@@ -88,6 +89,7 @@ export function IssueDetail(props: IssueDetailProps) {
     onNavigate,
     returnPath,
   } = props;
+  const [deleteVersion, setDeleteVersion] = useState<string | null>(null);
   const [notice, setNotice] = useState<DetailNotice | null>(null);
   const [state, setState] = useState<DetailState | null>(null);
   const { beginArchiveRead } = usePreferences();
@@ -164,8 +166,9 @@ export function IssueDetail(props: IssueDetailProps) {
       });
     return () => controller.abort();
   }, [api, issueId, retry, linkProblem, beginArchiveRead]);
-  const shell = (children: ReactNode) => (
+  const shell = (children: ReactNode, inert = false) => (
     <AppShell
+      inert={inert}
       navigation={projectNavigation}
       state={scope}
       system={state?.system ?? null}
@@ -237,9 +240,11 @@ export function IssueDetail(props: IssueDetailProps) {
         </button>
       </main>,
     );
-  return (
+  return shell(
     <VerifiedIssue
       {...props}
+      deleteVersion={deleteVersion}
+      setDeleteVersion={setDeleteVersion}
       headingRef={detailHeadingRef}
       state={state}
       notice={notice}
@@ -249,11 +254,14 @@ export function IssueDetail(props: IssueDetailProps) {
       requestedEventId={params.get("event") ?? props.requestedEventId}
       attempted={attempted}
       reload={reload}
-    />
+    />,
+    deleteVersion !== null,
   );
 }
 
 interface VerifiedProps extends IssueDetailProps {
+  readonly deleteVersion: string | null;
+  readonly setDeleteVersion: (version: string | null) => void;
   readonly notice: DetailNotice | null;
   readonly notify: (message: DetailNotice | null) => void;
   readonly state: DetailState;
@@ -265,6 +273,8 @@ interface VerifiedProps extends IssueDetailProps {
 
 function VerifiedIssue({
   batchGate,
+  deleteVersion,
+  setDeleteVersion,
   notice,
   notify,
   api,
@@ -323,7 +333,6 @@ function VerifiedIssue({
   const [pendingAction, setPendingAction] = useState<IssueMutation | null>(
     null,
   );
-  const [deleteVersion, setDeleteVersion] = useState<string | null>(null);
   const deleteOpen = deleteVersion !== null;
   const [retryingDelivery, setRetryingDelivery] = useState<number | null>(null);
   const { invalidate } = batchGate;
@@ -334,8 +343,16 @@ function VerifiedIssue({
       invalidate();
       setPendingAction(null);
     }
-  }, [readOnly, occurrence.settled, deleteVersion, validator, invalidate]);
+  }, [
+    readOnly,
+    occurrence.settled,
+    deleteVersion,
+    validator,
+    invalidate,
+    setDeleteVersion,
+  ]);
   useLayoutEffect(() => () => invalidate(), [invalidate]);
+  useLayoutEffect(() => () => setDeleteVersion(null), [setDeleteVersion]);
 
   useLayoutEffect(() => {
     if (notice)
@@ -587,239 +604,229 @@ function VerifiedIssue({
   const cancelDelete = useCallback(() => {
     setDeleteVersion(null);
     requestAnimationFrame(() => menuTrigger.current?.focus());
-  }, []);
+  }, [setDeleteVersion]);
   const listPath = issueListPath(state.issue.project.slug, returnPath);
   const navigateList = (): void =>
     returnToIssueList(() => onNavigate(listPath));
 
   return (
     <>
-      <AppShell
-        inert={deleteOpen}
-        navigation={projectNavigation}
-        state={scope}
-        system={state.system}
-      >
-        <main id="main-content" className="detail-page">
-          {readOnly && !preview ? (
-            <div role="status" className="scope-note">
-              {scope.reason ?? "Read only"}
-              {selected?.enabled && !projectNavigation.unavailable
-                ? " · " + selected.name
-                : null}
-              {selected?.enabled && !projectNavigation.unavailable ? (
-                <button
-                  className="button"
-                  type="button"
-                  onClick={() => {
-                    const next = new URLSearchParams(params);
-                    next.delete("scope");
-                    next.delete("issue");
-                    next.delete("event");
-                    next.set("project", selected.slug);
-                    next.set("issue", String(issueId));
-                    const event = occurrence.event?.eventId ?? requestedEventId;
-                    if (event) next.set("event", event);
-                    onNavigate("/?" + next.toString(), listPath);
-                  }}
-                >
-                  Work in this project
-                </button>
-              ) : null}
-              {projectNavigation.unavailable ? (
-                <button
-                  type="button"
-                  className="button"
-                  onClick={projectNavigation.onRetry}
-                >
-                  Retry
-                </button>
-              ) : null}
-            </div>
-          ) : null}
-          {preview ? (
-            <p className="read-only-note" role="status">
-              Live deployment preview · destructive actions are disabled
-              locally.
-            </p>
-          ) : null}
-          <nav className="detail-breadcrumbs" aria-label="Breadcrumb">
-            <button type="button" onClick={navigateList}>
-              <Icon name="back" size={18} /> Issues
-            </button>
-            <span aria-hidden="true">/</span>
-            <span title={state.issue.project.name}>
-              {state.issue.project.slug}
-            </span>
-            <span aria-hidden="true">/</span>
-            <span>Issue #{String(state.issue.id)}</span>
-            <div className="detail-state-line">
-              <span className={`status status-${state.issue.status}`}>
-                {state.issue.status === "resolved" ? "Resolved" : "Open"}
-              </span>
-              <span className={`severity severity-${state.issue.highestLevel}`}>
-                <Icon
-                  name={
-                    state.issue.highestLevel === "warn" ? "warning" : "error"
-                  }
-                  size={14}
-                />{" "}
-                {severityLabel(state.issue.highestLevel)}
-              </span>
-            </div>
-          </nav>
-          <header className="issue-detail-header">
-            <div className="detail-title-block">
-              <h1
-                ref={(el) => {
-                  heading.current = el;
-                  headingRef(el);
+      <main id="main-content" className="detail-page">
+        {readOnly && !preview ? (
+          <div role="status" className="scope-note">
+            {scope.reason ?? "Read only"}
+            {selected?.enabled && !projectNavigation.unavailable
+              ? " · " + selected.name
+              : null}
+            {selected?.enabled && !projectNavigation.unavailable ? (
+              <button
+                className="button"
+                type="button"
+                onClick={() => {
+                  const next = new URLSearchParams(params);
+                  next.delete("scope");
+                  next.delete("issue");
+                  next.delete("event");
+                  next.set("project", selected.slug);
+                  next.set("issue", String(issueId));
+                  const event = occurrence.event?.eventId ?? requestedEventId;
+                  if (event) next.set("event", event);
+                  onNavigate("/?" + next.toString(), listPath);
                 }}
-                tabIndex={-1}
               >
-                {state.issue.title}
-              </h1>
-              <div className="detail-totals">
-                <button
-                  type="button"
-                  className="stack-jump"
-                  disabled={!occurrence.event}
-                  onClick={() => {
-                    const stack = document.getElementById("stack-evidence");
-                    stack?.focus({ preventScroll: true });
-                    stack?.scrollIntoView?.({ block: "nearest" });
-                  }}
-                >
-                  Jump to stack
-                </button>
-                <dl className="detail-summary">
-                  <div>
-                    <dt>Retained events</dt>
-                    <dd>{String(state.issue.occurrenceCount)}</dd>
-                  </div>
-                  <div>
-                    <dt>First seen</dt>
-                    <dd>
-                      <TimeValue value={state.issue.firstSeen} precise />
-                    </dd>
-                  </div>
-                  <div>
-                    <dt>Last seen</dt>
-                    <dd>
-                      <TimeValue value={state.issue.lastSeen} precise />
-                    </dd>
-                  </div>
-                </dl>
-              </div>
-            </div>
-            <div
-              className="detail-actions"
-              aria-label="Issue actions"
-              onKeyDown={(e) => {
-                if (e.repeat && (e.key === "Enter" || e.key === " "))
-                  e.preventDefault();
+                Work in this project
+              </button>
+            ) : null}
+            {projectNavigation.unavailable ? (
+              <button
+                type="button"
+                className="button"
+                onClick={projectNavigation.onRetry}
+              >
+                Retry
+              </button>
+            ) : null}
+          </div>
+        ) : null}
+        {preview ? (
+          <p className="read-only-note" role="status">
+            Live deployment preview · destructive actions are disabled locally.
+          </p>
+        ) : null}
+        <nav className="detail-breadcrumbs" aria-label="Breadcrumb">
+          <button type="button" onClick={navigateList}>
+            <Icon name="back" size={18} /> Issues
+          </button>
+          <span aria-hidden="true">/</span>
+          <span title={state.issue.project.name}>
+            {state.issue.project.slug}
+          </span>
+          <span aria-hidden="true">/</span>
+          <span>Issue #{String(state.issue.id)}</span>
+          <div className="detail-state-line">
+            <span className={`status status-${state.issue.status}`}>
+              {state.issue.status === "resolved" ? "Resolved" : "Open"}
+            </span>
+            <span className={`severity severity-${state.issue.highestLevel}`}>
+              <Icon
+                name={state.issue.highestLevel === "warn" ? "warning" : "error"}
+                size={14}
+              />{" "}
+              {severityLabel(state.issue.highestLevel)}
+            </span>
+          </div>
+        </nav>
+        <header className="issue-detail-header">
+          <div className="detail-title-block">
+            <h1
+              ref={(el) => {
+                heading.current = el;
+                headingRef(el);
               }}
+              tabIndex={-1}
             >
-              {issue.status === "unresolved" ? (
-                <button
-                  className="button button-primary"
-                  type="button"
-                  disabled={blocked}
-                  aria-describedby="group-impact"
-                  onClick={(e) => {
-                    if (e.detail < 2) void mutate("resolve");
-                  }}
-                >
-                  {pendingAction === "resolve" ? "Resolving…" : "Resolve"}
-                </button>
-              ) : null}
-              <details className="action-menu" ref={menu}>
-                <summary
-                  className="icon-button"
-                  aria-label="More issue actions"
-                  ref={menuTrigger}
-                >
-                  <Icon name="more" size={20} />
-                </summary>
-                <div className="action-menu-panel">
-                  {issue.status === "resolved" ? (
-                    <button
-                      type="button"
-                      disabled={blocked}
-                      aria-describedby="group-impact"
-                      onClick={(e) => {
-                        if (e.detail < 2) void mutate("reopen");
-                      }}
-                    >
-                      Reopen
-                    </button>
-                  ) : (
-                    <button
-                      type="button"
-                      disabled={blocked}
-                      onClick={archiveHere}
-                    >
-                      {archived ? "Unarchive" : "Archive here"}
-                    </button>
-                  )}
-                  <DownloadLink source={api.issueDownload(issueId)}>
-                    <Icon name="download" size={17} /> Download issue
-                  </DownloadLink>
+              {state.issue.title}
+            </h1>
+            <div className="detail-totals">
+              <button
+                type="button"
+                className="stack-jump"
+                disabled={!occurrence.event}
+                onClick={() => {
+                  const stack = document.getElementById("stack-evidence");
+                  stack?.focus({ preventScroll: true });
+                  stack?.scrollIntoView?.({ block: "nearest" });
+                }}
+              >
+                Jump to stack
+              </button>
+              <dl className="detail-summary">
+                <div>
+                  <dt>Retained events</dt>
+                  <dd>{String(state.issue.occurrenceCount)}</dd>
+                </div>
+                <div>
+                  <dt>First seen</dt>
+                  <dd>
+                    <TimeValue value={state.issue.firstSeen} precise />
+                  </dd>
+                </div>
+                <div>
+                  <dt>Last seen</dt>
+                  <dd>
+                    <TimeValue value={state.issue.lastSeen} precise />
+                  </dd>
+                </div>
+              </dl>
+            </div>
+          </div>
+          <div
+            className="detail-actions"
+            aria-label="Issue actions"
+            onKeyDown={(e) => {
+              if (e.repeat && (e.key === "Enter" || e.key === " "))
+                e.preventDefault();
+            }}
+          >
+            {issue.status === "unresolved" ? (
+              <button
+                className="button button-primary"
+                type="button"
+                disabled={blocked}
+                aria-describedby="group-impact"
+                onClick={(e) => {
+                  if (e.detail < 2) void mutate("resolve");
+                }}
+              >
+                {pendingAction === "resolve" ? "Resolving…" : "Resolve"}
+              </button>
+            ) : null}
+            <details className="action-menu" ref={menu}>
+              <summary
+                className="icon-button"
+                aria-label="More issue actions"
+                ref={menuTrigger}
+              >
+                <Icon name="more" size={20} />
+              </summary>
+              <div className="action-menu-panel">
+                {issue.status === "resolved" ? (
                   <button
-                    className="permanent"
                     type="button"
                     disabled={blocked}
-                    onClick={() => {
-                      if (!blocked && validator) {
-                        closeMenu();
-                        setDeleteVersion(validator);
-                      }
+                    aria-describedby="group-impact"
+                    onClick={(e) => {
+                      if (e.detail < 2) void mutate("reopen");
                     }}
                   >
-                    <Icon name="error" size={17} /> Delete permanently
+                    Reopen
                   </button>
-                </div>
-              </details>
-            </div>
-          </header>
-          {!readOnly ? (
-            <div id="group-impact" className="group-impact">
-              {issue.status === "unresolved" ? "Resolve" : "Reopen"} affects{" "}
-              {issue.occurrenceCount === 1
-                ? "the only event"
-                : `all ${String(issue.occurrenceCount)} events`}{" "}
-              in this group.
-              {outsideCount > 0 &&
-                ` ${String(outsideCount)} ${outsideCount === 1 ? "event does" : "events do"} not match the filters.`}
-            </div>
-          ) : null}
-          {notice ? (
-            <p className="action-feedback" role="status">
-              {notice.message}
-            </p>
-          ) : null}
-          {feedback === null ? null : (
-            <p className="action-feedback" role="status">
-              {feedback}
-            </p>
-          )}
-          {actionError === null ? null : (
-            <p className="notice notice-error" role="alert">
-              {actionError}
-            </p>
-          )}
-          <EventDetails
-            api={api}
-            issue={state.issue}
-            state={occurrence}
-            retry={() => reload()}
-            onChoose={focusHeading}
-            onRetryDelivery={(delivery) => reviewDelivery(delivery, false)}
-            retryingDelivery={retryingDelivery}
-            readOnly={deliveryBlocked}
-          />
-        </main>
-      </AppShell>
+                ) : (
+                  <button
+                    type="button"
+                    disabled={blocked}
+                    onClick={archiveHere}
+                  >
+                    {archived ? "Unarchive" : "Archive here"}
+                  </button>
+                )}
+                <DownloadLink source={api.issueDownload(issueId)}>
+                  <Icon name="download" size={17} /> Download issue
+                </DownloadLink>
+                <button
+                  className="permanent"
+                  type="button"
+                  disabled={blocked}
+                  onClick={() => {
+                    if (!blocked && validator) {
+                      closeMenu();
+                      setDeleteVersion(validator);
+                    }
+                  }}
+                >
+                  <Icon name="error" size={17} /> Delete permanently
+                </button>
+              </div>
+            </details>
+          </div>
+        </header>
+        {!readOnly ? (
+          <div id="group-impact" className="group-impact">
+            {issue.status === "unresolved" ? "Resolve" : "Reopen"} affects{" "}
+            {issue.occurrenceCount === 1
+              ? "the only event"
+              : `all ${String(issue.occurrenceCount)} events`}{" "}
+            in this group.
+            {outsideCount > 0 &&
+              ` ${String(outsideCount)} ${outsideCount === 1 ? "event does" : "events do"} not match the filters.`}
+          </div>
+        ) : null}
+        {notice ? (
+          <p className="action-feedback" role="status">
+            {notice.message}
+          </p>
+        ) : null}
+        {feedback === null ? null : (
+          <p className="action-feedback" role="status">
+            {feedback}
+          </p>
+        )}
+        {actionError === null ? null : (
+          <p className="notice notice-error" role="alert">
+            {actionError}
+          </p>
+        )}
+        <EventDetails
+          api={api}
+          issue={state.issue}
+          state={occurrence}
+          retry={() => reload()}
+          onChoose={focusHeading}
+          onRetryDelivery={(delivery) => reviewDelivery(delivery, false)}
+          retryingDelivery={retryingDelivery}
+          readOnly={deliveryBlocked}
+        />
+      </main>
       {prompt && canReviewDelivery ? (
         <RetryDeliveryDialog
           issue={issue}
@@ -829,17 +836,21 @@ function VerifiedIssue({
           pending={retryingDelivery !== null}
         />
       ) : null}
-      {deleteOpen ? (
-        <ConfirmDeleteDialog
-          eventCount={state.issue.occurrenceCount}
-          outsideCount={outsideCount}
-          owner={issue.project.slug}
-          issueId={issue.id}
-          pending={pendingAction === "delete"}
-          onCancel={cancelDelete}
-          onConfirm={() => void mutate("delete")}
-        />
-      ) : null}
+      {/* The confirmation must remain outside the inert shell. */}
+      {deleteOpen
+        ? createPortal(
+            <ConfirmDeleteDialog
+              eventCount={state.issue.occurrenceCount}
+              outsideCount={outsideCount}
+              owner={issue.project.slug}
+              issueId={issue.id}
+              pending={pendingAction === "delete"}
+              onCancel={cancelDelete}
+              onConfirm={() => void mutate("delete")}
+            />,
+            document.body,
+          )
+        : null}
     </>
   );
 }

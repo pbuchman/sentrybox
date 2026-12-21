@@ -297,3 +297,49 @@ test("T04.1 opening All projects keeps the queue visible below the operator navi
     expect(metrics.overflow).toBe(0);
   }
 });
+
+test("T04.3 Settings keeps focus when the pending issue finishes loading", async ({
+  page,
+}) => {
+  await installShell(page, 6);
+  const pending = Promise.withResolvers<void>();
+  const release = Promise.withResolvers<void>();
+  await page.route("**/api/issues/1?view=operator", async (route) => {
+    pending.resolve();
+    await release.promise;
+    await route.fallback();
+  });
+  await page.goto("/?" + queueQuery + "&issue=1");
+  await pending.promise;
+  try {
+    await expect(page.getByText("Loading issue evidence…")).toBeVisible();
+    await accountButton(page).click();
+    await button(page, "Settings").click();
+    await expect(button(page, "Close settings")).toBeFocused();
+  } finally {
+    release.resolve();
+  }
+  await expect(page.locator("main.detail-page")).toBeVisible();
+  await expect(dialog(page, "Settings")).toBeVisible();
+  await expect(button(page, "Close settings")).toBeFocused();
+  await page.keyboard.press("Escape");
+  await expect(accountButton(page)).toBeFocused();
+});
+
+test("T04.3 the delete confirmation stays interactive outside the inert account shell", async ({
+  page,
+}) => {
+  await installShell(page, 6);
+  await page.goto("/?" + queueQuery + "&issue=1");
+  const shell = page.locator(".product-shell");
+  const more = page.getByLabel("More issue actions");
+  await more.click();
+  await button(page, "Delete permanently").click();
+  await expect(shell).toHaveJSProperty("inert", true);
+  await expect(button(page, "Cancel")).toBeFocused();
+  await page.keyboard.press("Escape");
+  await expect(shell).toHaveJSProperty("inert", false);
+  await expect(more).toBeFocused();
+  await accountButton(page).click();
+  await expect(button(page, "Settings")).toBeFocused();
+});
