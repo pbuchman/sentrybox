@@ -1,4 +1,5 @@
 import { useCallback, useEffect } from "react";
+import { archiveKey } from "../local-archive.js";
 import type { IngestState, OperatorApi } from "../api/client.js";
 import type { Dashboard, DashboardBucket } from "../api/dashboard.js";
 import type { ProjectEntry } from "../api/project-contract.js";
@@ -38,12 +39,14 @@ export function DashboardScreen({
   api,
   navigate,
   onLoaded,
+  archive = [],
 }: {
   scope: Scope;
   projects: readonly ProjectEntry[];
   api: Pick<OperatorApi, "getDashboard" | "getSystemStatus" | "ingestState">;
   navigate(route: MobileRoute): void;
   onLoaded?(): void;
+  archive?: readonly string[];
 }) {
   const key = scopeParams(scope).toString();
   const load = useCallback(

@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useRef, useState } from "react";
+import { archiveKey } from "../local-archive.js";
 import type { OperatorApi } from "../api/client.js";
 import type { IssuePage, OperatorRow } from "../api/operator-contract.js";
 import type { LibraryPatch } from "../api/use-library.js";
@@ -195,9 +196,7 @@ export function IssuesScreen({
     );
   }
   function locallyHidden(row: OperatorRow) {
-    return archive.includes(
-      `${row.project.slug}#${row.id}@${row.createdAt}/${row.generation}`,
-    );
+    return archive.includes(archiveKey(row));
   }
   const rows = page?.items.filter((row) =>
     params.get("status") === "archived"

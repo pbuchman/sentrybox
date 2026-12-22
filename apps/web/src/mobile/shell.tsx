@@ -10,6 +10,14 @@ import { useProjectCatalogue } from "../use-project-catalogue.js";
 import { useOperatorLibrary } from "../api/use-library.js";
 import { scopeLabel, scopeParams, type Scope } from "../project-scope.js";
 import type { OperatorContext } from "./account.js";
+import {
+  archiveKey,
+  pruneArchive,
+  readAndroidArchive,
+  saveAndroidArchive,
+  type ArchiveIssue,
+} from "../local-archive.js";
+import { IssueActions } from "./issue-actions.js";
 import { DetailScreen } from "./detail.js";
 import { DashboardScreen } from "./dashboard.js";
 import { IssuesScreen } from "./issues.js";
@@ -53,6 +61,7 @@ export function MobileShell(
   const { profile, api, online } = props;
   const account = profile.accountKey;
   const themeKey = "sentrybox.android-theme.v1." + account;
+  const [archive, setArchive] = useState(() => readAndroidArchive(account));
   const [theme, setTheme] = useState(() => themeFor(themeKey));
   const [device, setDevice] = useState(() => readScope(account));
   const [drawer, setDrawer] = useState(false);
@@ -161,6 +170,16 @@ export function MobileShell(
   }, [theme]);
   const canEditLibrary =
     online && library.ready && !library.busy && !library.draft;
+  function setHidden(row: ArchiveIssue, hidden: boolean) {
+    const observed = pruneArchive(archive, [row]);
+    const key = archiveKey(row);
+    const next = hidden
+      ? [...new Set([...observed, key])]
+      : observed.filter((entry) => entry !== key);
+    if (!saveAndroidArchive(account, next)) return false;
+    setArchive(next);
+    return true;
+  }
   function saveTheme(choice: Theme) {
     setTheme(choice);
     try {
@@ -318,6 +337,7 @@ export function MobileShell(
             projects={items}
             navigate={navigate}
             onLoaded={onLoaded}
+            archive={archive}
           />
         ) : route.kind === "issues" ? (
           <IssuesScreen
@@ -335,6 +355,7 @@ export function MobileShell(
             views={library.library.views}
             onLoaded={onLoaded}
             depth={route.depth ?? 0}
+            archive={archive}
           />
         ) : props.renderScreen ? (
           props.renderScreen({
@@ -352,6 +373,25 @@ export function MobileShell(
             target={route}
             filters={route.filters ?? ""}
             native={props.native}
+            actions={(data, refresh) => (
+              <IssueActions
+                api={api}
+                data={data}
+                online={online}
+                canChange={
+                  !catalogue.unavailable &&
+                  items.some(
+                    (item) =>
+                      item.slug === data.group.issue.project.slug &&
+                      item.id === data.group.issue.project.id &&
+                      item.enabled,
+                  )
+                }
+                hidden={archive.includes(archiveKey(data.group.issue))}
+                archive={(hidden) => setHidden(data.group.issue, hidden)}
+                refresh={refresh}
+              />
+            )}
           />
         ) : null}
       </main>
