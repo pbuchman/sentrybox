@@ -265,9 +265,13 @@ export function openSessions(path: string, now: () => number): Sessions {
       "DELETE FROM operator_sessions WHERE created_at <= ? OR last_active_at <= ?",
     );
 
+    const push = openMobilePush(database, (id) =>
+      digestSessionId(id, "mobile"),
+    );
     function purgeExpired(): void {
       const timestamp = now();
       purge.run(timestamp - ABSOLUTE_MS, timestamp - IDLE_MS);
+      push.gc(timestamp);
     }
 
     purgeExpired();
@@ -281,7 +285,7 @@ export function openSessions(path: string, now: () => number): Sessions {
 
     return {
       library: createOperatorLibrary(database),
-      push: openMobilePush(database, (id) => digestSessionId(id, "mobile")),
+      push,
       issue: createSession,
       issueMobile: (issuer, sub, viewer) =>
         createSession(issuer, sub, viewer, undefined, "mobile"),

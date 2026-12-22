@@ -240,6 +240,7 @@ export function DashboardScreen({
                 <small>
                   {issue.project.slug} · {issue.source.environment} ·{" "}
                   {issue.matchingCount} received
+                  {archive.includes(archiveKey(issue)) ? " · Hidden here" : ""}
                 </small>
               </button>
             </li>

@@ -1,10 +1,12 @@
-import { createHash, randomBytes } from "node:crypto";
+import { createHash, randomBytes, randomUUID } from "node:crypto";
 import { afterEach, expect, it, vi } from "vitest";
 import { createPrivateApp } from "../private-app.js";
 import { openDatabase } from "../storage/database.js";
 import { migrateDatabase } from "../storage/migrate.js";
 import { createOperationsContext } from "../operations.js";
 import { GoogleLoginError, type GoogleLogin } from "./google.js";
+import { IssueRepository } from "../storage/issue-repository.js";
+import { seedOperatorDatabase } from "../../test/operator-seed.fixture.js";
 import { openSessions } from "./sessions.js";
 
 const origin = "https://operator.test:8443";
@@ -116,6 +118,7 @@ function setup() {
     app,
     worker,
     sessions,
+    db,
     begin,
     exchange,
     advance: (ms: number) => {
@@ -318,4 +321,58 @@ it("does not extend idle time on reads and caps qualified activity at 30 days", 
     });
     expect(touch.statusCode).toBe(days < 30 ? 204 : 401);
   }
+});
+
+it("returns 412 after a concurrent occurrence and Web confirms only fresh Resolve/Reopen", async () => {
+  const { app, db, sessions } = setup();
+  const clock = new Date("2026-12-22T11:00:00.000Z");
+  const seeded = seedOperatorDatabase(db, clock, "queue");
+  const group = seeded.groups[0]!;
+  const native = mobile(
+    sessions.issueMobile(subject.issuer, subject.sub, viewer),
+  );
+  const web = {
+    ...headers,
+    cookie:
+      "__Host-sentrybox=" + sessions.issue(subject.issuer, subject.sub, viewer),
+  };
+  const issue = "/api/issues/" + group.id;
+  const current = async (auth: Record<string, string>) =>
+    (
+      await app.inject({ url: issue + "?view=operator", headers: auth })
+    ).json() as { groupValidator: string; issue: { status: string } };
+  const get = (validator: string, action: string) =>
+    app.inject({
+      url: issue + "/" + action,
+      method: "POST",
+      headers: { ...native, "if-match": validator },
+      payload: {},
+    });
+  const before = await current(native);
+  const event = {
+    ...group.events[0]!,
+    id: randomBytes(16).toString("hex"),
+    receivedAt: "2026-12-22T11:01:00.000Z",
+  };
+  new IssueRepository(db).recordOccurrence({
+    projectId: 1,
+    event,
+    fingerprint: group.fingerprint,
+    buildOutbox: () => ({
+      deliveryId: randomUUID(),
+      mode: "disabled",
+      targetUrl: null,
+      secretRef: null,
+      signature: null,
+      body: Buffer.from("{}"),
+    }),
+  });
+  expect((await get(before.groupValidator, "resolve")).statusCode).toBe(412);
+  const stale = await current(web);
+  expect(stale.issue.status).toBe("unresolved");
+  expect((await get(stale.groupValidator, "resolve")).statusCode).toBe(200);
+  const resolved = await current(web);
+  expect(resolved.issue.status).toBe("resolved");
+  expect((await get(resolved.groupValidator, "reopen")).statusCode).toBe(200);
+  expect((await current(web)).issue.status).toBe("unresolved");
 });

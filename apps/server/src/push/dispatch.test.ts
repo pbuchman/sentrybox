@@ -123,3 +123,92 @@ it("one_delivery_per_generation_and_installation", async () => {
     sessions.close();
   }
 });
+
+it("survives a restart, honors a delayed retry and does not erase a newer address", async () => {
+  const { mkdtempSync, rmSync } = await import("node:fs");
+  const { tmpdir } = await import("node:os");
+  const { join } = await import("node:path");
+  const root = mkdtempSync(join(tmpdir(), "sentrybox-push-restart-"));
+  let now = Date.parse("2026-12-22T12:00:00.000Z");
+  const path = join(root, "sessions.sqlite");
+  let sessions = openSessions(path, () => now);
+  const db = openDatabase(":memory:");
+  try {
+    const seed = seedOperatorDatabase(
+        db,
+        new Date(now - 86_400_000 * 2),
+        "queue",
+      ),
+      source = seed.groups[0]!;
+    const owner = { kind: "human" as const, issuer: "test", sub: "owner" },
+      viewer = { email: "owner@example.invalid", name: null, picture: null };
+    const token = sessions.issueMobile(owner.issuer, owner.sub, viewer),
+      installation = randomUUID();
+    sessions.push.update(
+      owner,
+      [{ project: source.slug, environment: "staging" }],
+      now,
+    );
+    const binding = sessions.push.register(
+      owner,
+      token,
+      installation,
+      "synthetic-before",
+      now,
+    ).binding;
+    const repo = new IssueRepository(db);
+    now += 1000;
+    const at = new Date(now).toISOString();
+    repo.resolve(source.id, at);
+    repo.recordOccurrence({
+      projectId: 1,
+      event: {
+        ...source.events[0]!,
+        id: randomBytes(16).toString("hex"),
+        receivedAt: at,
+        occurredAt: at,
+      },
+      fingerprint: source.fingerprint,
+      buildOutbox: () => ({
+        deliveryId: randomUUID(),
+        mode: "disabled",
+        targetUrl: null,
+        secretRef: null,
+        signature: null,
+        body: Buffer.from("{}"),
+      }),
+    });
+    const saved = vi.fn(async (message: PushMessage) => {
+      expect(message.address).toBe("synthetic-before");
+      return { kind: "retry" as const, retryAfterMs: 120_000 };
+    });
+    expect(await dispatchDue(db, sessions.push, new Date(now), saved)).toBe(0);
+    expect(saved).toHaveBeenCalledTimes(1);
+    sessions.close();
+    sessions = openSessions(path, () => now);
+    now += 119_999;
+    const accepted = vi.fn(async (_: PushMessage) => "accepted" as const);
+    expect(await dispatchDue(db, sessions.push, new Date(now), accepted)).toBe(
+      0,
+    );
+    now++;
+    expect(
+      sessions.push.register(owner, token, installation, "synthetic-after", now)
+        .binding,
+    ).toBe(binding);
+    expect(await dispatchDue(db, sessions.push, new Date(now), accepted)).toBe(
+      1,
+    );
+    expect(accepted.mock.calls[0]![0]).toMatchObject({
+      address: "synthetic-after",
+      data: { installationBinding: binding },
+    });
+    expect(await dispatchDue(db, sessions.push, new Date(now), accepted)).toBe(
+      0,
+    );
+  } finally {
+    db.close();
+    sessions.close();
+    rmSync(root, { recursive: true });
+  }
+});
