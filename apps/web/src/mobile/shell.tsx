@@ -10,6 +10,7 @@ import { useProjectCatalogue } from "../use-project-catalogue.js";
 import { useOperatorLibrary } from "../api/use-library.js";
 import { scopeLabel, scopeParams, type Scope } from "../project-scope.js";
 import type { OperatorContext } from "./account.js";
+import { DetailScreen } from "./detail.js";
 import { DashboardScreen } from "./dashboard.js";
 import { IssuesScreen } from "./issues.js";
 import { Drawer } from "./drawer.js";
@@ -344,9 +345,15 @@ export function MobileShell(
             navigate,
             activateViews: library.edit,
           })
-        ) : (
-          <p>Occurrence details are not yet available in this build.</p>
-        )}
+        ) : route.kind === "detail" ? (
+          <DetailScreen
+            key={`${route.project}/${route.issueId}/${route.eventId ?? ""}`}
+            api={api}
+            target={route}
+            filters={route.filters ?? ""}
+            native={props.native}
+          />
+        ) : null}
       </main>
       {drawer && (
         <Drawer

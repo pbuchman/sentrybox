@@ -327,3 +327,33 @@ body {
   display: flex;
   align-items: center;
 }
+.sb-data {
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr);
+  gap: 0.45rem 0.75rem;
+}
+.sb-data dt {
+  color: var(--sb-subtle);
+}
+.sb-data dd {
+  margin: 0;
+  overflow-wrap: anywhere;
+}
+.sb-detail-message {
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+.sb-screen .frame-list {
+  padding-inline-start: 1.2rem;
+}
+.sb-screen .frame-list li {
+  margin-block: 0.45rem;
+}
+.sb-screen .frame-list span {
+  margin-inline-end: 0.4rem;
+  overflow-wrap: anywhere;
+}
+.sb-screen pre {
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}

@@ -46,6 +46,25 @@ class OperatorPlugin : Plugin() {
     }
 
     @PluginMethod
+    fun openWeb(call: PluginCall) {
+        val project = call.getString("project") ?: ""
+        val issueId = call.getInt("issueId")?.toLong() ?: call.getLong("issueId") ?: 0L
+        val eventId = call.getString("eventId")
+        if (origin.isEmpty() || !Regex("[a-zA-Z0-9._-]{1,128}").matches(project) || issueId !in 1..9007199254740991L ||
+            (eventId != null && (eventId.isBlank() || eventId.length > 1024 || eventId.any { Character.isISOControl(it) }))) {
+            call.reject("Cannot form the private console link", "INVALID_REQUEST")
+            return
+        }
+        val uri = Uri.parse("$origin/").buildUpon().appendQueryParameter("project",project).appendQueryParameter("issue",issueId.toString())
+        eventId?.let { uri.appendQueryParameter("event",it) }
+        activity.runOnUiThread {
+            try {
+                activity.startActivity(Intent(Intent.ACTION_VIEW,uri.build()).addCategory(Intent.CATEGORY_BROWSABLE)); call.resolve()
+            } catch (_:Exception) { call.reject("Could not open the private console", "UNREACHABLE") }
+        }
+    }
+
+    @PluginMethod
     fun probe(call: PluginCall) = work(call) {
         val result = exchange("/login", "GET", limit = 0)
         if (result.status !in 200..299) throw BridgeError("UNREACHABLE")
