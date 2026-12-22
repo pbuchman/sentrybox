@@ -35,6 +35,7 @@ export interface MobilePush {
   cursor(): number;
   plan(transitions: readonly AlertTransition[], now: number): void;
   claim(now: number): Delivery | null;
+  stillEligible(item: Delivery, now: number): boolean;
   dropAddress(item: Delivery): void;
   finish(item: Delivery, retryAt?: number): void;
   gc(now: number): void;
@@ -278,6 +279,26 @@ export function openMobilePush(
       plan.immediate(...args);
     },
     claim: (now) => claim.immediate(now),
+    stillEligible(item, now) {
+      return (
+        db
+          .prepare(
+            `SELECT 1 FROM mobile_deliveries d
+        JOIN mobile_installations i ON i.id=d.installation_id AND i.binding=d.binding AND i.issuer=d.issuer AND i.sub=d.sub
+        JOIN operator_sessions s ON s.digest=i.digest
+        JOIN mobile_subscriptions p ON p.issuer=d.issuer AND p.sub=d.sub AND p.project=d.project AND p.environment=d.environment AND p.since<=d.event_at
+        WHERE d.alert_id=@alertId AND d.installation_id=@installationId AND d.lease=@lease AND d.lease_until>@now AND d.until>@now AND d.done=0 AND i.address=@address AND ${liveliness}`,
+          )
+          .get({
+            alertId: item.alertId,
+            installationId: item.installationId,
+            lease: item.lease,
+            address: item.address,
+            now,
+            ...times(now),
+          }) !== undefined
+      );
+    },
     dropAddress(item) {
       db.prepare(
         "DELETE FROM mobile_installations WHERE id=? AND binding=? AND address=?",

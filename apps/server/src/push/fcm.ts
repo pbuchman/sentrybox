@@ -41,6 +41,8 @@ export function createFcmSender(
   return async (message, signal): Promise<SendResult> => {
     const token = await auth.getAccessToken();
     if (!token) return "retry";
+    const ttlMs = message.remainingLifetimeMs();
+    if (ttlMs <= 0) return "retry";
     const response = await request(
       `https://fcm.googleapis.com/v1/projects/${config.projectId}/messages:send`,
       {
@@ -59,7 +61,7 @@ export function createFcmSender(
             data: message.data,
             android: {
               priority: "HIGH",
-              ttl: "86400s",
+              ttl: `${(ttlMs / 1000).toFixed(3)}s`,
               restricted_package_name: "com.sentrybox.mobile",
             },
           },

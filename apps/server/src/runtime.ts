@@ -268,7 +268,7 @@ export async function startRuntime(
             dispatchDue(
               database,
               auth.sessions.push,
-              new Date(),
+              () => new Date(),
               sender,
               abortController.signal,
             ),
