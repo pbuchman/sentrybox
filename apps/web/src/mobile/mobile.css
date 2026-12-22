@@ -13,13 +13,6 @@ body {
   padding: 1.25rem;
   overflow-wrap: anywhere;
 }
-.sb-start {
-  min-height: 100dvh;
-  display: flex;
-  flex-direction: column;
-  justify-content: center;
-  align-items: flex-start;
-}
 .sb-mobile button {
   min-width: 48px;
   min-height: 48px;
@@ -356,4 +349,79 @@ body {
 .sb-screen pre {
   white-space: pre-wrap;
   overflow-wrap: anywhere;
+}
+.sb-entry .sb-top {
+  min-height: 3.5rem;
+  padding-inline: 1rem;
+}
+.sb-entry .sb-screen {
+  max-width: 28rem;
+  padding-top: clamp(1rem, 7vh, 4rem);
+}
+.sb-entry .sb-card {
+  padding: clamp(1rem, 5vw, 1.65rem);
+}
+.sb-entry h1 {
+  font-size: 1.45rem;
+  letter-spacing: -0.025em;
+  line-height: 1.22;
+}
+.sb-entry p {
+  margin: 0.65rem 0 0;
+  color: var(--sb-subtle);
+  line-height: 1.5;
+}
+.sb-entry .sb-screen button {
+  width: 100%;
+  margin-top: 1.45rem;
+  font-weight: 600;
+}
+.sb-entry-menu {
+  margin-left: auto;
+}
+.sb-entry-menu button[aria-expanded] {
+  font-size: 1.5rem;
+  line-height: 1;
+  padding: 0;
+}
+.sb-entry-menu .sb-card {
+  position: absolute;
+  inset: auto 1rem auto auto;
+  max-height: 65dvh;
+  overflow: auto;
+  left: 1rem;
+  max-width: 24rem;
+  margin-left: auto;
+  box-shadow: 0 10px 24px #12141e20;
+}
+.sb-entry-icon {
+  display: grid;
+  place-items: center;
+  width: 3.25rem;
+  height: 3.25rem;
+  margin-bottom: 1.15rem;
+  border-radius: 16px;
+  color: var(--sb-accent);
+  background: color-mix(in srgb, currentColor 10%, transparent);
+}
+.sb-entry-icon[data-error="true"] {
+  color: light-dark(#a03c18, #ffad87);
+}
+.sb-entry-icon span {
+  width: 1.4rem;
+  height: 1.4rem;
+  border: 3px solid currentColor;
+  border-right-color: transparent;
+  border-radius: 50%;
+  animation: sb-spin 0.85s linear infinite;
+}
+@keyframes sb-spin {
+  to {
+    transform: rotate(360deg);
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  .sb-entry-icon span {
+    animation: none;
+  }
 }

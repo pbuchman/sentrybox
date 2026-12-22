@@ -18,7 +18,7 @@ class SessionStoreTest {
 
     @Test fun canceledOrInterruptedLoginDoesNotCreateSession() {
         assertNull(parseLoginCallback(uri(), null, 5_000))
-        assertEquals(LoginCallback.Error, parseLoginCallback("com.sentrybox.mobile:/oauth/callback?state=${pending.state}&error=denied", pending, 5_000))
+        assertEquals(LoginCallback.Denied, parseLoginCallback("com.sentrybox.mobile:/oauth/callback?state=${pending.state}&error=denied", pending, 5_000))
         assertNull(parseLoginCallback(uri() + "#unexpected", pending, 5_000))
     }
 }

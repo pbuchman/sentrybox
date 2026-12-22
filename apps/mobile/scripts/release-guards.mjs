@@ -26,8 +26,9 @@ function configuration() {
     "Invalid Android Preview catalog",
   );
   assert(
-    /^https:\/\/[a-z0-9][a-z0-9.-]*\.ts\.net(?::\d+)?$/u.test(origin ?? ""),
-    "Missing approved private HTTPS origin",
+    origin === "https://sentrybox.intexuraos.cloud" ||
+      /^https:\/\/[a-z0-9][a-z0-9.-]*\.ts\.net(?::\d+)?$/u.test(origin ?? ""),
+    "Missing approved operator HTTPS origin",
   );
   assert(
     /^[a-f0-9]{64}$/u.test(cert ?? ""),

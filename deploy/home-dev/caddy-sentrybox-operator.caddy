@@ -1,0 +1,13 @@
+# Optional tunnel route. Install separately after the operator cutover checks.
+sentrybox.intexuraos.cloud:80 {
+	@internal path /metrics /metrics/* /health /health/* /api/0 /api/0/*
+	respond @internal 404
+
+	header {
+		Cache-Control "private, no-store"
+		X-Content-Type-Options nosniff
+		X-Frame-Options DENY
+		Referrer-Policy no-referrer
+	}
+	reverse_proxy 127.0.0.1:8143
+}

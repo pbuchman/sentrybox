@@ -403,13 +403,13 @@ error_hub_apply_caddy_fragment() {
 
 error_hub_require_runtime_environment() {
   local -a eh_lines=()
-  local eh_line eh_index eh_grafana=0 eh_fcm=0 eh_preview=0
+  local eh_line eh_index eh_grafana=0 eh_fcm=0 eh_preview=0 eh_internet=0
   error_hub_require_root_private_directory \
     "${error_hub_state_directory}" "SentryBox deployment state directory" || return $?
   error_hub_require_root_private_file \
     "${error_hub_runtime_environment_file}" "SentryBox runtime environment" || return $?
   mapfile -t eh_lines <"${error_hub_runtime_environment_file}"
-  if (( ${#eh_lines[@]} < 1 || ${#eh_lines[@]} > 4 )) \
+  if (( ${#eh_lines[@]} < 1 || ${#eh_lines[@]} > 5 )) \
     || [[ "${eh_lines[0]}" != "ERROR_HUB_REQUIRED_SECRET_REFERENCES=${error_hub_required_secret_references}" ]]; then
     printf 'SentryBox runtime environment must require exactly %s.\n' \
       "${error_hub_required_secret_references}" >&2
@@ -423,8 +423,10 @@ error_hub_require_runtime_environment() {
       eh_fcm=1
     elif (( eh_preview == 0 )) && [[ "${eh_line}" == ERROR_HUB_ANDROID_PREVIEW=1 ]]; then
       eh_preview=1
+    elif (( eh_internet == 0 )) && [[ "${eh_line}" == ERROR_HUB_INTERNET_OPERATOR=1 ]]; then
+      eh_internet=1
     else
-      printf 'SentryBox runtime environment may include only the approved Grafana URL, FCM project ID and Android Preview flag.\n' >&2
+      printf 'SentryBox runtime environment may include only the approved Grafana URL, FCM project ID, Android Preview and Internet operator flags.\n' >&2
       return 1
     fi
   done

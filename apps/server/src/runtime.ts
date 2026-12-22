@@ -11,7 +11,7 @@ import type { AuthConfig } from "./auth/config.js";
 import type { SecretStore } from "./secrets.js";
 import { createShadowForwarder } from "./ingest/shadow-forwarder.js";
 import { createOperationsContext } from "./operations.js";
-import { createPrivateApp } from "./private-app.js";
+import { createPrivateApp, INTERNET_ORIGIN } from "./private-app.js";
 import { createPublicApp, type PublicIngestLimits } from "./public-app.js";
 import { createPhysicalStorageSampler } from "./retention/physical-storage.js";
 import type {
@@ -58,6 +58,7 @@ export interface StartRuntimeOptions {
   readonly staticRoot: string;
   readonly publicListener?: ListenerOptions;
   readonly privateListener?: ListenerOptions;
+  readonly internetListener?: ListenerOptions;
   readonly worker?: {
     readonly listener: ListenerOptions;
     readonly projectSlug: string | null;
@@ -120,6 +121,22 @@ export async function startRuntime(
     await assertDistinctListeners(privateListener, workerListener);
     await assertDistinctListeners(publicListener, workerListener);
   }
+  const internetListener = options.internetListener
+    ? normalizedListener(options.internetListener, 8_143)
+    : null;
+  if (internetListener) {
+    if (
+      options.auth.mode !== "google" ||
+      options.privateOrigin.origin === INTERNET_ORIGIN
+    )
+      throw new TypeError(
+        "Internet operator requires Google and a separate private origin",
+      );
+    await assertDistinctListeners(privateListener, internetListener);
+    await assertDistinctListeners(publicListener, internetListener);
+    if (workerListener)
+      await assertDistinctListeners(workerListener, internetListener);
+  }
   const cadence = validatedCadence(options.cadence);
   const shadow = validatedPositiveOptions(DEFAULT_SHADOW, options.shadow);
   const shutdownTimeoutMs = positiveSafeInteger(
@@ -130,6 +147,7 @@ export async function startRuntime(
   let sessions: Sessions | null = null;
   let publicApp: FastifyInstance | null = null;
   let privateApp: FastifyInstance | null = null;
+  let internetApp: FastifyInstance | null = null;
   let workerApp: FastifyInstance | null = null;
   const abortController = new AbortController();
   const loops: RuntimeLoop[] = [];
@@ -219,7 +237,7 @@ export async function startRuntime(
         options.mobilePushSender !== undefined && auth.mode === "google",
       secrets: options.secrets,
     };
-    privateApp = createPrivateApp({
+    const operatorOptions = {
       ...privateOptions,
       ...(options.previewDirectory === undefined
         ? {}
@@ -227,7 +245,25 @@ export async function startRuntime(
       ...(options.projectProvisioning === undefined
         ? {}
         : { projectProvisioning: options.projectProvisioning }),
-    });
+    };
+    privateApp = createPrivateApp(operatorOptions);
+    if (
+      internetListener &&
+      auth.mode === "google" &&
+      options.auth.mode === "google"
+    ) {
+      const origin = new URL(INTERNET_ORIGIN);
+      internetApp = createPrivateApp({
+        ...operatorOptions,
+        internetOperator: true,
+        privateOrigin: origin,
+        auth: { ...auth, google: createGoogle(options.auth, origin) },
+      });
+      registerStaticUi(internetApp, {
+        root: options.staticRoot,
+        organizationSlug: options.organizationSlug,
+      });
+    }
     if (workerListener !== null && options.worker !== undefined) {
       workerApp = createPrivateApp({
         ...privateOptions,
@@ -241,6 +277,8 @@ export async function startRuntime(
     });
     await privateApp.listen(privateListener);
     await publicApp.listen(publicListener);
+    if (internetListener && internetApp)
+      await internetApp.listen(internetListener);
     const publicUrl = listenerUrl(publicApp, publicListener.host);
     const privateUrl = listenerUrl(privateApp, privateListener.host);
     if (publicUrl.origin === privateUrl.origin) {
@@ -287,6 +325,7 @@ export async function startRuntime(
         {
           publicApp: requireApp(publicApp),
           privateApp: requireApp(privateApp),
+          internetApp,
           workerApp,
           sessions,
           database,
@@ -312,6 +351,7 @@ export async function startRuntime(
     await Promise.allSettled(loops.map(async (loop) => loop.close()));
     await closeApp(publicApp);
     await closeApp(privateApp);
+    await closeApp(internetApp);
     await closeApp(workerApp);
     try {
       sessions?.close();
@@ -326,6 +366,7 @@ interface CloseRuntimeOptions {
   readonly sessions: Sessions | null;
   readonly publicApp: FastifyInstance;
   readonly privateApp: FastifyInstance;
+  readonly internetApp: FastifyInstance | null;
   readonly workerApp: FastifyInstance | null;
   readonly database: ErrorHubDatabase;
   readonly dispatcher: WebhookDispatcher;
@@ -354,11 +395,13 @@ async function closeRuntime(
       closePrivateListener: async () => {
         await Promise.all([
           options.privateApp.close(),
+          options.internetApp?.close(),
           options.workerApp?.close(),
         ]);
       },
       forceStopPrivateListener: () => {
         options.privateApp.server.closeAllConnections();
+        options.internetApp?.server.closeAllConnections();
         options.workerApp?.server.closeAllConnections();
       },
       closeSessions: () => options.sessions?.close(),

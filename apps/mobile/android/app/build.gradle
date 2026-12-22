@@ -14,15 +14,15 @@ def junitVersion = rootProject.ext.junitVersion
 def androidxJunitVersion = rootProject.ext.androidxJunitVersion
 def androidxEspressoCoreVersion = rootProject.ext.androidxEspressoCoreVersion
 
-// The private HTTPS origin is public configuration, never a credential.
+// The HTTPS origin is public configuration, never a credential.
 def operatorOrigin = providers.environmentVariable('SENTRYBOX_ANDROID_ORIGIN').orElse('').get()
-if (operatorOrigin && !(operatorOrigin ==~ /https:\/\/[a-z0-9](?:[a-z0-9.-]*[a-z0-9])?\.ts\.net(?::[1-9][0-9]{0,4})?/)) {
-    throw new GradleException('Expected a private Tailscale HTTPS origin')
+if (operatorOrigin && operatorOrigin != 'https://sentrybox.intexuraos.cloud' && !(operatorOrigin ==~ /https:\/\/[a-z0-9](?:[a-z0-9.-]*[a-z0-9])?\.ts\.net(?::[1-9][0-9]{0,4})?/)) {
+    throw new GradleException('Expected an approved HTTPS operator origin')
 }
 
 def previewCatalog = providers.environmentVariable('SENTRYBOX_ANDROID_PREVIEW_CATALOG').orElse('').get()
 if (previewCatalog && (!operatorOrigin || previewCatalog != operatorOrigin + '/api/mobile/preview/index.json')) {
-    throw new GradleException('Expected the Preview catalog on the same private operator origin')
+    throw new GradleException('Expected the Preview catalog on the same operator origin')
 }
 def versionLabel = providers.environmentVariable('SENTRYBOX_ANDROID_VERSION_NAME').orElse('0.1.0').get()
 def versionNumber = providers.environmentVariable('SENTRYBOX_ANDROID_VERSION_CODE').orElse('1').get()
@@ -37,7 +37,7 @@ def keySecret = System.getenv('SENTRYBOX_ANDROID_KEY_PASSWORD')
 def signed = keyPath && new File(keyPath).isAbsolute() && file(keyPath).isFile() && storeSecret && keyAliasName && keySecret
 
 if (gradle.startParameter.taskNames.any { it.tokenize(':').last() in ['assembleRelease','packageRelease','bundleRelease'] } && (!signed || !operatorOrigin || !previewCatalog)) {
-    throw new GradleException('SentryBox Release requires approved signing, private origin and Preview configuration')
+    throw new GradleException('SentryBox Release requires approved signing, approved origin and Preview configuration')
 }
 
 android {
@@ -101,7 +101,7 @@ tasks.configureEach {
     if (name == 'packageRelease' || name == 'validateSigningRelease') {
         doFirst {
             if (!signed || !operatorOrigin || !previewCatalog) {
-                throw new GradleException('SentryBox Release requires approved signing, private origin and Preview configuration')
+                throw new GradleException('SentryBox Release requires approved signing, approved origin and Preview configuration')
             }
         }
     }

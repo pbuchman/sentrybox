@@ -34,14 +34,15 @@ export function webLink(origin: URL, target: EventTarget): URL {
   if (
     !validTarget(target) ||
     origin.protocol !== "https:" ||
-    !origin.hostname.endsWith(".ts.net") ||
+    (!origin.hostname.endsWith(".ts.net") &&
+      origin.origin !== "https://sentrybox.intexuraos.cloud") ||
     origin.username ||
     origin.password ||
     origin.pathname !== "/" ||
     origin.search ||
     origin.hash
   )
-    throw new Error("Invalid private console link");
+    throw new Error("Invalid console link");
   const link = new URL("/", origin);
   link.searchParams.set("project", target.project);
   link.searchParams.set("issue", String(target.issueId));

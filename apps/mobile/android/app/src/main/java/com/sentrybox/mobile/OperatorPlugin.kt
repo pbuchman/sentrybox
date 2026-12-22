@@ -68,7 +68,7 @@ class OperatorPlugin : Plugin() {
         activity.runOnUiThread {
             try {
                 activity.startActivity(Intent(Intent.ACTION_VIEW,uri.build()).addCategory(Intent.CATEGORY_BROWSABLE)); call.resolve()
-            } catch (_:Exception) { call.reject("Could not open the private console", "UNREACHABLE") }
+            } catch (_:Exception) { call.reject("Could not open the console", "UNREACHABLE") }
         }
     }
 
@@ -153,10 +153,19 @@ class OperatorPlugin : Plugin() {
         } catch (_:RejectedExecutionException) {call.reject("Update unavailable","SUSPENDED")}
     }
 
+    // A public HTML landing page may succeed even while the mobile API is offline.
+    // Expect the session endpoint's explicit anonymous response, never a redirect.
+    private fun checkMobileService() {
+        val result = exchange("/auth/mobile/session", "GET", limit = 8192)
+        val code = if (result.status == 401) runCatching {
+            JSONObject(result.body.orEmpty()).optJSONObject("error")?.optString("code")
+        }.getOrNull() else null
+        if (!isAnonymousSessionReply(result.status, code)) throw BridgeError(serviceFailure(result.status))
+    }
+
     @PluginMethod
     fun probe(call: PluginCall) = work(call) {
-        val result = exchange("/login", "GET", limit = 0)
-        if (result.status !in 200..299) throw BridgeError("UNREACHABLE")
+        checkMobileService()
         call.resolve()
     }
 
@@ -196,18 +205,18 @@ class OperatorPlugin : Plugin() {
         val callback = callbackUri?.let { parseLoginCallback(it, pending, System.currentTimeMillis()) }
         if (callback != null) {
             sessions.cancelPending()
+            if (callback == LoginCallback.Denied) throw BridgeError("ACCESS_DENIED")
             if (callback !is LoginCallback.Code) throw BridgeError("SIGN_IN_FAILED")
             val result = exchange("/auth/mobile/exchange", "POST", body = JSONObject()
                 .put("code", callback.value).put("verifier", pending!!.verifier).toString())
-            if (result.status != 200) throw BridgeError("SIGN_IN_FAILED")
+            if (result.status != 200) throw BridgeError(if (result.status == 401) "SIGN_IN_FAILED" else serviceFailure(result.status))
             val response = JSONObject(result.body!!)
             val profile = response.getJSONObject("profile")
             sessions.save(response.getString("token"), profile.getString("expiresAt"),profile.getString("accountKey"))
         }
         val session = liveSession()
         if (session == null) {
-            val probe = exchange("/login", "GET", limit = 0)
-            if (probe.status !in 200..299) throw BridgeError("UNREACHABLE")
+            checkMobileService()
             call.resolve(JSObject().put("profile", JSONObject.NULL).put("pending", pending != null && callback == null))
             return@work
         }
@@ -217,7 +226,7 @@ class OperatorPlugin : Plugin() {
             call.resolve(JSObject().put("profile", JSONObject.NULL).put("pending", false))
             return@work
         }
-        if (result.status != 200) throw BridgeError("UNREACHABLE")
+        if (result.status != 200) throw BridgeError(serviceFailure(result.status))
         val profile = JSONObject(result.body!!)
         sessions.save(session.token, profile.getString("expiresAt"),profile.getString("accountKey"))
         if (!foreground || lifecycle.get() != epoch) throw BridgeError("SUSPENDED")
@@ -344,7 +353,7 @@ class OperatorPlugin : Plugin() {
             network.execute {
                 try { block() }
                 catch (error: BridgeError) { call.reject("SentryBox request unsuccessful", error.reason) }
-                catch (_: Exception) { call.reject("SentryBox request unavailable", "UNREACHABLE") }
+                catch (error: Exception) { call.reject("SentryBox request unavailable", transportFailure(error)) }
             }
         } catch (_: RejectedExecutionException) { call.reject("SentryBox closed", "SUSPENDED") }
     }

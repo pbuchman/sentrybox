@@ -131,3 +131,18 @@ it("constructs links on the private operator origin without a session", () => {
   ]);
   expect(() => webLink(new URL("https://localhost"), target)).toThrow();
 });
+
+it("accepts only the approved public console origin for external links", () => {
+  const consoleUrl = "https://sentrybox.intexuraos.cloud";
+  expect(webLink(new URL(consoleUrl), target).origin).toBe(consoleUrl);
+  for (const other of [
+    consoleUrl + ".example.org",
+    consoleUrl + ":8443",
+    consoleUrl + "/extra",
+    "https://errors.intexuraos.cloud",
+    "http://sentrybox.intexuraos.cloud",
+    "https://user@sentrybox.intexuraos.cloud",
+  ]) {
+    expect(() => webLink(new URL(other), target)).toThrow();
+  }
+});

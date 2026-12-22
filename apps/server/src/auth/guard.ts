@@ -33,6 +33,7 @@ export type AuthServices =
       readonly sessions: Sessions;
     };
 export type AuthRuntime = AuthServices & {
+  readonly internetOperator?: boolean;
   readonly listener: "operator" | "worker";
   readonly origin: string;
 };
@@ -265,6 +266,7 @@ export function installAuth(app: FastifyInstance, auth: AuthRuntime): void {
         delete request.headers.authorization;
         return;
       }
+      if (auth.internetOperator) return deny(reply, 401);
       const token = /^Bearer ([A-Za-z0-9_-]{43})$/u.exec(authorization)?.[1];
       const machine = token && registry.verify(token);
       if (!machine) return deny(reply, 401);
