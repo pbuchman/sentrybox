@@ -187,7 +187,9 @@ it("survives a restart, honors a delayed retry and does not erase a newer addres
     sessions.close();
     sessions = openSessions(path, () => now);
     now += 119_999;
-    const accepted = vi.fn(async (_: PushMessage) => "accepted" as const);
+    const accepted = vi
+      .fn<(message: PushMessage) => Promise<"accepted">>()
+      .mockResolvedValue("accepted");
     expect(await dispatchDue(db, sessions.push, new Date(now), accepted)).toBe(
       0,
     );
