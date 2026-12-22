@@ -20,6 +20,7 @@ const reads = new Set([
   "/api/projects",
   "/api/operator/projects/:id/ingest-state",
   "/api/operator/issues",
+  "/api/operator/dashboard",
   "/api/operator/issues/:id/history",
   "/api/operator/project-counts",
   "/api/issues/:id",

@@ -892,3 +892,34 @@ it("T10 validates receipt state and omits the read in preview", async () => {
   fetcher.mockResolvedValueOnce(Response.json({ v: 1, state: "ok" }));
   await expect(api.ingestState?.("1", signal)).rejects.toThrow();
 });
+
+it("does not render a malformed dashboard as an empty successful result", async () => {
+  const fetcher = vi
+    .fn<typeof fetch>()
+    .mockResolvedValue(
+      Response.json({
+        v: 1,
+        asOf: "2026-12-22T12:00:00.000Z",
+        from: "2026-12-21T12:00:00.000Z",
+        rows: [
+          {
+            project: "A",
+            environment: "prod",
+            open: 1,
+            created: 1,
+            regressed: 0,
+            events: 1,
+          },
+        ],
+        bins: Array(24).fill(0),
+        recent: [],
+      }),
+    );
+  const api = createApiClient(fetcher);
+  await expect(
+    api.getDashboard(
+      new URLSearchParams({ project: "A" }),
+      new AbortController().signal,
+    ),
+  ).rejects.toThrow(/incompatible dashboard/iu);
+});

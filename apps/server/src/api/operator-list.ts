@@ -9,11 +9,15 @@ import {
   encodeOperatorCursor,
   decodeOperatorCursor,
 } from "./operator-cursor.js";
-import type { OperatorQuery, SortKey } from "./operator-query.js";
+import {
+  dashboardListPredicate,
+  matchTime,
+  type OperatorQuery,
+  type SortKey,
+} from "./operator-query.js";
 import { badRequest } from "./query.js";
 import {
   mapIssueListRow,
-  operatorPredicate,
   type IssueListRow,
   type IssueListItem,
   type EventSummary,
@@ -113,8 +117,10 @@ function seek(q: OperatorQuery, order: Order) {
   return { sql: "WHERE " + choices.join(" OR "), parameters };
 }
 
-function pageRows(db: ErrorHubDatabase, q: OperatorQuery, order: Order) {
-  const slugs = q.filters.project;
+export function ensureProjectScope(
+  db: ErrorHubDatabase,
+  slugs: readonly string[],
+) {
   if (slugs.length) {
     const found = db
       .prepare(
@@ -126,7 +132,12 @@ function pageRows(db: ErrorHubDatabase, q: OperatorQuery, order: Order) {
     if (found.length !== slugs.length)
       throw badRequest("Unknown project in scope");
   }
-  const match = operatorPredicate(q.filters, q.issueId);
+}
+
+function pageRows(db: ErrorHubDatabase, q: OperatorQuery, order: Order) {
+  ensureProjectScope(db, q.filters.project);
+  const match = dashboardListPredicate(q);
+  const time = matchTime(q);
   const cursor = seek(q, order);
   const sort = order
     .map(([name, direction]) => name + " " + direction)
@@ -138,9 +149,9 @@ function pageRows(db: ErrorHubDatabase, q: OperatorQuery, order: Order) {
       `
   WITH matches AS (
     SELECT i.id, COUNT(*) AS matching_count,
-           MIN(e.occurred_at) AS first_match, MAX(e.occurred_at) AS last_match,
+           MIN(${time}) AS first_match, MAX(${time}) AS last_match,
            MAX(CASE e.level WHEN 'fatal' THEN 3 WHEN 'error' THEN 2 ELSE 1 END) AS severity,
-           substr(MAX(e.occurred_at || e.event_id),25) AS matching_event_id
+           substr(MAX(${time} || e.event_id),25) AS matching_event_id
     FROM issues i JOIN projects p ON p.id = i.project_id JOIN events e ON e.issue_id=i.id
     WHERE ${match.sql}
     GROUP BY i.id

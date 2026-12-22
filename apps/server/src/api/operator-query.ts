@@ -7,6 +7,8 @@ import {
   type PrivateFilters,
 } from "./query.js";
 
+import { operatorPredicate } from "./read-model.js";
+
 export const sorts = [
   "last-desc",
   "last-asc",
@@ -41,6 +43,8 @@ export interface OperatorQuery {
   readonly asOf: string;
   readonly chartFrom: string;
   readonly chartTo: string;
+  readonly attention: "created" | "regressed" | null;
+  readonly activity: "received" | null;
 }
 const repeated = new Set([
   "project",
@@ -61,6 +65,8 @@ const scalar = new Set([
   "asOf",
   "limit",
   "cursor",
+  "attention",
+  "activity",
 ]);
 export function checkedQuery(
   raw: unknown,
@@ -110,7 +116,18 @@ export function parseOperatorQuery(raw: unknown, now: Date): OperatorQuery {
     issueId,
     asOf: rawAsOf,
     cursor,
+    attention,
+    activity,
   } = values as Record<string, string>;
+  if (
+    (attention !== undefined &&
+      attention !== "created" &&
+      attention !== "regressed") ||
+    (activity !== undefined && activity !== "received") ||
+    (attention && activity) ||
+    ((attention || activity) && window !== "24h")
+  )
+    throw badRequest("Invalid dashboard drill-down filter");
   const f = parseFilters(values);
   const count = f.project.length;
   if (
@@ -173,6 +190,40 @@ export function parseOperatorQuery(raw: unknown, now: Date): OperatorQuery {
     serverTime,
     asOf,
     chartTo,
+    attention: attention ?? null,
+    activity: activity ?? null,
     chartFrom: from ?? before(chartTo, minutes["30d"]),
+  };
+}
+
+export const matchTime = (query: OperatorQuery) =>
+  query.activity === "received" ? "e.received_at" : "e.occurred_at";
+export function dashboardListPredicate(
+  query: OperatorQuery,
+  filters: PrivateFilters = query.filters,
+) {
+  const { attention, activity, issueId } = query;
+  if (!attention && !activity) return operatorPredicate(filters, issueId);
+  const base = operatorPredicate({ ...filters, from: null, to: null }, issueId);
+  if (activity)
+    return {
+      sql: base.sql + " AND e.received_at >= ? AND e.received_at < ?",
+      parameters: [...base.parameters, filters.from, filters.to],
+    };
+  return {
+    sql:
+      base.sql +
+      ` AND i.status='unresolved' AND e.received_at < ? AND EXISTS (
+    SELECT 1 FROM webhook_outbox AS transition WHERE transition.issue_id=i.id AND transition.generation=i.generation
+      AND (transition.environment=e.environment OR transition.environment IS NULL)
+      AND transition.cause=? AND transition.created_at >= ? AND transition.created_at < ?
+  )`,
+    parameters: [
+      ...base.parameters,
+      query.asOf,
+      attention,
+      query.filters.from,
+      query.filters.to,
+    ],
   };
 }

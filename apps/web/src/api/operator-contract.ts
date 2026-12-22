@@ -186,7 +186,7 @@ function source(s: unknown) {
     text(s.culprit)
   );
 }
-function validRow(row: OperatorRow, params: URLSearchParams) {
+export function validRow(row: OperatorRow, params: URLSearchParams) {
   const project = row?.project;
   return (
     record(project) &&
