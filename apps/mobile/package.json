@@ -1,0 +1,20 @@
+{
+  "name": "@sentrybox/mobile",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "engines": {
+    "node": ">=24.23.0 <25"
+  },
+  "packageManager": "pnpm@10.29.3",
+  "dependencies": {
+    "@capacitor/android": "9.1.1",
+    "@capacitor/core": "9.1.1"
+  },
+  "devDependencies": {
+    "@capacitor/cli": "9.1.1"
+  },
+  "scripts": {
+    "check:licenses": "pnpm licenses list --json | node scripts/licenses.mjs"
+  }
+}

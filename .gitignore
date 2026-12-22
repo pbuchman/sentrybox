@@ -11,3 +11,14 @@ data/
 *.log
 .DS_Store
 .worktrees/
+
+apps/web/dist-mobile/
+apps/mobile/www/
+apps/mobile/android/.gradle/
+apps/mobile/android/**/build/
+apps/mobile/android/local.properties
+apps/mobile/android/capacitor-cordova-android-plugins/
+apps/mobile/android/app/src/main/assets/public/
+apps/mobile/android/app/src/main/assets/capacitor.*.json
+apps/mobile/android/capacitor.settings.gradle
+apps/mobile/android/app/capacitor.build.gradle

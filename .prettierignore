@@ -2,3 +2,7 @@
 docs/
 node_modules/
 pnpm-lock.yaml
+
+apps/web/dist-mobile/
+apps/mobile/www/
+apps/mobile/android/

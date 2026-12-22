@@ -1,0 +1,27 @@
+:root {
+  color-scheme: light dark;
+}
+body {
+  margin: 0;
+  background: Canvas;
+  color: CanvasText;
+  font-family: system-ui, sans-serif;
+}
+.sb-mobile {
+  box-sizing: border-box;
+  width: 100%;
+  padding: 1.25rem;
+  overflow-wrap: anywhere;
+}
+.sb-start {
+  min-height: 100dvh;
+  display: flex;
+  flex-direction: column;
+  justify-content: center;
+  align-items: flex-start;
+}
+.sb-mobile button {
+  min-width: 48px;
+  min-height: 48px;
+  font: inherit;
+}
