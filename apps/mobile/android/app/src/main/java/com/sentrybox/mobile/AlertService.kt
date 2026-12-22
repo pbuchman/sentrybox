@@ -6,6 +6,7 @@ import android.app.NotificationManager
 import android.app.PendingIntent
 import android.content.Context
 import android.content.Intent
+import android.content.SharedPreferences
 import android.content.pm.PackageManager
 import android.net.Uri
 import android.os.Build
@@ -27,10 +28,9 @@ import javax.net.ssl.HttpsURLConnection
 internal const val ALERT_ACTION="com.sentrybox.mobile.OPEN_ALERT"
 internal const val ALERT_CHANNEL="sentrybox.breakages"
 private const val ALERT_TTL=86_400_000L
-private const val MAX_SEEN=4096
 
-internal class AlertStore(context:Context) {
-    private val prefs=context.getSharedPreferences("sentrybox.alert-routing",Context.MODE_PRIVATE)
+internal class AlertStore(private val prefs:SharedPreferences) {
+    constructor(context:Context):this(context.getSharedPreferences("sentrybox.alert-routing",Context.MODE_PRIVATE))
     fun installationId():String=synchronized(lock) {
         prefs.getString("installation",null) ?: UUID.randomUUID().toString().also{check(prefs.edit().putString("installation",it).commit())}
     }
@@ -46,13 +46,20 @@ internal class AlertStore(context:Context) {
     private fun entry(id:String)=prefs.getString("seen.$id",null)?.split('|')?.takeIf{it.size==3}
     fun displayOnce(alert:AlertEnvelope,account:String,now:Long,display:()->Unit) {
         synchronized(lock) {
-            if((entry(alert.id)?.firstOrNull()?.toLongOrNull()?:0)+ALERT_TTL>now && entry(alert.id)!=null)return
-            val cleanup=prefs.edit()
-            val recent=prefs.all.entries.filter { it.key.startsWith("seen.") && ((it.value as? String)?.substringBefore('|')?.toLongOrNull()?:0)+ALERT_TTL>now }
-            for(item in prefs.all.entries.filter{it.key.startsWith("seen.") && ((it.value as? String)?.substringBefore('|')?.toLongOrNull()?:0)+ALERT_TTL<=now})cleanup.remove(item.key)
-            if(recent.size>=MAX_SEEN){cleanup.apply();return}
+            val cutoff=now-ALERT_TTL
+            val prior=entry(alert.id)?.firstOrNull()?.toLongOrNull()
+            if(prior!=null && prior>cutoff)return
+            val update=prefs.edit()
+            // Bound replay proofs by the server's delivery lifetime, not a count
+            // that would suppress a new entitled notification or erase old taps.
+            for((key,value) in prefs.all) {
+                if(key.startsWith("seen.")) {
+                    val displayed=(value as? String)?.substringBefore('|')?.toLongOrNull()
+                    if(displayed==null || displayed<=cutoff)update.remove(key)
+                }
+            }
             display()
-            cleanup.putString("seen.${alert.id}","$now|${alert.binding}|$account").commit()
+            update.putString("seen.${alert.id}","$now|${alert.binding}|$account").commit()
         }
     }
     fun acceptTap(alertId:String,binding:String) {
