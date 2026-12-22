@@ -2,7 +2,6 @@ package com.sentrybox.mobile
 
 import android.content.Intent
 import android.os.Bundle
-import android.view.WindowManager
 import android.webkit.WebView
 import android.widget.TextView
 import android.view.Gravity
@@ -24,7 +23,6 @@ class MainActivity : BridgeActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         registerPlugin(OperatorPlugin::class.java)
         capture(intent)
-        window.addFlags(WindowManager.LayoutParams.FLAG_SECURE)
         super.onCreate(savedInstanceState)
         if (bridge == null) {
             val inset = (resources.displayMetrics.density * 24).toInt()
