@@ -16,6 +16,7 @@ const json = /^application\/json(?:\s*;|$)/iu;
 
 const reads = new Set([
   "/auth/mobile/session",
+  "/auth/library",
   "/api/projects",
   "/api/operator/projects/:id/ingest-state",
   "/api/operator/issues",
@@ -39,7 +40,13 @@ const writes = new Set([
 export function authorizeMobile(request: FastifyRequest): void {
   const route = request.routeOptions.url;
   if (route && request.method === "GET" && reads.has(route)) return;
-  if (!route || request.method !== "POST" || !writes.has(route)) {
+  if (
+    !route ||
+    !(
+      (request.method === "POST" && writes.has(route)) ||
+      (request.method === "PUT" && route === "/auth/library")
+    )
+  ) {
     throw new PrivateApiError(403, "forbidden", "Access denied");
   }
   if (!json.test(request.headers["content-type"] ?? "")) {

@@ -2,6 +2,7 @@ import { flushSync } from "react-dom";
 import { createRoot } from "react-dom/client";
 import { App } from "./app.js";
 import { createApiClient, createReadOnlyApi } from "./api/client.js";
+import { createLibraryPort } from "./api/library.js";
 import { viewParams } from "./issue-query.js";
 import { createSessionFetch, type SessionEnd } from "./api/session.js";
 
@@ -109,6 +110,7 @@ async function start(): Promise<void> {
       if (event.persisted) window.location.reload();
     });
   }
+  const accountKey = session.accountKey();
   consoleRoot.render(
     <App
       api={createApiClient(session, mode)}
@@ -118,6 +120,13 @@ async function start(): Promise<void> {
             viewer: session.viewer(),
             accountPreferences: {
               initial: session.preferences(),
+              ...(accountKey
+                ? {
+                    accountKey,
+                    library: createLibraryPort(session),
+                    legacyOwnerVerified: session.legacyOwnerVerified(),
+                  }
+                : {}),
               browserStorage: session.browserStorage,
               savePreferences: session.savePreferences,
             },

@@ -230,6 +230,31 @@ function Application({
   const route = issueRoute(location);
   return (
     <PreferencesContext value={preferences}>
+      {preferences.library.enabled && preferences.library.problem && (
+        <p role="status" className="standalone-state">
+          {preferences.library.problem}{" "}
+          <button
+            type="button"
+            className="button"
+            disabled={preferences.library.busy}
+            onClick={preferences.library.retry}
+          >
+            {preferences.library.draft
+              ? "Retry library draft"
+              : "Refresh library"}
+          </button>{" "}
+          {preferences.library.draft && (
+            <button
+              type="button"
+              className="button"
+              disabled={preferences.library.busy}
+              onClick={preferences.library.discard}
+            >
+              Discard library draft
+            </button>
+          )}
+        </p>
+      )}
       <a className="skip-link" href="#main-content">
         Skip to main content
       </a>

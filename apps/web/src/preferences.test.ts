@@ -550,3 +550,18 @@ it("T07 · unverified browser storage cannot contribute views, recents or archiv
   expect(save.mock.calls).toEqual([[{ theme: "dark" }]]);
   expect(localStorage.getItem(key)).toBe(old);
 });
+
+it("remembers a legacy scope only once and keeps browser scopes independent per account", async () => {
+  const { browserScope, browserScopeKey } = await import("./preferences.js");
+  expect(browserScope("sample-A", "project=A")).toBe("project=A");
+  expect(browserScope("sample-A", "project=C")).toBe("project=A");
+  expect(browserScope("sample-B", "project=D")).toBe("project=D");
+  localStorage.setItem(
+    browserScopeKey("sample-A"),
+    "scope=set&project=A&project=B",
+  );
+  expect(browserScope("sample-A", "project=C")).toBe(
+    "scope=set&project=A&project=B",
+  );
+  expect(browserScope("sample-B", null)).toBe("project=D");
+});

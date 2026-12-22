@@ -13,6 +13,7 @@ import {
   MOBILE_TRANSACTION_COOKIE,
   registerMobileAuth,
 } from "./mobile.js";
+import { registerOperatorLibrary } from "./operator-library.js";
 import { renderLogin, type LoginState } from "./login.js";
 import { PROBE_IDS, type Machine, type MachineRegistry } from "./machines.js";
 import {
@@ -349,6 +350,7 @@ export function installAuth(app: FastifyInstance, auth: AuthRuntime): void {
   });
 
   if (listener !== "operator") return;
+  registerOperatorLibrary(app, sessions);
   const mobile = registerMobileAuth(
     app,
     { google, sessions, origin },

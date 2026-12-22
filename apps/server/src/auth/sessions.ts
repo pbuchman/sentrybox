@@ -3,6 +3,10 @@ import { closeSync, lstatSync, openSync } from "node:fs";
 import { dirname } from "node:path";
 import Database from "better-sqlite3";
 import type { AccountPrefs } from "./operator-preferences.js";
+import {
+  createOperatorLibrary,
+  type OperatorLibrary,
+} from "./operator-library.js";
 
 export interface Human {
   readonly kind: "human";
@@ -25,6 +29,7 @@ export interface MobileProfile {
 type SessionType = "browser" | "mobile";
 
 export interface Sessions {
+  readonly library: OperatorLibrary;
   issue(
     issuer: string,
     sub: string,
@@ -273,6 +278,7 @@ export function openSessions(path: string, now: () => number): Sessions {
     }, HOUR_MS).unref();
 
     return {
+      library: createOperatorLibrary(database),
       issue: createSession,
       issueMobile: (issuer, sub, viewer) =>
         createSession(issuer, sub, viewer, undefined, "mobile"),

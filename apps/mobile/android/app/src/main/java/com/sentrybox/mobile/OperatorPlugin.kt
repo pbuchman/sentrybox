@@ -253,7 +253,7 @@ class OperatorPlugin : Plugin() {
     }
 }
 
-private val readRoutes = setOf("/api/projects", "/api/operator/issues", "/api/operator/project-counts", "/api/facets", "/api/system/status")
+private val readRoutes = setOf("/auth/library", "/api/projects", "/api/operator/issues", "/api/operator/project-counts", "/api/facets", "/api/system/status")
 private val readRoute = Regex("/api/(?:issues/[1-9][0-9]*(?:/events(?:/by-id)?)?|events/[1-9][0-9]*|operator/(?:projects/[1-9][0-9]*/ingest-state|issues/[1-9][0-9]*/history))")
 private val writeRoute = Regex("/api/issues/[1-9][0-9]*/(?:resolve|reopen)")
 internal fun validApiRoute(path: String, method: String): String? {
@@ -263,6 +263,7 @@ internal fun validApiRoute(path: String, method: String): String? {
     val route = uri.rawPath
     return when {
         method == "GET" && (route in readRoutes || readRoute.matches(route)) -> route
+        method == "PUT" && route == "/auth/library" && uri.rawQuery == null -> route
         method == "POST" && (route == "/auth/mobile/activity" || writeRoute.matches(route)) && uri.rawQuery == null -> route
         else -> null
     }

@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { createLibraryPort, type LibraryPort } from "../api/library.js";
 import { createApiClient, type OperatorApi } from "../api/client.js";
 import {
   createMobileTransport,
@@ -8,6 +9,7 @@ import {
 
 export interface OperatorContext {
   api: OperatorApi;
+  library: LibraryPort;
   profile: MobileProfile;
   online: boolean;
   lastReadAt: number | null;
@@ -55,6 +57,10 @@ export function AccountGate({
         },
       ),
     [bridge],
+  );
+  const library = useMemo(
+    () => createLibraryPort(transport.fetch),
+    [transport],
   );
   const api = useMemo(
     () => createApiClient(transport.fetch, "google"),
@@ -208,6 +214,7 @@ export function AccountGate({
         )}
         {renderOperator({
           api,
+          library,
           profile: state.profile,
           online,
           lastReadAt,
