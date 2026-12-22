@@ -16,7 +16,7 @@
     }
   },
   "devDependencies": {
-    "@types/node": "22.20.7"
+    "@types/node": "26.6.12"
   },
   "scripts": {
     "typecheck": "pnpm --dir ../.. exec tsc --build packages/domain/tsconfig.json",
