@@ -14,7 +14,7 @@ interface GroupingMigrationReport {
   readonly deletedEvents: number;
 }
 
-export const CURRENT_MIGRATION_VERSION = 12;
+export const CURRENT_MIGRATION_VERSION = 13;
 
 const MIGRATIONS: readonly Migration[] = [
   {
@@ -85,9 +85,14 @@ const MIGRATIONS: readonly Migration[] = [
     url: new URL("./migrations/011_environment_grouping.sql", import.meta.url),
   },
   {
-    version: CURRENT_MIGRATION_VERSION,
+    version: 12,
     name: "012_project_ingest_state",
     url: new URL("./migrations/012_project_ingest_state.sql", import.meta.url),
+  },
+  {
+    version: CURRENT_MIGRATION_VERSION,
+    name: "013_mobile_alerts",
+    url: new URL("./migrations/013_mobile_alerts.sql", import.meta.url),
   },
 ];
 

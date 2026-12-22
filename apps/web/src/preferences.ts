@@ -6,7 +6,10 @@ import {
   useRef,
   useState,
 } from "react";
+import { useOperatorLibrary } from "./api/use-library.js";
+import type { LibraryPort } from "./api/library.js";
 import type { OperatorApi } from "./api/client.js";
+import { dashboardFilter } from "./issue-query.js";
 import { scopeParams, storedScope } from "./project-scope.js";
 import {
   pruneArchive,
@@ -41,6 +44,9 @@ export type AccountPrefs = Pick<
 >;
 export interface AccountPreferencePort {
   readonly initial: AccountPrefs | null;
+  readonly accountKey?: string;
+  readonly library?: LibraryPort;
+  readonly legacyOwnerVerified?: boolean;
   readonly browserStorage?: () => boolean;
   savePreferences(patch: Partial<AccountPrefs>): Promise<void>;
 }
@@ -60,6 +66,10 @@ const defaults: Preferences = {
 const slug = /^[a-zA-Z0-9._-]{1,128}$/u;
 const viewFields = new Set([
   "status",
+  "attention",
+  "activity",
+  "dashboardOpen",
+  "asOf",
   "window",
   "from",
   "to",
@@ -89,6 +99,24 @@ function validParams(text: unknown, view?: SavedView): boolean {
         : scope !== "set" || projects.length < 2 || projects.length > 20
   )
     return false;
+  const dashboardKeys = ["attention", "activity", "dashboardOpen"];
+  const pinned = dashboardKeys.flatMap((key) => params.getAll(key));
+  if (pinned.length || params.has("asOf")) {
+    const mode = dashboardFilter(params),
+      asOf = params.get("asOf");
+    if (
+      !view ||
+      pinned.length !== 1 ||
+      !mode ||
+      !asOf ||
+      params.getAll("asOf").length !== 1 ||
+      !Number.isFinite(Date.parse(asOf)) ||
+      new Date(asOf).toISOString() !== asOf ||
+      params.get("window") !== (mode === "open" ? "all" : "24h") ||
+      params.get("status") !== (mode === "received" ? "all" : "unresolved")
+    )
+      return false;
+  }
   return [...params.keys()].every(
     (key) =>
       key === "project" ||
@@ -97,7 +125,7 @@ function validParams(text: unknown, view?: SavedView): boolean {
         (viewFields.has(key) || (key === "query" && view.includeText))),
   );
 }
-function validView(view: SavedView): boolean {
+export function validView(view: SavedView): boolean {
   return (
     typeof view === "object" &&
     view !== null &&
@@ -285,11 +313,66 @@ function accountQueue(
   };
 }
 
+export function browserScopeKey(accountKey: string) {
+  return "sentrybox.browser-scope.v1." + accountKey;
+}
+export function browserScope(
+  accountKey: string,
+  proposed: string | null,
+): string | null {
+  try {
+    const key = browserScopeKey(accountKey),
+      raw = localStorage.getItem(key);
+    if (raw !== null) return raw && validParams(raw) ? raw : null;
+    const value = proposed && validParams(proposed) ? proposed : "";
+    localStorage.setItem(key, value);
+    return value || null;
+  } catch {
+    return null;
+  }
+}
+
 export function usePreferenceState(
   source: Source,
   account?: AccountPreferencePort,
 ) {
   const store = account ? "operator" : source;
+  const accountKey = account?.accountKey;
+  const library = useOperatorLibrary(account?.library);
+  const editLibrary = library.edit;
+  const libraryEnabled = library.enabled;
+  const shared = useRef(library.library);
+  shared.current = library.library;
+  const mergeLibrary = useCallback(
+    (value: Preferences): Preferences =>
+      libraryEnabled
+        ? {
+            ...value,
+            views: shared.current.views,
+            favourites: shared.current.favourites,
+          }
+        : value,
+    [libraryEnabled],
+  );
+  const [legacyViews] = useState<readonly SavedView[]>(() => {
+    if (!accountKey || !account?.browserStorage?.()) return [];
+    try {
+      const key = "sentrybox.browser-legacy-views.v1." + accountKey;
+      const tagged = localStorage.getItem(key);
+      if (tagged !== null) {
+        const candidate: unknown = JSON.parse(tagged);
+        return Array.isArray(candidate) && candidate.every(validView)
+          ? candidate
+          : [];
+      }
+      if (!account.legacyOwnerVerified) return [];
+      const previous = load("operator").prefs.views;
+      if (previous.length) localStorage.setItem(key, JSON.stringify(previous));
+      return previous;
+    } catch {
+      return [];
+    }
+  });
   const browserStorage = account?.browserStorage;
   const read = useCallback(
     (choices: AccountPrefs = defaults) => {
@@ -298,9 +381,16 @@ export function usePreferenceState(
           prefs: { ...defaults, ...accountValues(choices) },
           failed: true,
         };
-      return load(store, choices);
+      const local = load(store, choices);
+      if (accountKey)
+        local.prefs = {
+          ...local.prefs,
+          lastScope: browserScope(accountKey, choices.lastScope),
+        };
+      local.prefs = mergeLibrary(local.prefs);
+      return local;
     },
-    [store, browserStorage],
+    [store, browserStorage, accountKey, mergeLibrary],
   );
   const [{ prefs, failed }, setState] = useState(() =>
     read(account?.initial ?? defaults),
@@ -358,10 +448,24 @@ export function usePreferenceState(
         return false;
       }
       const next = { ...base, ...patch };
+      if (
+        libraryEnabled &&
+        (patch.views !== undefined || patch.favourites !== undefined)
+      ) {
+        if (!valid(next)) return false;
+        return editLibrary({
+          ...(patch.views !== undefined ? { views: patch.views } : {}),
+          ...(patch.favourites !== undefined
+            ? { favourites: patch.favourites }
+            : {}),
+        });
+      }
       const remote = store === "operator" && valid(next);
       if (remote) {
         const changes = accountFields.filter(
-          (field) => next[field] !== base[field],
+          (field) =>
+            (!accountKey || field !== "lastScope") &&
+            next[field] !== base[field],
         );
         queue.current?.enqueue(
           Object.fromEntries(changes.map((field) => [field, next[field]])),
@@ -372,8 +476,24 @@ export function usePreferenceState(
         Object.keys(patch).some(
           (key) => !accountFields.some((field) => field === key),
         );
+      let savedScope = true;
+      if (accountKey && patch.lastScope !== undefined && valid(next)) {
+        try {
+          localStorage.setItem(
+            browserScopeKey(accountKey),
+            next.lastScope ?? "",
+          );
+        } catch {
+          savedScope = false;
+        }
+      }
+      // Account-synchronised views never go into the legacy unscoped slot.
+      const persisted = libraryEnabled
+        ? { ...next, views: [], favourites: [] }
+        : next;
       const saved =
-        !localChange || (!latest.failed && savePreferences(store, next));
+        savedScope &&
+        (!localChange || (!latest.failed && savePreferences(store, persisted)));
       if (saved) {
         current.current = next;
         retainMarkers(pendingArchive.current, next.archive);
@@ -388,7 +508,7 @@ export function usePreferenceState(
       setState({ prefs: current.current, failed: latest.failed || !saved });
       return saved;
     },
-    [store, read],
+    [store, read, editLibrary, libraryEnabled, accountKey],
   );
   const cleanArchive = useCallback(
     (
@@ -465,7 +585,9 @@ export function usePreferenceState(
     };
   }, [prefs.theme, store]);
   return {
-    prefs,
+    prefs: mergeLibrary(prefs),
+    library,
+    legacyViews,
     failed,
     retryAccountSave: accountFailed ? () => queue.current?.retry() : undefined,
     change,

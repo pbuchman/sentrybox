@@ -69,7 +69,10 @@ export function allProjectCount(
   return total;
 }
 
-export function useProjectCatalogue(api: OperatorApi) {
+export function useProjectCatalogue(
+  api: OperatorApi,
+  pollMs = FOREGROUND_INTERVAL_MS,
+) {
   const [snapshot, setSnapshot] = useState<{
     api: OperatorApi;
     value: ProjectCatalogue | null;
@@ -83,7 +86,7 @@ export function useProjectCatalogue(api: OperatorApi) {
     let timer: ReturnType<typeof setTimeout> | undefined;
     let flight: AbortController | undefined;
     let queued = false;
-    let delay = FOREGROUND_INTERVAL_MS;
+    let delay = pollMs;
     const visible = (): boolean => document.visibilityState !== "hidden";
     function schedule(ms: number): void {
       clearTimeout(timer);
@@ -107,7 +110,7 @@ export function useProjectCatalogue(api: OperatorApi) {
           revision.current !== readingRevision
         )
           return;
-        delay = FOREGROUND_INTERVAL_MS;
+        delay = pollMs;
         setSnapshot((previous) =>
           previous.api === api &&
           !previous.unavailable &&
@@ -132,7 +135,7 @@ export function useProjectCatalogue(api: OperatorApi) {
       } finally {
         clearTimeout(timeout);
         flight = undefined;
-        schedule(queued ? 0 : delay);
+        if (queued || pollMs) schedule(queued ? 0 : delay);
       }
     }
     function refresh(): void {
@@ -158,7 +161,7 @@ export function useProjectCatalogue(api: OperatorApi) {
       document.removeEventListener("visibilitychange", onVisibility);
       requestRefresh.current = () => undefined;
     };
-  }, [api]);
+  }, [api, pollMs]);
 
   const mergeCreated = useCallback(
     (project: ProjectEntry): void => {

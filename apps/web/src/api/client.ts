@@ -1,3 +1,4 @@
+import { parseDashboard, type Dashboard } from "./dashboard.js";
 import {
   validValidator,
   historyPage,
@@ -238,6 +239,10 @@ export type IssueMutationResult =
 export type IngestState = "unknown" | "waiting" | "received";
 export interface OperatorApi {
   ingestState?(id: string, signal: AbortSignal): Promise<IngestState>;
+  getDashboard(
+    params: URLSearchParams,
+    signal: AbortSignal,
+  ): Promise<Dashboard>;
   operatorIssues(
     params: URLSearchParams,
     signal: AbortSignal,
@@ -365,6 +370,13 @@ export function createApiClient(
     return value;
   }
   return {
+    async getDashboard(params, signal) {
+      const query = new URLSearchParams(params);
+      return parseDashboard(
+        await readOperator("dashboard?" + query.toString(), signal),
+        query,
+      );
+    },
     async operatorIssues(params, signal) {
       const query = new URLSearchParams(params);
       return issuePage(

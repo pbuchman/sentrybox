@@ -1,3 +1,5 @@
+import { registerPreviewRoutes } from "./preview/routes.js";
+import { registerPushRoutes } from "./push/routes.js";
 import { randomUUID } from "node:crypto";
 import Fastify, { LogController, type FastifyInstance } from "fastify";
 import type { SecretStore } from "./secrets.js";
@@ -30,6 +32,8 @@ import type { OperationsContext } from "./operations.js";
 
 export interface PrivateAppOptions {
   readonly auth: AuthServices;
+  readonly pushEnabled?: boolean;
+  readonly previewDirectory?: string;
   readonly database: ErrorHubDatabase;
   readonly projectProvisioning?: ProjectProvisionAuthority;
   readonly operations: OperationsContext;
@@ -133,6 +137,16 @@ export function createPrivateApp(options: PrivateAppOptions): FastifyInstance {
     operations: options.operations,
     ...(options.secrets === undefined ? {} : { secrets: options.secrets }),
   });
+  if (options.auth.mode === "google")
+    registerPreviewRoutes(app, options.privateOrigin, options.previewDirectory);
+  if (options.auth.mode === "google")
+    registerPushRoutes(
+      app,
+      options.database,
+      options.auth.sessions,
+      options.pushEnabled === true,
+      now,
+    );
   registerOperatorRoutes(app, options.database, now);
   registerIssueRoutes(app, { database: options.database, now });
   registerEventRoutes(app, options.database, options.grafanaExploreUrl ?? null);

@@ -1,0 +1,6 @@
+packages: []
+
+overrides:
+  plist: 5.0.1
+
+  "@capacitor/cli>tar": 8.0.2

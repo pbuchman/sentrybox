@@ -21,6 +21,8 @@ import {
   dateProblem,
   statusProblem,
   viewParams,
+  dashboardFilter,
+  preserveDashboardWindow,
 } from "../issue-query.js";
 import { usePreferences } from "../preferences.js";
 import {
@@ -248,6 +250,7 @@ export function IssueList({
 
   const applyFilters = useCallback(
     (next: URLSearchParams): void => {
+      next = preserveDashboardWindow(new URLSearchParams(next));
       cancelBatch();
       setArchiveFailure(null);
       setNotice(null);
@@ -301,9 +304,10 @@ export function IssueList({
       ? "open"
       : (filters.get("status") as LocalView);
   const archive = useMemo(() => new Set(prefs.archive), [prefs.archive]);
+  const drilldown = dashboardFilter(filters);
   const visible = useMemo(
-    () => visibleRows(loaded, archive, view),
-    [loaded, archive, view],
+    () => (drilldown ? loaded : visibleRows(loaded, archive, view)),
+    [loaded, archive, view, drilldown],
   );
   const hiddenCount = loaded.filter(
     (row) => row.status === "unresolved" && archive.has(archiveKey(row)),
@@ -927,6 +931,14 @@ export function IssueList({
                 open={(next) => onNavigate("/?" + consoleQuery(next))}
               />
             </header>
+            {drilldown && (
+              <p role="status">
+                Dashboard filter: {drilldown}. Includes locally hidden groups.{" "}
+                <button type="button" className="button" onClick={clearFilters}>
+                  Leave dashboard filter
+                </button>
+              </p>
+            )}
             <FilterBar
               projects={projects}
               bounds={state ? { from: state.from, to: state.to } : undefined}

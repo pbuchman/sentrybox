@@ -132,3 +132,37 @@ export async function resolvedMarkers(
 export type ArchiveFailure = "storage" | "unverified";
 export const archiveCheckWarning =
   "Could not verify the local archive. Check the issue before changing it.";
+
+const androidArchiveKey = (account: string) =>
+  "sentrybox.android-archive.v1." + account;
+export function readAndroidArchive(account: string): readonly string[] {
+  try {
+    const raw: unknown = JSON.parse(
+      localStorage.getItem(androidArchiveKey(account)) ?? "[]",
+    );
+    return Array.isArray(raw)
+      ? raw
+          .filter(
+            (v: unknown): v is string =>
+              typeof v === "string" &&
+              /^[\w.-]+#[1-9]\d*@\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d(?:\.\d+)?Z\/\d+$/u.test(
+                v,
+              ),
+          )
+          .slice(-1024)
+      : [];
+  } catch {
+    return [];
+  }
+}
+export function saveAndroidArchive(account: string, keys: readonly string[]) {
+  try {
+    localStorage.setItem(
+      androidArchiveKey(account),
+      JSON.stringify(keys.slice(-1024)),
+    );
+    return true;
+  } catch {
+    return false;
+  }
+}

@@ -1,5 +1,6 @@
 import type { FastifyInstance } from "fastify";
 import type { ErrorHubDatabase } from "../storage/database.js";
+import { readDashboard } from "./operator-dashboard.js";
 import { readProjectCounts } from "./operator-aggregates.js";
 import { readOperatorPage } from "./operator-list.js";
 import { parseOperatorQuery, checkedQuery } from "./operator-query.js";
@@ -30,6 +31,19 @@ export function registerOperatorRoutes(
       return { v: 1, state };
     },
   );
+  app.get("/api/operator/dashboard", async (request) => {
+    const query = checkedQuery(request.query);
+    if (
+      Object.keys(query).some(
+        (key) => !["scope", "project", "environment"].includes(key),
+      )
+    )
+      throw badRequest("Dashboard accepts project scope and environment only");
+    return readDashboard(
+      db,
+      parseOperatorQuery({ ...query, window: "24h" }, now()),
+    );
+  });
   app.get("/api/operator/issues", async (request) =>
     readOperatorPage(db, parseOperatorQuery(request.query, now())),
   );

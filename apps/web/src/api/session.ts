@@ -81,6 +81,8 @@ export function createSessionFetch(onExpired: (reason: SessionEnd) => void) {
   const active = new AbortController();
   const invalidated = new AbortController();
   let viewer: Viewer | null = null;
+  let accountKey: string | null = null;
+  let legacyOwnerVerified = false;
   let preferences: AccountPrefs | null = null;
   let googleDocument = false;
   let browserStorage = false;
@@ -90,6 +92,8 @@ export function createSessionFetch(onExpired: (reason: SessionEnd) => void) {
     "abort",
     () => {
       viewer = null;
+      accountKey = null;
+      legacyOwnerVerified = false;
       preferences = null;
     },
     { once: true },
@@ -295,6 +299,13 @@ export function createSessionFetch(onExpired: (reason: SessionEnd) => void) {
           // an old snapshot over an operator's in-flight preference changes.
           if (!googleDocument && !active.signal.aborted) {
             browserStorage = !changed;
+            accountKey =
+              "accountKey" in session &&
+              typeof session.accountKey === "string" &&
+              /^[a-zA-Z0-9_-]{43}$/u.test(session.accountKey)
+                ? session.accountKey
+                : null;
+            legacyOwnerVerified = !changed && accountKey !== null;
             viewer = "viewer" in session ? parseViewer(session.viewer) : null;
             preferences =
               "preferences" in session
@@ -453,6 +464,8 @@ export function createSessionFetch(onExpired: (reason: SessionEnd) => void) {
   return Object.assign(request, {
     bootstrap,
     viewer: () => viewer,
+    accountKey: () => accountKey,
+    legacyOwnerVerified: () => legacyOwnerVerified,
     preferences: () => preferences,
     browserStorage: () =>
       browserStorage && !peerChecks.size && !active.signal.aborted,

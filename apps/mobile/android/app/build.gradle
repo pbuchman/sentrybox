@@ -1,0 +1,108 @@
+apply plugin: 'com.android.application'
+
+def pushEnabled = System.getenv('SENTRYBOX_FCM_ENABLED') == 'true'
+if (pushEnabled) {
+    if (!file('google-services.json').isFile()) throw new GradleException('Push-enabled build requires approved Firebase configuration')
+    apply plugin: 'com.google.gms.google-services'
+}
+
+
+def androidxAppCompatVersion = rootProject.ext.androidxAppCompatVersion
+def androidxCoordinatorLayoutVersion = rootProject.ext.androidxCoordinatorLayoutVersion
+def coreSplashScreenVersion = rootProject.ext.coreSplashScreenVersion
+def junitVersion = rootProject.ext.junitVersion
+def androidxJunitVersion = rootProject.ext.androidxJunitVersion
+def androidxEspressoCoreVersion = rootProject.ext.androidxEspressoCoreVersion
+
+// The private HTTPS origin is public configuration, never a credential.
+def operatorOrigin = providers.environmentVariable('SENTRYBOX_ANDROID_ORIGIN').orElse('').get()
+if (operatorOrigin && !(operatorOrigin ==~ /https:\/\/[a-z0-9](?:[a-z0-9.-]*[a-z0-9])?\.ts\.net(?::[1-9][0-9]{0,4})?/)) {
+    throw new GradleException('Expected a private Tailscale HTTPS origin')
+}
+
+def previewCatalog = providers.environmentVariable('SENTRYBOX_ANDROID_PREVIEW_CATALOG').orElse('').get()
+if (previewCatalog && (!operatorOrigin || previewCatalog != operatorOrigin + '/api/mobile/preview/index.json')) {
+    throw new GradleException('Expected the Preview catalog on the same private operator origin')
+}
+def versionLabel = providers.environmentVariable('SENTRYBOX_ANDROID_VERSION_NAME').orElse('0.1.0').get()
+def versionNumber = providers.environmentVariable('SENTRYBOX_ANDROID_VERSION_CODE').orElse('1').get()
+if (!(versionLabel ==~ /(0|[1-9][0-9]{0,5})\.(0|[1-9][0-9]{0,5})\.(0|[1-9][0-9]{0,5})/) ||
+    !(versionNumber ==~ /[1-9][0-9]{0,9}/) || versionNumber.toLong() > 2100000000L) {
+    throw new GradleException('Invalid SentryBox Android version')
+}
+def keyPath = System.getenv('SENTRYBOX_ANDROID_KEYSTORE')
+def storeSecret = System.getenv('SENTRYBOX_ANDROID_STORE_PASSWORD')
+def keyAliasName = System.getenv('SENTRYBOX_ANDROID_KEY_ALIAS')
+def keySecret = System.getenv('SENTRYBOX_ANDROID_KEY_PASSWORD')
+def signed = keyPath && new File(keyPath).isAbsolute() && file(keyPath).isFile() && storeSecret && keyAliasName && keySecret
+
+if (gradle.startParameter.taskNames.any { it.tokenize(':').last() in ['assembleRelease','packageRelease','bundleRelease'] } && (!signed || !operatorOrigin || !previewCatalog)) {
+    throw new GradleException('SentryBox Release requires approved signing, private origin and Preview configuration')
+}
+
+android {
+    namespace = "com.sentrybox.mobile"
+    compileSdk = rootProject.ext.compileSdkVersion
+    buildFeatures { buildConfig true }
+    compileOptions {
+        sourceCompatibility = JavaVersion.VERSION_21
+        targetCompatibility = JavaVersion.VERSION_21
+    }
+    defaultConfig {
+        applicationId "com.sentrybox.mobile"
+        minSdk = rootProject.ext.minSdkVersion
+        targetSdk = rootProject.ext.targetSdkVersion
+        buildConfigField 'boolean', 'PUSH_ENABLED', pushEnabled.toString()
+        buildConfigField 'String', 'UPDATE_CATALOG', '"' + previewCatalog + '"'
+        buildConfigField 'String', 'OPERATOR_ORIGIN', '"' + operatorOrigin + '"'
+        versionCode Integer.parseInt(versionNumber)
+        versionName versionLabel
+        testInstrumentationRunner "androidx.test.runner.AndroidJUnitRunner"
+        aaptOptions {
+             // Files and dirs to omit from the packaged assets dir, modified to accommodate modern web apps.
+             // Default: https://android.googlesource.com/platform/frameworks/base/+/282e181b58cf72b6ca770dc7ca5f91f135444502/tools/aapt/AaptAssets.cpp#61
+            ignoreAssetsPattern = '!.svn:!.git:!.ds_store:!*.scc:.*:!CVS:!thumbs.db:!picasa.ini:!*~'
+        }
+    }
+    signingConfigs {
+        if (signed) {
+            sentrybox {
+                storeFile = file(keyPath)
+                storePassword = storeSecret
+                keyAlias = keyAliasName
+                keyPassword = keySecret
+            }
+        }
+    }
+    buildTypes {
+        release {
+            if (signed) signingConfig = signingConfigs.sentrybox
+            minifyEnabled true
+            proguardFiles getDefaultProguardFile('proguard-android-optimize.txt'), 'proguard-rules.pro'
+        }
+    }
+}
+
+dependencies {
+    implementation fileTree(include: ['*.jar'], dir: 'libs')
+    implementation "androidx.appcompat:appcompat:$androidxAppCompatVersion"
+    implementation "androidx.coordinatorlayout:coordinatorlayout:$androidxCoordinatorLayoutVersion"
+    implementation "androidx.core:core-splashscreen:$coreSplashScreenVersion"
+    implementation project(':capacitor-android')
+    implementation 'com.google.firebase:firebase-messaging:26.0.3'
+    testImplementation "junit:junit:$junitVersion"
+    androidTestImplementation "androidx.test.ext:junit:$androidxJunitVersion"
+    androidTestImplementation "androidx.test.espresso:espresso-core:$androidxEspressoCoreVersion"
+}
+
+apply from: 'capacitor.build.gradle'
+
+tasks.configureEach {
+    if (name == 'packageRelease' || name == 'validateSigningRelease') {
+        doFirst {
+            if (!signed || !operatorOrigin || !previewCatalog) {
+                throw new GradleException('SentryBox Release requires approved signing, private origin and Preview configuration')
+            }
+        }
+    }
+}

@@ -49,10 +49,41 @@ const allowed = new Set([
   "sort",
   ...fields,
 ]);
+const dashboardKeys = ["attention", "activity", "dashboardOpen"] as const;
+export function dashboardFilter(params: URLSearchParams) {
+  const attention = params.get("attention");
+  if (attention === "created" || attention === "regressed") return attention;
+  if (params.get("activity") === "received") return "received";
+  if (params.get("dashboardOpen") === "1") return "open";
+  return null;
+}
+export function preserveDashboardWindow(params: URLSearchParams) {
+  const dashboard = dashboardFilter(params);
+  if (!dashboard) return params;
+  params.set("window", dashboard === "open" ? "all" : "24h");
+  params.set("status", dashboard === "received" ? "all" : "unresolved");
+  params.delete("from");
+  params.delete("to");
+  return params;
+}
+export function leaveDashboard(params: URLSearchParams) {
+  const next = new URLSearchParams(params);
+  for (const key of [...dashboardKeys, "asOf", "window", "from", "to"])
+    next.delete(key);
+  next.set("status", "unresolved");
+  return next;
+}
 export function viewParams(applied: URLSearchParams, includeText: boolean) {
   const next = new URLSearchParams();
   for (const [key, value] of applied) {
-    if (!allowed.has(key) || (key === "query" && !includeText)) continue;
+    const savedDashboard =
+      dashboardFilter(applied) &&
+      (key === "asOf" || dashboardKeys.some((field) => field === key));
+    if (
+      (!savedDashboard && !allowed.has(key)) ||
+      (key === "query" && !includeText)
+    )
+      continue;
     next.append(key, value);
   }
   return next;
@@ -78,7 +109,8 @@ export function consoleQuery(
 }
 
 export function operatorParams(applied: URLSearchParams, asOf?: string) {
-  const next = viewParams(applied, true);
+  const next = preserveDashboardWindow(viewParams(applied, true));
+  next.delete("dashboardOpen");
   // Never turn a repeated status into an unfiltered or single-status request.
   const statuses = next.getAll("status");
   if (statuses.length === 1) {
@@ -88,7 +120,7 @@ export function operatorParams(applied: URLSearchParams, asOf?: string) {
   // Interpret older two-ended links as custom without rewriting the browser URL.
   if (!next.has("window") && next.has("from") && next.has("to"))
     next.set("window", "custom");
-  if (asOf) next.set("asOf", asOf);
+  if (asOf && !next.has("asOf")) next.set("asOf", asOf);
   return next;
 }
 export function dateProblem(params: URLSearchParams): string | null {

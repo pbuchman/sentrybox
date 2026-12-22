@@ -1,3 +1,4 @@
+import { pruneAlertBatch } from "../push/queue.js";
 import type { ErrorHubDatabase } from "../storage/database.js";
 import type { OperationsContext } from "../operations.js";
 import {
@@ -300,6 +301,13 @@ export class RetentionSweeper {
         oldestEventReceivedAt: oldest,
       } = currentSample);
       this.#operations.storageSafety.markSuccess(now, removedEvents);
+      // Keep mobile metadata within the same physical budget without changing
+      // the ordering of event accounting and critical-safety publication.
+      pruneAlertBatch(
+        this.#database,
+        now.getTime(),
+        Math.max(this.#config.batchSize, 2048),
+      );
       this.#operations.metrics.recordRetention("success", removedEvents);
       return result(
         true,

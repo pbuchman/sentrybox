@@ -1,3 +1,4 @@
+import { recordAlert } from "../push/queue.js";
 import {
   decideManualReopen,
   decideOccurrence,
@@ -338,6 +339,7 @@ export class IssueRepository {
         this.currentWebhookDestination(input.projectId, environment),
       );
       outboxId = this.outbox.insert(transition, draft, event.receivedAt);
+      recordAlert(this.database, transition, event.receivedAt);
     }
 
     return {
