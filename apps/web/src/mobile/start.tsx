@@ -1,7 +1,8 @@
 import { useEffect, useRef, useState } from "react";
 import { createRoot } from "react-dom/client";
 import "./mobile.css";
-import { AccountGate, InitialProjects } from "./account.js";
+import { AccountGate } from "./account.js";
+import { MobileShell } from "./shell.js";
 import { mobileBridge } from "./transport.js";
 
 export function MobileStart({ probe }: { probe: () => Promise<void> }) {
@@ -57,7 +58,7 @@ export async function startMobile(root: HTMLElement): Promise<void> {
       <AccountGate
         bridge={bridge}
         renderOperator={(state) => (
-          <InitialProjects key={state.profile.accountKey} {...state} />
+          <MobileShell key={state.profile.accountKey} {...state} />
         )}
       />,
     );

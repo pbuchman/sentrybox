@@ -1,0 +1,317 @@
+import {
+  useEffect,
+  useLayoutEffect,
+  useRef,
+  useState,
+  type ReactNode,
+} from "react";
+import { useProjectCatalogue } from "../use-project-catalogue.js";
+import { useOperatorLibrary } from "../api/use-library.js";
+import { scopeLabel, type Scope } from "../project-scope.js";
+import type { OperatorContext } from "./account.js";
+import { Drawer } from "./drawer.js";
+import {
+  missingProjects,
+  readScope,
+  rememberScope,
+  writeScope,
+} from "./scope.js";
+import type { MobileRoute, ReturnPoint } from "./navigation.js";
+import type { ProjectEntry } from "../api/project-contract.js";
+
+const home: MobileRoute = { kind: "dashboard" };
+type Theme = "system" | "light" | "dark";
+function themeFor(key: string): Theme {
+  try {
+    const saved = localStorage.getItem(key);
+    if (saved === "light" || saved === "dark") return saved;
+  } catch {
+    /* device storage unavailable */
+  }
+  return "system";
+}
+export interface ScreenContext extends OperatorContext {
+  route: MobileRoute;
+  scope: Scope;
+  projects: readonly ProjectEntry[];
+  navigate(route: MobileRoute): void;
+  activateViews(
+    views: Parameters<ReturnType<typeof useOperatorLibrary>["edit"]>[0],
+  ): boolean;
+}
+export function MobileShell(
+  props: OperatorContext & {
+    renderScreen?: (context: ScreenContext) => ReactNode;
+    renderSettings?: (context: OperatorContext) => ReactNode;
+  },
+) {
+  const { profile, api, online } = props;
+  const account = profile.accountKey;
+  const themeKey = "sentrybox.android-theme.v1." + account;
+  const [theme, setTheme] = useState(() => themeFor(themeKey));
+  const [device, setDevice] = useState(() => readScope(account));
+  const [drawer, setDrawer] = useState(false);
+  const [route, setRoute] = useState<MobileRoute>(home);
+  const [message, setMessage] = useState("");
+  const [confirmAll, setConfirmAll] = useState(false);
+  const trail = useRef<ReturnPoint[]>([]);
+  const restore = useRef(0);
+  const menu = useRef<HTMLButtonElement>(null);
+  const catalogue = useProjectCatalogue(api, 0);
+  const library = useOperatorLibrary(props.library);
+  const items = catalogue.items ?? [];
+  const scope = device.active;
+  const available =
+    scope !== null &&
+    catalogue.items !== null &&
+    missingProjects(scope, items).length === 0;
+  const scopeName =
+    scope && available
+      ? scopeLabel({ scope, items, owner: null, reason: null })
+      : "Choose projects";
+
+  function select(scope: Scope) {
+    if (catalogue.items === null || missingProjects(scope, items).length)
+      return;
+    const next = rememberScope(device, scope);
+    if (!writeScope(account, next))
+      setMessage("This device could not save the selection.");
+    else setMessage("");
+    setDevice(next);
+    setDrawer(false);
+    trail.current = [];
+    restore.current = 0;
+    setRoute({ ...home });
+  }
+  function navigate(next: MobileRoute) {
+    trail.current.push({ route, scroll: window.scrollY });
+    restore.current = 0;
+    setDrawer(false);
+    setRoute(next);
+  }
+  function closeDrawer() {
+    setDrawer(false);
+    menu.current?.focus();
+  }
+  function back() {
+    if (drawer) {
+      closeDrawer();
+      return;
+    }
+    const previous = trail.current.pop();
+    if (previous) {
+      restore.current = previous.scroll;
+      setRoute(previous.route);
+    } else if (route.kind !== "dashboard") setRoute({ ...home });
+    else void props.native.exitToBackground?.();
+  }
+  useEffect(() => {
+    const subscription = props.native.addListener("back", back);
+    return () => {
+      void subscription.remove();
+    };
+  });
+  useLayoutEffect(() => {
+    if (!navigator.userAgent.includes("jsdom"))
+      window.scrollTo(0, restore.current);
+  }, [route]);
+  useLayoutEffect(() => {
+    document.documentElement.dataset.theme = theme;
+    return () => {
+      delete document.documentElement.dataset.theme;
+    };
+  }, [theme]);
+  const canEditLibrary =
+    online && library.ready && !library.busy && !library.draft;
+  function saveTheme(choice: Theme) {
+    setTheme(choice);
+    try {
+      localStorage.setItem(themeKey, choice);
+    } catch {
+      setMessage("This device could not save the theme.");
+    }
+  }
+  return (
+    <div className="sb-mobile sb-shell">
+      <header className="sb-top">
+        <button
+          className="sb-quiet"
+          ref={menu}
+          type="button"
+          aria-label="Open menu"
+          onClick={() => setDrawer(true)}
+        >
+          ☰
+        </button>
+        <strong>SentryBox</strong>
+        <span className="sb-scope-label">{scopeName}</span>
+      </header>
+      <main className="sb-screen">
+        {route.kind !== "dashboard" && (
+          <button type="button" className="sb-quiet sb-back" onClick={back}>
+            ← Back
+          </button>
+        )}
+        {message && <p role="status">{message}</p>}
+        {library.problem && (
+          <div role="status" className="sb-card">
+            <p>{library.problem}</p>
+            <button
+              type="button"
+              disabled={!online || library.busy}
+              onClick={library.retry}
+            >
+              {library.draft ? "Retry draft" : "Refresh"}
+            </button>
+            {library.draft && (
+              <button
+                type="button"
+                className="sb-quiet"
+                disabled={library.busy}
+                onClick={library.discard}
+              >
+                Discard draft
+              </button>
+            )}
+          </div>
+        )}
+        {route.kind === "settings" ? (
+          <section className="sb-card">
+            <h1>Settings</h1>
+            <p>{profile.email}</p>
+            <label>
+              Theme{" "}
+              <select
+                value={theme}
+                onChange={(event) => saveTheme(event.target.value as Theme)}
+              >
+                <option value="system">System</option>
+                <option value="light">Light</option>
+                <option value="dark">Dark</option>
+              </select>
+            </label>
+            {props.renderSettings?.(props)}
+            <div className="sb-actions">
+              <button type="button" onClick={() => void props.signOut(false)}>
+                Sign out
+              </button>
+              {confirmAll ? (
+                <>
+                  <button
+                    type="button"
+                    onClick={() => void props.signOut(true)}
+                  >
+                    Confirm sign out everywhere
+                  </button>
+                  <button
+                    type="button"
+                    className="sb-quiet"
+                    onClick={() => setConfirmAll(false)}
+                  >
+                    Cancel
+                  </button>
+                </>
+              ) : (
+                <button
+                  type="button"
+                  className="sb-quiet"
+                  onClick={() => setConfirmAll(true)}
+                >
+                  Sign out everywhere
+                </button>
+              )}
+            </div>
+          </section>
+        ) : route.kind === "views" ? (
+          <section>
+            <h1>Views</h1>
+            {library.ready && !library.library.views.length && (
+              <p>No saved views.</p>
+            )}
+            {library.library.views.map((view) => (
+              <div className="sb-card sb-actions" key={view.name}>
+                <button
+                  type="button"
+                  onClick={() =>
+                    navigate({ kind: "issues", params: view.params })
+                  }
+                >
+                  {view.name}
+                </button>
+                <button
+                  type="button"
+                  className="sb-quiet"
+                  disabled={!canEditLibrary}
+                  onClick={() =>
+                    library.edit({
+                      views: library.library.views.filter(
+                        (row) => row.name !== view.name,
+                      ),
+                    })
+                  }
+                >
+                  Remove view
+                </button>
+              </div>
+            ))}
+            <button
+              type="button"
+              className="sb-quiet"
+              onClick={() => void library.refresh()}
+            >
+              Refresh views
+            </button>
+          </section>
+        ) : catalogue.items === null ? (
+          <p role="status">
+            {catalogue.unavailable
+              ? "Projects unavailable. Open the menu to retry."
+              : "Checking projects…"}
+          </p>
+        ) : !scope || !available ? (
+          <p role="alert">
+            The saved project selection is unavailable. Reopen the menu and
+            choose a scope.
+          </p>
+        ) : props.renderScreen ? (
+          props.renderScreen({
+            ...props,
+            route,
+            scope,
+            projects: items,
+            navigate,
+            activateViews: library.edit,
+          })
+        ) : (
+          <section>
+            <h1>{route.kind === "dashboard" ? "Dashboard" : "Issues"}</h1>
+            <p>{scopeName}</p>
+          </section>
+        )}
+      </main>
+      {drawer && (
+        <Drawer
+          device={device}
+          projects={items}
+          email={profile.email}
+          favourites={library.library.favourites}
+          canFavourite={!!canEditLibrary}
+          favourite={(slug) =>
+            library.edit({
+              favourites: library.library.favourites.includes(slug)
+                ? library.library.favourites.filter((key) => key !== slug)
+                : [...library.library.favourites, slug],
+            })
+          }
+          place={select}
+          navigate={navigate}
+          close={closeDrawer}
+          refresh={() => {
+            catalogue.retry();
+            void library.refresh();
+          }}
+        />
+      )}
+    </div>
+  );
+}

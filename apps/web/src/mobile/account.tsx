@@ -10,6 +10,7 @@ import {
 export interface OperatorContext {
   api: OperatorApi;
   library: LibraryPort;
+  native: MobileBridge;
   profile: MobileProfile;
   online: boolean;
   lastReadAt: number | null;
@@ -215,6 +216,7 @@ export function AccountGate({
         {renderOperator({
           api,
           library,
+          native: bridge,
           profile: state.profile,
           online,
           lastReadAt,
@@ -260,37 +262,6 @@ export function AccountGate({
           )}
         </>
       )}
-    </main>
-  );
-}
-
-export function InitialProjects({ api, profile, signOut }: OperatorContext) {
-  const [projects, setProjects] = useState<string[] | null>(null);
-  useEffect(() => {
-    const controller = new AbortController();
-    void api.listProjects(controller.signal).then(
-      (result) => setProjects(result.items.map((item) => item.name)),
-      () => {},
-    );
-    return () => controller.abort();
-  }, [api]);
-  return (
-    <main className="sb-mobile">
-      <h1>SentryBox</h1>
-      <p>{profile.email}</p>
-      <h2>Projects</h2>
-      {projects ? (
-        <ul>
-          {projects.map((name, index) => (
-            <li key={index}>{name}</li>
-          ))}
-        </ul>
-      ) : (
-        <p role="status">Checking projects…</p>
-      )}
-      <button type="button" onClick={() => void signOut(false)}>
-        Sign out
-      </button>
     </main>
   );
 }

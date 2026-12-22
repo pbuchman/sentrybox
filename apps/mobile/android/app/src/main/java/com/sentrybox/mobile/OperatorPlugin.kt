@@ -38,6 +38,13 @@ class OperatorPlugin : Plugin() {
     private data class Reply(val status: Int, val body: String?, val headers: JSObject)
     private class BridgeError(val reason: String) : Exception()
 
+    internal fun deliverBack() { notifyListeners("back", JSObject()) }
+
+    @PluginMethod
+    fun exitToBackground(call: PluginCall) {
+        activity.runOnUiThread { activity.moveTaskToBack(true); call.resolve() }
+    }
+
     @PluginMethod
     fun probe(call: PluginCall) = work(call) {
         val result = exchange("/login", "GET", limit = 0)

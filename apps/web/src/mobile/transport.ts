@@ -10,6 +10,7 @@ export interface MobileReply {
 }
 export interface MobileBridge {
   probe(): Promise<void>;
+  exitToBackground?(): Promise<void>;
   signIn(): Promise<void>;
   cancelLogin(): Promise<void>;
   getSession(): Promise<{
