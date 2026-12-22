@@ -71,7 +71,7 @@ jobs:
           pnpm audit --audit-level=high
           node scripts/sync.mjs
           pnpm exec cap sync android
-          sdkmanager 'platforms;android-37.0' 'build-tools;36.0.0'
+          "${ANDROID_HOME:?Android SDK required}/cmdline-tools/latest/bin/sdkmanager" 'platforms;android-37.0' 'build-tools;36.0.0'
           (cd android && ./gradlew assembleRelease)
           mkdir -p "$RUNNER_TEMP/sentrybox-preview"
           candidate="$RUNNER_TEMP/sentrybox-preview/SentryBox-${SENTRYBOX_ANDROID_VERSION_NAME}-android.apk"

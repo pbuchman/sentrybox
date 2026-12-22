@@ -45,7 +45,7 @@ jobs:
           pnpm audit --audit-level=high
           node scripts/sync.mjs
           pnpm exec cap sync android
-          sdkmanager 'platforms;android-37.0' 'build-tools;36.0.0'
+          "${ANDROID_HOME:?Android SDK required}/cmdline-tools/latest/bin/sdkmanager" 'platforms;android-37.0' 'build-tools;36.0.0'
           cd android
           ./gradlew assembleDebug testDebugUnitTest lintDebug
       - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce
