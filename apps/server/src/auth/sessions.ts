@@ -1,3 +1,4 @@
+import { openMobilePush, type MobilePush } from "../push/subscriptions.js";
 import { createHash, createHmac, randomBytes } from "node:crypto";
 import { closeSync, lstatSync, openSync } from "node:fs";
 import { dirname } from "node:path";
@@ -30,6 +31,7 @@ type SessionType = "browser" | "mobile";
 
 export interface Sessions {
   readonly library: OperatorLibrary;
+  readonly push: MobilePush;
   issue(
     issuer: string,
     sub: string,
@@ -279,6 +281,7 @@ export function openSessions(path: string, now: () => number): Sessions {
 
     return {
       library: createOperatorLibrary(database),
+      push: openMobilePush(database, (id) => digestSessionId(id, "mobile")),
       issue: createSession,
       issueMobile: (issuer, sub, viewer) =>
         createSession(issuer, sub, viewer, undefined, "mobile"),

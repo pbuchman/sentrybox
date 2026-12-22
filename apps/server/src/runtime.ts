@@ -1,3 +1,4 @@
+import { dispatchDue, type PushSender } from "./push/dispatch.js";
 import { randomUUID } from "node:crypto";
 import { lookup } from "node:dns/promises";
 import type { AddressInfo } from "node:net";
@@ -48,6 +49,7 @@ export interface RuntimeShadowOptions {
 }
 
 export interface StartRuntimeOptions {
+  readonly mobilePushSender?: PushSender;
   readonly auth: AuthConfig;
   readonly databasePath: string;
   readonly projectProvisioning?: ProjectProvisionAuthority;
@@ -212,6 +214,8 @@ export async function startRuntime(
       allowedOrigins: options.allowedOrigins,
       publicIngestHosts: options.publicIngestHosts,
       grafanaExploreUrl: options.grafanaExploreUrl ?? null,
+      pushEnabled:
+        options.mobilePushSender !== undefined && auth.mode === "google",
       secrets: options.secrets,
     };
     privateApp = createPrivateApp({
@@ -255,6 +259,24 @@ export async function startRuntime(
         abortController.signal,
       ),
     );
+
+    if (auth.mode === "google" && options.mobilePushSender) {
+      const sender = options.mobilePushSender;
+      loops.push(
+        startLoop(
+          () =>
+            dispatchDue(
+              database,
+              auth.sessions.push,
+              new Date(),
+              sender,
+              abortController.signal,
+            ),
+          cadence.dispatchMs,
+          abortController.signal,
+        ),
+      );
+    }
 
     const close = createIdempotentClose(() =>
       closeRuntime(

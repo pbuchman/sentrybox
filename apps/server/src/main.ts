@@ -1,7 +1,12 @@
 import { fileURLToPath, pathToFileURL } from "node:url";
 import { dirname, resolve } from "node:path";
 import { loadAuth } from "./auth/config.js";
-import { loadPrivateOrigin, loadPublicServerConfig } from "./config.js";
+import { createFcmSender } from "./push/fcm.js";
+import {
+  loadMobilePushConfig,
+  loadPrivateOrigin,
+  loadPublicServerConfig,
+} from "./config.js";
 import { startRuntime } from "./runtime.js";
 import { loadProjectProvisionAuthority, loadSecretStore } from "./secrets.js";
 
@@ -19,7 +24,23 @@ export async function runMain(
   const requiredReferences = commaSeparated(
     environment.ERROR_HUB_REQUIRED_SECRET_REFERENCES ?? "",
   );
-  const secrets = loadSecretStore({ environment, requiredReferences });
+  const pushConfig = loadMobilePushConfig(environment);
+  if (pushConfig && auth.mode !== "google")
+    throw new Error(
+      "SentryBox FCM requires the private Google operator profile",
+    );
+  const secrets = loadSecretStore({
+    environment,
+    requiredReferences: [
+      ...new Set([
+        ...requiredReferences,
+        ...(pushConfig ? [pushConfig.credentialRef] : []),
+      ]),
+    ],
+  });
+  const mobilePushSender = pushConfig
+    ? createFcmSender(pushConfig, secrets)
+    : undefined;
   const publicIngestHosts = commaSeparated(
     environment.ERROR_HUB_PUBLIC_INGEST_HOSTS ?? "errors.intexuraos.cloud",
   );
@@ -28,6 +49,7 @@ export async function runMain(
     publicIngestHosts,
   );
   const runtime = await startRuntime({
+    ...(mobilePushSender ? { mobilePushSender } : {}),
     ...(projectProvisioning === undefined ? {} : { projectProvisioning }),
     auth,
     databasePath,

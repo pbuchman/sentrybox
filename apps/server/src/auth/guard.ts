@@ -44,6 +44,10 @@ declare module "fastify" {
   }
 }
 
+const mobileSessions = new WeakMap<FastifyRequest, string>();
+export const mobileSessionId = (request: FastifyRequest) =>
+  mobileSessions.get(request);
+
 const SESSION = "__Host-sentrybox";
 
 const ANONYMOUS = new Set([
@@ -252,6 +256,7 @@ export function installAuth(app: FastifyInstance, auth: AuthRuntime): void {
         if (listener !== "operator") return deny(reply, 403);
         authorizeMobile(request);
         ids.set(request, nativeToken);
+        mobileSessions.set(request, nativeToken);
         request.identity = human;
         request.mobileAuthenticated = true;
         delete request.headers.authorization;

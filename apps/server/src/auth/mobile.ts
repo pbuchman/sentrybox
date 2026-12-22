@@ -17,6 +17,8 @@ const json = /^application\/json(?:\s*;|$)/iu;
 const reads = new Set([
   "/auth/mobile/session",
   "/auth/library",
+  "/api/mobile/subscriptions",
+  "/api/mobile/alerts/:id",
   "/api/projects",
   "/api/operator/projects/:id/ingest-state",
   "/api/operator/issues",
@@ -45,7 +47,13 @@ export function authorizeMobile(request: FastifyRequest): void {
     !route ||
     !(
       (request.method === "POST" && writes.has(route)) ||
-      (request.method === "PUT" && route === "/auth/library")
+      (request.method === "PUT" &&
+        [
+          "/auth/library",
+          "/api/mobile/subscriptions",
+          "/api/mobile/device",
+        ].includes(route)) ||
+      (request.method === "DELETE" && route === "/api/mobile/device")
     )
   ) {
     throw new PrivateApiError(403, "forbidden", "Access denied");
