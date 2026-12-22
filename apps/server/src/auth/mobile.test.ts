@@ -537,3 +537,27 @@ it("isolates internet operators from machine and operational routes", async () =
     expect(await get(path, browser)).toBe(404);
   }
 });
+
+it("bounds public sign-in per client without blocking session checks", async () => {
+  const { options } = setup();
+  const app = createPrivateApp({
+    ...options,
+    internetOperator: true,
+    privateOrigin: new URL(INTERNET_ORIGIN),
+  });
+  callbacks.push(() => app.close());
+  const get = (url: string, ip = "192.0.2.1") =>
+    app.inject({
+      url,
+      headers: { host: new URL(INTERNET_ORIGIN).host, "cf-connecting-ip": ip },
+    });
+  for (let n = 0; n < 20; n++)
+    expect((await get("/auth/mobile/start")).statusCode).not.toBe(429);
+  const limited = await get("/auth/google/start?next=/");
+  expect(limited.statusCode).toBe(429);
+  expect(Number(limited.headers["retry-after"])).toBeGreaterThan(0);
+  expect((await get("/auth/mobile/session")).statusCode).toBe(401);
+  expect((await get("/auth/mobile/start", "192.0.2.2")).statusCode).not.toBe(
+    429,
+  );
+});

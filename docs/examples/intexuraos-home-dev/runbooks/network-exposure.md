@@ -47,7 +47,11 @@ remain on their existing listeners. Do not change `ERROR_HUB_PRIVATE_ORIGIN`.
 4. Only after explicit publication approval, configure the existing Home Dev
    tunnel with the additional hostname `sentrybox.intexuraos.cloud` routed to
    `http://localhost:80`. Preserve Host, redirect HTTP to HTTPS at the edge,
-   bypass cache for the entire hostname and rate-limit sign-in attempts.
+   bypass cache for the entire hostname and preserve Cloudflare's CF-Connecting-IP.
+   The Internet listener limits sign-in (start, callback and exchange) to
+   20 requests per client and 500 total per 10-second window per process.
+   Keep the SDK envelope rule separate. Verify HTTP 429 and Retry-After
+   in the server tests before publication.
    Keep callback queries, cookies and authorization headers out of logs.
    Do not route directly to 8141 or 8142.
 5. Confirm the anonymous and authenticated acceptance checks over Wi-Fi and
