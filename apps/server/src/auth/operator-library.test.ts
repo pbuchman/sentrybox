@@ -68,12 +68,45 @@ it("two_clients_one_library", async () => {
     };
     expect((await put(web, proposed)).statusCode).toBe(200);
     expect((await get(mobile)).json()).toEqual({ ...proposed, revision: 1 });
+    const pinnedViews = [
+      {
+        name: "A exact regression",
+        params:
+          "project=A&environment=prod&window=24h&status=unresolved&attention=regressed&asOf=2026-12-22T12%3A00%3A00.000Z",
+        includeText: false,
+      },
+      {
+        name: "Received",
+        params:
+          "scope=all&window=24h&status=all&activity=received&asOf=2026-12-22T12%3A00%3A00.000Z",
+        includeText: false,
+      },
+      {
+        name: "Open count",
+        params:
+          "project=A&window=all&status=unresolved&dashboardOpen=1&asOf=2026-12-22T12%3A00%3A00.000Z",
+        includeText: false,
+      },
+    ];
+    const isolated = await get(other);
+    expect(isolated.statusCode).toBe(200);
+    const pinned = await put(other, {
+      revision: 0,
+      views: pinnedViews,
+      favourites: [],
+    });
+    expect(pinned.statusCode).toBe(200);
+    const otherWebCookie =
+      "__Host-sentrybox=" + sessions.issue("issuer", "account-b", viewer);
+    expect((await get({ host, cookie: otherWebCookie })).json().views).toEqual(
+      pinnedViews,
+    );
     const staleWrite = await put(mobile, { ...proposed, favourites: ["B"] });
     expect(staleWrite.statusCode).toBe(409);
     expect(staleWrite.json()).toEqual({ ...proposed, revision: 1 });
     expect((await get(other)).json()).toEqual({
-      revision: 0,
-      views: [],
+      revision: 1,
+      views: pinnedViews,
       favourites: [],
     });
     expect(

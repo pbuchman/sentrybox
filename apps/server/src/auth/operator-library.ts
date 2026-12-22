@@ -22,6 +22,10 @@ const slug = /^[a-zA-Z0-9._-]{1,128}$/u;
 const forbidden = /[\p{Cc}\p{Bidi_Control}]/u;
 const fields = new Set([
   "status",
+  "attention",
+  "activity",
+  "dashboardOpen",
+  "asOf",
   "window",
   "from",
   "to",
@@ -67,6 +71,32 @@ function isView(value: unknown): value is SavedView {
         : scope !== "set" || projects.length < 2 || projects.length > 20
   )
     return false;
+  const attention = params.get("attention"),
+    activity = params.get("activity"),
+    open = params.get("dashboardOpen"),
+    asOf = params.get("asOf");
+  const markers = ["attention", "activity", "dashboardOpen"].flatMap((key) =>
+    params.getAll(key),
+  );
+  if (markers.length || asOf !== null) {
+    if (
+      markers.length !== 1 ||
+      (attention !== null &&
+        attention !== "created" &&
+        attention !== "regressed") ||
+      (activity !== null && activity !== "received") ||
+      (open !== null && open !== "1") ||
+      !asOf ||
+      params.getAll("asOf").length !== 1 ||
+      !Number.isFinite(Date.parse(asOf)) ||
+      new Date(asOf).toISOString() !== asOf ||
+      params.get("window") !== (open ? "all" : "24h") ||
+      params.get("status") !== (activity ? "all" : "unresolved") ||
+      params.has("from") ||
+      params.has("to")
+    )
+      return false;
+  }
   for (const [key, field] of params) {
     if (forbidden.test(field) || field.length > 1024) return false;
     if (key === "project" || key === "scope") continue;

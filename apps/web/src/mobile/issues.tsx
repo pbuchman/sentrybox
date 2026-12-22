@@ -4,6 +4,9 @@ import type { OperatorApi } from "../api/client.js";
 import type { IssuePage, OperatorRow } from "../api/operator-contract.js";
 import type { LibraryPatch } from "../api/use-library.js";
 import {
+  dashboardFilter,
+  preserveDashboardWindow,
+  leaveDashboard,
   dateProblem,
   fields,
   operatorParams,
@@ -52,8 +55,6 @@ export function IssuesScreen({
     async (signal: AbortSignal) => {
       const raw = new URLSearchParams(key);
       const query = operatorParams(raw, raw.get("asOf") ?? undefined);
-      for (const attr of ["attention", "activity"])
-        if (raw.has(attr)) query.set(attr, raw.get(attr)!);
       const first = await api.operatorIssues(query, signal);
       const desired = Math.max(
         depth,
@@ -90,10 +91,7 @@ export function IssuesScreen({
   useEffect(() => {
     if (page) onLoaded?.();
   }, [page, onLoaded]);
-  const metric =
-    params.get("attention") ??
-    params.get("activity") ??
-    (params.has("dashboardOpen") ? "open" : null);
+  const metric = dashboardFilter(params);
   const showHidden =
     metric !== null ||
     params.get("status") === "all" ||
@@ -113,10 +111,8 @@ export function IssuesScreen({
       next.delete("from");
       next.delete("to");
     }
-    next.delete("asOf");
-    next.delete("activity");
-    next.delete("attention");
-    next.delete("dashboardOpen");
+    if (!metric) next.delete("asOf");
+    else preserveDashboardWindow(next);
     const bad = dateProblem(next);
     if (bad) {
       setMessage(bad);
@@ -157,8 +153,6 @@ export function IssuesScreen({
   function more() {
     if (!page?.nextCursor) return;
     const next = operatorParams(params, page.asOf);
-    for (const field of ["attention", "activity"])
-      if (params.has(field)) next.set(field, params.get(field)!);
     next.set("cursor", page.nextCursor);
     void result.refresh(async (signal) => {
       const extra = await api.operatorIssues(next, signal);
@@ -217,16 +211,30 @@ export function IssuesScreen({
         </button>
       </div>
       {metric && (
-        <p>
-          {metric === "received"
-            ? "Groups with occurrences received in this 24-hour window, including resolved groups."
-            : metric === "created"
-              ? "Open groups first created in this 24-hour window."
-              : metric === "open"
-                ? "All open groups in the current selection."
-                : "Open groups that regressed in this 24-hour window."}{" "}
-          Locally hidden groups are included.
-        </p>
+        <div>
+          <p>
+            {metric === "received"
+              ? "Groups with occurrences received in this 24-hour window, including resolved groups."
+              : metric === "created"
+                ? "Open groups first created in this 24-hour window."
+                : metric === "open"
+                  ? "All open groups in the current selection."
+                  : "Open groups that regressed in this 24-hour window."}{" "}
+            Locally hidden groups are included.
+          </p>
+          <button
+            type="button"
+            className="sb-quiet"
+            onClick={() =>
+              replace({
+                kind: "issues",
+                params: leaveDashboard(params).toString(),
+              })
+            }
+          >
+            Leave dashboard filter
+          </button>
+        </div>
       )}
       <form
         className="sb-card sb-filters"
@@ -247,6 +255,7 @@ export function IssuesScreen({
         <label>
           Status
           <select
+            disabled={metric !== null}
             value={fieldsDraft.get("status") ?? "unresolved"}
             onChange={(event) => update("status", event.target.value)}
           >
@@ -259,6 +268,7 @@ export function IssuesScreen({
         <label>
           Period
           <select
+            disabled={metric !== null}
             value={fieldsDraft.get("window") ?? "all"}
             onChange={(event) => update("window", event.target.value)}
           >

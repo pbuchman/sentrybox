@@ -9,6 +9,7 @@ import {
 import { useOperatorLibrary } from "./api/use-library.js";
 import type { LibraryPort } from "./api/library.js";
 import type { OperatorApi } from "./api/client.js";
+import { dashboardFilter } from "./issue-query.js";
 import { scopeParams, storedScope } from "./project-scope.js";
 import {
   pruneArchive,
@@ -65,6 +66,10 @@ const defaults: Preferences = {
 const slug = /^[a-zA-Z0-9._-]{1,128}$/u;
 const viewFields = new Set([
   "status",
+  "attention",
+  "activity",
+  "dashboardOpen",
+  "asOf",
   "window",
   "from",
   "to",
@@ -94,6 +99,24 @@ function validParams(text: unknown, view?: SavedView): boolean {
         : scope !== "set" || projects.length < 2 || projects.length > 20
   )
     return false;
+  const dashboardKeys = ["attention", "activity", "dashboardOpen"];
+  const pinned = dashboardKeys.flatMap((key) => params.getAll(key));
+  if (pinned.length || params.has("asOf")) {
+    const mode = dashboardFilter(params),
+      asOf = params.get("asOf");
+    if (
+      !view ||
+      pinned.length !== 1 ||
+      !mode ||
+      !asOf ||
+      params.getAll("asOf").length !== 1 ||
+      !Number.isFinite(Date.parse(asOf)) ||
+      new Date(asOf).toISOString() !== asOf ||
+      params.get("window") !== (mode === "open" ? "all" : "24h") ||
+      params.get("status") !== (mode === "received" ? "all" : "unresolved")
+    )
+      return false;
+  }
   return [...params.keys()].every(
     (key) =>
       key === "project" ||
