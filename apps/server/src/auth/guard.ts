@@ -1,4 +1,6 @@
 import { createHmac, randomBytes, timingSafeEqual } from "node:crypto";
+import { isIP } from "node:net";
+import { FixedWindowRateLimiter } from "../ingest/rate-limit.js";
 import type { FastifyInstance, FastifyReply, FastifyRequest } from "fastify";
 import {
   consoleDestination,
@@ -227,6 +229,34 @@ export function installAuth(app: FastifyInstance, auth: AuthRuntime): void {
     return;
   }
   if (auth.mode !== "google") throw new Error("Missing authentication profile");
+  if (auth.internetOperator) {
+    // The public tunnel sets CF-Connecting-IP. Keep a separate ceiling even
+    // when client addresses change or the header is unavailable.
+    const perClient = new FixedWindowRateLimiter(20, 10_000);
+    const total = new FixedWindowRateLimiter(500, 10_000);
+    const signIn = new Set([
+      "/auth/google/start",
+      "/auth/google/callback",
+      "/auth/mobile/start",
+      "/auth/mobile/exchange",
+    ]);
+    app.addHook("onRequest", async (request, reply) => {
+      if (!signIn.has(request.routeOptions.url ?? "")) return;
+      const ip = request.headers["cf-connecting-ip"];
+      const client = typeof ip === "string" && isIP(ip) ? ip : request.ip;
+      const now = Date.now();
+      const local = perClient.consume(client, now);
+      const decision = local.allowed ? total.consume("all", now) : local;
+      if (!decision.allowed)
+        return reply
+          .code(429)
+          .header("Retry-After", decision.retryAfterSeconds)
+          .header("Cache-Control", "no-store")
+          .send({
+            error: { code: "rate_limited", message: "Try again later" },
+          });
+    });
+  }
   const { sessions, google, registry, listener, origin } = auth;
   // A fresh in-memory key derives the same unpredictable token in every tab.
   // No session IDs or per-session CSRF state accumulate after expiry.
