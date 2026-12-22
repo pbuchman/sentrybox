@@ -4,4 +4,5 @@
     <string name="title_activity_main">SentryBox</string>
     <string name="package_name">com.sentrybox.mobile</string>
     <string name="custom_url_scheme">com.sentrybox.mobile</string>
+    <string name="update_webview">SentryBox needs a newer browser component. Update or enable Android System WebView or Chrome, then reopen SentryBox.</string>
 </resources>
