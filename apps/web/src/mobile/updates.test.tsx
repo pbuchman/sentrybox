@@ -26,7 +26,8 @@ it("check does not download and download does not open the installer", async () 
       }}
     />,
   );
-  expect(await screen.findByText(/0\.1\.1 available/u)).toBeTruthy();
+  expect(await screen.findByText("0.1.1 available")).toBeTruthy();
+  fireEvent.click(screen.getByText("Updates"));
   expect(downloadUpdate).not.toHaveBeenCalled();
   expect(installUpdate).not.toHaveBeenCalled();
   fireEvent.click(screen.getByRole("button", { name: "Download update" }));

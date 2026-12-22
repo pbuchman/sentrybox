@@ -1,3 +1,5 @@
+import { isProduction } from "./environment.js";
+import { SettingTitle } from "./settings-row.js";
 import { useCallback, useEffect, useRef, useState } from "react";
 import type { MobileRoute } from "./navigation.js";
 import { validTarget, type EventTargetRef } from "./targets.js";
@@ -15,9 +17,7 @@ interface Settings {
 const uuid = /^[a-zA-Z0-9-]{36}$/u;
 const key = (pair: Pair) => JSON.stringify([pair.project, pair.environment]);
 export const proposeSubscriptions = (available: readonly Pair[]) =>
-  available.filter((pair) =>
-    ["prod", "production"].includes(pair.environment.toLowerCase()),
-  );
+  available.filter((pair) => isProduction(pair.environment));
 
 export async function openAlert(
   fetch: typeof globalThis.fetch,
@@ -93,8 +93,13 @@ export function Notifications({
   native,
   fetch,
   online,
+  projects,
 }: {
-  native: MobileBridge;
+  projects: readonly { name: string; slug: string }[];
+  native: Pick<
+    MobileBridge,
+    "pushStatus" | "notificationSettings" | "configurePush"
+  >;
   fetch: typeof globalThis.fetch;
   online: boolean;
 }) {
@@ -144,6 +149,7 @@ export function Notifications({
     };
   }, [refresh]);
   function toggle(pair: Pair) {
+    setMessage("");
     setDraft((previous) =>
       previous.some((row) => key(row) === key(pair))
         ? previous.filter((row) => key(row) !== key(pair))
@@ -188,13 +194,41 @@ export function Notifications({
   const canEdit = Boolean(
     state?.enabled && status?.configured && status.supported && online,
   );
+  const groups = new Map<string, Pair[]>();
+  for (const pair of state?.available ?? []) {
+    const group = groups.get(pair.project) ?? [];
+    group.push(pair);
+    groups.set(pair.project, group);
+  }
+  const production = proposeSubscriptions(state?.available ?? []);
+  const selected = new Set(draft.map(key));
+  const changed =
+    state &&
+    (selected.size !== state.selected.length ||
+      state.selected.some((pair) => !selected.has(key(pair))));
+  function description() {
+    if (!status || !state) return message ? "Unavailable" : "Checking…";
+    if (!state.enabled || !status.configured || !status.supported)
+      return "Unavailable";
+    if (!status.allowed) return "Blocked by Android";
+    if (!status.registered || !state.selected.length)
+      return "Off on this device";
+    const count = state.selected.length;
+    return "On · " + count + (count === 1 ? " environment" : " environments");
+  }
   return (
-    <section className="sb-card">
-      <h2>Notifications</h2>
-      <p>
-        New groups and regressions only. These choices do not depend on the
-        project screen you are viewing.
-      </p>
+    <details
+      onToggle={(event) => {
+        if (!event.currentTarget.open) setConfirm(false);
+      }}
+    >
+      <summary>
+        <SettingTitle
+          icon="alerts"
+          title="Notifications"
+          description={changed ? "Unsaved changes" : description()}
+        />
+      </summary>
       {!status || !state ? (
         <p>{message || "Checking notification availability…"}</p>
       ) : !state.enabled || !status.configured ? (
@@ -204,12 +238,109 @@ export function Notifications({
       ) : (
         <>
           <p>
-            {status.registered && status.allowed
-              ? "Registered on this device."
-              : status.allowed
-                ? "Android permission allowed; not registered yet."
-                : "Android notifications are blocked."}
+            Get alerts for new and reopened issues. These choices apply across
+            devices, independently of dashboard filters.
           </p>
+          {!online && <p role="status">Reconnect to edit notifications.</p>}
+          <fieldset
+            disabled={!canEdit || busy || confirm}
+            className="sb-subscriptions"
+          >
+            <legend>Environments</legend>
+            {production.length > 0 && (
+              <button
+                type="button"
+                className="sb-quiet"
+                onClick={() => {
+                  setMessage("");
+                  setDraft(production);
+                }}
+              >
+                Select production only
+              </button>
+            )}
+            {!groups.size && <p>No environments available yet.</p>}
+            {Array.from(groups, ([slug, pairs]) => {
+              const name =
+                projects.find((project) => project.slug === slug)?.name || slug;
+              return (
+                <div key={slug} className="sb-env-choice">
+                  <strong>{name}</strong>
+                  {pairs.map((pair) => (
+                    <label key={key(pair)}>
+                      <input
+                        type="checkbox"
+                        aria-label={name + " · " + pair.environment}
+                        checked={selected.has(key(pair))}
+                        onChange={() => toggle(pair)}
+                      />
+                      {pair.environment}
+                    </label>
+                  ))}
+                </div>
+              );
+            })}
+          </fieldset>
+          <div
+            className={
+              "sb-notification-save" + (changed || confirm ? " is-pending" : "")
+            }
+          >
+            {confirm ? (
+              <div
+                className="sb-actions"
+                role="alertdialog"
+                aria-label="Confirm notification changes"
+              >
+                <p>
+                  {draft.length ? (
+                    <>
+                      Enable alerts on this device for {draft.length} selected{" "}
+                      {draft.length === 1 ? "environment" : "environments"}?
+                    </>
+                  ) : (
+                    "Clear subscriptions and stop alerts on all your devices?"
+                  )}
+                </p>
+                <button
+                  type="button"
+                  disabled={!canEdit || busy}
+                  onClick={() => void save(true)}
+                >
+                  {draft.length ? "Confirm notifications" : "Confirm removal"}
+                </button>
+                <button
+                  type="button"
+                  className="sb-quiet"
+                  onClick={() => setConfirm(false)}
+                >
+                  Cancel
+                </button>
+              </div>
+            ) : (
+              <>
+                {changed && (
+                  <span role="status">
+                    {busy ? "Saving…" : "Unsaved changes"}
+                  </span>
+                )}
+                <button
+                  type="button"
+                  disabled={!canEdit || busy || (!draft.length && !changed)}
+                  onClick={() =>
+                    status.optedIn && draft.length
+                      ? void save(true)
+                      : setConfirm(true)
+                  }
+                >
+                  {!draft.length && changed
+                    ? "Clear all subscriptions"
+                    : "Save notification choices"}
+                </button>
+              </>
+            )}
+            {message && <p role="status">{message}</p>}
+          </div>
           <div className="sb-actions">
             <button
               type="button"
@@ -222,65 +353,15 @@ export function Notifications({
               <button
                 type="button"
                 className="sb-quiet"
-                disabled={busy || !online}
+                disabled={busy || !online || confirm || Boolean(changed)}
                 onClick={() => void save(false)}
               >
                 Disable on this device
               </button>
             )}
           </div>
-          <fieldset disabled={!canEdit || busy}>
-            <legend>Project and environment</legend>
-            <button
-              type="button"
-              className="sb-quiet"
-              onClick={() => setDraft(proposeSubscriptions(state.available))}
-            >
-              Select production labels
-            </button>
-            {state.available.map((pair) => (
-              <label key={key(pair)} className="sb-project-item">
-                <input
-                  type="checkbox"
-                  checked={draft.some((row) => key(row) === key(pair))}
-                  onChange={() => toggle(pair)}
-                />
-                {pair.project} · {pair.environment}
-              </label>
-            ))}
-          </fieldset>
-          {confirm ? (
-            <div role="alertdialog" aria-label="Enable notifications">
-              <p>Confirm notifications for {draft.length} selected pairs.</p>
-              <button
-                type="button"
-                disabled={!canEdit || busy}
-                onClick={() => void save(true)}
-              >
-                Confirm notifications
-              </button>
-              <button
-                type="button"
-                className="sb-quiet"
-                onClick={() => setConfirm(false)}
-              >
-                Cancel
-              </button>
-            </div>
-          ) : (
-            <button
-              type="button"
-              disabled={!canEdit || busy}
-              onClick={() =>
-                status.optedIn ? void save(true) : setConfirm(true)
-              }
-            >
-              Save notification choices
-            </button>
-          )}
         </>
       )}
-      {message && state && <p role="status">{message}</p>}
-    </section>
+    </details>
   );
 }

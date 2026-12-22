@@ -1,4 +1,7 @@
+import { Environment } from "./environment.js";
+import { Glyph } from "./glyph.js";
 import { useCallback, useEffect, useRef, useState } from "react";
+import "./issues.css";
 import { archiveKey } from "../local-archive.js";
 import type { OperatorApi } from "../api/client.js";
 import type { IssuePage, OperatorRow } from "../api/operator-contract.js";
@@ -8,6 +11,7 @@ import {
   preserveDashboardWindow,
   leaveDashboard,
   dateProblem,
+  facetText,
   fields,
   operatorParams,
   viewParams,
@@ -43,6 +47,7 @@ export function IssuesScreen({
   const key = params.toString();
   const pageCache = useRef<{ key: string; page: IssuePage } | null>(null);
   const [fieldsDraft, setDraft] = useState(() => new URLSearchParams(key));
+  const [panel, setPanel] = useState<"filters" | "save" | null>(null);
   const [name, setName] = useState("");
   const [includeText, setIncludeText] = useState(false);
   const [message, setMessage] = useState("");
@@ -119,6 +124,7 @@ export function IssuesScreen({
       return;
     }
     setMessage("");
+    setPanel(null);
     replace({ kind: "issues", params: next.toString() });
   }
   function save() {
@@ -148,6 +154,7 @@ export function IssuesScreen({
     }
     setName("");
     setIncludeText(false);
+    setPanel(null);
     setMessage("View submitted.");
   }
   function more() {
@@ -197,34 +204,112 @@ export function IssuesScreen({
       ? locallyHidden(row)
       : showHidden || !locallyHidden(row),
   );
+  function toggle(next: "filters" | "save") {
+    setMessage("");
+    setPanel(panel === next ? null : next);
+  }
+  const status = params.get("status");
+  const period = operatorParams(params).get("window") ?? "all";
+  const pinnedAt = params.get("asOf");
+  const facetLabel = (field: string, value: string) =>
+    field === "service" || field === "release" ? facetText(value) : value;
+  const selection = [
+    metric === "received"
+      ? "All activity"
+      : metric === "created"
+        ? "New issues"
+        : metric === "regressed"
+          ? "Regressions"
+          : status === "resolved"
+            ? "Resolved"
+            : status === "all"
+              ? "All issues"
+              : status === "archived"
+                ? "Hidden here"
+                : "Open",
+    period === "all"
+      ? "All time"
+      : period === "custom"
+        ? [params.get("from"), params.get("to")].join(" – ")
+        : "Last " + period,
+    ...fields.map((field) => facetLabel(field, params.get(field) ?? "")),
+    params.get("query"),
+  ]
+    .filter(Boolean)
+    .join(" · ");
   return (
-    <section {...interaction}>
+    <section className="sb-triage" {...interaction}>
       <div className="sb-section-heading">
         <h1>Issues</h1>
         <button
           type="button"
-          className="sb-quiet"
+          className="sb-quiet sb-icon"
+          aria-label="Refresh"
           disabled={result.busy}
           onClick={() => void result.refresh()}
         >
-          Refresh
+          <Glyph name="refresh" />
         </button>
       </div>
+      <div className="sb-tool-row">
+        <button
+          type="button"
+          className="sb-quiet"
+          aria-expanded={panel === "filters"}
+          onClick={() => toggle("filters")}
+        >
+          <svg
+            width="18"
+            height="18"
+            viewBox="0 0 24 24"
+            fill="none"
+            stroke="currentColor"
+            strokeWidth="2"
+            aria-hidden="true"
+          >
+            <path d="M2 7h5m5 0h10M2 17h10m5 0h5" />
+            <circle cx="9.5" cy="7" r="2.5" />
+            <circle cx="14.5" cy="17" r="2.5" />
+          </svg>
+          Filters
+        </button>
+        <button
+          type="button"
+          className="sb-quiet"
+          aria-expanded={panel === "save"}
+          onClick={() => toggle("save")}
+        >
+          <svg
+            width="18"
+            height="18"
+            viewBox="0 0 24 24"
+            fill="none"
+            stroke="currentColor"
+            strokeWidth="2"
+            aria-hidden="true"
+          >
+            <path d="M5 3h14v18l-7-5-7 5z" />
+          </svg>
+          Save this view
+        </button>
+      </div>
+      <p className="sb-selection">
+        <span>{selection}</span>
+        {pinnedAt && (
+          <span>Through {pinnedAt.slice(0, 16).replace("T", " ")} UTC</span>
+        )}
+      </p>
       {metric && (
-        <div>
-          <p>
+        <div className="sb-metric-context">
+          <span>
             {metric === "received"
-              ? "Groups with occurrences received in this 24-hour window, including resolved groups."
-              : metric === "created"
-                ? "Open groups first created in this 24-hour window."
-                : metric === "open"
-                  ? "All open groups in the current selection."
-                  : "Open groups that regressed in this 24-hour window."}{" "}
-            Locally hidden groups are included.
-          </p>
+              ? "Includes resolved and hidden issues."
+              : "Includes hidden issues."}
+          </span>
           <button
             type="button"
             className="sb-quiet"
+            aria-label="Leave dashboard filter"
             onClick={() =>
               replace({
                 kind: "issues",
@@ -232,122 +317,125 @@ export function IssuesScreen({
               })
             }
           >
-            Leave dashboard filter
+            Clear metric
           </button>
         </div>
       )}
-      <form
-        className="sb-card sb-filters"
-        onSubmit={(event) => {
-          event.preventDefault();
-          apply();
-        }}
-      >
-        <label>
-          Search
-          <input
-            type="search"
-            value={fieldsDraft.get("query") ?? ""}
-            maxLength={1024}
-            onChange={(event) => update("query", event.target.value)}
-          />
-        </label>
-        <label>
-          Status
-          <select
-            disabled={metric !== null}
-            value={fieldsDraft.get("status") ?? "unresolved"}
-            onChange={(event) => update("status", event.target.value)}
-          >
-            <option value="unresolved">Open</option>
-            <option value="resolved">Resolved</option>
-            <option value="all">All</option>
-            <option value="archived">Hidden on this device</option>
-          </select>
-        </label>
-        <label>
-          Period
-          <select
-            disabled={metric !== null}
-            value={fieldsDraft.get("window") ?? "all"}
-            onChange={(event) => update("window", event.target.value)}
-          >
-            {windows.map(([value, label]) => (
-              <option key={value} value={value}>
-                {label}
-              </option>
-            ))}
-          </select>
-        </label>
-        {fieldsDraft.get("window") === "custom" &&
-          ["from", "to"].map((key) => (
-            <label key={key}>
-              {key === "from" ? "From UTC" : "To UTC"}
-              <input
-                placeholder="2026-12-22T12:00:00.000Z"
-                value={fieldsDraft.get(key) ?? ""}
-                onChange={(event) => update(key, event.target.value)}
-              />
-            </label>
-          ))}
-        {fields.map((field) => (
-          <label key={field}>
-            {field[0]!.toUpperCase() + field.slice(1)}
+      {panel === "filters" && (
+        <form
+          className="sb-card sb-filters"
+          onSubmit={(event) => {
+            event.preventDefault();
+            apply();
+          }}
+        >
+          <label>
+            Search
+            <input
+              type="search"
+              value={fieldsDraft.get("query") ?? ""}
+              maxLength={1024}
+              onChange={(event) => update("query", event.target.value)}
+            />
+          </label>
+          <label>
+            Status
             <select
-              value={fieldsDraft.get(field) ?? ""}
-              onChange={(event) => update(field, event.target.value)}
+              disabled={metric !== null}
+              value={fieldsDraft.get("status") ?? "unresolved"}
+              onChange={(event) => update("status", event.target.value)}
             >
-              <option value="">All</option>
-              {fieldsDraft.has(field) &&
-                !page?.facets?.[field].some(
-                  (value) => value.queryValue === fieldsDraft.get(field),
-                ) && (
-                  <option value={fieldsDraft.get(field)!}>
-                    {fieldsDraft.get(field)}
-                  </option>
-                )}
-              {page?.facets?.[field].map((value) => (
-                <option key={value.queryValue} value={value.queryValue}>
-                  {value.label ?? "Unknown"}
+              <option value="unresolved">Open</option>
+              <option value="resolved">Resolved</option>
+              <option value="all">All</option>
+              <option value="archived">Hidden on this device</option>
+            </select>
+          </label>
+          <label>
+            Period
+            <select
+              disabled={metric !== null}
+              value={fieldsDraft.get("window") ?? "all"}
+              onChange={(event) => update("window", event.target.value)}
+            >
+              {windows.map(([value, label]) => (
+                <option key={value} value={value}>
+                  {value === "all" ? "All time" : label}
                 </option>
               ))}
             </select>
           </label>
-        ))}
-        <button type="submit">Apply filters</button>
-      </form>
-      <details className="sb-card">
-        <summary>Save this view</summary>
-        <form
-          className="sb-filters"
-          onSubmit={(event) => {
-            event.preventDefault();
-            save();
-          }}
-        >
-          <label>
-            View name
-            <input
-              value={name}
-              onChange={(event) => setName(event.target.value)}
-              maxLength={80}
-            />
-          </label>
-          {params.has("query") && (
-            <label>
-              <input
-                type="checkbox"
-                checked={includeText}
-                onChange={(event) => setIncludeText(event.target.checked)}
-              />{" "}
-              Include search text
+          {fieldsDraft.get("window") === "custom" &&
+            ["from", "to"].map((key) => (
+              <label key={key}>
+                {key === "from" ? "From UTC" : "To UTC"}
+                <input
+                  placeholder="2026-12-22T12:00:00.000Z"
+                  value={fieldsDraft.get(key) ?? ""}
+                  onChange={(event) => update(key, event.target.value)}
+                />
+              </label>
+            ))}
+          {fields.map((field) => (
+            <label key={field}>
+              {field[0]!.toUpperCase() + field.slice(1)}
+              <select
+                value={fieldsDraft.get(field) ?? ""}
+                onChange={(event) => update(field, event.target.value)}
+              >
+                <option value="">All</option>
+                {fieldsDraft.has(field) &&
+                  !page?.facets?.[field].some(
+                    (value) => value.queryValue === fieldsDraft.get(field),
+                  ) && (
+                    <option value={fieldsDraft.get(field)!}>
+                      {facetLabel(field, fieldsDraft.get(field)!)}
+                    </option>
+                  )}
+                {page?.facets?.[field].map((value) => (
+                  <option key={value.queryValue} value={value.queryValue}>
+                    {value.label ?? "Unknown"}
+                  </option>
+                ))}
+              </select>
             </label>
-          )}
-          <button type="submit" disabled={!online}>
-            Save view
-          </button>
+          ))}
+          <button type="submit">Apply filters</button>
         </form>
-      </details>
+      )}
+      {panel === "save" && (
+        <div className="sb-card">
+          <form
+            className="sb-filters"
+            onSubmit={(event) => {
+              event.preventDefault();
+              save();
+            }}
+          >
+            <label>
+              View name
+              <input
+                value={name}
+                onChange={(event) => setName(event.target.value)}
+                maxLength={80}
+              />
+            </label>
+            {params.has("query") && (
+              <label>
+                <input
+                  type="checkbox"
+                  checked={includeText}
+                  onChange={(event) => setIncludeText(event.target.checked)}
+                />{" "}
+                Include search text
+              </label>
+            )}
+            <button type="submit" disabled={!online}>
+              Save view
+            </button>
+          </form>
+        </div>
+      )}
       {message && <p role="status">{message}</p>}
       {result.failed && (
         <p role="alert">
@@ -361,7 +449,7 @@ export function IssuesScreen({
       {page && rows?.length === 0 && !result.failed && (
         <p>No matching issues.</p>
       )}
-      <ul className="sb-issue-list">
+      <ul className="sb-issue-list sb-triage-results">
         {rows?.map((row) => (
           <li key={row.id}>
             <button
@@ -369,17 +457,43 @@ export function IssuesScreen({
               className="sb-quiet"
               onClick={() => open(row)}
             >
+              <span className="sb-row-meta">
+                <span
+                  className="sb-state"
+                  data-open={row.status === "unresolved"}
+                >
+                  {row.status === "resolved"
+                    ? "Resolved"
+                    : metric === "created"
+                      ? "New"
+                      : metric === "regressed"
+                        ? "Returned"
+                        : "Open"}
+                </span>
+                <span>#{row.id}</span>
+                <time dateTime={row.lastMatchingAt}>
+                  {row.lastMatchingAt.slice(0, 16).replace("T", " ")} UTC
+                </time>
+              </span>
               <strong>{row.source.title || row.title}</strong>
               <small>
-                {row.project.slug} · {row.source.environment} ·{" "}
+                {row.project.name} ·{" "}
+                <Environment name={row.source.environment} /> ·{" "}
                 {row.source.service ?? "Unknown service"}
               </small>
               <small>
-                {row.status === "unresolved" ? "Open" : "Resolved"} ·{" "}
-                {row.matchingCount} matching / {row.occurrenceCount} total{" "}
-                {locallyHidden(row) ? "· Hidden here" : ""}
+                <span className="sb-level" data-level={row.matchingLevel}>
+                  {row.matchingLevel}
+                </span>
+                {" · "}
+                <b>
+                  {row.matchingCount === row.occurrenceCount
+                    ? row.matchingCount
+                    : row.matchingCount + " of " + row.occurrenceCount}{" "}
+                  {row.occurrenceCount === 1 ? "event" : "events"}
+                </b>
+                {locallyHidden(row) ? " · Hidden here" : ""}
               </small>
-              <small>{row.lastMatchingAt}</small>
             </button>
           </li>
         ))}

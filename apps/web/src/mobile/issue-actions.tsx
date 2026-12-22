@@ -182,12 +182,14 @@ export function IssueActions({
     }
   }
   return (
-    <section className="sb-card" aria-label="Issue management">
+    <section className="sb-management" aria-label="Issue management">
       <div className="sb-actions">
         <button
           type="button"
           className="sb-quiet"
-          disabled={busy || (!hidden && issue.status !== "unresolved")}
+          disabled={
+            busy || !!dialog || (!hidden && issue.status !== "unresolved")
+          }
           onClick={() =>
             setMessage(
               archive(!hidden)
@@ -221,6 +223,15 @@ export function IssueActions({
           </button>
         )}
       </div>
+      {online && !allowed && (
+        <p className="sb-subtle">
+          {!canChange
+            ? "Project unavailable or disabled."
+            : issue.facets.environment.length > 1
+              ? "Shared changes require a single environment."
+              : "A verified occurrence is required to change status."}
+        </p>
+      )}
       {!online && <p>No connection: shared status cannot be changed.</p>}
       {dialog && (
         <div role="alertdialog" aria-label="Confirm shared status change">

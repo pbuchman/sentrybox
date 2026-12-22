@@ -1,3 +1,4 @@
+import { SettingTitle } from "./settings-row.js";
 import { useEffect, useRef, useState } from "react";
 import type { MobileBridge, UpdateSnapshot } from "./transport.js";
 type Methods = Pick<
@@ -8,7 +9,13 @@ type Methods = Pick<
   | "installUpdate"
   | "addListener"
 >;
-export function Updates({ native }: { native: Methods }) {
+export function Updates({
+  native,
+  expanded,
+}: {
+  native: Methods;
+  expanded?: boolean;
+}) {
   const [snapshot, setSnapshot] = useState<UpdateSnapshot | null>(null);
   const [busy, setBusy] = useState<
     "checking" | "downloading" | "installing" | null
@@ -90,10 +97,27 @@ export function Updates({ native }: { native: Methods }) {
     }
   }
   const candidate = snapshot?.candidate;
+  function description() {
+    if (busy === "checking") return "Checking…";
+    if (busy === "downloading") return "Downloading · " + progress + "%";
+    if (busy === "installing") return "Opening installer…";
+    if (problem) return "Update needs attention";
+    if (ready) return "Ready to install";
+    if (candidate) return candidate.version + " available";
+    return snapshot ? "Version " + snapshot.currentVersion : "Checking…";
+  }
   return (
-    <section className="sb-card">
-      <h2>Updates</h2>
-      {snapshot && <p>Installed version {snapshot.currentVersion}</p>}
+    <details open={expanded}>
+      <summary>
+        <SettingTitle
+          icon="updates"
+          title="Updates"
+          description={description()}
+        />
+      </summary>
+      {snapshot && candidate && (
+        <p>Installed version {snapshot.currentVersion}</p>
+      )}
       {snapshot?.configured === false ? (
         <p>Preview updates are not configured in this build.</p>
       ) : (
@@ -149,6 +173,6 @@ export function Updates({ native }: { native: Methods }) {
         </>
       )}
       {problem && <p role="status">{problem}</p>}
-    </section>
+    </details>
   );
 }

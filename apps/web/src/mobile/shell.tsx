@@ -1,3 +1,5 @@
+import { Glyph } from "./glyph.js";
+import { SignalMark } from "./mark.js";
 import {
   useCallback,
   useEffect,
@@ -17,6 +19,7 @@ import {
   saveAndroidArchive,
   type ArchiveIssue,
 } from "../local-archive.js";
+import { SettingTitle } from "./settings-row.js";
 import { Updates } from "./updates.js";
 import { Notifications, usePendingAlert } from "./notifications.js";
 import { IssueActions } from "./issue-actions.js";
@@ -194,24 +197,41 @@ export function MobileShell(
   return (
     <div className="sb-mobile sb-shell">
       <header className="sb-top">
+        {route.kind !== "dashboard" && (
+          <button
+            type="button"
+            className="sb-quiet sb-back"
+            aria-label="Back"
+            onClick={back}
+          >
+            <Glyph name="back" />
+          </button>
+        )}
         <button
-          className="sb-quiet"
+          className="sb-quiet sb-menu"
           ref={menu}
           type="button"
           aria-label="Open menu"
           onClick={() => setDrawer(true)}
         >
-          ☰
+          <Glyph name="menu" />
         </button>
-        <strong>SentryBox</strong>
-        <span className="sb-scope-label">{scopeName}</span>
-      </header>
-      <main className="sb-screen">
-        {route.kind !== "dashboard" && (
-          <button type="button" className="sb-quiet sb-back" onClick={back}>
-            ← Back
+        <strong>
+          <SignalMark size={26} />
+          SentryBox
+        </strong>
+        {route.kind !== "settings" && route.kind !== "views" && (
+          <button
+            type="button"
+            className="sb-quiet sb-scope-label"
+            onClick={() => setDrawer(true)}
+          >
+            <span>{scopeName}</span>
+            <Glyph name="down" size={16} />
           </button>
         )}
+      </header>
+      <main className="sb-screen">
         {message && <p role="status">{message}</p>}
         {alerts.message && (
           <p role="status">
@@ -244,97 +264,175 @@ export function MobileShell(
           </div>
         )}
         {route.kind === "settings" ? (
-          <section className="sb-card">
+          <section className="sb-settings">
             <h1>Settings</h1>
-            <p>{profile.email}</p>
-            <label>
-              Theme{" "}
-              <select
-                value={theme}
-                onChange={(event) => saveTheme(event.target.value as Theme)}
+            <div className="sb-settings-list">
+              <Notifications
+                native={props.native}
+                fetch={props.request}
+                online={online}
+                projects={items}
+              />
+              <section className="sb-theme-choice">
+                <SettingTitle icon="theme" title="Theme" />
+                <div role="group" aria-label="Theme">
+                  {(["system", "light", "dark"] as const).map((value) => (
+                    <button
+                      key={value}
+                      type="button"
+                      aria-pressed={theme === value}
+                      onClick={() => saveTheme(value)}
+                    >
+                      {value[0]?.toUpperCase() + value.slice(1)}
+                    </button>
+                  ))}
+                </div>
+              </section>
+              <Updates native={props.native} />
+              {props.renderSettings?.(props)}
+              <details
+                onToggle={(event) => {
+                  if (!event.currentTarget.open) setConfirmAll(false);
+                }}
               >
-                <option value="system">System</option>
-                <option value="light">Light</option>
-                <option value="dark">Dark</option>
-              </select>
-            </label>
-            <Notifications
-              native={props.native}
-              fetch={props.request}
-              online={online}
-            />
-            <Updates native={props.native} />
-            {props.renderSettings?.(props)}
-            <div className="sb-actions">
-              <button type="button" onClick={() => void props.signOut(false)}>
-                Sign out
-              </button>
-              {confirmAll ? (
-                <>
+                <summary>
+                  <SettingTitle
+                    icon="account"
+                    title="Account"
+                    description={profile.email}
+                  />
+                </summary>
+                <div className="sb-actions">
                   <button
                     type="button"
-                    onClick={() => void props.signOut(true)}
+                    onClick={() => void props.signOut(false)}
                   >
-                    Confirm sign out everywhere
+                    Sign out
+                  </button>
+                  {confirmAll ? (
+                    <>
+                      <button
+                        type="button"
+                        onClick={() => void props.signOut(true)}
+                      >
+                        Confirm sign out everywhere
+                      </button>
+                      <button
+                        type="button"
+                        className="sb-quiet"
+                        onClick={() => setConfirmAll(false)}
+                      >
+                        Cancel
+                      </button>
+                    </>
+                  ) : (
+                    <button
+                      type="button"
+                      className="sb-quiet"
+                      onClick={() => setConfirmAll(true)}
+                    >
+                      Sign out everywhere
+                    </button>
+                  )}
+                </div>
+              </details>
+            </div>
+          </section>
+        ) : route.kind === "views" ? (
+          <section className="sb-views">
+            <div className="sb-section-heading">
+              <h1>Views</h1>
+              <button
+                type="button"
+                className="sb-quiet sb-icon"
+                aria-label="Refresh views"
+                onClick={() => void library.refresh()}
+              >
+                <Glyph name="refresh" />
+              </button>
+            </div>
+            {library.ready && !library.library.views.length && (
+              <div className="sb-card">
+                <h2>No saved views</h2>
+                <p className="sb-subtle">
+                  Save your filters in Issues to use them here.
+                </p>
+                <button
+                  type="button"
+                  onClick={() => navigate({ kind: "issues" })}
+                >
+                  Open issues
+                </button>
+              </div>
+            )}
+            {library.library.views.map((view) => {
+              const filters = new URLSearchParams(view.params);
+              const scopeText =
+                filters
+                  .getAll("project")
+                  .map(
+                    (slug) => items.find((p) => p.slug === slug)?.name ?? slug,
+                  )
+                  .join(", ") ||
+                (filters.get("scope") === "all"
+                  ? "All projects"
+                  : "Current selection");
+              return (
+                <div className="sb-card sb-view" key={view.name}>
+                  <button
+                    type="button"
+                    className="sb-quiet"
+                    onClick={() =>
+                      navigate({ kind: "issues", params: view.params })
+                    }
+                  >
+                    <Glyph name="views" />
+                    <span>
+                      <strong>{view.name}</strong>
+                      <small>
+                        {[
+                          scopeText,
+                          filters.get("environment"),
+                          filters.get("status") === "unresolved"
+                            ? "Open"
+                            : filters.get("status") === "all"
+                              ? "All statuses"
+                              : filters.get("status"),
+                          filters.get("window") === "all"
+                            ? "All time"
+                            : filters.get("window"),
+                        ]
+                          .filter(Boolean)
+                          .join(" · ")}
+                      </small>
+                    </span>
+                    <Glyph name="next" size={17} />
                   </button>
                   <button
                     type="button"
                     className="sb-quiet"
-                    onClick={() => setConfirmAll(false)}
+                    aria-label={"Remove view " + view.name}
+                    disabled={!canEditLibrary}
+                    onClick={() => {
+                      if (
+                        window.confirm(
+                          "Remove saved view “" +
+                            view.name +
+                            "” from all devices?",
+                        )
+                      )
+                        library.edit({
+                          views: library.library.views.filter(
+                            (row) => row.name !== view.name,
+                          ),
+                        });
+                    }}
                   >
-                    Cancel
+                    <Glyph name="trash" size={18} />
                   </button>
-                </>
-              ) : (
-                <button
-                  type="button"
-                  className="sb-quiet"
-                  onClick={() => setConfirmAll(true)}
-                >
-                  Sign out everywhere
-                </button>
-              )}
-            </div>
-          </section>
-        ) : route.kind === "views" ? (
-          <section>
-            <h1>Views</h1>
-            {library.ready && !library.library.views.length && (
-              <p>No saved views.</p>
-            )}
-            {library.library.views.map((view) => (
-              <div className="sb-card sb-actions" key={view.name}>
-                <button
-                  type="button"
-                  onClick={() =>
-                    navigate({ kind: "issues", params: view.params })
-                  }
-                >
-                  {view.name}
-                </button>
-                <button
-                  type="button"
-                  className="sb-quiet"
-                  disabled={!canEditLibrary}
-                  onClick={() =>
-                    library.edit({
-                      views: library.library.views.filter(
-                        (row) => row.name !== view.name,
-                      ),
-                    })
-                  }
-                >
-                  Remove view
-                </button>
-              </div>
-            ))}
-            <button
-              type="button"
-              className="sb-quiet"
-              onClick={() => void library.refresh()}
-            >
-              Refresh views
-            </button>
+                </div>
+              );
+            })}
           </section>
         ) : catalogue.items === null ? (
           <p role="status">
@@ -414,6 +512,7 @@ export function MobileShell(
       </main>
       {drawer && (
         <Drawer
+          currentRoute={route.kind}
           device={device}
           projects={items}
           email={profile.email}

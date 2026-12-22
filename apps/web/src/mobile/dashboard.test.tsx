@@ -79,6 +79,19 @@ it("home_opens_exact_scope", async () => {
   expect(params.get("environment")).toBe("prod");
   expect(params.get("attention")).toBe("regressed");
   expect(params.get("asOf")).toBe(board.asOf);
+  for (const [name, key, value] of [
+    ["1 New", "attention", "created"],
+    ["1 Returned", "attention", "regressed"],
+    ["2 Open now", "dashboardOpen", "1"],
+    ["Activity", "activity", "received"],
+  ] as const) {
+    fireEvent.click(screen.getByRole("button", { name }));
+    const drill = new URLSearchParams(navigate.mock.calls.at(-1)![0].params);
+    expect(drill.get(key)).toBe(value);
+    expect(drill.get("asOf")).toBe(board.asOf);
+    expect(drill.get("scope")).toBe("all");
+    expect(drill.get("window")).toBe(key === "dashboardOpen" ? "all" : "24h");
+  }
   expect(screen.getByText("Waiting for the first event")).toBeTruthy();
 });
 it("shows a network error, not zero", async () => {

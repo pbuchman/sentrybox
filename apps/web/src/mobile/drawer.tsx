@@ -1,3 +1,5 @@
+import { Glyph } from "./glyph.js";
+import { SignalMark } from "./mark.js";
 import { useEffect, useRef, useState } from "react";
 import type { ProjectEntry } from "../api/project-contract.js";
 import { type Scope, scopeSlugs } from "../project-scope.js";
@@ -5,6 +7,7 @@ import type { MobileRoute } from "./navigation.js";
 import { selection, type DeviceScope } from "./scope.js";
 
 type Props = {
+  currentRoute?: MobileRoute["kind"];
   device: DeviceScope;
   projects: readonly ProjectEntry[];
   email: string;
@@ -17,6 +20,7 @@ type Props = {
   refresh(): void;
 };
 export function Drawer({
+  currentRoute,
   device,
   projects,
   email,
@@ -83,33 +87,52 @@ export function Drawer({
       }}
     >
       <header className="sb-drawer-title">
-        <strong>SentryBox</strong>
+        <strong>
+          <SignalMark />
+          SentryBox
+        </strong>
         <button
           type="button"
           className="sb-quiet"
           onClick={close}
           aria-label="Close menu"
         >
-          ×
+          <Glyph name="close" />
         </button>
       </header>
       <nav aria-label="Screens" className="sb-drawer-links">
-        <button type="button" onClick={() => navigate({ kind: "dashboard" })}>
+        <button
+          type="button"
+          aria-current={currentRoute === "dashboard" ? "page" : undefined}
+          onClick={() => navigate({ kind: "dashboard" })}
+        >
+          <Glyph name="dashboard" />
           Dashboard
         </button>
-        <button type="button" onClick={() => navigate({ kind: "issues" })}>
+        <button
+          type="button"
+          aria-current={currentRoute === "issues" ? "page" : undefined}
+          onClick={() => navigate({ kind: "issues" })}
+        >
+          <Glyph name="issues" />
           Issues
         </button>
-        <button type="button" onClick={() => navigate({ kind: "views" })}>
+        <button
+          type="button"
+          aria-current={currentRoute === "views" ? "page" : undefined}
+          onClick={() => navigate({ kind: "views" })}
+        >
+          <Glyph name="views" />
           Views
         </button>
       </nav>
       <section aria-label="Project scope" className="sb-drawer-projects">
         <h2>Projects</h2>
         <label className="sb-search">
-          Find a project
           <input
             type="search"
+            aria-label="Find a project"
+            placeholder="Find a project"
             value={query}
             onChange={(event) => setQuery(event.target.value)}
           />
@@ -218,7 +241,7 @@ export function Drawer({
                   disabled={!canFavourite}
                   onClick={() => favourite(project.slug)}
                 >
-                  {favourites.includes(project.slug) ? "★" : "☆"}
+                  <Glyph name="star" size={18} />
                 </button>
               )}
             </li>

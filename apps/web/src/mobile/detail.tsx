@@ -1,4 +1,6 @@
+import { Environment } from "./environment.js";
 import { useCallback, useState, type ReactNode } from "react";
+import "./issues.css";
 import type { OperatorApi } from "../api/client.js";
 import { StackTrace } from "../components/stack-trace.js";
 import type { MobileBridge } from "./transport.js";
@@ -107,28 +109,73 @@ export function DetailScreen({
     });
   }
   return (
-    <section>
-      <p className="sb-kicker">
-        {issue.project.name} · {environment} · #{issue.id}
-      </p>
+    <section className="sb-investigation">
+      <div className="sb-row-meta">
+        <span className="sb-state" data-open={issue.status === "unresolved"}>
+          {issue.status === "unresolved" ? "Open" : "Resolved"}
+        </span>
+        <b>#{issue.id}</b>
+        <span>
+          {issue.project.name} · <Environment name={environment} />
+        </span>
+      </div>
       <h1>{event?.exceptionType ?? "Issue"}</h1>
       <p className="sb-detail-message">
         {event?.message || event?.title || issue.title}
       </p>
-      <p>
-        {issue.status === "unresolved" ? "Open" : "Resolved"} ·{" "}
-        {history.matchingCount} matching / {issue.occurrenceCount} total
-        occurrences
-      </p>
-      <small>
-        First {issue.firstSeen} · Last {issue.lastSeen}
-      </small>
+      <div className="sb-lifetime">
+        <b>
+          {history.matchingCount === issue.occurrenceCount
+            ? issue.occurrenceCount
+            : history.matchingCount + " of " + issue.occurrenceCount}{" "}
+          {issue.occurrenceCount === 1 ? "event" : "events"}
+        </b>
+        <span>
+          First{" "}
+          <time dateTime={issue.firstSeen}>
+            {issue.firstSeen.slice(0, 19).replace("T", " ")} UTC
+          </time>
+        </span>
+        <span>
+          Last{" "}
+          <time dateTime={issue.lastSeen}>
+            {issue.lastSeen.slice(0, 19).replace("T", " ")} UTC
+          </time>
+        </span>
+      </div>
       {resource.failed && (
         <p role="alert">
           Could not refresh the occurrence. Showing the last verified read.
         </p>
       )}
       {actions?.(data, () => void resource.refresh())}
+      <div className="sb-detail-links">
+        <button
+          type="button"
+          className="sb-quiet"
+          onClick={() => void resource.refresh()}
+        >
+          Refresh
+        </button>
+        <button
+          type="button"
+          onClick={() => {
+            setLinkProblem(false);
+            void native
+              .openWeb({
+                project: target.project,
+                issueId: target.issueId,
+                ...(event ? { eventId: event.eventId } : {}),
+              })
+              .catch(() => setLinkProblem(true));
+          }}
+        >
+          Open in web ↗
+        </button>
+        {linkProblem && (
+          <span role="alert">Could not open the web console.</span>
+        )}
+      </div>
       {event ? (
         <section className="sb-card">
           <h2>Occurrence</h2>
@@ -136,25 +183,32 @@ export function DetailScreen({
             <p role="status">This occurrence is outside the current filters.</p>
           )}
           <dl className="sb-data">
-            <dt>Event ID</dt>
-            <dd>{event.eventId}</dd>
             <dt>Release</dt>
             <dd>{event.release ?? "Not reported"}</dd>
             <dt>Service</dt>
             <dd>{event.service ?? "Not reported"}</dd>
             <dt>Occurred UTC</dt>
-            <dd>{event.occurredAt}</dd>
-            <dt>Received UTC</dt>
-            <dd>{event.receivedAt}</dd>
-            <dt>Request ID</dt>
-            <dd>{event.requestId ?? "Not reported"}</dd>
+            <dd>{event.occurredAt.replace("T", " ")}</dd>
           </dl>
-          <h3>Stack trace</h3>
-          {Array.isArray(frames) && frames.length > 0 ? (
-            <StackTrace frames={frames} />
-          ) : (
-            <p>No stack frames supplied by the SDK.</p>
-          )}
+          <details>
+            <summary>Event identifiers and receipt</summary>
+            <dl className="sb-data">
+              <dt>Event ID</dt>
+              <dd>{event.eventId}</dd>
+              <dt>Received UTC</dt>
+              <dd>{event.receivedAt.replace("T", " ")}</dd>
+              <dt>Request ID</dt>
+              <dd>{event.requestId ?? "Not reported"}</dd>
+            </dl>
+          </details>
+          <details>
+            <summary>Stack trace ({frames.length})</summary>
+            {Array.isArray(frames) && frames.length > 0 ? (
+              <StackTrace frames={frames} />
+            ) : (
+              <p>No stack frames supplied by the SDK.</p>
+            )}
+          </details>
           <details>
             <summary>Diagnostic context</summary>
             <pre>
@@ -210,9 +264,9 @@ export function DetailScreen({
                 aria-pressed={event?.eventId === row.id}
                 onClick={() => setPicked(row.id)}
               >
-                <strong>{row.id}</strong>
+                <strong>{row.occurredAt.replace("T", " ")}</strong>
                 <small>
-                  {row.occurredAt} · {row.release ?? "Unknown release"}
+                  {row.release ?? "Unknown release"} · {row.id}
                 </small>
               </button>
             </li>
@@ -225,37 +279,10 @@ export function DetailScreen({
             disabled={resource.busy}
             onClick={() => more("older")}
           >
-            More older
+            Older occurrences
           </button>
         )}
       </section>
-      <div className="sb-actions">
-        <button
-          type="button"
-          className="sb-quiet"
-          onClick={() => void resource.refresh()}
-        >
-          Refresh
-        </button>
-        <button
-          type="button"
-          onClick={() => {
-            setLinkProblem(false);
-            void native
-              .openWeb({
-                project: target.project,
-                issueId: target.issueId,
-                ...(event ? { eventId: event.eventId } : {}),
-              })
-              .catch(() => setLinkProblem(true));
-          }}
-        >
-          Open {event ? "occurrence" : "group"} in web
-        </button>
-        {linkProblem && (
-          <span role="alert">Cannot open the private web console.</span>
-        )}
-      </div>
     </section>
   );
 }
