@@ -1,3 +1,4 @@
+import { ProjectName } from "./project-name.js";
 import { Glyph } from "./glyph.js";
 import { SignalMark } from "./mark.js";
 import { useEffect, useRef, useState } from "react";
@@ -32,6 +33,7 @@ export function Drawer({
   close,
   refresh,
 }: Props) {
+  const [fullNames, setFullNames] = useState(false);
   const [query, setQuery] = useState("");
   const [multiple, setMultiple] = useState<readonly string[] | null>(null);
   const [message, setMessage] = useState("");
@@ -82,8 +84,12 @@ export function Drawer({
       aria-label="SentryBox menu"
       onCancel={(event) => {
         event.preventDefault();
-        if (multiple) setMultiple(null);
-        else close();
+        close();
+      }}
+      onClick={(event) => {
+        if (event.target !== event.currentTarget) return;
+        const bounds = event.currentTarget.getBoundingClientRect();
+        if (event.clientX >= bounds.right) close();
       }}
     >
       <header className="sb-drawer-title">
@@ -100,164 +106,187 @@ export function Drawer({
           <Glyph name="close" />
         </button>
       </header>
-      <nav aria-label="Screens" className="sb-drawer-links">
-        <button
-          type="button"
-          aria-current={currentRoute === "dashboard" ? "page" : undefined}
-          onClick={() => navigate({ kind: "dashboard" })}
-        >
-          <Glyph name="dashboard" />
-          Dashboard
-        </button>
-        <button
-          type="button"
-          aria-current={currentRoute === "issues" ? "page" : undefined}
-          onClick={() => navigate({ kind: "issues" })}
-        >
-          <Glyph name="issues" />
-          Issues
-        </button>
-        <button
-          type="button"
-          aria-current={currentRoute === "views" ? "page" : undefined}
-          onClick={() => navigate({ kind: "views" })}
-        >
-          <Glyph name="views" />
-          Views
-        </button>
-      </nav>
-      <section aria-label="Project scope" className="sb-drawer-projects">
-        <h2>Projects</h2>
-        <label className="sb-search">
-          <input
-            type="search"
-            aria-label="Find a project"
-            placeholder="Find a project"
-            value={query}
-            onChange={(event) => setQuery(event.target.value)}
-          />
-        </label>
-        <button
-          type="button"
-          className="sb-quiet"
-          aria-pressed={device.active?.kind === "all"}
-          onClick={() => place({ kind: "all" })}
-        >
-          All projects
-        </button>
-        {device.lastSingle &&
-          exists(device.lastSingle) &&
-          device.lastSingle !== (current.length === 1 ? current[0] : null) && (
-            <button
-              type="button"
-              className="sb-quiet"
-              onClick={() =>
-                place({ kind: "single", slug: device.lastSingle! })
-              }
-            >
-              Last project: {device.lastSingle}
-            </button>
-          )}
-        {multiple === null ? (
+      <div className="sb-drawer-scroll">
+        <nav aria-label="Screens" className="sb-drawer-links">
           <button
             type="button"
-            className="sb-quiet"
-            onClick={() => {
-              setMessage("");
-              setMultiple(
-                device.active?.kind === "set"
-                  ? device.active.slugs
-                  : device.lastSet,
-              );
-            }}
+            aria-current={currentRoute === "dashboard" ? "page" : undefined}
+            onClick={() => navigate({ kind: "dashboard" })}
           >
-            Choose multiple projects
+            <Glyph name="dashboard" />
+            Dashboard
           </button>
-        ) : (
-          <div className="sb-drawer-selection">
-            <p>{multiple.length} selected · 2–20</p>
-            {multiple
-              .filter((slug) => !exists(slug))
-              .map((slug) => (
-                <button
-                  key={slug}
-                  type="button"
-                  className="sb-quiet"
-                  onClick={() => toggle(slug)}
-                >
-                  Remove unavailable project {slug}
-                </button>
-              ))}
-            <button
-              type="button"
-              disabled={!valid}
-              onClick={() => valid && place(valid)}
-            >
-              Apply projects
-            </button>
+          <button
+            type="button"
+            aria-current={currentRoute === "issues" ? "page" : undefined}
+            onClick={() => navigate({ kind: "issues" })}
+          >
+            <Glyph name="issues" />
+            Issues
+          </button>
+          <button
+            type="button"
+            aria-current={currentRoute === "views" ? "page" : undefined}
+            onClick={() => navigate({ kind: "views" })}
+          >
+            <Glyph name="views" />
+            Views
+          </button>
+        </nav>
+        <section aria-label="Project scope" className="sb-drawer-projects">
+          <div className="sb-project-mode">
+            <h2>Projects</h2>
             <button
               type="button"
               className="sb-quiet"
+              aria-label={
+                multiple ? "Cancel selection" : "Choose multiple projects"
+              }
               onClick={() => {
-                setMultiple(null);
                 setMessage("");
+                setMultiple(
+                  multiple
+                    ? null
+                    : device.active?.kind === "set"
+                      ? device.active.slugs
+                      : device.lastSet,
+                );
               }}
             >
-              Cancel selection
+              {multiple ? "Cancel" : "Select multiple"}
             </button>
-            {message && <p role="status">{message}</p>}
           </div>
-        )}
-        <ul className="sb-project-list">
-          {matches.map((project) => (
-            <li key={project.id}>
-              {multiple === null ? (
-                <button
-                  type="button"
-                  className="sb-project-item"
-                  aria-pressed={current.includes(project.slug)}
-                  onClick={() => place({ kind: "single", slug: project.slug })}
-                >
-                  {project.name}
-                  {!project.enabled && <small>Disabled · read only</small>}
-                </button>
-              ) : (
-                <label className="sb-project-item">
-                  <input
-                    type="checkbox"
-                    checked={multiple.includes(project.slug)}
-                    onChange={() => toggle(project.slug)}
-                  />
-                  {project.name}
-                  {!project.enabled && <small>Disabled · read only</small>}
-                </label>
-              )}
-              {multiple === null && (
-                <button
-                  type="button"
-                  className="sb-quiet"
-                  aria-pressed={favourites.includes(project.slug)}
-                  aria-label={"Favourite " + project.name}
-                  disabled={!canFavourite}
-                  onClick={() => favourite(project.slug)}
-                >
-                  <Glyph name="star" size={18} />
-                </button>
-              )}
-            </li>
-          ))}
-        </ul>
-        {matches.length === 0 && <p>No matching projects.</p>}
-        <button type="button" className="sb-quiet" onClick={refresh}>
-          Refresh projects and views
-        </button>
-      </section>
-      <footer className="sb-drawer-account">
-        <small>{email}</small>
-        <button type="button" onClick={() => navigate({ kind: "settings" })}>
-          Account and settings
-        </button>
-      </footer>
+          <label className="sb-search">
+            <input
+              type="search"
+              aria-label="Find a project"
+              placeholder="Find a project"
+              value={query}
+              onChange={(event) => setQuery(event.target.value)}
+            />
+          </label>
+          {projects.some((p) => p.name.length > 18) && (
+            <button
+              type="button"
+              className="sb-quiet sb-name-toggle"
+              aria-pressed={fullNames}
+              onClick={() => setFullNames(!fullNames)}
+            >
+              {fullNames ? "Shorten names" : "Show full names"}
+            </button>
+          )}
+          {!multiple && (
+            <>
+              <button
+                type="button"
+                className="sb-quiet"
+                aria-pressed={device.active?.kind === "all"}
+                onClick={() => place({ kind: "all" })}
+              >
+                All projects
+              </button>
+              {device.lastSingle &&
+                exists(device.lastSingle) &&
+                device.lastSingle !==
+                  (current.length === 1 ? current[0] : null) && (
+                  <button
+                    type="button"
+                    className="sb-quiet"
+                    onClick={() =>
+                      place({ kind: "single", slug: device.lastSingle! })
+                    }
+                  >
+                    Last project: {device.lastSingle}
+                  </button>
+                )}
+            </>
+          )}
+          {multiple
+            ?.filter((slug) => !exists(slug))
+            .map((slug) => (
+              <button
+                key={slug}
+                type="button"
+                className="sb-quiet"
+                onClick={() => toggle(slug)}
+              >
+                Remove unavailable project {slug}
+              </button>
+            ))}
+          <ul className="sb-project-list">
+            {matches.map((project) => (
+              <li key={project.id}>
+                {multiple === null ? (
+                  <button
+                    type="button"
+                    className="sb-project-item"
+                    aria-pressed={current.includes(project.slug)}
+                    onClick={() =>
+                      place({ kind: "single", slug: project.slug })
+                    }
+                  >
+                    <ProjectName
+                      compact={!fullNames && project.name.length > 18}
+                      name={project.name}
+                      disabled={!project.enabled}
+                    />
+                  </button>
+                ) : (
+                  <label className="sb-project-item">
+                    <input
+                      type="checkbox"
+                      checked={multiple.includes(project.slug)}
+                      onChange={() => toggle(project.slug)}
+                    />
+                    <ProjectName
+                      compact={!fullNames && project.name.length > 18}
+                      name={project.name}
+                      disabled={!project.enabled}
+                    />
+                  </label>
+                )}
+                {multiple === null && (
+                  <button
+                    type="button"
+                    className="sb-quiet"
+                    aria-pressed={favourites.includes(project.slug)}
+                    aria-label={"Favourite " + project.name}
+                    disabled={!canFavourite}
+                    onClick={() => favourite(project.slug)}
+                  >
+                    <Glyph name="star" size={18} />
+                  </button>
+                )}
+              </li>
+            ))}
+          </ul>
+          {matches.length === 0 && <p>No matching projects.</p>}
+          <button type="button" className="sb-quiet" onClick={refresh}>
+            Refresh projects and views
+          </button>
+        </section>
+        <footer className="sb-drawer-account">
+          <small>{email}</small>
+          <button type="button" onClick={() => navigate({ kind: "settings" })}>
+            Account and settings
+          </button>
+        </footer>
+      </div>
+      {multiple && (
+        <div className="sb-drawer-selection">
+          <span role="status">
+            {message || multiple.length + " selected · 2–20"}
+          </span>
+          <button
+            type="button"
+            aria-label="Apply projects"
+            disabled={!valid}
+            onClick={() => valid && place(valid)}
+          >
+            Apply
+          </button>
+        </div>
+      )}
     </dialog>
   );
 }

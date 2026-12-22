@@ -21,8 +21,7 @@ function configuration() {
     "Invalid Android Preview code",
   );
   assert(
-    typeof origin === "string" &&
-      pinned === origin + "/api/mobile/preview/index.json",
+    pinned === "https://pbuchman.github.io/sentrybox/preview/index.json",
     "Invalid Android Preview catalog",
   );
   assert(
@@ -141,7 +140,7 @@ function verify(apk, output) {
           versionCode: code,
           size: stat.size,
           sha256,
-          url: `${origin}/api/mobile/preview/assets/SentryBox-${version}-android.apk`,
+          url: `https://github.com/pbuchman/sentrybox/releases/download/v${version}/SentryBox-${version}-android.apk`,
         },
       },
       null,

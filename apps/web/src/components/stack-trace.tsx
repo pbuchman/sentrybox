@@ -1,6 +1,6 @@
 import type { NormalizedFrame } from "../api/client.js";
 
-function supplied(value: unknown): string | null {
+export function supplied(value: unknown): string | null {
   return typeof value === "string" && value.trim() ? value : null;
 }
 function contextLines(value: unknown) {
@@ -8,7 +8,7 @@ function contextLines(value: unknown) {
     ? value.filter((line: unknown): line is string => typeof line === "string")
     : [];
 }
-function CodeContext({ frame }: { frame: NormalizedFrame }) {
+export function CodeContext({ frame }: { frame: NormalizedFrame }) {
   const before = contextLines(frame.pre_context);
   const line = supplied(frame.context_line);
   const after = contextLines(frame.post_context);

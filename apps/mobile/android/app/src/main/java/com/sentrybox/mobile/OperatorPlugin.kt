@@ -121,7 +121,7 @@ class OperatorPlugin : Plugin() {
     }
 
     @PluginMethod
-    fun checkUpdate(call:PluginCall)=updateWork(call) {call.resolve(updates.check(call.getBoolean("manual",false)==true))}
+    fun checkUpdate(call:PluginCall)=updateWork(call) {call.resolve(updates.checkForUpdates(call.getBoolean("manual",false)==true))}
 
     @PluginMethod
     fun downloadUpdate(call:PluginCall) {
@@ -139,9 +139,10 @@ class OperatorPlugin : Plugin() {
     fun installUpdate(call:PluginCall)=updateWork(call) {
         val epoch=lifecycle.get()
         if (!foreground)throw BridgeError("SUSPENDED")
+        val active = liveSession() ?: throw BridgeError("SIGN_IN_FAILED")
         val file=updates.verifiedApk()
         activity.runOnUiThread {
-            if (!foreground || lifecycle.get()!=epoch) {call.reject("Open SentryBox and retry installation","SUSPENDED");return@runOnUiThread}
+            if (!foreground || lifecycle.get()!=epoch || verified?.first != epoch || liveSession()?.token != active.token) {call.reject("Open SentryBox and retry installation","SUSPENDED");return@runOnUiThread}
             try {call.resolve(JSObject().put("permissionNeeded",!InstallationSession.request(activity,file)))}
             catch(_:Exception){call.reject("Could not open Android installer","UPDATE_UNAVAILABLE")}
         }
@@ -292,6 +293,7 @@ class OperatorPlugin : Plugin() {
     }
 
     private fun clearSession() {
+        updates.cancel()
         verified = null
         sessions.clear()
         AlertStore(context).deactivate()

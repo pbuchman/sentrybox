@@ -1,6 +1,8 @@
 import { SettingTitle } from "./settings-row.js";
 import { useEffect, useRef, useState } from "react";
 import type { MobileBridge, UpdateSnapshot } from "./transport.js";
+import "./updates.css";
+
 type Methods = Pick<
   MobileBridge,
   | "checkUpdate"
@@ -9,170 +11,200 @@ type Methods = Pick<
   | "installUpdate"
   | "addListener"
 >;
-export function Updates({
-  native,
-  expanded,
-}: {
-  native: Methods;
-  expanded?: boolean;
-}) {
+type Operation = "checking" | "downloading" | "installing";
+
+// The shell is keyed by account and is unmounted while the session is suspended.
+// Keep one flight across route changes, including entering and leaving Settings.
+export function usePreviewUpdates(native: Methods) {
   const [snapshot, setSnapshot] = useState<UpdateSnapshot | null>(null);
-  const [busy, setBusy] = useState<
-    "checking" | "downloading" | "installing" | null
-  >(null);
-  const [ready, setReady] = useState(false);
+  const [busy, setBusy] = useState<Operation | null>(null);
   const [progress, setProgress] = useState(0);
   const [problem, setProblem] = useState("");
-  const mounted = useRef(false),
-    flight = useRef(false);
+  const [dismissed, setDismissed] = useState<number | null>(null);
+  const flight = useRef(false);
+  const mounted = useRef(false);
+  const canceled = useRef(false);
   useEffect(() => {
+    let active = true;
     mounted.current = true;
-    const listener = native.addListener("updateProgress", (value) => {
-      const state = value as { transferred?: number; total?: number } | null;
+    const listener = native.addListener("updateProgress", (event) => {
+      const data = event as { transferred?: number; total?: number } | null;
       if (
-        mounted.current &&
-        state &&
-        typeof state.transferred === "number" &&
-        typeof state.total === "number" &&
-        state.total > 0
+        active &&
+        typeof data?.transferred === "number" &&
+        typeof data.total === "number" &&
+        data.total > 0
       )
         setProgress(
-          Math.min(100, Math.floor((state.transferred / state.total) * 100)),
+          Math.min(100, Math.floor((data.transferred / data.total) * 100)),
         );
     });
-    void native.checkUpdate({ manual: false }).then(
-      (value) => {
-        if (mounted.current) {
+    async function check(manual = false) {
+      if (flight.current || document.hidden) return;
+      flight.current = true;
+      setBusy("checking");
+      try {
+        const value = await native.checkUpdate({ manual });
+        if (active) {
           setSnapshot(value);
-          setReady(value.ready === true);
+          setProblem("");
         }
-      },
-      () => {
-        if (mounted.current)
-          setProblem("The update catalog could not be checked.");
-      },
-    );
+      } catch {
+        if (active) setProblem("Could not check Preview. Try again.");
+      } finally {
+        if (active) {
+          flight.current = false;
+          setBusy(null);
+        }
+      }
+    }
+    checkNow.current = () => void check(true);
+    void check();
+    const visible = () => {
+      if (!document.hidden) void check();
+    };
+    document.addEventListener("visibilitychange", visible);
+    const timer = window.setInterval(() => void check(), 6 * 60 * 60 * 1000);
     return () => {
+      active = false;
       mounted.current = false;
+      flight.current = false;
+      document.removeEventListener("visibilitychange", visible);
+      window.clearInterval(timer);
       void listener.remove();
     };
   }, [native]);
-  async function run(kind: NonNullable<typeof busy>) {
-    if (flight.current) return;
+  const checkNow = useRef<() => void>(() => {});
+  const candidate = snapshot?.candidate;
+  const ready = snapshot?.ready;
+  async function update() {
+    if (!candidate || flight.current) return;
     flight.current = true;
-    setBusy(kind);
+    canceled.current = false;
     setProblem("");
     try {
-      if (kind === "checking") {
-        const value = await native.checkUpdate({ manual: true });
-        if (mounted.current) {
-          setSnapshot(value);
-          setReady(value.ready === true);
-        }
-      } else if (kind === "downloading") {
+      if (!ready) {
+        setBusy("downloading");
         setProgress(0);
-        setReady(false);
         await native.downloadUpdate();
-        if (mounted.current) {
-          setProgress(100);
-          setReady(true);
-        }
-      } else {
-        const result = await native.installUpdate();
-        if (result.permissionNeeded && mounted.current)
-          setProblem(
-            "Android needs permission to install from SentryBox. After granting it, return and press Install again.",
-          );
+        if (!mounted.current) return;
+        setSnapshot((old) => old && { ...old, ready: true });
+        if (canceled.current || document.hidden) return;
       }
+      setBusy("installing");
+      const result = await native.installUpdate();
+      if (result.permissionNeeded && mounted.current)
+        setProblem(
+          "Allow installs from SentryBox in Android, then return and tap Install.",
+        );
     } catch {
       if (mounted.current)
+        setSnapshot((old) => old && { ...old, ready: false });
+      if (mounted.current)
         setProblem(
-          kind === "downloading"
-            ? "Download canceled or could not be verified. Your current version is unchanged."
-            : "The update operation was not completed. Your current version is unchanged.",
+          canceled.current
+            ? "Download canceled."
+            : "Update not completed. Your current version is unchanged.",
         );
     } finally {
       flight.current = false;
       if (mounted.current) setBusy(null);
     }
   }
-  const candidate = snapshot?.candidate;
-  function description() {
-    if (busy === "checking") return "Checking…";
-    if (busy === "downloading") return "Downloading · " + progress + "%";
-    if (busy === "installing") return "Opening installer…";
-    if (problem) return "Update needs attention";
-    if (ready) return "Ready to install";
-    if (candidate) return candidate.version + " available";
-    return snapshot ? "Version " + snapshot.currentVersion : "Checking…";
+  function cancel() {
+    canceled.current = true;
+    void native.cancelUpdate().catch(() => {
+      if (mounted.current) setProblem("Could not cancel the download.");
+    });
   }
-  return (
-    <details open={expanded}>
-      <summary>
-        <SettingTitle
-          icon="updates"
-          title="Updates"
-          description={description()}
-        />
-      </summary>
-      {snapshot && candidate && (
-        <p>Installed version {snapshot.currentVersion}</p>
-      )}
-      {snapshot?.configured === false ? (
-        <p>Preview updates are not configured in this build.</p>
-      ) : (
+  const description =
+    busy === "checking"
+      ? "Checking…"
+      : busy === "downloading"
+        ? "Downloading · " + progress + "%"
+        : busy === "installing"
+          ? "Opening installer…"
+          : problem
+            ? "Update needs attention"
+            : ready
+              ? "Ready to install"
+              : candidate
+                ? candidate.version + " available"
+                : snapshot
+                  ? "Version " + snapshot.currentVersion
+                  : "Preview";
+  const offer = candidate && (
+    <>
+      <div className="sb-preview-info">
+        <strong>Preview {candidate.version}</strong>
+        <span>{(candidate.size / 1_048_576).toFixed(1)} MB</span>
+      </div>
+      {busy === "downloading" ? (
         <>
-          {candidate && (
-            <p>
-              {candidate.version} available ·{" "}
-              {(candidate.size / 1_048_576).toFixed(1)} MB
-            </p>
-          )}
-          {busy === "downloading" && (
-            <label>
-              Download progress <progress value={progress} max={100} />
-            </label>
-          )}
-          <div className="sb-actions">
-            <button
-              type="button"
-              className="sb-quiet"
-              disabled={!!busy}
-              onClick={() => void run("checking")}
-            >
-              Check for an update
-            </button>
-            {candidate && !ready && (
-              <button
-                type="button"
-                disabled={!!busy}
-                onClick={() => void run("downloading")}
-              >
-                Download update
-              </button>
+          <progress value={progress} max={100} aria-label="Download progress" />
+          <button type="button" className="sb-quiet" onClick={cancel}>
+            Cancel download · {progress}%
+          </button>
+        </>
+      ) : (
+        <button type="button" disabled={!!busy} onClick={() => void update()}>
+          {busy === "installing"
+            ? "Opening installer…"
+            : ready
+              ? "Install"
+              : "Download and install"}
+        </button>
+      )}
+    </>
+  );
+  const error = problem && <p role="status">{problem}</p>;
+  return {
+    banner: candidate && candidate.versionCode !== dismissed && (
+      <aside className="sb-preview-notice" aria-label="App update">
+        {offer}
+        {!busy && (
+          <button
+            type="button"
+            className="sb-quiet"
+            onClick={() => setDismissed(candidate.versionCode)}
+          >
+            Later
+          </button>
+        )}
+        {error}
+      </aside>
+    ),
+    settings: (
+      <details>
+        <summary>
+          <SettingTitle
+            icon="updates"
+            title="Updates"
+            description={description}
+          />
+        </summary>
+        {snapshot?.configured === false ? (
+          <p>Preview updates are not configured in this build.</p>
+        ) : (
+          <>
+            {snapshot && (
+              <p>Preview channel · Installed {snapshot.currentVersion}</p>
             )}
-            {busy === "downloading" && (
+            <div className="sb-actions sb-preview-actions">
+              {offer}
               <button
                 type="button"
                 className="sb-quiet"
-                onClick={() => void native.cancelUpdate()}
-              >
-                Cancel download
-              </button>
-            )}
-            {ready && (
-              <button
-                type="button"
                 disabled={!!busy}
-                onClick={() => void run("installing")}
+                onClick={() => checkNow.current()}
               >
-                Install verified update
+                Check for an update
               </button>
-            )}
-          </div>
-        </>
-      )}
-      {problem && <p role="status">{problem}</p>}
-    </details>
-  );
+            </div>
+            {error}
+          </>
+        )}
+      </details>
+    ),
+  };
 }

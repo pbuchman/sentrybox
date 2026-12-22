@@ -1,6 +1,5 @@
 import { Entry, boundedCheck, connectionMessage } from "./entry.js";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
-import { Updates } from "./updates.js";
 import { createLibraryPort, type LibraryPort } from "../api/library.js";
 import { createApiClient, type OperatorApi } from "../api/client.js";
 import {
@@ -37,8 +36,6 @@ export function AccountGate({
   const [online, setOnline] = useState(true);
   const [lastReadAt, setLastReadAt] = useState<number | null>(null);
   const [authBusy, setAuthBusy] = useState(false);
-  const [updateConfigured, setUpdateConfigured] = useState(false);
-  const [showUpdates, setShowUpdates] = useState(false);
   const generation = useRef(0);
   const lastActivity = useRef(0);
   const mounted = useRef(false);
@@ -146,26 +143,6 @@ export function AccountGate({
       void pause.remove();
     };
   }, [bridge, suspend, transport, validate]);
-
-  useEffect(() => {
-    let active = true;
-    function check() {
-      void bridge.checkUpdate({ manual: false }).then(
-        (state) => {
-          if (active) setUpdateConfigured(state.configured);
-        },
-        () => undefined,
-      );
-    }
-    check();
-    const resume = bridge.addListener("resumed", check);
-    const timer = window.setInterval(check, 6 * 60 * 60 * 1000);
-    return () => {
-      active = false;
-      window.clearInterval(timer);
-      void resume.remove();
-    };
-  }, [bridge]);
 
   async function signIn() {
     if (authBusy) return;
@@ -280,26 +257,6 @@ export function AccountGate({
       busy={checking}
       error={failed || !!message}
       retry={failed ? validate : undefined}
-      menu={
-        updateConfigured && (
-          <div className="sb-entry-menu">
-            <button
-              type="button"
-              aria-label="Updates"
-              aria-expanded={showUpdates}
-              className="sb-quiet"
-              onClick={() => setShowUpdates((old) => !old)}
-            >
-              ⋮
-            </button>
-            {showUpdates && (
-              <div className="sb-card sb-settings-list">
-                <Updates native={bridge} expanded />
-              </div>
-            )}
-          </div>
-        )
-      }
     >
       {state.kind === "signed-out" &&
         (pending ? (

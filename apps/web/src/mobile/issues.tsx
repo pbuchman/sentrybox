@@ -1,3 +1,4 @@
+import { ProjectName } from "./project-name.js";
 import { Environment } from "./environment.js";
 import { Glyph } from "./glyph.js";
 import { useCallback, useEffect, useRef, useState } from "react";
@@ -470,6 +471,9 @@ export function IssuesScreen({
                         ? "Returned"
                         : "Open"}
                 </span>
+                <span className="sb-level" data-level={row.matchingLevel}>
+                  {row.matchingLevel}
+                </span>
                 <span>#{row.id}</span>
                 <time dateTime={row.lastMatchingAt}>
                   {row.lastMatchingAt.slice(0, 16).replace("T", " ")} UTC
@@ -477,15 +481,11 @@ export function IssuesScreen({
               </span>
               <strong>{row.source.title || row.title}</strong>
               <small>
-                {row.project.name} ·{" "}
+                <ProjectName name={row.project.name} compact />
                 <Environment name={row.source.environment} /> ·{" "}
                 {row.source.service ?? "Unknown service"}
               </small>
               <small>
-                <span className="sb-level" data-level={row.matchingLevel}>
-                  {row.matchingLevel}
-                </span>
-                {" · "}
                 <b>
                   {row.matchingCount === row.occurrenceCount
                     ? row.matchingCount

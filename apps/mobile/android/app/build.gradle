@@ -21,11 +21,11 @@ if (operatorOrigin && operatorOrigin != 'https://sentrybox.intexuraos.cloud' && 
 }
 
 def previewCatalog = providers.environmentVariable('SENTRYBOX_ANDROID_PREVIEW_CATALOG').orElse('').get()
-if (previewCatalog && (!operatorOrigin || previewCatalog != operatorOrigin + '/api/mobile/preview/index.json')) {
-    throw new GradleException('Expected the Preview catalog on the same operator origin')
+if (previewCatalog && (!operatorOrigin || previewCatalog != 'https://pbuchman.github.io/sentrybox/preview/index.json')) {
+    throw new GradleException('Expected the SentryBox Preview catalog on GitHub Pages')
 }
-def versionLabel = providers.environmentVariable('SENTRYBOX_ANDROID_VERSION_NAME').orElse('0.1.0').get()
-def versionNumber = providers.environmentVariable('SENTRYBOX_ANDROID_VERSION_CODE').orElse('1').get()
+def versionLabel = providers.environmentVariable('SENTRYBOX_ANDROID_VERSION_NAME').orElse('0.1.5').get()
+def versionNumber = providers.environmentVariable('SENTRYBOX_ANDROID_VERSION_CODE').orElse('6').get()
 if (!(versionLabel ==~ /(0|[1-9][0-9]{0,5})\.(0|[1-9][0-9]{0,5})\.(0|[1-9][0-9]{0,5})/) ||
     !(versionNumber ==~ /[1-9][0-9]{0,9}/) || versionNumber.toLong() > 2100000000L) {
     throw new GradleException('Invalid SentryBox Android version')

@@ -2,7 +2,7 @@ import { Environment } from "./environment.js";
 import { useCallback, useState, type ReactNode } from "react";
 import "./issues.css";
 import type { OperatorApi } from "../api/client.js";
-import { StackTrace } from "../components/stack-trace.js";
+import { MobileStackTrace } from "./stack-trace.js";
 import type { MobileBridge } from "./transport.js";
 import { useMobileResource } from "./resource.js";
 import {
@@ -176,6 +176,12 @@ export function DetailScreen({
           <span role="alert">Could not open the web console.</span>
         )}
       </div>
+      {event && (
+        <MobileStackTrace
+          key={event.eventId}
+          frames={Array.isArray(frames) ? frames : []}
+        />
+      )}
       {event ? (
         <section className="sb-card">
           <h2>Occurrence</h2>
@@ -200,14 +206,6 @@ export function DetailScreen({
               <dt>Request ID</dt>
               <dd>{event.requestId ?? "Not reported"}</dd>
             </dl>
-          </details>
-          <details>
-            <summary>Stack trace ({frames.length})</summary>
-            {Array.isArray(frames) && frames.length > 0 ? (
-              <StackTrace frames={frames} />
-            ) : (
-              <p>No stack frames supplied by the SDK.</p>
-            )}
           </details>
           <details>
             <summary>Diagnostic context</summary>
