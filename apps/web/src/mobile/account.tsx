@@ -11,6 +11,7 @@ export interface OperatorContext {
   api: OperatorApi;
   library: LibraryPort;
   native: MobileBridge;
+  request: typeof fetch;
   profile: MobileProfile;
   online: boolean;
   lastReadAt: number | null;
@@ -217,6 +218,7 @@ export function AccountGate({
           api,
           library,
           native: bridge,
+          request: transport.fetch,
           profile: state.profile,
           online,
           lastReadAt,

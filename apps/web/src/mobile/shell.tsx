@@ -17,6 +17,7 @@ import {
   saveAndroidArchive,
   type ArchiveIssue,
 } from "../local-archive.js";
+import { Notifications, usePendingAlert } from "./notifications.js";
 import { IssueActions } from "./issue-actions.js";
 import { DetailScreen } from "./detail.js";
 import { DashboardScreen } from "./dashboard.js";
@@ -126,6 +127,7 @@ export function MobileShell(
     setDrawer(false);
     setRoute(next);
   }
+  const alerts = usePendingAlert(props.native, props.request, navigate, online);
   function replace(next: MobileRoute) {
     restore.current = 0;
     setRoute(next);
@@ -210,6 +212,14 @@ export function MobileShell(
           </button>
         )}
         {message && <p role="status">{message}</p>}
+        {alerts.message && (
+          <p role="status">
+            {alerts.message}{" "}
+            <button type="button" className="sb-quiet" onClick={alerts.retry}>
+              Retry alert
+            </button>
+          </p>
+        )}
         {library.problem && (
           <div role="status" className="sb-card">
             <p>{library.problem}</p>
@@ -247,6 +257,11 @@ export function MobileShell(
                 <option value="dark">Dark</option>
               </select>
             </label>
+            <Notifications
+              native={props.native}
+              fetch={props.request}
+              online={online}
+            />
             {props.renderSettings?.(props)}
             <div className="sb-actions">
               <button type="button" onClick={() => void props.signOut(false)}>

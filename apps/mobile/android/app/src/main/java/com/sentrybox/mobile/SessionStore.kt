@@ -16,7 +16,7 @@ import javax.crypto.spec.GCMParameterSpec
 
 internal val encodedToken = Regex("[a-zA-Z0-9_-]{43}")
 internal data class PendingLogin(val state: String, val verifier: String, val expiresAt: Long)
-internal data class NativeSession(val token: String, val expiresAt: Long)
+internal data class NativeSession(val token: String, val expiresAt: Long, val accountKey:String)
 internal sealed interface LoginCallback {
     data class Code(val value: String) : LoginCallback
     data object Error : LoginCallback
@@ -81,10 +81,10 @@ internal class SessionStore(context: Context) {
         .put("state", pending.state).put("verifier", pending.verifier).put("expiresAt", pending.expiresAt))
     fun pending() = read("pending")?.let { PendingLogin(it.getString("state"), it.getString("verifier"), it.getLong("expiresAt")) }
     fun cancelPending() { check(prefs.edit().remove("pending").commit()) }
-    fun save(token: String, expiresAt: String) {
-        check(encodedToken.matches(token))
-        write("session", JSONObject().put("token", token).put("expiresAt", Instant.parse(expiresAt).toEpochMilli()))
+    fun save(token: String, expiresAt: String, accountKey:String) {
+        check(encodedToken.matches(token) && encodedToken.matches(accountKey))
+        write("session", JSONObject().put("token", token).put("accountKey",accountKey).put("expiresAt", Instant.parse(expiresAt).toEpochMilli()))
     }
-    fun session(): NativeSession? = read("session")?.let { NativeSession(it.getString("token"), it.getLong("expiresAt")) }
+    fun session(): NativeSession? = read("session")?.let { NativeSession(it.getString("token"), it.getLong("expiresAt"),it.optString("accountKey")) }
     fun clear() { check(prefs.edit().remove("session").remove("pending").commit()) }
 }

@@ -22,3 +22,4 @@ apps/mobile/android/app/src/main/assets/public/
 apps/mobile/android/app/src/main/assets/capacitor.*.json
 apps/mobile/android/capacitor.settings.gradle
 apps/mobile/android/app/capacitor.build.gradle
+apps/mobile/android/app/google-services.json

@@ -8,6 +8,7 @@ import com.getcapacitor.BridgeActivity
 import java.util.concurrent.atomic.AtomicReference
 
 class MainActivity : BridgeActivity() {
+    internal var alertReceived=false
     internal val loginCallback = AtomicReference<String?>(null)
 
     override fun onCreate(savedInstanceState: Bundle?) {
@@ -29,6 +30,12 @@ class MainActivity : BridgeActivity() {
     }
 
     private fun capture(intent: Intent?) {
+        if(intent?.action==ALERT_ACTION && intent.data?.scheme=="sentrybox-alert") {
+            val parts=intent.data?.pathSegments
+            if(parts?.size==2)AlertStore(this).acceptTap(parts[0],parts[1])
+            alertReceived=true
+            intent.data=null
+        }
         if (intent?.action == Intent.ACTION_VIEW && intent.data?.scheme == "com.sentrybox.mobile") {
             loginCallback.set(intent.dataString)
             intent.data = null

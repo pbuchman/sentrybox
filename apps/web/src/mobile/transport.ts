@@ -8,8 +8,20 @@ export interface MobileReply {
   body: string | null;
   headers: Record<string, string>;
 }
+export interface PushStatus {
+  configured: boolean;
+  supported: boolean;
+  allowed: boolean;
+  optedIn: boolean;
+  registered: boolean;
+}
 export interface MobileBridge {
   probe(): Promise<void>;
+  pushStatus(): Promise<PushStatus>;
+  configurePush(input: { enabled: boolean }): Promise<{ registered: boolean }>;
+  notificationSettings(): Promise<void>;
+  pendingAlert(): Promise<{ id: string | null }>;
+  finishAlert(input: { id: string }): Promise<void>;
   openWeb(target: import("./targets.js").EventTarget): Promise<void>;
   exitToBackground?(): Promise<void>;
   signIn(): Promise<void>;

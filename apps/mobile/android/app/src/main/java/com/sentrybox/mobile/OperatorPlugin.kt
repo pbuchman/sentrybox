@@ -1,6 +1,12 @@
 package com.sentrybox.mobile
 
+import android.Manifest
 import android.app.NotificationManager
+import android.os.Build
+import android.provider.Settings
+import com.getcapacitor.PermissionState
+import com.getcapacitor.annotation.Permission
+import com.getcapacitor.annotation.PermissionCallback
 import android.content.Intent
 import android.net.Uri
 import android.util.Base64
@@ -24,7 +30,7 @@ private const val MAX_REPLY_BYTES = 16 * 1024 * 1024
 private const val MAX_REQUEST_BYTES = 128 * 1024
 private const val LOGIN_TTL_MS = 600_000L
 
-@CapacitorPlugin(name = "SentryboxOperator")
+@CapacitorPlugin(name = "SentryboxOperator",permissions=[Permission(alias="notifications",strings=[Manifest.permission.POST_NOTIFICATIONS])])
 class OperatorPlugin : Plugin() {
     private val network = Executors.newSingleThreadExecutor()
     private val lifecycle = AtomicLong(0)
@@ -62,6 +68,54 @@ class OperatorPlugin : Plugin() {
                 activity.startActivity(Intent(Intent.ACTION_VIEW,uri.build()).addCategory(Intent.CATEGORY_BROWSABLE)); call.resolve()
             } catch (_:Exception) { call.reject("Could not open the private console", "UNREACHABLE") }
         }
+    }
+
+    @PluginMethod
+    fun pushStatus(call:PluginCall)=work(call) {
+        val store=AlertStore(context)
+        val state=liveSession()
+        call.resolve(JSObject().put("configured",BuildConfig.PUSH_ENABLED).put("supported",PushRegistration.supported(context))
+            .put("allowed",BuildConfig.PUSH_ENABLED && PushRegistration.allowed(context))
+            .put("optedIn",state!=null && store.optedIn(state.accountKey))
+            .put("registered",state!=null && store.binding(state)!=null))
+    }
+
+    @PluginMethod
+    fun configurePush(call:PluginCall)=work(call) {
+        val session=liveSession() ?: throw BridgeError("SIGN_IN_FAILED")
+        val enabled=call.getBoolean("enabled",false)==true
+        if(enabled && !PushRegistration.supported(context))throw BridgeError("PUSH_UNAVAILABLE")
+        AlertStore(context).optIn(session.accountKey,enabled)
+        if(enabled && Build.VERSION.SDK_INT>=33 && getPermissionState("notifications")!=PermissionState.GRANTED) {
+            activity.runOnUiThread { requestPermissionForAlias("notifications",call,"pushPermission") }
+        } else PushRegistration.sync(context){ registered -> call.resolve(JSObject().put("registered",registered)) }
+    }
+
+    @PermissionCallback
+    fun pushPermission(call:PluginCall) { PushRegistration.sync(context){ registered -> call.resolve(JSObject().put("registered",registered)) } }
+
+    @PluginMethod
+    fun notificationSettings(call:PluginCall) {
+        activity.runOnUiThread {
+            try {
+                activity.startActivity(Intent(Settings.ACTION_APP_NOTIFICATION_SETTINGS).putExtra(Settings.EXTRA_APP_PACKAGE,context.packageName));call.resolve()
+            } catch (_:Exception) {call.reject("Cannot open notification settings","UNREACHABLE")}
+        }
+    }
+
+    @PluginMethod
+    fun pendingAlert(call:PluginCall)=work(call) {
+        val state=liveSession()
+        val alert=if(state!=null && verified?.first==lifecycle.get()) AlertStore(context).pending(state.accountKey) else null
+        call.resolve(JSObject().put("id",alert?.id ?: JSONObject.NULL))
+    }
+
+    @PluginMethod
+    fun finishAlert(call:PluginCall)=work(call) {
+        val state=liveSession()
+        val id=call.getString("id")
+        if(state!=null && id!=null)AlertStore(context).finish(state.accountKey,id)
+        call.resolve()
     }
 
     @PluginMethod
@@ -113,7 +167,7 @@ class OperatorPlugin : Plugin() {
             if (result.status != 200) throw BridgeError("SIGN_IN_FAILED")
             val response = JSONObject(result.body!!)
             val profile = response.getJSONObject("profile")
-            sessions.save(response.getString("token"), profile.getString("expiresAt"))
+            sessions.save(response.getString("token"), profile.getString("expiresAt"),profile.getString("accountKey"))
         }
         val session = liveSession()
         if (session == null) {
@@ -130,10 +184,12 @@ class OperatorPlugin : Plugin() {
         }
         if (result.status != 200) throw BridgeError("UNREACHABLE")
         val profile = JSONObject(result.body!!)
-        sessions.save(session.token, profile.getString("expiresAt"))
+        sessions.save(session.token, profile.getString("expiresAt"),profile.getString("accountKey"))
         if (!foreground || lifecycle.get() != epoch) throw BridgeError("SUSPENDED")
         val view = generate()
         verified = epoch to view
+        AlertStore(context).pending(profile.getString("accountKey"))
+        PushRegistration.sync(context)
         call.resolve(JSObject().put("profile", profile).put("pending", false).put("view", view))
     }
 
@@ -187,13 +243,14 @@ class OperatorPlugin : Plugin() {
         try {
             val checked = exchange("/auth/mobile/session", "GET", session.token)
             if (checked.status == 401) clearSession()
-            if (checked.status == 200) sessions.save(session.token, JSONObject(checked.body!!).getString("expiresAt"))
+            if (checked.status == 200) sessions.save(session.token, JSONObject(checked.body!!).getString("expiresAt"),session.accountKey)
         } catch (_: Exception) { /* Keep the last confirmed expiry. */ }
     }
 
     private fun clearSession() {
         verified = null
         sessions.clear()
+        AlertStore(context).deactivate()
         context.getSystemService(NotificationManager::class.java)?.cancelAll()
     }
 
@@ -268,7 +325,11 @@ class OperatorPlugin : Plugin() {
         notifyListeners("resumed", JSObject())
     }
     override fun handleOnNewIntent(intent: Intent) {
-        if (foreground && (activity as MainActivity).loginCallback.get() != null) notifyListeners("resumed", JSObject())
+        val screen=activity as MainActivity
+        if (foreground && (screen.loginCallback.get()!=null || screen.alertReceived)) {
+            screen.alertReceived=false
+            notifyListeners("resumed", JSObject())
+        }
     }
     override fun handleOnDestroy() { network.shutdownNow() }
 
@@ -279,8 +340,8 @@ class OperatorPlugin : Plugin() {
     }
 }
 
-private val readRoutes = setOf("/auth/library", "/api/projects", "/api/operator/issues", "/api/operator/dashboard", "/api/operator/project-counts", "/api/facets", "/api/system/status")
-private val readRoute = Regex("/api/(?:issues/[1-9][0-9]*(?:/events(?:/by-id)?)?|events/[1-9][0-9]*|operator/(?:projects/[1-9][0-9]*/ingest-state|issues/[1-9][0-9]*/history))")
+private val readRoutes = setOf("/auth/library", "/api/mobile/subscriptions", "/api/projects", "/api/operator/issues", "/api/operator/dashboard", "/api/operator/project-counts", "/api/facets", "/api/system/status")
+private val readRoute = Regex("/api/(?:mobile/alerts/[0-9a-fA-F-]{36}|issues/[1-9][0-9]*(?:/events(?:/by-id)?)?|events/[1-9][0-9]*|operator/(?:projects/[1-9][0-9]*/ingest-state|issues/[1-9][0-9]*/history))")
 private val writeRoute = Regex("/api/issues/[1-9][0-9]*/(?:resolve|reopen)")
 internal fun validApiRoute(path: String, method: String): String? {
     if (!path.startsWith('/') || path.startsWith("//") || path.length > 8192) return null
@@ -289,7 +350,7 @@ internal fun validApiRoute(path: String, method: String): String? {
     val route = uri.rawPath
     return when {
         method == "GET" && (route in readRoutes || readRoute.matches(route)) -> route
-        method == "PUT" && route == "/auth/library" && uri.rawQuery == null -> route
+        method == "PUT" && route in setOf("/auth/library","/api/mobile/subscriptions") && uri.rawQuery == null -> route
         method == "POST" && (route == "/auth/mobile/activity" || writeRoute.matches(route)) && uri.rawQuery == null -> route
         else -> null
     }
