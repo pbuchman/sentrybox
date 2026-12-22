@@ -1,8 +1,5 @@
-import { GoogleAuth } from "google-auth-library";
-import type { SecretStore } from "../secrets.js";
 import type { MobilePushConfig } from "../config.js";
 import type { PushSender, SendResult } from "./dispatch.js";
-const scope = "https://www.googleapis.com/auth/firebase.messaging";
 function retryAfter(value: string | null, time: number): number {
   if (value === null) return 0;
   const delay = /^\d+$/u.test(value)
@@ -12,34 +9,11 @@ function retryAfter(value: string | null, time: number): number {
 }
 export function createFcmSender(
   config: MobilePushConfig,
-  secrets: Pick<SecretStore, "resolve">,
+  accessToken: (signal?: AbortSignal) => Promise<string | null>,
   request: typeof fetch = fetch,
 ): PushSender {
-  // Resolves only the explicitly approved reference. Never use ambient ADC or
-  // follow a credential-supplied token endpoint in this listener.
-  const fields: unknown = JSON.parse(secrets.resolve(config.credentialRef));
-  const key = fields as {
-    type?: unknown;
-    client_email?: unknown;
-    private_key?: unknown;
-  } | null;
-  if (
-    !key ||
-    key.type !== "service_account" ||
-    typeof key.client_email !== "string" ||
-    typeof key.private_key !== "string"
-  )
-    throw new Error("Invalid explicit SentryBox FCM credentials");
-  const auth = new GoogleAuth({
-    scopes: [scope],
-    credentials: {
-      type: "service_account",
-      client_email: key.client_email,
-      private_key: key.private_key,
-    },
-  });
   return async (message, signal): Promise<SendResult> => {
-    const token = await auth.getAccessToken();
+    const token = await accessToken(signal);
     if (!token) return "retry";
     const ttlMs = message.remainingLifetimeMs();
     if (ttlMs <= 0) return "retry";

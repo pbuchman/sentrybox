@@ -3,6 +3,11 @@ import { dirname, resolve } from "node:path";
 import { loadAuth } from "./auth/config.js";
 import { createFcmSender } from "./push/fcm.js";
 import {
+  createFcmTokenProvider,
+  FCM_TOKEN_SOCKET,
+  isFcmTokenSocket,
+} from "./push/fcm-token.js";
+import {
   loadMobilePushConfig,
   loadPrivateOrigin,
   loadPublicServerConfig,
@@ -24,23 +29,11 @@ export async function runMain(
   const requiredReferences = commaSeparated(
     environment.ERROR_HUB_REQUIRED_SECRET_REFERENCES ?? "",
   );
-  const pushConfig = loadMobilePushConfig(environment);
-  if (pushConfig && auth.mode !== "google")
-    throw new Error(
-      "SentryBox FCM requires the private Google operator profile",
-    );
   const secrets = loadSecretStore({
     environment,
-    requiredReferences: [
-      ...new Set([
-        ...requiredReferences,
-        ...(pushConfig ? [pushConfig.credentialRef] : []),
-      ]),
-    ],
+    requiredReferences,
   });
-  const mobilePushSender = pushConfig
-    ? createFcmSender(pushConfig, secrets)
-    : undefined;
+  const mobilePushSender = readOptionalMobilePushSender(environment, auth.mode);
   const publicIngestHosts = commaSeparated(
     environment.ERROR_HUB_PUBLIC_INGEST_HOSTS ?? "errors.intexuraos.cloud",
   );
@@ -99,6 +92,28 @@ export async function runMain(
     },
   });
   await waitForShutdown(runtime.close);
+}
+
+export function readOptionalMobilePushSender(
+  environment: Environment,
+  mode: "google" | "local",
+  socketPath = FCM_TOKEN_SOCKET,
+  report: (message: string) => void = (message) => {
+    process.stderr.write(`${message}\n`);
+  },
+): ReturnType<typeof createFcmSender> | undefined {
+  const config = loadMobilePushConfig(environment);
+  if (!config) return;
+  if (mode !== "google" || !isFcmTokenSocket(socketPath)) {
+    report(
+      "SentryBox FCM disabled: approved local token provider is unavailable",
+    );
+    return;
+  }
+  return createFcmSender(
+    config,
+    createFcmTokenProvider(socketPath, config.projectId),
+  );
 }
 
 export function readOptionalProjectProvisionAuthority(

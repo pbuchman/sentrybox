@@ -141,20 +141,16 @@ function positiveInteger(
 
 export interface MobilePushConfig {
   projectId: string;
-  credentialRef: string;
 }
+
 export function loadMobilePushConfig(
   environment: Environment,
 ): MobilePushConfig | undefined {
+  if (environment.ERROR_HUB_FCM_CREDENTIAL_REF !== undefined)
+    throw new Error("SentryBox FCM does not accept a service account key");
   const projectId = environment.ERROR_HUB_FCM_PROJECT_ID;
-  const credentialRef = environment.ERROR_HUB_FCM_CREDENTIAL_REF;
-  if (projectId === undefined && credentialRef === undefined) return;
-  if (
-    !projectId ||
-    !/^[a-z][a-z0-9-]{4,28}[a-z0-9]$/u.test(projectId) ||
-    !credentialRef ||
-    !/^[A-Z][A-Z0-9_]*$/u.test(credentialRef)
-  )
-    throw new Error("Invalid explicit SentryBox FCM configuration");
-  return { projectId, credentialRef };
+  if (projectId === undefined) return;
+  if (!/^[a-z][a-z0-9-]{4,28}[a-z0-9]$/u.test(projectId))
+    throw new Error("Invalid explicit SentryBox FCM project ID");
+  return { projectId };
 }
