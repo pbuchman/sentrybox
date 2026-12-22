@@ -1,4 +1,8 @@
 import { createHash, randomBytes, randomUUID } from "node:crypto";
+import { mkdtempSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { PREVIEW_ASSETS, PREVIEW_INDEX } from "../preview/routes.js";
 import { afterEach, expect, it, vi } from "vitest";
 import { createPrivateApp } from "../private-app.js";
 import { openDatabase } from "../storage/database.js";
@@ -24,7 +28,7 @@ afterEach(async () => {
   for (const close of callbacks.splice(0).reverse()) await close();
   vi.restoreAllMocks();
 });
-function setup() {
+function setup(previewDirectory?: string) {
   let now = Date.parse("2026-12-22T12:00:00Z");
   vi.spyOn(Date, "now").mockImplementation(() => now);
   const sessions = openSessions(":memory:", () => now);
@@ -70,7 +74,10 @@ function setup() {
     allowedOrigins: [origin],
     publicIngestHosts: [],
   };
-  const app = createPrivateApp(options);
+  const app = createPrivateApp({
+    ...options,
+    ...(previewDirectory === undefined ? {} : { previewDirectory }),
+  });
   const worker = createPrivateApp({
     ...options,
     workerScope: { projectSlug: "a" },
@@ -375,4 +382,96 @@ it("returns 412 after a concurrent occurrence and Web confirms only fresh Resolv
   expect(resolved.issue.status).toBe("resolved");
   expect((await get(resolved.groupValidator, "reopen")).statusCode).toBe(200);
   expect((await current(web)).issue.status).toBe("unresolved");
+});
+
+it("serves only the current private Preview offer and asset to a live native operator", async () => {
+  const directory = mkdtempSync(join(tmpdir(), "sb-preview-"));
+  callbacks.push(() => rmSync(directory, { recursive: true, force: true }));
+  const { app, worker, sessions } = setup(directory);
+  const bytes = Buffer.from("synthetic signed-APK stand-in");
+  const name = "SentryBox-0.1.1-android.apk";
+  const asset = PREVIEW_ASSETS + name;
+  const android = {
+    version: "0.1.1",
+    versionCode: 2,
+    size: bytes.length,
+    sha256: createHash("sha256").update(bytes).digest("hex"),
+    url: origin + asset,
+  };
+  const publish = (url = android.url) =>
+    writeFileSync(
+      join(directory, "index.json"),
+      JSON.stringify({
+        schemaVersion: 1,
+        channel: "preview",
+        android: { ...android, url },
+      }),
+      { mode: 0o600 },
+    );
+  const jar = join(directory, name);
+  publish();
+  writeFileSync(jar, bytes, { mode: 0o600 });
+  const token = sessions.issueMobile(subject.issuer, subject.sub, viewer);
+  const signedIn = mobile(token);
+  expect((await app.inject({ url: PREVIEW_INDEX, headers })).statusCode).toBe(
+    401,
+  );
+  expect(
+    (
+      await app.inject({
+        url: PREVIEW_INDEX,
+        headers: {
+          ...headers,
+          cookie:
+            "__Host-sentrybox=" +
+            sessions.issue(subject.issuer, subject.sub, viewer),
+        },
+      })
+    ).statusCode,
+  ).toBe(403);
+  const index = await app.inject({ url: PREVIEW_INDEX, headers: signedIn });
+  expect(index.statusCode).toBe(200);
+  expect(index.headers["cache-control"]).toBe("private, no-store");
+  expect(index.json().android).toEqual(android);
+  const file = await app.inject({ url: asset, headers: signedIn });
+  expect(file.statusCode).toBe(200);
+  expect(file.rawPayload).toEqual(bytes);
+  expect(file.headers["content-type"]).toBe(
+    "application/vnd.android.package-archive",
+  );
+  expect((await app.inject({ url: asset, headers })).statusCode).toBe(401);
+  expect(
+    (await worker.inject({ url: asset, headers: signedIn })).statusCode,
+  ).toBe(403);
+  for (const url of [
+    asset + "?ref=x",
+    PREVIEW_ASSETS + "SentryBox-0.1.0-android.apk",
+    PREVIEW_ASSETS + "%53entryBox-0.1.1-android.apk",
+  ]) {
+    expect((await app.inject({ url, headers: signedIn })).statusCode).toBe(404);
+  }
+  publish("https://example.invalid/elsewhere.apk");
+  expect(
+    (await app.inject({ url: PREVIEW_INDEX, headers: signedIn })).statusCode,
+  ).toBe(404);
+  publish();
+  writeFileSync(jar, "wrong size");
+  expect((await app.inject({ url: asset, headers: signedIn })).statusCode).toBe(
+    404,
+  );
+  rmSync(jar);
+  writeFileSync(join(directory, "different.apk"), bytes, { mode: 0o600 });
+  symlinkSync(join(directory, "different.apk"), jar);
+  expect((await app.inject({ url: asset, headers: signedIn })).statusCode).toBe(
+    404,
+  );
+});
+
+it("does not offer an update when the private Preview channel is disabled", async () => {
+  const { app, sessions } = setup();
+  const token = sessions.issueMobile(subject.issuer, subject.sub, viewer);
+  expect(
+    (await app.inject({ url: PREVIEW_INDEX, headers: mobile(token) }))
+      .statusCode,
+  ).toBe(404);
 });

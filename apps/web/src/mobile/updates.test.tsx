@@ -6,8 +6,6 @@ const offer = {
   version: "0.1.1",
   versionCode: 2,
   size: 4096,
-  sha256: "a".repeat(64),
-  url: "https://github.com/pbuchman/sentrybox/releases/download/v0.1.1/SentryBox-0.1.1-android.apk",
 };
 it("check does not download and download does not open the installer", async () => {
   const checkUpdate = vi.fn(async () => ({

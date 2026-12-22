@@ -19,8 +19,6 @@ export interface UpdateCandidate {
   version: string;
   versionCode: number;
   size: number;
-  sha256: string;
-  url: string;
 }
 export interface UpdateSnapshot {
   currentVersion: string;

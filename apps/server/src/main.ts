@@ -13,6 +13,7 @@ import {
   loadPublicServerConfig,
 } from "./config.js";
 import { startRuntime } from "./runtime.js";
+import { PREVIEW_DIRECTORY } from "./preview/routes.js";
 import { loadProjectProvisionAuthority, loadSecretStore } from "./secrets.js";
 
 type Environment = Readonly<Record<string, string | undefined>>;
@@ -43,6 +44,9 @@ export async function runMain(
   );
   const runtime = await startRuntime({
     ...(mobilePushSender ? { mobilePushSender } : {}),
+    ...(auth.mode === "google" && environment.ERROR_HUB_ANDROID_PREVIEW === "1"
+      ? { previewDirectory: PREVIEW_DIRECTORY }
+      : {}),
     ...(projectProvisioning === undefined ? {} : { projectProvisioning }),
     auth,
     databasePath,

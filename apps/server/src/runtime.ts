@@ -50,6 +50,7 @@ export interface RuntimeShadowOptions {
 
 export interface StartRuntimeOptions {
   readonly mobilePushSender?: PushSender;
+  readonly previewDirectory?: string;
   readonly auth: AuthConfig;
   readonly databasePath: string;
   readonly projectProvisioning?: ProjectProvisionAuthority;
@@ -220,6 +221,9 @@ export async function startRuntime(
     };
     privateApp = createPrivateApp({
       ...privateOptions,
+      ...(options.previewDirectory === undefined
+        ? {}
+        : { previewDirectory: options.previewDirectory }),
       ...(options.projectProvisioning === undefined
         ? {}
         : { projectProvisioning: options.projectProvisioning }),

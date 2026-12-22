@@ -41,7 +41,7 @@ class OperatorPlugin : Plugin() {
     private lateinit var sessions: SessionStore
     private val origin: String get() = BuildConfig.OPERATOR_ORIGIN
 
-    override fun load() { sessions = SessionStore(context);updates=UpdateManager(context.applicationContext) }
+    override fun load() { sessions = SessionStore(context);updates=UpdateManager(context.applicationContext,::liveSession) }
 
     private data class Reply(val status: Int, val body: String?, val headers: JSObject)
     private class BridgeError(val reason: String) : Exception()
@@ -124,9 +124,12 @@ class OperatorPlugin : Plugin() {
     fun checkUpdate(call:PluginCall)=updateWork(call) {call.resolve(updates.check(call.getBoolean("manual",false)==true))}
 
     @PluginMethod
-    fun downloadUpdate(call:PluginCall)=updateWork(call) {
-        updates.download {transferred,total->notifyListeners("updateProgress",JSObject().put("transferred",transferred).put("total",total))}
-        call.resolve()
+    fun downloadUpdate(call:PluginCall) {
+        val ticket=updates.downloadTicket()
+        updateWork(call) {
+            updates.download(ticket) {transferred,total->notifyListeners("updateProgress",JSObject().put("transferred",transferred).put("total",total))}
+            call.resolve()
+        }
     }
 
     @PluginMethod

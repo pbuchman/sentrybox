@@ -19,6 +19,8 @@ const reads = new Set([
   "/auth/library",
   "/api/mobile/subscriptions",
   "/api/mobile/alerts/:id",
+  "/api/mobile/preview/index.json",
+  "/api/mobile/preview/assets/:filename",
   "/api/projects",
   "/api/operator/projects/:id/ingest-state",
   "/api/operator/issues",

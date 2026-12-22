@@ -21,7 +21,8 @@ function configuration() {
     "Invalid Android Preview code",
   );
   assert(
-    pinned === "https://pbuchman.github.io/sentrybox/updates/preview.json",
+    typeof origin === "string" &&
+      pinned === origin + "/api/mobile/preview/index.json",
     "Invalid Android Preview catalog",
   );
   assert(
@@ -32,6 +33,34 @@ function configuration() {
     /^[a-f0-9]{64}$/u.test(cert ?? ""),
     "Missing expected signing certificate fingerprint",
   );
+  if (process.env.SENTRYBOX_FCM_ENABLED === "true") {
+    const expectedProject = process.env.SENTRYBOX_ANDROID_FIREBASE_PROJECT_ID;
+    assert(
+      /^[a-z][a-z0-9-]{4,28}[a-z0-9]$/u.test(expectedProject ?? ""),
+      "Missing approved Android Firebase project",
+    );
+    let firebase;
+    try {
+      firebase = JSON.parse(
+        readFileSync(
+          new URL("../android/app/google-services.json", import.meta.url),
+          "utf8",
+        ),
+      );
+    } catch {
+      throw new Error("Missing or invalid Android Firebase configuration");
+    }
+    assert(
+      firebase?.project_info?.project_id === expectedProject &&
+        Array.isArray(firebase.client) &&
+        firebase.client.filter(
+          (client) =>
+            client?.client_info?.android_client_info?.package_name ===
+            "com.sentrybox.mobile",
+        ).length === 1,
+      "Firebase client does not match the approved SentryBox project and package",
+    );
+  }
 }
 function verify(apk, output) {
   configuration();
@@ -111,7 +140,7 @@ function verify(apk, output) {
           versionCode: code,
           size: stat.size,
           sha256,
-          url: `https://github.com/pbuchman/sentrybox/releases/download/v${version}/SentryBox-${version}-android.apk`,
+          url: `${origin}/api/mobile/preview/assets/SentryBox-${version}-android.apk`,
         },
       },
       null,

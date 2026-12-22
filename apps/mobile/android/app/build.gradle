@@ -21,8 +21,8 @@ if (operatorOrigin && !(operatorOrigin ==~ /https:\/\/[a-z0-9](?:[a-z0-9.-]*[a-z
 }
 
 def previewCatalog = providers.environmentVariable('SENTRYBOX_ANDROID_PREVIEW_CATALOG').orElse('').get()
-if (previewCatalog && previewCatalog != 'https://pbuchman.github.io/sentrybox/updates/preview.json') {
-    throw new GradleException('Expected the dedicated SentryBox Preview catalog URL')
+if (previewCatalog && (!operatorOrigin || previewCatalog != operatorOrigin + '/api/mobile/preview/index.json')) {
+    throw new GradleException('Expected the Preview catalog on the same private operator origin')
 }
 def versionLabel = providers.environmentVariable('SENTRYBOX_ANDROID_VERSION_NAME').orElse('0.1.0').get()
 def versionNumber = providers.environmentVariable('SENTRYBOX_ANDROID_VERSION_CODE').orElse('1').get()
