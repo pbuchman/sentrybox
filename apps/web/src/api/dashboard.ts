@@ -6,6 +6,22 @@ export interface DashboardBucket {
   created: number;
   regressed: number;
   events: number;
+  previousEvents?: number;
+}
+
+export interface DashboardIssue {
+  id: number;
+  project: string;
+  generation: number;
+  createdAt: string;
+  status: "unresolved" | "resolved";
+  environment: string;
+  service: string | null;
+  title: string;
+  matchingLevel: OperatorRow["matchingLevel"];
+  matchingCount: number;
+  matchingEventId: string;
+  lastMatchingAt: string;
 }
 export interface Dashboard {
   v: 1;
@@ -14,6 +30,8 @@ export interface Dashboard {
   rows: readonly DashboardBucket[];
   bins: readonly number[];
   recent: readonly OperatorRow[];
+  priority?: readonly (DashboardIssue & { cause: "created" | "regressed" })[];
+  frequent?: readonly DashboardIssue[];
 }
 const count = (value: unknown): value is number =>
   typeof value === "number" && Number.isSafeInteger(value) && value >= 0;
@@ -32,12 +50,56 @@ export function parseDashboard(
     params.get("scope") === "all" || projects.includes(project);
   const inEnv = (environment: string) =>
     !env.length || env.includes(environment);
+  function validRanking(
+    list: readonly DashboardIssue[] | undefined,
+    priority: boolean,
+  ) {
+    const { from, asOf } = data ?? {};
+    if (!from || !asOf || !Array.isArray(list) || list.length > 5) return false;
+    return (
+      list.every(
+        (row) =>
+          row &&
+          count(row.id) &&
+          row.id > 0 &&
+          typeof row.project === "string" &&
+          !!row.project &&
+          inProject(row.project) &&
+          typeof row.environment === "string" &&
+          !!row.environment &&
+          inEnv(row.environment) &&
+          count(row.generation) &&
+          row.generation > 0 &&
+          date(row.createdAt) &&
+          (row.status === "resolved" || row.status === "unresolved") &&
+          (priority
+            ? row.status === "unresolved" &&
+              (row.cause === "created" || row.cause === "regressed")
+            : row.cause === undefined) &&
+          (row.service === null || typeof row.service === "string") &&
+          typeof row.title === "string" &&
+          typeof row.matchingEventId === "string" &&
+          !!row.matchingEventId &&
+          ["error", "fatal", "warn"].includes(row.matchingLevel) &&
+          count(row.matchingCount) &&
+          row.matchingCount > 0 &&
+          date(row.lastMatchingAt) &&
+          row.lastMatchingAt >= from &&
+          row.lastMatchingAt < asOf,
+      ) && new Set(list.map((row) => row.id)).size === list.length
+    );
+  }
+  // Old servers omit both rankings and the previous-day counts.
+  const ranked = data?.priority !== undefined || data?.frequent !== undefined;
   if (
     !data ||
     data.v !== 1 ||
     !date(data.asOf) ||
     !date(data.from) ||
     Date.parse(data.asOf) - Date.parse(data.from) !== 86_400_000 ||
+    (ranked &&
+      (!validRanking(data.priority, true) ||
+        !validRanking(data.frequent, false))) ||
     !Array.isArray(data.rows) ||
     data.rows.some(
       (row) =>
@@ -48,6 +110,9 @@ export function parseDashboard(
         !row.environment ||
         !inEnv(row.environment) ||
         ![row.open, row.created, row.regressed, row.events].every(count) ||
+        (ranked
+          ? !count(row.previousEvents)
+          : row.previousEvents !== undefined) ||
         row.created + row.regressed > row.open,
     ) ||
     new Set(

@@ -38,6 +38,8 @@ jobs:
         run: pnpm typecheck
       - name: Build application and workspace packages
         run: pnpm build
+      - name: Test Preview publication
+        run: node --test scripts/updates/*.test.mjs
       - name: Run application tests
         run: pnpm test
       - name: Check production dependency licenses

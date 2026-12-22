@@ -170,6 +170,7 @@
 .sb-level[data-level="warn"] {
   color: light-dark(#895300, #ffca6e);
 }
+.sb-level[data-level="error"],
 .sb-level[data-level="fatal"] {
   color: light-dark(#ae3827, #ff9f91);
 }

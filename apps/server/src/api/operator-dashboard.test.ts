@@ -147,6 +147,7 @@ it("dashboard_matches_drilldown", () => {
         created: 0,
         regressed: 1,
         events: 2,
+        previousEvents: 1,
       },
     ]);
     expect(
@@ -161,6 +162,7 @@ it("dashboard_matches_drilldown", () => {
       created: 0,
       regressed: 0,
       events: 0,
+      previousEvents: 0,
     });
     occurrence(501, "prod", "P", now.toISOString());
     expect(
@@ -219,6 +221,70 @@ it("retains all groups across pages and cursor is bound to the dashboard filter"
         parseOperatorQuery({ project: "A", window: "24h" }, now),
       ).rows.find((row) => row.environment === "prod"),
     ).toMatchObject({ created: 101, open: 102, events: 101, regressed: 0 });
+  } finally {
+    db.close();
+  }
+});
+
+it("ranks the full selection by production and transition, counting only received events in each half-open day", () => {
+  const { db, issues, occurrence } = fixture();
+  try {
+    const id = occurrence(
+      501,
+      "prod",
+      "Recurring",
+      before(48 * hour + 1),
+    ).issueId;
+    occurrence(501, "prod", "Recurring", before(48 * hour));
+    occurrence(501, "prod", "Recurring", before(24 * hour + 1));
+    issues.resolve(id, before(24 * hour + 1));
+    occurrence(501, "prod", "Recurring", before(24 * hour), before(72 * hour));
+    const fresh = occurrence(502, "prod", "New", before(20 * hour));
+    for (let k = 1; k <= 6; k++)
+      occurrence(501, "dev", "Dev " + k, before(k * hour));
+    occurrence(503, "prod", "Excluded", before(100));
+    const closed = occurrence(501, "dev", "Noisy", before(9 * hour));
+    occurrence(501, "dev", "Noisy", before(8 * hour));
+    occurrence(501, "dev", "Noisy", now.toISOString());
+    issues.resolve(closed.issueId, before(100));
+    const board = readDashboard(db, parseOperatorQuery(selected, now));
+    expect(board.recent.map((r) => r.id)).not.toContain(id);
+    expect(board.priority.slice(0, 2)).toMatchObject([
+      {
+        id,
+        cause: "regressed",
+        matchingCount: 1,
+        lastMatchingAt: before(24 * hour),
+      },
+      { id: fresh.issueId, cause: "created" },
+    ]);
+    expect(board.priority).toHaveLength(5);
+    expect(board.priority.every((r) => r.status === "unresolved")).toBe(true);
+    expect(board.frequent[0]).toMatchObject({
+      id: closed.issueId,
+      status: "resolved",
+      matchingCount: 2,
+      lastMatchingAt: before(8 * hour),
+    });
+    const byVolume = readOperatorPage(
+      db,
+      parseOperatorQuery(
+        { ...selected, activity: "received", sort: "events-desc", limit: "5" },
+        now,
+      ),
+    );
+    expect(board.frequent.map((r) => r.matchingEventId)).toEqual(
+      byVolume.items.map((r) => r.matchingEventId),
+    );
+    expect(
+      board.rows.find((r) => r.project === "A" && r.environment === "prod"),
+    ).toMatchObject({ events: 1, previousEvents: 2 });
+    const dev = readDashboard(
+      db,
+      parseOperatorQuery({ ...selected, environment: "dev" }, now),
+    );
+    expect(dev.priority.every((r) => r.environment === "dev")).toBe(true);
+    expect(dev.frequent.every((r) => r.environment === "dev")).toBe(true);
   } finally {
     db.close();
   }

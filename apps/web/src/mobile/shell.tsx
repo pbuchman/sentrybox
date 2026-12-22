@@ -10,7 +10,8 @@ import {
 } from "react";
 import { useProjectCatalogue } from "../use-project-catalogue.js";
 import { useOperatorLibrary } from "../api/use-library.js";
-import { scopeLabel, scopeParams, type Scope } from "../project-scope.js";
+import { ScopeButton } from "./project-name.js";
+import { scopeParams, type Scope } from "../project-scope.js";
 import type { OperatorContext } from "./account.js";
 import {
   archiveKey,
@@ -20,7 +21,7 @@ import {
   type ArchiveIssue,
 } from "../local-archive.js";
 import { SettingTitle } from "./settings-row.js";
-import { Updates } from "./updates.js";
+import { usePreviewUpdates } from "./updates.js";
 import { Notifications, usePendingAlert } from "./notifications.js";
 import { IssueActions } from "./issue-actions.js";
 import { DetailScreen } from "./detail.js";
@@ -65,6 +66,7 @@ export function MobileShell(
 ) {
   const { profile, api, online } = props;
   const account = profile.accountKey;
+  const updates = usePreviewUpdates(props.native);
   const themeKey = "sentrybox.android-theme.v1." + account;
   const [archive, setArchive] = useState(() => readAndroidArchive(account));
   const [theme, setTheme] = useState(() => themeFor(themeKey));
@@ -104,11 +106,6 @@ export function MobileShell(
     scope !== null &&
     catalogue.items !== null &&
     missingProjects(scope, items).length === 0;
-  const scopeName =
-    scope && available
-      ? scopeLabel({ scope, items, owner: null, reason: null })
-      : "Choose projects";
-
   function select(scope: Scope) {
     if (catalogue.items === null || missingProjects(scope, items).length)
       return;
@@ -216,22 +213,19 @@ export function MobileShell(
         >
           <Glyph name="menu" />
         </button>
-        <strong>
+        <span className="sb-brand-mark" role="img" aria-label="SentryBox">
           <SignalMark size={26} />
-          SentryBox
-        </strong>
+        </span>
         {route.kind !== "settings" && route.kind !== "views" && (
-          <button
-            type="button"
-            className="sb-quiet sb-scope-label"
-            onClick={() => setDrawer(true)}
-          >
-            <span>{scopeName}</span>
-            <Glyph name="down" size={16} />
-          </button>
+          <ScopeButton
+            scope={available ? scope : null}
+            items={items}
+            open={() => setDrawer(true)}
+          />
         )}
       </header>
       <main className="sb-screen">
+        {route.kind !== "settings" && updates.banner}
         {message && <p role="status">{message}</p>}
         {alerts.message && (
           <p role="status">
@@ -288,7 +282,7 @@ export function MobileShell(
                   ))}
                 </div>
               </section>
-              <Updates native={props.native} />
+              {updates.settings}
               {props.renderSettings?.(props)}
               <details
                 onToggle={(event) => {
