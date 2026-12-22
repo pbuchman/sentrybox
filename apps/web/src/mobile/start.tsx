@@ -1,18 +1,8 @@
 import { useEffect, useRef, useState } from "react";
 import { createRoot } from "react-dom/client";
 import "./mobile.css";
-
-type Bridge = { probe(): Promise<void> };
-function bridge(): Bridge {
-  const capacitor = (
-    window as Window & {
-      Capacitor?: { Plugins?: { SentryboxOperator?: Bridge } };
-    }
-  ).Capacitor;
-  const plugin = capacitor?.Plugins?.SentryboxOperator;
-  if (!plugin) throw new Error("SentryBox Android bridge unavailable");
-  return plugin;
-}
+import { AccountGate, InitialProjects } from "./account.js";
+import { mobileBridge } from "./transport.js";
 
 export function MobileStart({ probe }: { probe: () => Promise<void> }) {
   const [status, setStatus] = useState<"checking" | "offline" | "ready">(
@@ -60,5 +50,18 @@ export function MobileStart({ probe }: { probe: () => Promise<void> }) {
 }
 
 export async function startMobile(root: HTMLElement): Promise<void> {
-  createRoot(root).render(<MobileStart probe={async () => bridge().probe()} />);
+  const client = createRoot(root);
+  try {
+    const bridge = mobileBridge();
+    client.render(
+      <AccountGate
+        bridge={bridge}
+        renderOperator={(state) => (
+          <InitialProjects key={state.profile.accountKey} {...state} />
+        )}
+      />,
+    );
+  } catch {
+    client.render(<MobileStart probe={async () => mobileBridge().probe()} />);
+  }
 }

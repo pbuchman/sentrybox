@@ -1,11 +1,30 @@
 package com.sentrybox.mobile
 
+import android.content.Intent
 import android.os.Bundle
+import android.view.WindowManager
 import com.getcapacitor.BridgeActivity
+import java.util.concurrent.atomic.AtomicReference
 
 class MainActivity : BridgeActivity() {
+    internal val loginCallback = AtomicReference<String?>(null)
+
     override fun onCreate(savedInstanceState: Bundle?) {
         registerPlugin(OperatorPlugin::class.java)
+        capture(intent)
+        window.addFlags(WindowManager.LayoutParams.FLAG_SECURE)
         super.onCreate(savedInstanceState)
+    }
+
+    override fun onNewIntent(intent: Intent) {
+        capture(intent)
+        super.onNewIntent(intent)
+    }
+
+    private fun capture(intent: Intent?) {
+        if (intent?.action == Intent.ACTION_VIEW && intent.data?.scheme == "com.sentrybox.mobile") {
+            loginCallback.set(intent.dataString)
+            intent.data = null
+        }
     }
 }
