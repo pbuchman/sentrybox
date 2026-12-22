@@ -7,6 +7,12 @@ import {
   googleTransactionCookie,
   type GoogleLogin,
 } from "./google.js";
+import {
+  authorizeMobile,
+  mobileAuthorization,
+  MOBILE_TRANSACTION_COOKIE,
+  registerMobileAuth,
+} from "./mobile.js";
 import { renderLogin, type LoginState } from "./login.js";
 import { PROBE_IDS, type Machine, type MachineRegistry } from "./machines.js";
 import {
@@ -33,6 +39,7 @@ export type AuthRuntime = AuthServices & {
 declare module "fastify" {
   interface FastifyRequest {
     identity?: Human | Machine | { readonly kind: "local" } | null;
+    mobileAuthenticated?: boolean;
   }
 }
 
@@ -42,6 +49,7 @@ const ANONYMOUS = new Set([
   "/login",
   "/auth/google/start",
   "/auth/google/callback",
+  "/auth/mobile/start",
 ]);
 const SKILL_READS = new Set([
   "/api/projects",
@@ -217,6 +225,7 @@ export function installAuth(app: FastifyInstance, auth: AuthRuntime): void {
   const csrf = (id: string) =>
     createHmac("sha256", key).update(id).digest("base64url");
   const ids = new WeakMap<FastifyRequest, string>();
+  app.decorateRequest("mobileAuthenticated", false);
   app.addHook("onRequest", async (request, reply) => {
     const authorization = request.headers.authorization;
     const id = cookie(request, SESSION);
@@ -230,6 +239,23 @@ export function installAuth(app: FastifyInstance, auth: AuthRuntime): void {
         ).length !== 1
       )
         return deny(reply, 401);
+      const nativeToken = mobileAuthorization(authorization);
+      if (nativeToken) {
+        if (
+          request.headers.cookie !== undefined ||
+          request.headers.origin !== undefined
+        )
+          return deny(reply, 401);
+        const human = sessions.read(nativeToken, "mobile");
+        if (!human) return deny(reply, 401);
+        if (listener !== "operator") return deny(reply, 403);
+        authorizeMobile(request);
+        ids.set(request, nativeToken);
+        request.identity = human;
+        request.mobileAuthenticated = true;
+        delete request.headers.authorization;
+        return;
+      }
       const token = /^Bearer ([A-Za-z0-9_-]{43})$/u.exec(authorization)?.[1];
       const machine = token && registry.verify(token);
       if (!machine) return deny(reply, 401);
@@ -248,6 +274,26 @@ export function installAuth(app: FastifyInstance, auth: AuthRuntime): void {
       path === route
     )
       return;
+    if (
+      listener === "operator" &&
+      route === "/auth/mobile/exchange" &&
+      path === route &&
+      request.method === "POST"
+    ) {
+      if (
+        request.headers.cookie !== undefined ||
+        request.headers.origin !== undefined
+      )
+        return deny(reply, 401);
+      if (
+        !/^application\/json(?:\s*;|$)/iu.test(
+          request.headers["content-type"] ?? "",
+        )
+      )
+        return deny(reply, 415);
+      return;
+    }
+    if (route?.startsWith("/auth/mobile/")) return deny(reply, 401);
     const human = id && sessions.read(id);
     if (!human) {
       if (
@@ -303,6 +349,11 @@ export function installAuth(app: FastifyInstance, auth: AuthRuntime): void {
   });
 
   if (listener !== "operator") return;
+  const mobile = registerMobileAuth(
+    app,
+    { google, sessions, origin },
+    (request) => (request.mobileAuthenticated ? ids.get(request) : undefined),
+  );
   app.get("/login", async (request, reply) => {
     const query = new URL(request.url, origin).searchParams;
     const state = query.get("state");
@@ -331,10 +382,19 @@ export function installAuth(app: FastifyInstance, auth: AuthRuntime): void {
     }
   });
   app.get("/auth/google/callback", async (request, reply) => {
+    const callback = new URL(request.url, origin);
+    if (
+      await mobile.complete(
+        callback,
+        cookie(request, MOBILE_TRANSACTION_COOKIE) ?? "",
+        reply,
+      )
+    )
+      return reply;
     reply.header("set-cookie", googleTransactionCookie(null));
     try {
       const { human, viewer, next } = await google.finish(
-        new URL(request.url, origin),
+        callback,
         cookie(request, GOOGLE_TRANSACTION_COOKIE) ?? "",
       );
       const id = sessions.issue(
@@ -362,6 +422,7 @@ export function installAuth(app: FastifyInstance, auth: AuthRuntime): void {
     }
     return {
       mode: "google",
+      accountKey: sessions.accountKey(request.identity as Human),
       csrf: csrf(id),
       viewer,
       preferences: sessions.preferences(id),
