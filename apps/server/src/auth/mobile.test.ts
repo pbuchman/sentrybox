@@ -4,7 +4,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { PREVIEW_ASSETS, PREVIEW_INDEX } from "../preview/routes.js";
 import { afterEach, expect, it, vi } from "vitest";
-import { createPrivateApp } from "../private-app.js";
+import { createPrivateApp, INTERNET_ORIGIN } from "../private-app.js";
 import { openDatabase } from "../storage/database.js";
 import { migrateDatabase } from "../storage/migrate.js";
 import { createOperationsContext } from "../operations.js";
@@ -122,6 +122,7 @@ function setup(previewDirectory?: string) {
     });
   }
   return {
+    options,
     app,
     worker,
     sessions,
@@ -474,4 +475,65 @@ it("does not offer an update when the private Preview channel is disabled", asyn
     (await app.inject({ url: PREVIEW_INDEX, headers: mobile(token) }))
       .statusCode,
   ).toBe(404);
+});
+
+it("isolates internet operators from machine and operational routes", async () => {
+  const { options, sessions } = setup();
+  const verify = vi.fn(() => ({
+    kind: "machine" as const,
+    id: "agent",
+    client: "skill" as const,
+  }));
+  const gateway = {
+    ...options,
+    auth: { ...options.auth, registry: { verify, reload() {} } },
+    internetOperator: true,
+    privateOrigin: new URL(INTERNET_ORIGIN),
+  };
+  expect(() =>
+    createPrivateApp({ ...gateway, auth: { mode: "local" } }),
+  ).toThrow(/Google/);
+  expect(() =>
+    createPrivateApp({ ...gateway, privateOrigin: new URL(origin) }),
+  ).toThrow(/origin/);
+  const app = createPrivateApp(gateway);
+  callbacks.push(() => app.close());
+  const internetHost = gateway.privateOrigin.host;
+  const probe = await app.inject({
+    url: "/auth/mobile/session",
+    headers: { host: internetHost },
+  });
+  expect(probe.statusCode).toBe(401);
+  expect(probe.json()).toMatchObject({ error: { code: "unauthorized" } });
+  const get = async (url: string, extra: Record<string, string> = {}) =>
+    (await app.inject({ url, headers: { host: internetHost, ...extra } }))
+      .statusCode;
+  expect(await get("/login")).toBe(200);
+  expect(await get("/login", { host })).toBe(403);
+  expect(await get("/login", { origin })).toBe(403);
+  expect(await get("/api/projects")).toBe(401);
+  expect(await get(PREVIEW_INDEX)).toBe(401);
+  expect(await get("/api/projects", { authorization: "Bearer " + b64() })).toBe(
+    401,
+  );
+  expect(verify).not.toHaveBeenCalled();
+  const browser = {
+    cookie:
+      "__Host-sentrybox=" + sessions.issue(subject.issuer, subject.sub, viewer),
+  };
+  const native = {
+    authorization:
+      "SentryBox-Mobile " +
+      sessions.issueMobile(subject.issuer, subject.sub, viewer),
+  };
+  expect(await get("/api/projects", browser)).toBe(200);
+  expect(await get("/api/projects", native)).toBe(200);
+  for (const path of [
+    "/metrics",
+    "/health/live",
+    "/health/ready",
+    "/api/0/projects/demo/a/",
+  ]) {
+    expect(await get(path, browser)).toBe(404);
+  }
 });

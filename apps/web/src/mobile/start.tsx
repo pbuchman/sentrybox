@@ -1,3 +1,4 @@
+import { Entry, boundedCheck, connectionMessage } from "./entry.js";
 import { useEffect, useRef, useState } from "react";
 import { createRoot } from "react-dom/client";
 import "./mobile.css";
@@ -14,7 +15,7 @@ export function MobileStart({ probe }: { probe: () => Promise<void> }) {
     const request = ++epoch.current;
     setStatus("checking");
     try {
-      await probe();
+      await boundedCheck(probe());
       if (request === epoch.current) setStatus("ready");
     } catch {
       if (request === epoch.current) setStatus("offline");
@@ -25,35 +26,34 @@ export function MobileStart({ probe }: { probe: () => Promise<void> }) {
     return () => {
       epoch.current++;
     };
-    // Initial check only; explicit retries are user initiated.
   }, []);
+  const failed = status === "offline";
   return (
-    <main className="sb-mobile sb-start">
-      <h1>SentryBox</h1>
-      {status === "offline" ? (
-        <>
-          <p role="alert">
-            Cannot reach SentryBox. Check your connection and Tailscale.
-          </p>
-          <button type="button" onClick={() => void check()}>
-            Retry
-          </button>
-        </>
-      ) : (
-        <p role="status">
-          {status === "checking"
+    <Entry
+      busy={status === "checking"}
+      error={failed}
+      title={
+        failed
+          ? navigator.onLine
+            ? "Can’t reach SentryBox"
+            : "No internet connection"
+          : "Connecting…"
+      }
+      description={
+        failed
+          ? connectionMessage(null)
+          : status === "checking"
             ? "Checking connection…"
-            : "Server is reachable."}
-        </p>
-      )}
-    </main>
+            : "Server is reachable."
+      }
+      retry={failed ? check : undefined}
+    />
   );
 }
 
 export async function startMobile(root: HTMLElement): Promise<void> {
   const client = createRoot(root);
-  try {
-    const bridge = mobileBridge();
+  const mount = (bridge: ReturnType<typeof mobileBridge>) =>
     client.render(
       <AccountGate
         bridge={bridge}
@@ -62,7 +62,17 @@ export async function startMobile(root: HTMLElement): Promise<void> {
         )}
       />,
     );
+  try {
+    mount(mobileBridge());
   } catch {
-    client.render(<MobileStart probe={async () => mobileBridge().probe()} />);
+    client.render(
+      <MobileStart
+        probe={async () => {
+          const bridge = mobileBridge();
+          await boundedCheck(bridge.probe());
+          mount(bridge);
+        }}
+      />,
+    );
   }
 }

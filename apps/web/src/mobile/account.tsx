@@ -1,3 +1,4 @@
+import { Entry, boundedCheck, connectionMessage } from "./entry.js";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { Updates } from "./updates.js";
 import { createLibraryPort, type LibraryPort } from "../api/library.js";
@@ -83,7 +84,9 @@ export function AccountGate({
     const request = ++generation.current;
     setState({ kind: "checking" });
     try {
-      const { profile, pending, view } = await bridge.getSession();
+      const { profile, pending, view } = await boundedCheck(
+        bridge.getSession(),
+      );
       if (!mounted.current || request !== generation.current) return;
       if (
         !profile ||
@@ -109,19 +112,17 @@ export function AccountGate({
         error && typeof error === "object" && "code" in error
           ? error.code
           : null;
-      if (code === "SIGN_IN_FAILED")
+      if (code === "SIGN_IN_FAILED" || code === "ACCESS_DENIED")
         setState({
           kind: "signed-out",
           pending: false,
-          message: "Sign-in was not completed. Try again.",
+          message:
+            code === "ACCESS_DENIED"
+              ? "This account doesn’t have access. Choose your organization’s Google account."
+              : "Sign-in was not completed. Try again.",
         });
-      else if (code !== "SUSPENDED")
-        setState({
-          kind: "offline",
-          ...(code === "NOT_CONFIGURED"
-            ? { reason: "Private server is not configured in this build." }
-            : {}),
-        });
+      else if (code !== "SUSPENDED" || document.visibilityState !== "hidden")
+        setState({ kind: "offline", reason: connectionMessage(code) });
     }
   }, [bridge, transport]);
 
@@ -249,54 +250,67 @@ export function AccountGate({
         })}
       </div>
     );
+  const failed = state.kind === "offline";
+  const checking = state.kind === "checking";
+  const pending = state.kind === "signed-out" && state.pending;
+  const message = state.kind === "signed-out" && state.message;
   return (
-    <main className="sb-mobile sb-start">
-      <h1>SentryBox</h1>
-      {state.kind === "checking" && <p role="status">Checking your session…</p>}
-      {state.kind === "offline" && (
-        <>
-          <p role="alert">
-            {state.reason ??
-              "Cannot reach SentryBox. Check your connection and Tailscale."}
-          </p>
-          <button type="button" onClick={() => void validate()}>
-            Retry
-          </button>
-        </>
-      )}
-      {state.kind === "signed-out" && (
-        <>
-          {state.message && <p role="alert">{state.message}</p>}
-          {state.pending ? (
-            <>
-              <p>
-                Finish signing in in your browser, or cancel to start again.
-              </p>
-              <button type="button" onClick={() => void cancelLogin()}>
-                Cancel sign-in
-              </button>
-            </>
-          ) : (
+    <Entry
+      title={
+        failed
+          ? navigator.onLine
+            ? "Can’t reach SentryBox"
+            : "No internet connection"
+          : checking
+            ? "Connecting…"
+            : pending
+              ? "Finish signing in"
+              : "Sign in to SentryBox"
+      }
+      description={
+        failed
+          ? (state.reason ?? connectionMessage(null))
+          : checking
+            ? "Checking your session…"
+            : pending
+              ? "Continue in your browser, then return to SentryBox."
+              : message ||
+                "Sign in with your work account in the browser. You’ll return here when you’re done."
+      }
+      busy={checking}
+      error={failed || !!message}
+      retry={failed ? validate : undefined}
+      menu={
+        updateConfigured && (
+          <div className="sb-entry-menu">
             <button
               type="button"
-              disabled={authBusy}
-              onClick={() => void signIn()}
+              aria-label="Updates"
+              aria-expanded={showUpdates}
+              className="sb-quiet"
+              onClick={() => setShowUpdates((old) => !old)}
             >
-              Sign in with Google
+              ⋮
             </button>
-          )}
-        </>
-      )}
-      {updateConfigured && (
-        <button
-          className="sb-quiet"
-          type="button"
-          onClick={() => setShowUpdates((old) => !old)}
-        >
-          Updates
-        </button>
-      )}
-      {showUpdates && <Updates native={bridge} />}
-    </main>
+            {showUpdates && <Updates native={bridge} />}
+          </div>
+        )
+      }
+    >
+      {state.kind === "signed-out" &&
+        (pending ? (
+          <button type="button" onClick={() => void cancelLogin()}>
+            Cancel sign-in
+          </button>
+        ) : (
+          <button
+            type="button"
+            disabled={authBusy}
+            onClick={() => void signIn()}
+          >
+            {authBusy ? "Opening browser…" : "Sign in with Google"}
+          </button>
+        ))}
+    </Entry>
   );
 }

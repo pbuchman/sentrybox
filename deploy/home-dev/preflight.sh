@@ -56,7 +56,7 @@ docker compose version >/dev/null
 error_hub_validate_auth_config "${candidate_image}" "${ERROR_HUB_PRIVATE_ORIGIN}"
 
 listener_output="$(ss -H -ltn 2>/dev/null || true)"
-for port in 8140 8141 8142; do
+for port in 8140 8141 8142 8143; do
   if printf '%s\n' "${listener_output}" | awk -v port=":${port}" '$4 ~ port "$" { found=1 } END { exit(found ? 0 : 1) }'; then
     container_id="$(
       ERROR_HUB_IMAGE="${candidate_image}" \

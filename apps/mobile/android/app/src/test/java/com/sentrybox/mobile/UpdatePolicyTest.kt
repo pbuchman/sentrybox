@@ -40,7 +40,14 @@ class UpdatePolicyTest {
         stop.cancel()
         assertTrue(stop.canceled(replacement))
     }
-    @Test fun rejects_all_but_the_same_private_origin_and_exact_candidate_path() {
+    @Test fun switching_to_the_public_origin_requires_a_matching_catalog_asset() {
+        val external = "https://sentrybox.intexuraos.cloud"
+        val updated = offer.copy(url = offer.url.replace(origin, external))
+        assertTrue(UpdatePolicy.accepts(next, current, updated, 36, external))
+        assertFalse(UpdatePolicy.validRelease(offer, external))
+        assertFalse(UpdatePolicy.validRelease(updated, origin))
+    }
+    @Test fun rejects_all_but_the_same_operator_origin_and_exact_candidate_path() {
         assertTrue(UpdatePolicy.validRelease(offer,origin))
         for(url in listOf(
             "https://github.com/pbuchman/sentrybox/releases/download/v0.1.1/SentryBox-0.1.1-android.apk",

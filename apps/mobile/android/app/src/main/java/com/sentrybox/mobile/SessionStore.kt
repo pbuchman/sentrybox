@@ -19,6 +19,7 @@ internal data class PendingLogin(val state: String, val verifier: String, val ex
 internal data class NativeSession(val token: String, val expiresAt: Long, val accountKey:String)
 internal sealed interface LoginCallback {
     data class Code(val value: String) : LoginCallback
+    data object Denied : LoginCallback
     data object Error : LoginCallback
 }
 
@@ -33,11 +34,17 @@ internal fun parseLoginCallback(value: String, pending: PendingLogin?, now: Long
     val state = statePart.substringAfter('=')
     if (!encodedToken.matches(state) || !MessageDigest.isEqual(state.toByteArray(), pending.state.toByteArray())) return null
     val result = parts.single { it != statePart }
-    if (result in setOf("error=denied", "error=expired", "error=unavailable")) return LoginCallback.Error
+    if (result == "error=denied") return LoginCallback.Denied
+    if (result in setOf("error=expired", "error=unavailable")) return LoginCallback.Error
     return if (result.startsWith("code=") && encodedToken.matches(result.substringAfter('='))) {
         LoginCallback.Code(result.substringAfter('='))
     } else null
 }
+
+// Include the exact compiled origin in the authenticated data. An upgrade from
+// an unbound build or a different host discards both token and pending login.
+internal fun sessionContext(slot: String, origin: String): ByteArray =
+    "$slot:$origin".toByteArray(Charsets.UTF_8)
 
 internal class SessionStore(context: Context) {
     private val prefs = context.getSharedPreferences("sentrybox.private", Context.MODE_PRIVATE)
@@ -57,7 +64,7 @@ internal class SessionStore(context: Context) {
     private fun write(slot: String, value: JSONObject) {
         val cipher = Cipher.getInstance("AES/GCM/NoPadding")
         cipher.init(Cipher.ENCRYPT_MODE, key())
-        cipher.updateAAD(slot.toByteArray(Charsets.UTF_8))
+        cipher.updateAAD(sessionContext(slot, BuildConfig.OPERATOR_ORIGIN))
         check(cipher.iv.size == 12)
         val encrypted = cipher.iv + cipher.doFinal(value.toString().toByteArray(Charsets.UTF_8))
         check(prefs.edit().putString(slot, Base64.encodeToString(encrypted, Base64.NO_WRAP)).commit())
@@ -69,7 +76,7 @@ internal class SessionStore(context: Context) {
             val bytes = Base64.decode(source, Base64.NO_WRAP)
             val cipher = Cipher.getInstance("AES/GCM/NoPadding")
             cipher.init(Cipher.DECRYPT_MODE, key(), GCMParameterSpec(128, bytes.copyOfRange(0, 12)))
-            cipher.updateAAD(slot.toByteArray(Charsets.UTF_8))
+            cipher.updateAAD(sessionContext(slot, BuildConfig.OPERATOR_ORIGIN))
             JSONObject(cipher.doFinal(bytes.copyOfRange(12, bytes.size)).toString(Charsets.UTF_8))
         } catch (_: Exception) {
             prefs.edit().remove(slot).commit()

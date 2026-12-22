@@ -52,6 +52,14 @@ export async function runMain(
     databasePath,
     dataDirectory: dirname(databasePath),
     staticRoot: fileURLToPath(new URL("../private-ui/", import.meta.url)),
+    ...(environment.ERROR_HUB_INTERNET_OPERATOR === "1"
+      ? {
+          internetListener: {
+            host: environment.ERROR_HUB_PRIVATE_HOST ?? "127.0.0.1",
+            port: 8083,
+          },
+        }
+      : {}),
     publicListener: {
       host: environment.ERROR_HUB_PUBLIC_HOST ?? "127.0.0.1",
       port: port(environment.ERROR_HUB_PUBLIC_PORT, 8_140),

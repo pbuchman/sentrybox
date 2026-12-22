@@ -3,6 +3,9 @@ package com.sentrybox.mobile
 import android.content.Intent
 import android.os.Bundle
 import android.view.WindowManager
+import android.webkit.WebView
+import android.widget.TextView
+import android.view.Gravity
 import androidx.activity.OnBackPressedCallback
 import com.getcapacitor.BridgeActivity
 import java.util.concurrent.atomic.AtomicReference
@@ -11,11 +14,28 @@ class MainActivity : BridgeActivity() {
     internal var alertReceived=false
     internal val loginCallback = AtomicReference<String?>(null)
 
+    override fun load() {
+        // Vite targets Chromium 111. Do not start the bridge on an incompatible engine.
+        val version = WebView.getCurrentWebViewPackage()?.versionName
+            ?.substringBefore('.')?.toIntOrNull() ?: return
+        if (version >= 111) super.load()
+    }
+
     override fun onCreate(savedInstanceState: Bundle?) {
         registerPlugin(OperatorPlugin::class.java)
         capture(intent)
         window.addFlags(WindowManager.LayoutParams.FLAG_SECURE)
         super.onCreate(savedInstanceState)
+        if (bridge == null) {
+            val inset = (resources.displayMetrics.density * 24).toInt()
+            setContentView(TextView(this).apply {
+                setPadding(inset, inset, inset, inset)
+                gravity = Gravity.CENTER
+                textSize = 18f
+                setText(R.string.update_webview)
+            })
+            return
+        }
         onBackPressedDispatcher.addCallback(this, object : OnBackPressedCallback(true) {
             override fun handleOnBackPressed() {
                 val operator = bridge?.getPlugin("SentryboxOperator")?.instance as? OperatorPlugin
