@@ -1,6 +1,6 @@
 export type MobileRoute =
   | { kind: "dashboard" }
-  | { kind: "issues"; params?: string }
+  | { kind: "issues"; params?: string; depth?: number }
   | { kind: "views" }
   | { kind: "settings" }
   | {

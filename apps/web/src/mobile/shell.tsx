@@ -1,4 +1,5 @@
 import {
+  useCallback,
   useEffect,
   useLayoutEffect,
   useRef,
@@ -7,13 +8,16 @@ import {
 } from "react";
 import { useProjectCatalogue } from "../use-project-catalogue.js";
 import { useOperatorLibrary } from "../api/use-library.js";
-import { scopeLabel, type Scope } from "../project-scope.js";
+import { scopeLabel, scopeParams, type Scope } from "../project-scope.js";
 import type { OperatorContext } from "./account.js";
+import { DashboardScreen } from "./dashboard.js";
+import { IssuesScreen } from "./issues.js";
 import { Drawer } from "./drawer.js";
 import {
   missingProjects,
   readScope,
   rememberScope,
+  selection,
   writeScope,
 } from "./scope.js";
 import type { MobileRoute, ReturnPoint } from "./navigation.js";
@@ -34,7 +38,7 @@ export interface ScreenContext extends OperatorContext {
   route: MobileRoute;
   scope: Scope;
   projects: readonly ProjectEntry[];
-  navigate(route: MobileRoute): void;
+  navigate(route: MobileRoute, returnOverride?: MobileRoute): void;
   activateViews(
     views: Parameters<ReturnType<typeof useOperatorLibrary>["edit"]>[0],
   ): boolean;
@@ -60,7 +64,27 @@ export function MobileShell(
   const catalogue = useProjectCatalogue(api, 0);
   const library = useOperatorLibrary(props.library);
   const items = catalogue.items ?? [];
-  const scope = device.active;
+  const ownScope = device.active;
+  const explicit =
+    route.kind === "issues" && route.params !== undefined
+      ? new URLSearchParams(route.params)
+      : null;
+  const scope: Scope | null =
+    route.kind === "detail"
+      ? { kind: "single", slug: route.project }
+      : !explicit || (!explicit.has("scope") && !explicit.has("project"))
+        ? ownScope
+        : explicit.get("scope") === "all" && !explicit.has("project")
+          ? { kind: "all" }
+          : explicit.getAll("scope").length > 1
+            ? null
+            : explicit.get("scope") === "set" &&
+                explicit.getAll("project").length >= 2
+              ? selection(explicit.getAll("project"))
+              : explicit.get("scope") === null &&
+                  explicit.getAll("project").length === 1
+                ? selection(explicit.getAll("project"))
+                : null;
   const available =
     scope !== null &&
     catalogue.items !== null &&
@@ -83,10 +107,17 @@ export function MobileShell(
     restore.current = 0;
     setRoute({ ...home });
   }
-  function navigate(next: MobileRoute) {
-    trail.current.push({ route, scroll: window.scrollY });
+  function navigate(next: MobileRoute, returnOverride?: MobileRoute) {
+    trail.current.push({
+      route: returnOverride ?? route,
+      scroll: window.scrollY,
+    });
     restore.current = 0;
     setDrawer(false);
+    setRoute(next);
+  }
+  function replace(next: MobileRoute) {
+    restore.current = 0;
     setRoute(next);
   }
   function closeDrawer() {
@@ -112,9 +143,15 @@ export function MobileShell(
     };
   });
   useLayoutEffect(() => {
-    if (!navigator.userAgent.includes("jsdom"))
-      window.scrollTo(0, restore.current);
+    if (!restore.current && !navigator.userAgent.includes("jsdom"))
+      window.scrollTo(0, 0);
   }, [route]);
+  const onLoaded = useCallback(() => {
+    if (!restore.current || navigator.userAgent.includes("jsdom")) return;
+    const position = restore.current;
+    restore.current = 0;
+    requestAnimationFrame(() => window.scrollTo(0, position));
+  }, []);
   useLayoutEffect(() => {
     document.documentElement.dataset.theme = theme;
     return () => {
@@ -273,6 +310,31 @@ export function MobileShell(
             The saved project selection is unavailable. Reopen the menu and
             choose a scope.
           </p>
+        ) : route.kind === "dashboard" ? (
+          <DashboardScreen
+            api={api}
+            scope={scope}
+            projects={items}
+            navigate={navigate}
+            onLoaded={onLoaded}
+          />
+        ) : route.kind === "issues" ? (
+          <IssuesScreen
+            api={api}
+            params={
+              explicit ??
+              new URLSearchParams(
+                scopeParams(scope).toString() + "&status=unresolved",
+              )
+            }
+            online={online}
+            navigate={navigate}
+            replace={replace}
+            activateViews={library.edit}
+            views={library.library.views}
+            onLoaded={onLoaded}
+            depth={route.depth ?? 0}
+          />
         ) : props.renderScreen ? (
           props.renderScreen({
             ...props,
@@ -283,10 +345,7 @@ export function MobileShell(
             activateViews: library.edit,
           })
         ) : (
-          <section>
-            <h1>{route.kind === "dashboard" ? "Dashboard" : "Issues"}</h1>
-            <p>{scopeName}</p>
-          </section>
+          <p>Occurrence details are not yet available in this build.</p>
         )}
       </main>
       {drawer && (
