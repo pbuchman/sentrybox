@@ -39,8 +39,11 @@ internal class AlertStore(private val prefs:SharedPreferences) {
     fun bind(binding:String,account:String) {check(prefs.edit().putString("binding",binding).putString("owner",account).commit())}
     fun deactivate() {check(prefs.edit().remove("binding").remove("owner").commit())}
     fun binding(session:NativeSession):AlertBinding? {
-        val binding=prefs.getString("binding",null)?:return null
-        val account=prefs.getString("owner",null)?:return null
+        // SharedPreferences returns one atomic snapshot for this pair; separate
+        // reads could combine the old binding with the newly committed owner.
+        val current=prefs.all
+        val binding=current["binding"] as? String ?:return null
+        val account=current["owner"] as? String ?:return null
         return if(account==session.accountKey)AlertBinding(binding,account,session.expiresAt) else null
     }
     private fun entry(id:String)=prefs.getString("seen.$id",null)?.split('|')?.takeIf{it.size==3}

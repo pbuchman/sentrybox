@@ -47,6 +47,25 @@ class AlertStoreTest {
         assertEquals(message.id,AlertStore(reopen(file)).pending("owner-a")?.id)
     }
 
+    @Test fun a_delayed_binding_read_does_not_assign_the_previous_installation_to_another_owner() {
+        val file=folder.newFile()
+        val previous=alert(0).binding
+        val replacement="33333333-3333-4333-8333-333333333333"
+        AlertStore(reopen(file)).bind(previous,"owner-a")
+        val ownerB=NativeSession("synthetic-session",day,"owner-b")
+        val interleaved=reopen(file){key,state->
+            if(key=="binding") {
+                state["binding"]=replacement
+                state["owner"]="owner-b"
+                file.outputStream().use{output->operand(state).store(output,null)}
+            }
+        }
+        assertNotEquals(previous,AlertStore(interleaved).binding(ownerB)?.binding)
+        val changed=AlertStore(reopen(file))
+        changed.bind(replacement,"owner-b")
+        assertEquals(replacement,AlertStore(reopen(file)).binding(ownerB)?.binding)
+    }
+
     @Test fun expired_delivery_proofs_are_removed_and_display_failure_can_retry() {
         val file=folder.newFile()
         val first=alert(1)
@@ -67,13 +86,18 @@ class AlertStoreTest {
 
     // SharedPreferences API with a real backing file. Every open loads from disk;
     // the tested routing, deduplication and pending-owner code is production AlertStore.
-    private fun reopen(file:File):SharedPreferences {
+    private fun reopen(file:File,afterRead:(String,MutableMap<String,String>)->Unit={_,_->}):SharedPreferences {
         val properties=Properties().apply{file.inputStream().use(::load)}
         val values=properties.stringPropertyNames().associateWith(properties::getProperty).toMutableMap()
         val api=SharedPreferences::class.java
         return api.cast(Proxy.newProxyInstance(api.classLoader,arrayOf(api)){_,method,args->
             when(method.name) {
-                "getString" -> values[args!![0] as String] ?: args[1]
+                "getString" -> {
+                    val key=args!![0] as String
+                    val value=values[key] ?: args[1]
+                    afterRead(key,values)
+                    value
+                }
                 "getAll" -> values.toMap()
                 "edit" -> {
                     val changes=mutableMapOf<String,String?>()
