@@ -15,8 +15,25 @@ export interface PushStatus {
   optedIn: boolean;
   registered: boolean;
 }
+export interface UpdateCandidate {
+  version: string;
+  versionCode: number;
+  size: number;
+  sha256: string;
+  url: string;
+}
+export interface UpdateSnapshot {
+  currentVersion: string;
+  configured: boolean;
+  candidate: UpdateCandidate | null;
+  ready?: boolean;
+}
 export interface MobileBridge {
   probe(): Promise<void>;
+  checkUpdate(input: { manual: boolean }): Promise<UpdateSnapshot>;
+  downloadUpdate(): Promise<void>;
+  cancelUpdate(): Promise<void>;
+  installUpdate(): Promise<{ permissionNeeded: boolean }>;
   pushStatus(): Promise<PushStatus>;
   configurePush(input: { enabled: boolean }): Promise<{ registered: boolean }>;
   notificationSettings(): Promise<void>;
@@ -39,7 +56,10 @@ export interface MobileBridge {
     body: string | null;
     headers: Record<string, string>;
   }): Promise<MobileReply>;
-  addListener(event: string, handler: () => void): { remove(): Promise<void> };
+  addListener(
+    event: string,
+    handler: (data?: unknown) => void,
+  ): { remove(): Promise<void> };
 }
 
 export function mobileBridge(): MobileBridge {

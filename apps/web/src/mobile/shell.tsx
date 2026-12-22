@@ -17,6 +17,7 @@ import {
   saveAndroidArchive,
   type ArchiveIssue,
 } from "../local-archive.js";
+import { Updates } from "./updates.js";
 import { Notifications, usePendingAlert } from "./notifications.js";
 import { IssueActions } from "./issue-actions.js";
 import { DetailScreen } from "./detail.js";
@@ -262,6 +263,7 @@ export function MobileShell(
               fetch={props.request}
               online={online}
             />
+            <Updates native={props.native} />
             {props.renderSettings?.(props)}
             <div className="sb-actions">
               <button type="button" onClick={() => void props.signOut(false)}>

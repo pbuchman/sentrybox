@@ -33,13 +33,15 @@ private const val LOGIN_TTL_MS = 600_000L
 @CapacitorPlugin(name = "SentryboxOperator",permissions=[Permission(alias="notifications",strings=[Manifest.permission.POST_NOTIFICATIONS])])
 class OperatorPlugin : Plugin() {
     private val network = Executors.newSingleThreadExecutor()
+    private val updateNetwork=Executors.newSingleThreadExecutor()
+    private lateinit var updates:UpdateManager
     private val lifecycle = AtomicLong(0)
     @Volatile private var foreground = false
     @Volatile private var verified: Pair<Long, String>? = null
     private lateinit var sessions: SessionStore
     private val origin: String get() = BuildConfig.OPERATOR_ORIGIN
 
-    override fun load() { sessions = SessionStore(context) }
+    override fun load() { sessions = SessionStore(context);updates=UpdateManager(context.applicationContext) }
 
     private data class Reply(val status: Int, val body: String?, val headers: JSObject)
     private class BridgeError(val reason: String) : Exception()
@@ -116,6 +118,36 @@ class OperatorPlugin : Plugin() {
         val id=call.getString("id")
         if(state!=null && id!=null)AlertStore(context).finish(state.accountKey,id)
         call.resolve()
+    }
+
+    @PluginMethod
+    fun checkUpdate(call:PluginCall)=updateWork(call) {call.resolve(updates.check(call.getBoolean("manual",false)==true))}
+
+    @PluginMethod
+    fun downloadUpdate(call:PluginCall)=updateWork(call) {
+        updates.download {transferred,total->notifyListeners("updateProgress",JSObject().put("transferred",transferred).put("total",total))}
+        call.resolve()
+    }
+
+    @PluginMethod
+    fun cancelUpdate(call:PluginCall) {updates.cancel();call.resolve()}
+
+    @PluginMethod
+    fun installUpdate(call:PluginCall)=updateWork(call) {
+        val epoch=lifecycle.get()
+        if (!foreground)throw BridgeError("SUSPENDED")
+        val file=updates.verifiedApk()
+        activity.runOnUiThread {
+            if (!foreground || lifecycle.get()!=epoch) {call.reject("Open SentryBox and retry installation","SUSPENDED");return@runOnUiThread}
+            try {call.resolve(JSObject().put("permissionNeeded",!InstallationSession.request(activity,file)))}
+            catch(_:Exception){call.reject("Could not open Android installer","UPDATE_UNAVAILABLE")}
+        }
+    }
+
+    private fun updateWork(call:PluginCall,block:()->Unit) {
+        try {
+            updateNetwork.execute {try {block()} catch(_:Exception){call.reject("Update could not be verified or was canceled","UPDATE_UNAVAILABLE")}}
+        } catch (_:RejectedExecutionException) {call.reject("Update unavailable","SUSPENDED")}
     }
 
     @PluginMethod
@@ -331,7 +363,7 @@ class OperatorPlugin : Plugin() {
             notifyListeners("resumed", JSObject())
         }
     }
-    override fun handleOnDestroy() { network.shutdownNow() }
+    override fun handleOnDestroy() { network.shutdownNow(); updates.cancel(); updateNetwork.shutdownNow() }
 
     companion object {
         private val random = SecureRandom()
