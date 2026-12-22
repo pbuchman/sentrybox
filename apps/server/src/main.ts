@@ -1,8 +1,19 @@
 import { fileURLToPath, pathToFileURL } from "node:url";
 import { dirname, resolve } from "node:path";
 import { loadAuth } from "./auth/config.js";
-import { loadPrivateOrigin, loadPublicServerConfig } from "./config.js";
+import { createFcmSender } from "./push/fcm.js";
+import {
+  createFcmTokenProvider,
+  FCM_TOKEN_SOCKET,
+  isFcmTokenSocket,
+} from "./push/fcm-token.js";
+import {
+  loadMobilePushConfig,
+  loadPrivateOrigin,
+  loadPublicServerConfig,
+} from "./config.js";
 import { startRuntime } from "./runtime.js";
+import { PREVIEW_DIRECTORY } from "./preview/routes.js";
 import { loadProjectProvisionAuthority, loadSecretStore } from "./secrets.js";
 
 type Environment = Readonly<Record<string, string | undefined>>;
@@ -19,7 +30,11 @@ export async function runMain(
   const requiredReferences = commaSeparated(
     environment.ERROR_HUB_REQUIRED_SECRET_REFERENCES ?? "",
   );
-  const secrets = loadSecretStore({ environment, requiredReferences });
+  const secrets = loadSecretStore({
+    environment,
+    requiredReferences,
+  });
+  const mobilePushSender = readOptionalMobilePushSender(environment, auth.mode);
   const publicIngestHosts = commaSeparated(
     environment.ERROR_HUB_PUBLIC_INGEST_HOSTS ?? "errors.intexuraos.cloud",
   );
@@ -28,11 +43,23 @@ export async function runMain(
     publicIngestHosts,
   );
   const runtime = await startRuntime({
+    ...(mobilePushSender ? { mobilePushSender } : {}),
+    ...(auth.mode === "google" && environment.ERROR_HUB_ANDROID_PREVIEW === "1"
+      ? { previewDirectory: PREVIEW_DIRECTORY }
+      : {}),
     ...(projectProvisioning === undefined ? {} : { projectProvisioning }),
     auth,
     databasePath,
     dataDirectory: dirname(databasePath),
     staticRoot: fileURLToPath(new URL("../private-ui/", import.meta.url)),
+    ...(environment.ERROR_HUB_INTERNET_OPERATOR === "1"
+      ? {
+          internetListener: {
+            host: environment.ERROR_HUB_PRIVATE_HOST ?? "127.0.0.1",
+            port: 8083,
+          },
+        }
+      : {}),
     publicListener: {
       host: environment.ERROR_HUB_PUBLIC_HOST ?? "127.0.0.1",
       port: port(environment.ERROR_HUB_PUBLIC_PORT, 8_140),
@@ -77,6 +104,28 @@ export async function runMain(
     },
   });
   await waitForShutdown(runtime.close);
+}
+
+export function readOptionalMobilePushSender(
+  environment: Environment,
+  mode: "google" | "local",
+  socketPath = FCM_TOKEN_SOCKET,
+  report: (message: string) => void = (message) => {
+    process.stderr.write(`${message}\n`);
+  },
+): ReturnType<typeof createFcmSender> | undefined {
+  const config = loadMobilePushConfig(environment);
+  if (!config) return;
+  if (mode !== "google" || !isFcmTokenSocket(socketPath)) {
+    report(
+      "SentryBox FCM disabled: approved local token provider is unavailable",
+    );
+    return;
+  }
+  return createFcmSender(
+    config,
+    createFcmTokenProvider(socketPath, config.projectId),
+  );
 }
 
 export function readOptionalProjectProvisionAuthority(

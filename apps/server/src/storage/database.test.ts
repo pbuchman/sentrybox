@@ -80,6 +80,7 @@ describe("SQLite database and migrations", () => {
       "events",
       "issue_facets",
       "issues",
+      "mobile_alerts",
       "operator_production_projects",
       "project_ingest_keys",
       "project_ingest_state",

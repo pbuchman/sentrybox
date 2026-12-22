@@ -66,7 +66,7 @@ function Chooser({
   apply,
   close,
 }: PickerProps & { close: () => void }) {
-  const { prefs, change } = usePreferences();
+  const { prefs, change, library } = usePreferences();
   const { counts, items } = navigation;
   const total = allProjectCount(items, counts);
   const modal = useRef<HTMLDialogElement>(null);
@@ -204,6 +204,10 @@ function Chooser({
                   className="button"
                   aria-label={"Favourite " + p.name}
                   aria-pressed={favourite}
+                  disabled={
+                    library.enabled &&
+                    (!library.ready || library.busy || !!library.draft)
+                  }
                   onClick={() =>
                     change(({ favourites }) => ({
                       favourites: favourite

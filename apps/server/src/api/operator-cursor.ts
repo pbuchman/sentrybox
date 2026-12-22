@@ -21,6 +21,7 @@ function binding(q: CursorContext): string {
     q.anchor,
     q.mode,
     q.direction,
+    ...(q.attention || q.activity ? [q.attention, q.activity] : []),
   ];
   return createHash("sha256")
     .update(JSON.stringify(context))

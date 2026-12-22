@@ -1,10 +1,10 @@
 import type { ErrorHubDatabase } from "../storage/database.js";
+import { scalarFacet, type facetsForFilters } from "./read-model.js";
 import {
-  operatorPredicate,
-  scalarFacet,
-  type facetsForFilters,
-} from "./read-model.js";
-import type { OperatorQuery } from "./operator-query.js";
+  dashboardListPredicate,
+  matchTime,
+  type OperatorQuery,
+} from "./operator-query.js";
 
 type Facets = ReturnType<typeof facetsForFilters>;
 export interface OperatorAggregates {
@@ -31,7 +31,7 @@ function facets(db: ErrorHubDatabase, q: OperatorQuery): Facets {
   const scalar = (
     key: "level" | "environment" | "status" | "service" | "release",
   ) => {
-    const filter = operatorPredicate({ ...q.filters, [key]: [] }, q.issueId);
+    const filter = dashboardListPredicate(q, { ...q.filters, [key]: [] });
     return scalarFacet(
       db,
       key === "status" ? "i.status" : "e." + key,
@@ -43,7 +43,7 @@ function facets(db: ErrorHubDatabase, q: OperatorQuery): Facets {
       },
     );
   };
-  const match = operatorPredicate(q.filters, q.issueId);
+  const match = dashboardListPredicate(q);
   const projects = db
     .prepare(
       `SELECT p.slug AS value,p.name AS label,COUNT(*) AS count ${relation}
@@ -73,20 +73,24 @@ export function readOperatorAggregates(
   if (ids.length) {
     const start = Date.parse(q.chartFrom);
     const end = Date.parse(q.chartTo);
-    const match = operatorPredicate(
-      { ...q.filters, from: q.chartFrom, to: q.chartTo },
-      q.issueId,
-    );
+    const match = dashboardListPredicate(q, {
+      ...q.filters,
+      from: q.chartFrom,
+      to: q.chartTo,
+    });
+    const time = matchTime(q);
+    // Attention defines matching groups, not matching occurrence timestamps.
+    const chart = q.attention ? `AND ${time} >= ? AND ${time} <= ?` : "";
     // Integer arithmetic avoids floating-point drift at sub-second boundaries.
     const rows = db
       .prepare(
         `
      SELECT e.issue_id,
-         CASE WHEN e.occurred_at=? THEN 23
-          ELSE ((unixepoch(e.occurred_at)*1000 + CAST(substr(e.occurred_at,21,3) AS INTEGER) - ?) * 24) / ? END AS bin,
+         CASE WHEN ${time}=? THEN 23
+          ELSE ((unixepoch(${time})*1000 + CAST(substr(${time},21,3) AS INTEGER) - ?) * 24) / ? END AS bin,
          COUNT(*) AS count
      ${relation}
-     WHERE e.issue_id IN (${ids.map(() => "?").join(",")}) AND ${match.sql}
+     WHERE e.issue_id IN (${ids.map(() => "?").join(",")}) AND ${match.sql} ${chart}
      GROUP BY e.issue_id,bin
    `,
       )
@@ -96,6 +100,7 @@ export function readOperatorAggregates(
         BigInt(end - start),
         ...ids,
         ...match.parameters,
+        ...(q.attention ? [q.chartFrom, q.chartTo] : []),
       ) as {
       issue_id: number;
       bin: number;

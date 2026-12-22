@@ -7,6 +7,7 @@ network.
 | Surface | Address | Allowed operations |
 | --- | --- | --- |
 | Public ingest | `https://errors.intexuraos.cloud` | `POST` and `OPTIONS /api/{numericProjectId}/envelope/`, `GET /health/live` |
+| Optional Internet operator | `https://sentrybox.intexuraos.cloud` | Workspace sign-in, console, human API, native session and signed Preview updates |
 | Private application | Runtime `ERROR_HUB_PRIVATE_ORIGIN` on Tailscale HTTPS port `8443` | Google sign-in, UI, private API, exports, authenticated readiness and metrics |
 | Worker | Private TLS relay to Tailscale Serve on port `18442` | Authenticated project-scoped API reads and worker health |
 | Deployment callback | `https://errors-deploy.intexuraos.cloud` | `POST /github/workflow-run` only |
@@ -17,6 +18,54 @@ membership in the configured Workspace domain at login. Each member has full
 operator access to all projects, subject to existing safeguards such as the
 separate project provisioning grant. Service clients use independent bearers.
 Never proxy the login or callback through public ingest.
+
+## Optional Internet operator
+
+The baseline leaves the Internet operator disabled. This listener uses the
+same Workspace policy, session store, project grants and user preferences as
+the private console. The two origins use separate host cookies and Google
+redirects. Machine authorization, compatibility reads, readiness and metrics
+remain on their existing listeners. Do not change `ERROR_HUB_PRIVATE_ORIGIN`.
+
+1. Before cutover, verify ownership and availability of the hostname, a
+   restorable backup, the approved image and matching protected control
+   assets. Confirm that the Home Dev runtime validator and snapshot tooling
+   accept the new flag. Keep the existing Google callback and add
+   `https://sentrybox.intexuraos.cloud/auth/google/callback` to the same web
+   client only after owner approval.
+2. With the Internet route still absent, add `ERROR_HUB_INTERNET_OPERATOR=1`
+   to the protected runtime environment via approved host controls and
+   recreate the service. Compose reserves loopback TCP 8143 for container
+   port 8083. Without the flag the application does not listen there.
+   Verify the private and worker probes. At 8143 with Host
+   `sentrybox.intexuraos.cloud`, expect 200 from GET /login and 401 from
+   anonymous GET /api/projects and /api/mobile/preview/index.json.
+3. Separately install the reviewed `deploy/home-dev/caddy-sentrybox-operator.caddy`
+   fragment as `/etc/caddy/Caddyfile.d/sentrybox-operator.caddy` using the host
+   change procedure. Validate the entire Caddy configuration before reloading.
+   Verify 404 for /metrics, /health/ready and /api/0 through this virtual host.
+4. Only after explicit publication approval, configure the existing Home Dev
+   tunnel with the additional hostname `sentrybox.intexuraos.cloud` routed to
+   `http://localhost:80`. Preserve Host, redirect HTTP to HTTPS at the edge,
+   bypass cache for the entire hostname and preserve Cloudflare's CF-Connecting-IP.
+   The Internet listener limits sign-in (start, callback and exchange) to
+   20 requests per client and 500 total per 10-second window per process.
+   Keep the SDK envelope rule separate. Verify HTTP 429 and Retry-After
+   in the server tests before publication.
+   Keep callback queries, cookies and authorization headers out of logs.
+   Do not route directly to 8141 or 8142.
+5. Confirm the anonymous and authenticated acceptance checks over Wi-Fi and
+   mobile data without VPN. Check Workspace rejection outside the domain,
+   session revocation, project filters, an export on test data, push links,
+   private service probes and SDK delivery. If Preview is enabled separately,
+   its index must match the new HTTPS origin exactly. A catalog targeting
+   one origin is deliberately unavailable from the other.
+
+To withdraw access, disable the new tunnel hostname first, remove its Caddy
+fragment, validate and reload, then remove the runtime flag and recreate via
+approved controls. Remove the added callback if retiring the origin. Confirm
+that private probes and SDK delivery remain healthy. Before rolling back to
+older host controls remove the unsupported flag. Do not roll back the database.
 
 ## Upgrade to authenticated operators
 
@@ -295,7 +344,7 @@ limit and exposes no health or application route.
 
 ## Configure Cloudflare Tunnel
 
-Add exactly these public hostnames to the existing `home-dev` tunnel:
+For the baseline deployment add these two public hostnames to the existing `home-dev` tunnel:
 
 ```text
 errors.intexuraos.cloud        -> http://localhost:80

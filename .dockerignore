@@ -11,3 +11,11 @@ test
 .env
 .env.*
 deploy
+
+apps/mobile
+**/*.jks
+**/*.keystore
+**/*.p12
+**/*.pfx
+**/*.apk
+**/google-services.json

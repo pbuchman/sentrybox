@@ -1,0 +1,185 @@
+.sb-triage,
+.sb-investigation {
+  overflow-wrap: anywhere;
+  font-variant-numeric: tabular-nums;
+}
+.sb-tool-row,
+.sb-detail-links,
+.sb-metric-context {
+  display: flex;
+  align-items: center;
+  gap: 0.5rem;
+  flex-wrap: wrap;
+  margin-block: 0.45rem;
+}
+.sb-tool-row button.sb-quiet,
+.sb-management .sb-actions button {
+  flex: auto;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 0.5rem;
+  background: var(--sb-panel);
+  font-size: 0.9375rem;
+  font-weight: 600;
+}
+.sb-management .sb-actions button:not(.sb-quiet) {
+  background: var(--sb-action);
+}
+.sb-tool-row button.sb-quiet[aria-expanded="true"],
+.sb-investigation .sb-issue-list button[aria-pressed="true"] {
+  background: color-mix(in srgb, var(--sb-accent) 10%, var(--sb-panel));
+  border-color: var(--sb-accent);
+  color: var(--sb-accent);
+}
+.sb-selection,
+.sb-metric-context,
+.sb-lifetime,
+.sb-investigation .sb-data {
+  font-size: 0.875rem;
+  line-height: 1.5;
+}
+.sb-selection {
+  color: var(--sb-subtle);
+  margin: 0.7rem 0;
+}
+.sb-metric-context {
+  justify-content: space-between;
+  margin-top: -0.6rem;
+}
+.sb-investigation .sb-detail-links button,
+.sb-investigation .sb-detail-links button.sb-quiet,
+.sb-triage .sb-metric-context button.sb-quiet {
+  color: var(--sb-accent);
+  background: transparent;
+  border: 0;
+  font-weight: 600;
+  padding: 0.25rem;
+}
+.sb-detail-links {
+  justify-content: space-between;
+  margin: 0;
+}
+.sb-triage .sb-filters label:has(input),
+.sb-triage .sb-filters button {
+  grid-column: 1/-1;
+}
+.sb-triage .sb-filters label:has(input[type="checkbox"]) {
+  display: flex;
+  align-items: center;
+  min-height: 48px;
+}
+.sb-triage .sb-triage-results button.sb-quiet {
+  background: var(--sb-panel);
+  font-weight: 400;
+  align-items: stretch;
+  padding: 0.875rem;
+  line-height: 1.4;
+  gap: 0.375rem;
+  border-radius: 1rem;
+}
+.sb-triage-results strong {
+  display: -webkit-box;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 3;
+  overflow: hidden;
+}
+.sb-row-meta {
+  display: flex;
+  gap: 0.375rem;
+  flex-wrap: wrap;
+  align-items: center;
+  font-size: 0.8125rem;
+  color: var(--sb-subtle);
+}
+.sb-row-meta time,
+.sb-investigation .sb-row-meta > span:last-child {
+  margin-left: auto;
+}
+.sb-state {
+  color: var(--sb-accent);
+  font-weight: 700;
+  padding: 0.125rem 0.5rem;
+  border-radius: 999px;
+  background: color-mix(in srgb, currentColor 10%, transparent);
+}
+.sb-state[data-open="true"] {
+  color: light-dark(#ae3827, #ff9f91);
+}
+.sb-investigation .sb-card h2 {
+  margin: 0;
+  font-size: 1.125rem;
+}
+.sb-investigation .sb-detail-message {
+  margin: 0.5rem 0 1rem;
+  line-height: 1.45;
+}
+.sb-lifetime {
+  display: grid;
+  gap: 0.25rem;
+  color: var(--sb-subtle);
+}
+.sb-lifetime b,
+.sb-triage-results small b {
+  color: var(--sb-fg);
+}
+.sb-lifetime time {
+  display: inline-block;
+  margin-left: 0.5rem;
+}
+.sb-management .sb-actions {
+  margin: 0.75rem 0 0;
+}
+.sb-management [role="alertdialog"] {
+  padding: 1rem;
+  margin-top: 0.75rem;
+  border: 1px solid var(--sb-accent);
+  border-radius: 1rem;
+  background: var(--sb-panel);
+}
+.sb-management [role="alertdialog"] p {
+  margin: 0;
+}
+.sb-investigation details {
+  border-top: 1px solid var(--sb-rule);
+}
+.sb-investigation details > summary {
+  font-weight: 600;
+  font-size: 0.9375rem;
+  gap: 0.5rem;
+}
+.sb-investigation details > summary::after {
+  content: "";
+  margin-left: auto;
+  width: 0.45rem;
+  height: 0.45rem;
+  border: solid currentColor;
+  border-width: 0 2px 2px 0;
+  transform: rotate(45deg);
+}
+.sb-investigation details[open] > summary::after {
+  transform: rotate(225deg);
+}
+.sb-investigation .sb-issue-list {
+  margin-top: 0.75rem;
+}
+.sb-level {
+  text-transform: capitalize;
+  font-weight: 600;
+}
+.sb-level[data-level="warn"] {
+  color: light-dark(#895300, #ffca6e);
+}
+.sb-level[data-level="error"],
+.sb-level[data-level="fatal"] {
+  color: light-dark(#ae3827, #ff9f91);
+}
+.sb-investigation .sb-data {
+  grid-template-columns: minmax(0, 34%) minmax(0, 1fr);
+}
+.sb-triage .sb-filters {
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 7.5rem), 1fr));
+}
+.sb-selection > span {
+  display: block;
+}

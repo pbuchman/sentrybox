@@ -138,3 +138,19 @@ function positiveInteger(
   }
   return value;
 }
+
+export interface MobilePushConfig {
+  projectId: string;
+}
+
+export function loadMobilePushConfig(
+  environment: Environment,
+): MobilePushConfig | undefined {
+  if (environment.ERROR_HUB_FCM_CREDENTIAL_REF !== undefined)
+    throw new Error("SentryBox FCM does not accept a service account key");
+  const projectId = environment.ERROR_HUB_FCM_PROJECT_ID;
+  if (projectId === undefined) return;
+  if (!/^[a-z][a-z0-9-]{4,28}[a-z0-9]$/u.test(projectId))
+    throw new Error("Invalid explicit SentryBox FCM project ID");
+  return { projectId };
+}

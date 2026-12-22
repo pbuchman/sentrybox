@@ -403,23 +403,33 @@ error_hub_apply_caddy_fragment() {
 
 error_hub_require_runtime_environment() {
   local -a eh_lines=()
+  local eh_line eh_index eh_grafana=0 eh_fcm=0 eh_preview=0 eh_internet=0
   error_hub_require_root_private_directory \
     "${error_hub_state_directory}" "SentryBox deployment state directory" || return $?
   error_hub_require_root_private_file \
-    "${error_hub_runtime_environment_file}" \
-    "SentryBox runtime environment" || return $?
+    "${error_hub_runtime_environment_file}" "SentryBox runtime environment" || return $?
   mapfile -t eh_lines <"${error_hub_runtime_environment_file}"
-  if (( ${#eh_lines[@]} < 1 || ${#eh_lines[@]} > 2 )) \
+  if (( ${#eh_lines[@]} < 1 || ${#eh_lines[@]} > 5 )) \
     || [[ "${eh_lines[0]}" != "ERROR_HUB_REQUIRED_SECRET_REFERENCES=${error_hub_required_secret_references}" ]]; then
-    printf 'SentryBox runtime environment must require exactly %s and at most one Grafana URL.\n' \
+    printf 'SentryBox runtime environment must require exactly %s.\n' \
       "${error_hub_required_secret_references}" >&2
     return 1
   fi
-  if (( ${#eh_lines[@]} == 2 )) \
-    && ! error_hub_valid_grafana_environment_line "${eh_lines[1]}"; then
-    printf 'SentryBox Grafana Explore URL must be credential-free HTTPS with orgId and datasource.\n' >&2
-    return 1
-  fi
+  for ((eh_index = 1; eh_index < ${#eh_lines[@]}; eh_index++)); do
+    eh_line="${eh_lines[eh_index]}"
+    if (( eh_grafana == 0 )) && error_hub_valid_grafana_environment_line "${eh_line}"; then
+      eh_grafana=1
+    elif (( eh_fcm == 0 )) && [[ "${eh_line}" =~ ^ERROR_HUB_FCM_PROJECT_ID=[a-z][a-z0-9-]{4,28}[a-z0-9]$ ]]; then
+      eh_fcm=1
+    elif (( eh_preview == 0 )) && [[ "${eh_line}" == ERROR_HUB_ANDROID_PREVIEW=1 ]]; then
+      eh_preview=1
+    elif (( eh_internet == 0 )) && [[ "${eh_line}" == ERROR_HUB_INTERNET_OPERATOR=1 ]]; then
+      eh_internet=1
+    else
+      printf 'SentryBox runtime environment may include only the approved Grafana URL, FCM project ID, Android Preview and Internet operator flags.\n' >&2
+      return 1
+    fi
+  done
   error_hub_require_service_credentials
 }
 

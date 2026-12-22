@@ -1,4 +1,5 @@
 import { ApiRequestError } from "./client.js";
+import { type DashboardBucket } from "./dashboard.js";
 import { validValidator } from "./operator-contract.js";
 import {
   demoClock,
@@ -136,15 +137,69 @@ export function createFixtureApi(clock = demoClock): OperatorApi {
     };
   };
 
+  const reads = fixtureReads({
+    projects: catalogue,
+    issues: () => issues,
+    events: occurrencesFor,
+    filter: filterOccurrences,
+    facets: facetsFor,
+    clock,
+  });
   return {
-    ...fixtureReads({
-      projects: catalogue,
-      issues: () => issues,
-      events: occurrencesFor,
-      filter: filterOccurrences,
-      facets: facetsFor,
-      clock,
-    }),
+    ...reads,
+    async getDashboard(input, signal) {
+      signal.throwIfAborted();
+      const asOf = clock().toISOString(),
+        from = new Date(Date.parse(asOf) - 86_400_000).toISOString();
+      const projects = input.getAll("project"),
+        env = input.getAll("environment");
+      const rows = new Map<string, DashboardBucket>();
+      const bins = Array<number>(24).fill(0);
+      for (const issue of issues) {
+        if (
+          input.get("scope") !== "all" &&
+          !projects.includes(issue.project.slug)
+        )
+          continue;
+        const open = new Set<string>();
+        for (const event of occurrencesFor(issue.id)) {
+          if (env.length && !env.includes(event.environment)) continue;
+          const key = JSON.stringify([issue.project.slug, event.environment]);
+          const row = rows.get(key) ?? {
+            project: issue.project.slug,
+            environment: event.environment,
+            open: 0,
+            created: 0,
+            regressed: 0,
+            events: 0,
+          };
+          if (issue.status === "unresolved" && !open.has(key)) {
+            row.open++;
+            if (
+              issue.generation === 1 &&
+              issue.createdAt >= from &&
+              issue.createdAt < asOf
+            )
+              row.created++;
+            open.add(key);
+          }
+          if (event.receivedAt >= from && event.receivedAt < asOf) {
+            row.events++;
+            const index = Math.floor(
+              (Date.parse(event.receivedAt) - Date.parse(from)) / 3_600_000,
+            );
+            bins[index] = (bins[index] ?? 0) + 1;
+          }
+          rows.set(key, row);
+        }
+      }
+      const query = new URLSearchParams(input);
+      query.set("window", "24h");
+      query.set("asOf", asOf);
+      query.set("limit", "5");
+      const { items: recent } = await reads.operatorIssues(query, signal);
+      return { v: 1, asOf, from, rows: [...rows.values()], bins, recent };
+    },
     async listProjects(signal) {
       signal.throwIfAborted();
       return {

@@ -24,6 +24,7 @@
     "lint": "pnpm --dir ../.. exec eslint apps/web",
     "test": "pnpm --dir ../.. exec vitest run --config vitest.workspace.ts --project @sentrybox/web",
     "build": "pnpm --dir ../.. exec tsc --build apps/web/tsconfig.json && pnpm exec vite build",
-    "dev": "pnpm exec vite"
+    "dev": "pnpm exec vite",
+    "build:mobile": "VITE_SENTRYBOX_MOBILE=1 pnpm exec vite build --outDir dist-mobile"
   }
 }

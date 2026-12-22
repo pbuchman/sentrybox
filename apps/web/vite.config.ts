@@ -215,7 +215,9 @@ export default defineConfig(({ command, isPreview, mode }) => {
     "SENTRYBOX_DEV_API_TARGET",
   ]);
   const dev = command === "serve" && !isPreview;
-  const fixtures = env.VITE_SENTRYBOX_FIXTURES === "1";
+  const mobile =
+    command === "build" && process.env.VITE_SENTRYBOX_MOBILE === "1";
+  const fixtures = !mobile && env.VITE_SENTRYBOX_FIXTURES === "1";
   const apiTarget = dev && !fixtures ? env.SENTRYBOX_DEV_API_TARGET : undefined;
   const proxy = apiTarget
     ? configureReadProxy(
@@ -224,7 +226,11 @@ export default defineConfig(({ command, isPreview, mode }) => {
       )
     : undefined;
   return {
+    ...(mobile ? { base: "./" } : {}),
     define: {
+      "import.meta.env.VITE_SENTRYBOX_MOBILE": JSON.stringify(
+        mobile ? "1" : "0",
+      ),
       "import.meta.env.VITE_SENTRYBOX_FIXTURES": JSON.stringify(
         fixtures ? "1" : "0",
       ),
@@ -233,7 +239,22 @@ export default defineConfig(({ command, isPreview, mode }) => {
           (proxy !== undefined || env.VITE_SENTRYBOX_ALLOW_MUTATIONS !== "1"),
       ),
     },
-    plugins: proxy ? [proxy, react()] : [react()],
+    plugins: [
+      react(),
+      ...(proxy ? [proxy] : []),
+      ...(mobile
+        ? [
+            {
+              name: "sentrybox-local-assets",
+              transformIndexHtml: (html: string) =>
+                html.replace(
+                  /<script data-fixture-bootstrap>[\s\S]*?<\/script>/u,
+                  "",
+                ),
+            },
+          ]
+        : []),
+    ],
     server: LOCAL_BINDING,
   };
 });

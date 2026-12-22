@@ -16,6 +16,7 @@ interface DeliveryParams {
 }
 
 export interface SystemRouteOptions {
+  readonly internetOperator?: boolean;
   readonly database: ErrorHubDatabase;
   readonly now: () => Date;
   readonly createDeliveryId: () => string;
@@ -66,6 +67,7 @@ export function registerSystemRoutes(
     },
   );
 
+  if (options.internetOperator) return;
   app.get("/metrics", async (_request, reply) => {
     reply.header("Content-Type", "text/plain; version=0.0.4; charset=utf-8");
     return options.metrics.render({

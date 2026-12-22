@@ -1,4 +1,6 @@
 import { createHmac, randomBytes, timingSafeEqual } from "node:crypto";
+import { isIP } from "node:net";
+import { FixedWindowRateLimiter } from "../ingest/rate-limit.js";
 import type { FastifyInstance, FastifyReply, FastifyRequest } from "fastify";
 import {
   consoleDestination,
@@ -7,6 +9,13 @@ import {
   googleTransactionCookie,
   type GoogleLogin,
 } from "./google.js";
+import {
+  authorizeMobile,
+  mobileAuthorization,
+  MOBILE_TRANSACTION_COOKIE,
+  registerMobileAuth,
+} from "./mobile.js";
+import { registerOperatorLibrary } from "./operator-library.js";
 import { renderLogin, type LoginState } from "./login.js";
 import { PROBE_IDS, type Machine, type MachineRegistry } from "./machines.js";
 import {
@@ -26,6 +35,7 @@ export type AuthServices =
       readonly sessions: Sessions;
     };
 export type AuthRuntime = AuthServices & {
+  readonly internetOperator?: boolean;
   readonly listener: "operator" | "worker";
   readonly origin: string;
 };
@@ -33,8 +43,13 @@ export type AuthRuntime = AuthServices & {
 declare module "fastify" {
   interface FastifyRequest {
     identity?: Human | Machine | { readonly kind: "local" } | null;
+    mobileAuthenticated?: boolean;
   }
 }
+
+const mobileSessions = new WeakMap<FastifyRequest, string>();
+export const mobileSessionId = (request: FastifyRequest) =>
+  mobileSessions.get(request);
 
 const SESSION = "__Host-sentrybox";
 
@@ -42,6 +57,7 @@ const ANONYMOUS = new Set([
   "/login",
   "/auth/google/start",
   "/auth/google/callback",
+  "/auth/mobile/start",
 ]);
 const SKILL_READS = new Set([
   "/api/projects",
@@ -150,6 +166,9 @@ const NAVIGATION_PARAMS = new Set([
   "from",
   "to",
   "window",
+  "attention",
+  "activity",
+  "dashboardOpen",
   "sort",
   "service",
   "environment",
@@ -210,6 +229,34 @@ export function installAuth(app: FastifyInstance, auth: AuthRuntime): void {
     return;
   }
   if (auth.mode !== "google") throw new Error("Missing authentication profile");
+  if (auth.internetOperator) {
+    // The public tunnel sets CF-Connecting-IP. Keep a separate ceiling even
+    // when client addresses change or the header is unavailable.
+    const perClient = new FixedWindowRateLimiter(20, 10_000);
+    const total = new FixedWindowRateLimiter(500, 10_000);
+    const signIn = new Set([
+      "/auth/google/start",
+      "/auth/google/callback",
+      "/auth/mobile/start",
+      "/auth/mobile/exchange",
+    ]);
+    app.addHook("onRequest", async (request, reply) => {
+      if (!signIn.has(request.routeOptions.url ?? "")) return;
+      const ip = request.headers["cf-connecting-ip"];
+      const client = typeof ip === "string" && isIP(ip) ? ip : request.ip;
+      const now = Date.now();
+      const local = perClient.consume(client, now);
+      const decision = local.allowed ? total.consume("all", now) : local;
+      if (!decision.allowed)
+        return reply
+          .code(429)
+          .header("Retry-After", decision.retryAfterSeconds)
+          .header("Cache-Control", "no-store")
+          .send({
+            error: { code: "rate_limited", message: "Try again later" },
+          });
+    });
+  }
   const { sessions, google, registry, listener, origin } = auth;
   // A fresh in-memory key derives the same unpredictable token in every tab.
   // No session IDs or per-session CSRF state accumulate after expiry.
@@ -217,6 +264,7 @@ export function installAuth(app: FastifyInstance, auth: AuthRuntime): void {
   const csrf = (id: string) =>
     createHmac("sha256", key).update(id).digest("base64url");
   const ids = new WeakMap<FastifyRequest, string>();
+  app.decorateRequest("mobileAuthenticated", false);
   app.addHook("onRequest", async (request, reply) => {
     const authorization = request.headers.authorization;
     const id = cookie(request, SESSION);
@@ -230,6 +278,25 @@ export function installAuth(app: FastifyInstance, auth: AuthRuntime): void {
         ).length !== 1
       )
         return deny(reply, 401);
+      const nativeToken = mobileAuthorization(authorization);
+      if (nativeToken) {
+        if (
+          request.headers.cookie !== undefined ||
+          request.headers.origin !== undefined
+        )
+          return deny(reply, 401);
+        const human = sessions.read(nativeToken, "mobile");
+        if (!human) return deny(reply, 401);
+        if (listener !== "operator") return deny(reply, 403);
+        authorizeMobile(request);
+        ids.set(request, nativeToken);
+        mobileSessions.set(request, nativeToken);
+        request.identity = human;
+        request.mobileAuthenticated = true;
+        delete request.headers.authorization;
+        return;
+      }
+      if (auth.internetOperator) return deny(reply, 401);
       const token = /^Bearer ([A-Za-z0-9_-]{43})$/u.exec(authorization)?.[1];
       const machine = token && registry.verify(token);
       if (!machine) return deny(reply, 401);
@@ -248,6 +315,26 @@ export function installAuth(app: FastifyInstance, auth: AuthRuntime): void {
       path === route
     )
       return;
+    if (
+      listener === "operator" &&
+      route === "/auth/mobile/exchange" &&
+      path === route &&
+      request.method === "POST"
+    ) {
+      if (
+        request.headers.cookie !== undefined ||
+        request.headers.origin !== undefined
+      )
+        return deny(reply, 401);
+      if (
+        !/^application\/json(?:\s*;|$)/iu.test(
+          request.headers["content-type"] ?? "",
+        )
+      )
+        return deny(reply, 415);
+      return;
+    }
+    if (route?.startsWith("/auth/mobile/")) return deny(reply, 401);
     const human = id && sessions.read(id);
     if (!human) {
       if (
@@ -303,6 +390,12 @@ export function installAuth(app: FastifyInstance, auth: AuthRuntime): void {
   });
 
   if (listener !== "operator") return;
+  registerOperatorLibrary(app, sessions);
+  const mobile = registerMobileAuth(
+    app,
+    { google, sessions, origin },
+    (request) => (request.mobileAuthenticated ? ids.get(request) : undefined),
+  );
   app.get("/login", async (request, reply) => {
     const query = new URL(request.url, origin).searchParams;
     const state = query.get("state");
@@ -331,10 +424,19 @@ export function installAuth(app: FastifyInstance, auth: AuthRuntime): void {
     }
   });
   app.get("/auth/google/callback", async (request, reply) => {
+    const callback = new URL(request.url, origin);
+    if (
+      await mobile.complete(
+        callback,
+        cookie(request, MOBILE_TRANSACTION_COOKIE) ?? "",
+        reply,
+      )
+    )
+      return reply;
     reply.header("set-cookie", googleTransactionCookie(null));
     try {
       const { human, viewer, next } = await google.finish(
-        new URL(request.url, origin),
+        callback,
         cookie(request, GOOGLE_TRANSACTION_COOKIE) ?? "",
       );
       const id = sessions.issue(
@@ -362,6 +464,7 @@ export function installAuth(app: FastifyInstance, auth: AuthRuntime): void {
     }
     return {
       mode: "google",
+      accountKey: sessions.accountKey(request.identity as Human),
       csrf: csrf(id),
       viewer,
       preferences: sessions.preferences(id),

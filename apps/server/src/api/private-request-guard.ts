@@ -59,7 +59,7 @@ export function installMutationGuard(app: FastifyInstance): void {
   app.addHook("onRequest", async (request) => {
     if (!isProtectedMutation(request)) return;
     const origin = headerValue(request.headers.origin);
-    if (origin === undefined) {
+    if (origin === undefined && !request.mobileAuthenticated) {
       throw new PrivateApiError(
         403,
         "private_origin_required",

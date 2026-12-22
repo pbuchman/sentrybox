@@ -47,7 +47,8 @@ COPY apps/server/package.json apps/server/package.json
 COPY apps/web/package.json apps/web/package.json
 COPY packages/domain/package.json packages/domain/package.json
 COPY packages/protocol/package.json packages/protocol/package.json
-COPY apps apps
+COPY apps/server apps/server
+COPY apps/web apps/web
 COPY packages packages
 COPY scripts/admin/generate-project-config.mjs scripts/admin/generate-project-config.mjs
 COPY scripts/admin/manage-ingest-key.mjs scripts/admin/manage-ingest-key.mjs

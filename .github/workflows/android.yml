@@ -1,0 +1,54 @@
+name: Android verification
+
+on:
+  pull_request:
+    paths:
+      - apps/mobile/**
+      - apps/web/**
+      - packages/**
+      - pnpm-workspace.yaml
+      - pnpm-lock.yaml
+      - .github/workflows/android.yml
+
+permissions:
+  contents: read
+
+jobs:
+  debug:
+    runs-on: ubuntu-latest
+    timeout-minutes: 40
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce
+        with:
+          node-version: 22.23.2
+          package-manager-cache: false
+      - name: B22
+        run: |
+          corepack enable
+          pnpm install --frozen-lockfile
+          pnpm build
+          pnpm --filter @sentrybox/web build:mobile
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce
+        with:
+          node-version: 24.23.0
+          package-manager-cache: false
+      - name: A24
+        working-directory: apps/mobile
+        run: |
+          export JAVA_HOME="${JAVA_HOME_21_X64:?JDK 21 required}"
+          corepack enable
+          pnpm install --frozen-lockfile
+          pnpm run check:licenses
+          pnpm audit --audit-level=high
+          node scripts/sync.mjs
+          pnpm exec cap sync android
+          "${ANDROID_HOME:?Android SDK required}/cmdline-tools/latest/bin/sdkmanager" 'platforms;android-37.0' 'build-tools;36.0.0'
+          cd android
+          ./gradlew assembleDebug testDebugUnitTest lintDebug
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce
+        with:
+          node-version: 22.23.2
+          package-manager-cache: false

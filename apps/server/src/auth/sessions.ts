@@ -1,8 +1,13 @@
+import { openMobilePush, type MobilePush } from "../push/subscriptions.js";
 import { createHash, createHmac, randomBytes } from "node:crypto";
 import { closeSync, lstatSync, openSync } from "node:fs";
 import { dirname } from "node:path";
 import Database from "better-sqlite3";
 import type { AccountPrefs } from "./operator-preferences.js";
+import {
+  createOperatorLibrary,
+  type OperatorLibrary,
+} from "./operator-library.js";
 
 export interface Human {
   readonly kind: "human";
@@ -16,23 +21,36 @@ export interface Viewer {
   readonly picture: string | null;
 }
 
+export interface MobileProfile {
+  readonly accountKey: string;
+  readonly expiresAt: string;
+  readonly email: string;
+}
+
+type SessionType = "browser" | "mobile";
+
 export interface Sessions {
+  readonly library: OperatorLibrary;
+  readonly push: MobilePush;
   issue(
     issuer: string,
     sub: string,
     viewer?: Viewer,
     previousId?: string,
   ): string;
-  read(id: string): Human | null;
+  read(id: string, type?: SessionType): Human | null;
+  issueMobile(issuer: string, sub: string, viewer: Viewer): string;
+  mobileProfile(id: string): MobileProfile | null;
+  accountKey(human: Human): string;
   replacesView(id: string, view: string): boolean;
   viewer(id: string): Viewer | null;
   browserReady(id: string): boolean;
   confirmBrowserReady(id: string): boolean;
   preferences(id: string): AccountPrefs | null;
   savePreferences(id: string, patch: Partial<AccountPrefs>): boolean;
-  touch(id: string): void;
-  revoke(id: string): void;
-  revokeSubject(id: string): void;
+  touch(id: string, type?: SessionType): void;
+  revoke(id: string, type?: SessionType): void;
+  revokeSubject(id: string, type?: SessionType): void;
   clear(): void;
   close(): void;
 }
@@ -94,6 +112,12 @@ export function openSessions(path: string, now: () => number): Sessions {
       ) WITHOUT ROWID, STRICT;
       CREATE INDEX IF NOT EXISTS operator_session_predecessors_previous
         ON operator_session_predecessors (previous);
+      CREATE TABLE IF NOT EXISTS operator_account_keys (
+        issuer TEXT NOT NULL,
+        sub TEXT NOT NULL,
+        account_key TEXT NOT NULL UNIQUE,
+        PRIMARY KEY (issuer, sub)
+      ) WITHOUT ROWID, STRICT;
       CREATE TABLE IF NOT EXISTS operator_preferences (
         issuer TEXT NOT NULL,
         sub TEXT NOT NULL,
@@ -124,16 +148,22 @@ export function openSessions(path: string, now: () => number): Sessions {
       WHERE p.digest = @digest AND p.view_digest = @viewDigest AND ${ACTIVE_SESSION}
     `);
     const createSession = database.transaction(
-      (issuer: string, sub: string, viewer?: Viewer, previousId?: string) => {
+      (
+        issuer: string,
+        sub: string,
+        viewer?: Viewer,
+        previousId?: string,
+        type: SessionType = "browser",
+      ) => {
         const id = randomBytes(32).toString("base64url");
-        const digest = digestSessionId(id);
+        const digest = digestSessionId(id, type);
         const timestamp = now();
         issue.run(digest, issuer, sub, timestamp, timestamp);
         if (viewer)
           saveViewer.run(digest, viewer.email, viewer.name, viewer.picture);
         // Rotate the cookie unconditionally. Only a live, confirmed browser
         // for the same verified identity can pass on its cleanup status.
-        if (previousId) {
+        if (type === "browser" && previousId) {
           const previous = sessionQuery(previousId, timestamp);
           const human = read.get(previous);
           if (
@@ -154,6 +184,29 @@ export function openSessions(path: string, now: () => number): Sessions {
     );
     const read = database.prepare<SessionQuery, Pick<Human, "issuer" | "sub">>(`
       SELECT issuer, sub FROM operator_sessions WHERE digest = @digest AND ${ACTIVE_SESSION}
+    `);
+    const lookupAccountKey = database.prepare<
+      [string, string],
+      { accountKey: string }
+    >(
+      "SELECT account_key AS accountKey FROM operator_account_keys WHERE issuer = ? AND sub = ?",
+    );
+    const insertAccountKey = database.prepare<[string, string, string]>(
+      "INSERT INTO operator_account_keys(issuer,sub,account_key) VALUES (?,?,?) ON CONFLICT(issuer,sub) DO NOTHING",
+    );
+    function accountKey({ issuer, sub }: Human): string {
+      const known = lookupAccountKey.get(issuer, sub);
+      if (known) return known.accountKey;
+      insertAccountKey.run(issuer, sub, randomBytes(32).toString("base64url"));
+      return lookupAccountKey.get(issuer, sub)!.accountKey;
+    }
+    const mobileExpiry = database.prepare<
+      SessionQuery,
+      { created: number; active: number }
+    >(`
+      SELECT created_at AS created, last_active_at AS active
+      FROM operator_sessions
+      WHERE digest = @digest AND ${ACTIVE_SESSION}
     `);
     const readViewer = database.prepare<SessionQuery, Viewer>(`
       SELECT email, name, picture FROM operator_sessions JOIN operator_session_viewers USING (digest)
@@ -212,9 +265,13 @@ export function openSessions(path: string, now: () => number): Sessions {
       "DELETE FROM operator_sessions WHERE created_at <= ? OR last_active_at <= ?",
     );
 
+    const push = openMobilePush(database, (id) =>
+      digestSessionId(id, "mobile"),
+    );
     function purgeExpired(): void {
       const timestamp = now();
       purge.run(timestamp - ABSOLUTE_MS, timestamp - IDLE_MS);
+      push.gc(timestamp);
     }
 
     purgeExpired();
@@ -227,9 +284,29 @@ export function openSessions(path: string, now: () => number): Sessions {
     }, HOUR_MS).unref();
 
     return {
+      library: createOperatorLibrary(database),
+      push,
       issue: createSession,
-      read(id) {
-        const session = read.get(sessionQuery(id, now()));
+      issueMobile: (issuer, sub, viewer) =>
+        createSession(issuer, sub, viewer, undefined, "mobile"),
+      accountKey,
+      mobileProfile(id) {
+        const query = sessionQuery(id, now(), "mobile");
+        const expiry = mobileExpiry.get(query);
+        const human = expiry && read.get(query);
+        const viewer = expiry && readViewer.get(query);
+        return expiry && human && viewer
+          ? {
+              accountKey: accountKey({ kind: "human", ...human }),
+              email: viewer.email,
+              expiresAt: new Date(
+                Math.min(expiry.created + ABSOLUTE_MS, expiry.active + IDLE_MS),
+              ).toISOString(),
+            }
+          : null;
+      },
+      read(id, type = "browser") {
+        const session = read.get(sessionQuery(id, now(), type));
         return session === undefined ? null : { kind: "human", ...session };
       },
       replacesView(id, view) {
@@ -271,15 +348,15 @@ export function openSessions(path: string, now: () => number): Sessions {
           }).changes === 1
         );
       },
-      touch(id) {
+      touch(id, type) {
         const timestamp = now();
-        touch.run({ ...sessionQuery(id, timestamp), timestamp });
+        touch.run({ ...sessionQuery(id, timestamp, type), timestamp });
       },
-      revoke(id) {
-        revoke.run(digestSessionId(id));
+      revoke(id, type) {
+        revoke.run(digestSessionId(id, type));
       },
-      revokeSubject(id) {
-        revokeSubject.run(sessionQuery(id, now()));
+      revokeSubject(id, type) {
+        revokeSubject.run(sessionQuery(id, now(), type));
       },
       clear() {
         clear.run();
@@ -306,16 +383,24 @@ export function clearSessionDatabase(path: string): void {
   }
 }
 
-function sessionQuery(id: string, timestamp: number): SessionQuery {
+function sessionQuery(
+  id: string,
+  timestamp: number,
+  type: SessionType = "browser",
+): SessionQuery {
   return {
-    digest: digestSessionId(id),
+    digest: digestSessionId(id, type),
     absoluteCutoff: timestamp - ABSOLUTE_MS,
     idleCutoff: timestamp - IDLE_MS,
   };
 }
 
-function digestSessionId(id: string): Buffer {
-  return createHash("sha256").update(id).digest();
+function digestSessionId(id: string, type: SessionType = "browser"): Buffer {
+  // Old server builds also hash browser cookies without the namespace, so a
+  // native token cannot become a web cookie after a rollback.
+  const hash = createHash("sha256");
+  if (type === "mobile") hash.update("sentrybox:mobile-session\0");
+  return hash.update(id).digest();
 }
 
 function openProtectedSessionDatabase(

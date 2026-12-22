@@ -131,6 +131,8 @@ function makeApi(overrides: Partial<OperatorApi> = {}): OperatorApi {
       canCreate: false,
     }),
     createProject: async () => ({ kind: "denied" }),
+    getDashboard: vi.fn(),
+
     operatorIssues: vi.fn(),
     operatorHistory: vi.fn(async (_id: number, query: URLSearchParams) =>
       historyFor(query),

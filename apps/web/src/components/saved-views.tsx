@@ -9,7 +9,7 @@ interface ViewsProps {
 }
 
 export function SavedViews({ applied, open }: ViewsProps): ReactElement {
-  const { prefs, change } = usePreferences();
+  const { prefs, change, library, legacyViews } = usePreferences();
   const trigger = useRef<HTMLButtonElement>(null);
   const panel = useRef<HTMLDialogElement>(null);
   const field = useRef<HTMLInputElement>(null);
@@ -17,11 +17,40 @@ export function SavedViews({ applied, open }: ViewsProps): ReactElement {
   const [including, setIncluding] = useState(false);
   const [editing, setEditing] = useState<string | null>(null);
   const [message, setMessage] = useState("");
+  const [legacyText, setLegacyText] = useState(false);
+  function importViews() {
+    const existing = new Set(prefs.views.map((view) => view.name));
+    const accepted = legacyViews
+      .filter((view) => !existing.has(view.name))
+      .map((view) => {
+        const params = new URLSearchParams(view.params);
+        if (!legacyText) params.delete("query");
+        return {
+          ...view,
+          includeText: legacyText && view.includeText,
+          params: params.toString(),
+        };
+      });
+    if (!accepted.length) {
+      setMessage("No new names to import. Existing views were kept.");
+      return;
+    }
+    if (!change({ views: [...prefs.views, ...accepted] })) {
+      setMessage("Finish the pending change before importing views.");
+      return;
+    }
+    setMessage(
+      accepted.length === legacyViews.length
+        ? "Import requested."
+        : "Non-conflicting views submitted. Existing names were skipped.",
+    );
+  }
   function reset() {
     setMessage("");
     setName("");
     setEditing(null);
     setIncluding(false);
+    setLegacyText(false);
   }
   function close() {
     panel.current?.close?.();
@@ -122,8 +151,10 @@ export function SavedViews({ applied, open }: ViewsProps): ReactElement {
           {editing === null ? (
             <>
               <p>
-                Views are shared in this browser profile. Search text may be
-                sensitive and is omitted by default.
+                {library.enabled
+                  ? "Views are shared with your signed-in devices."
+                  : "Views are shared in this browser profile."}{" "}
+                Search text may be sensitive and is omitted by default.
               </p>
               {applied.has("query") ? (
                 <label>
@@ -137,7 +168,14 @@ export function SavedViews({ applied, open }: ViewsProps): ReactElement {
               ) : null}
             </>
           ) : null}
-          <button className="button button-primary" type="submit">
+          <button
+            className="button button-primary"
+            type="submit"
+            disabled={
+              library.enabled &&
+              (!library.ready || library.busy || !!library.draft)
+            }
+          >
             {editing === null ? "Save view" : "Save name"}
           </button>
           {editing !== null ? (
@@ -147,6 +185,56 @@ export function SavedViews({ applied, open }: ViewsProps): ReactElement {
           ) : null}
         </form>
         {message ? <p role="alert">{message}</p> : null}
+        {library.enabled && (
+          <>
+            {library.problem && <p role="alert">{library.problem}</p>}
+            {library.draft && (
+              <>
+                <button
+                  type="button"
+                  disabled={library.busy}
+                  onClick={library.retry}
+                >
+                  Retry draft
+                </button>
+                <button
+                  type="button"
+                  disabled={library.busy}
+                  onClick={library.discard}
+                >
+                  Discard draft
+                </button>
+              </>
+            )}
+            <button
+              type="button"
+              disabled={library.busy}
+              onClick={() => void library.refresh()}
+            >
+              Refresh shared views
+            </button>
+            {legacyViews.length > 0 && (
+              <fieldset>
+                <legend>Views from this browser</legend>
+                <label>
+                  <input
+                    type="checkbox"
+                    checked={legacyText}
+                    onChange={(event) => setLegacyText(event.target.checked)}
+                  />{" "}
+                  Include search text from these views
+                </label>
+                <button
+                  type="button"
+                  disabled={!library.ready || library.busy || !!library.draft}
+                  onClick={importViews}
+                >
+                  Import non-conflicting browser views
+                </button>
+              </fieldset>
+            )}
+          </>
+        )}
         {prefs.views.length ? (
           <ul>
             {prefs.views.map((view) => (
@@ -195,7 +283,11 @@ export function SavedViews({ applied, open }: ViewsProps): ReactElement {
             ))}
           </ul>
         ) : (
-          <p>No saved views in this browser.</p>
+          <p>
+            {library.enabled
+              ? "No saved views on this account."
+              : "No saved views in this browser."}
+          </p>
         )}
       </dialog>
     </>

@@ -1,0 +1,76 @@
+name: Publish Android Preview
+
+on:
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: Published Preview tag (vX.Y.Z), or withdraw to remove the offer
+        type: string
+        required: true
+      sha256:
+        description: Locally verified APK SHA-256 (lowercase hex, omit for withdrawal)
+        type: string
+      certificate:
+        description: Public SentryBox signing certificate SHA-256 (lowercase hex, omit for withdrawal)
+        type: string
+
+permissions:
+  contents: read
+
+concurrency:
+  group: sentrybox-preview-pages
+  cancel-in-progress: false
+
+jobs:
+  verify:
+    if: github.repository == 'pbuchman/sentrybox' && github.ref == 'refs/heads/main'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    permissions:
+      contents: read
+      actions: read
+      pages: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce
+        with:
+          node-version-file: .node-version
+          package-manager-cache: false
+      - name: Test release checks
+        run: node --test scripts/updates/*.test.mjs
+      - name: Prepare Android verifier
+        if: inputs.tag != 'withdraw'
+        run: |
+          export JAVA_HOME="${JAVA_HOME_21_X64:?JDK 21 required}"
+          "${ANDROID_HOME:?SDK required}/cmdline-tools/latest/bin/sdkmanager" 'build-tools;36.0.0'
+      - name: Verify the public release and prepare the catalog
+        env:
+          GH_TOKEN: ${{ github.token }}
+          RELEASE_TAG: ${{ inputs.tag }}
+          APK_SHA256: ${{ inputs.sha256 }}
+          SIGNER_SHA256: ${{ inputs.certificate }}
+        run: |
+          export JAVA_HOME="${JAVA_HOME_21_X64:?JDK 21 required}"
+          node scripts/updates/publish.mjs "$RUNNER_TEMP/sentrybox-pages"
+      - uses: actions/configure-pages@45bfe0192ca1faeb007ade9deae92b16b8254a0d
+      - uses: actions/upload-pages-artifact@184611a949513b20f61dfa428290541c8711cfdf
+        with:
+          path: ${{ runner.temp }}/sentrybox-pages
+          include-hidden-files: true
+
+  deploy:
+    needs: verify
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    permissions:
+      pages: write
+      id-token: write
+    environment:
+      name: github-pages
+      url: ${{ steps.deployment.outputs.page_url }}
+    steps:
+      - name: Deploy verified catalog
+        id: deployment
+        uses: actions/deploy-pages@368f82528645a54fb793d4d04e342629a3f51346

@@ -185,6 +185,7 @@ describe("ordered database migration upgrade", () => {
       { version: 10, name: "010_operator_production_projects" },
       { version: 11, name: "011_environment_grouping" },
       { version: 12, name: "012_project_ingest_state" },
+      { version: 13, name: "013_mobile_alerts" },
     ]);
     expectUpgradedHistory(database, before);
     const outbox = new OutboxRepository(database);
@@ -302,6 +303,7 @@ describe("ordered database migration upgrade", () => {
       { version: 10, name: "010_operator_production_projects" },
       { version: 11, name: "011_environment_grouping" },
       { version: 12, name: "012_project_ingest_state" },
+      { version: 13, name: "013_mobile_alerts" },
     ]);
     expect(
       database.prepare("SELECT * FROM webhook_outbox ORDER BY id").all(),
@@ -375,6 +377,7 @@ describe("ordered database migration upgrade", () => {
       { version: 10, name: "010_operator_production_projects" },
       { version: 11, name: "011_environment_grouping" },
       { version: 12, name: "012_project_ingest_state" },
+      { version: 13, name: "013_mobile_alerts" },
     ]);
     expectPrivateApiPlans(database);
     expectRetentionPlans(database);

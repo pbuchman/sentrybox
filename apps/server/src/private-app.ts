@@ -1,3 +1,5 @@
+import { registerPreviewRoutes } from "./preview/routes.js";
+import { registerPushRoutes } from "./push/routes.js";
 import { randomUUID } from "node:crypto";
 import Fastify, { LogController, type FastifyInstance } from "fastify";
 import type { SecretStore } from "./secrets.js";
@@ -28,8 +30,13 @@ import {
 import { HealthStatusService } from "./health/status.js";
 import type { OperationsContext } from "./operations.js";
 
+export const INTERNET_ORIGIN = "https://sentrybox.intexuraos.cloud";
+
 export interface PrivateAppOptions {
+  readonly internetOperator?: boolean;
   readonly auth: AuthServices;
+  readonly pushEnabled?: boolean;
+  readonly previewDirectory?: string;
   readonly database: ErrorHubDatabase;
   readonly projectProvisioning?: ProjectProvisionAuthority;
   readonly operations: OperationsContext;
@@ -48,6 +55,15 @@ export interface PrivateAppOptions {
 }
 
 export function createPrivateApp(options: PrivateAppOptions): FastifyInstance {
+  if (
+    options.internetOperator &&
+    (options.auth.mode !== "google" ||
+      options.workerScope !== undefined ||
+      options.privateOrigin.origin !== INTERNET_ORIGIN)
+  )
+    throw new TypeError(
+      "Internet operator requires Google and the approved HTTPS origin",
+    );
   validatePrivateOrigin(options.privateOrigin);
   validateOrganizationSlug(options.organizationSlug);
   const app = Fastify({
@@ -55,9 +71,19 @@ export function createPrivateApp(options: PrivateAppOptions): FastifyInstance {
     logController: new LogController({ disableRequestLogging: true }),
     exposeHeadRoutes: false,
   });
-  installPrivateRequestGuard(app, options);
+  installPrivateRequestGuard(
+    app,
+    options.internetOperator
+      ? {
+          allowedHosts: [options.privateOrigin.host],
+          allowedOrigins: [INTERNET_ORIGIN],
+          publicIngestHosts: options.publicIngestHosts,
+        }
+      : options,
+  );
   installAuth(app, {
     ...options.auth,
+    internetOperator: options.internetOperator === true,
     listener: options.workerScope === undefined ? "operator" : "worker",
     origin: options.privateOrigin.origin,
   });
@@ -96,9 +122,11 @@ export function createPrivateApp(options: PrivateAppOptions): FastifyInstance {
       ? {}
       : { workerScope: options.workerScope }),
   };
-  registerSentryIssueRoutes(app, sentryOptions);
-  registerSentryEventRoutes(app, sentryOptions);
-  registerSentryProjectRoutes(app, sentryOptions);
+  if (!options.internetOperator) {
+    registerSentryIssueRoutes(app, sentryOptions);
+    registerSentryEventRoutes(app, sentryOptions);
+    registerSentryProjectRoutes(app, sentryOptions);
+  }
   app.all("/api/0", async (_request, reply) => sentryNotFound(reply));
   app.all("/api/0/*", async (_request, reply) => sentryNotFound(reply));
   if (options.workerScope !== undefined) {
@@ -133,6 +161,16 @@ export function createPrivateApp(options: PrivateAppOptions): FastifyInstance {
     operations: options.operations,
     ...(options.secrets === undefined ? {} : { secrets: options.secrets }),
   });
+  if (options.auth.mode === "google")
+    registerPreviewRoutes(app, options.privateOrigin, options.previewDirectory);
+  if (options.auth.mode === "google")
+    registerPushRoutes(
+      app,
+      options.database,
+      options.auth.sessions,
+      options.pushEnabled === true,
+      now,
+    );
   registerOperatorRoutes(app, options.database, now);
   registerIssueRoutes(app, { database: options.database, now });
   registerEventRoutes(app, options.database, options.grafanaExploreUrl ?? null);
@@ -172,6 +210,7 @@ export function createPrivateApp(options: PrivateAppOptions): FastifyInstance {
       : { onBatch: options.onExportBatch }),
   });
   registerSystemRoutes(app, {
+    internetOperator: options.internetOperator === true,
     database: options.database,
     now,
     createDeliveryId: options.createDeliveryId ?? randomUUID,
