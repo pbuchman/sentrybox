@@ -292,7 +292,11 @@ export function AccountGate({
             >
               ⋮
             </button>
-            {showUpdates && <Updates native={bridge} />}
+            {showUpdates && (
+              <div className="sb-card sb-settings-list">
+                <Updates native={bridge} expanded />
+              </div>
+            )}
           </div>
         )
       }

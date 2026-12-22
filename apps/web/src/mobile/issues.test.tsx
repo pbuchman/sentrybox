@@ -76,6 +76,8 @@ it("SB-R01 preserves the exact regression selection across Apply, save and a sec
   }
   render(<Harness />);
   expect(await screen.findByText("Matching regression")).toBeTruthy();
+  expect(screen.getByText("Returned")).toBeTruthy();
+  expect(screen.getByText("prod", { selector: ".sb-production" })).toBeTruthy();
   expect(screen.queryByText("Unrelated open group")).toBeNull();
   fireEvent.click(screen.getByText("Save this view"));
   fireEvent.change(screen.getByLabelText("View name"), {
@@ -86,6 +88,8 @@ it("SB-R01 preserves the exact regression selection across Apply, save and a sec
   const onWeb = await web.loadLibrary();
   const applied = operatorParams(new URLSearchParams(onWeb.views[0]!.params));
   const secondRows = (await list(applied)).items.map((item) => item.id);
+  expect(screen.queryByLabelText("Search")).toBeNull();
+  fireEvent.click(screen.getByRole("button", { name: "Filters" }));
   fireEvent.change(screen.getByLabelText("Search"), {
     target: { value: "matching" },
   });
@@ -98,6 +102,10 @@ it("SB-R01 preserves the exact regression selection across Apply, save and a sec
   await waitFor(() =>
     expect(screen.queryByText("Matching regression")).toBeTruthy(),
   );
+  expect(screen.queryByLabelText("Search")).toBeNull();
+  expect(
+    screen.getByText("Regressions · Last 24h · prod · matching"),
+  ).toBeTruthy();
   expect({
     secondRows,
     secondAsOf: applied.get("asOf"),

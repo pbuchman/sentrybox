@@ -1,3 +1,5 @@
+import { Environment } from "./environment.js";
+import { Glyph } from "./glyph.js";
 import { useCallback, useEffect } from "react";
 import { archiveKey } from "../local-archive.js";
 import type { IngestState, OperatorApi } from "../api/client.js";
@@ -117,20 +119,26 @@ export function DashboardScreen({
     ]),
   ) as Record<Metric, number>;
   const max = Math.max(1, ...board.bins);
+  const labels = {
+    created: "New",
+    regressed: "Returned",
+    open: "Open",
+    events: "Events",
+  };
+  const ordered = ["created", "regressed", "open"] as const;
+  const time = (stamp: string) => stamp.slice(11, 16);
   return (
-    <section {...interaction}>
+    <section {...interaction} className="sb-dashboard">
       <div className="sb-section-heading">
-        <div>
-          <p className="sb-kicker">Operator overview</p>
-          <h1>Dashboard</h1>
-        </div>
+        <h1>Dashboard</h1>
         <button
           type="button"
-          className="sb-quiet"
+          className="sb-quiet sb-icon"
+          aria-label="Refresh"
           disabled={result.busy}
           onClick={() => void result.refresh()}
         >
-          Refresh
+          <Glyph name="refresh" />
         </button>
       </div>
       {result.failed && (
@@ -138,52 +146,115 @@ export function DashboardScreen({
           Connection unavailable. Showing data from {board.asOf}.
         </p>
       )}
-      <p className="sb-subtle">
-        Last 24 hours · through {board.asOf.replace("T", " ").slice(0, 16)} UTC
-      </p>
       {!health ? (
         <p role="status">Ingest status unknown.</p>
       ) : !health.ingest.accepting ? (
         <p role="alert">SentryBox is not accepting new events.</p>
-      ) : (
-        <p className="sb-subtle">
-          SentryBox is accepting events. No events does not prove a service is
-          healthy.
-        </p>
-      )}
-      <div className="sb-metrics" aria-label="Scope totals">
-        {metrics.map(([metric, label]) => (
-          <button
-            type="button"
-            key={metric}
-            onClick={() => navigate(drilldown(scope, board, metric))}
-          >
-            <b>{total[metric]}</b>
-            <span>{label}</span>
-          </button>
-        ))}
-      </div>
-      <section className="sb-card">
-        <h2>Received activity</h2>
-        <p className="sb-subtle">
-          All accepted occurrences, including resolved groups.
-        </p>
-        <div
-          className="sb-bars"
-          role="img"
-          aria-label={"Occurrences by hour: " + board.bins.join(", ")}
-        >
-          {board.bins.map((n, i) => (
-            <i
-              key={i}
-              style={{ height: Math.max(n ? 5 : 2, (n / max) * 100) + "%" }}
-            />
+      ) : null}
+      <div className="sb-overview">
+        <div className="sb-period">
+          <span>Last 24 hours</span>
+          <time dateTime={board.asOf}>
+            {result.busy ? "Updating…" : time(board.asOf) + " UTC"}
+          </time>
+        </div>
+        <div className="sb-totals" aria-label="Scope totals">
+          {ordered.map((metric) => (
+            <button
+              type="button"
+              key={metric}
+              data-metric={metric}
+              data-zero={total[metric] === 0}
+              onClick={() => navigate(drilldown(scope, board, metric))}
+            >
+              <b>{total[metric]}</b>{" "}
+              <span>
+                {metric === "open" ? "Open now" : labels[metric]}
+                <Glyph name="next" size={14} />
+              </span>
+            </button>
           ))}
         </div>
-      </section>
-      <h2>Projects and environments</h2>
+        <button
+          type="button"
+          className="sb-trend"
+          onClick={() => navigate(drilldown(scope, board, "events"))}
+        >
+          <span>
+            <b>{total.events}</b> events
+          </span>
+          <span
+            className="sb-bars"
+            role="img"
+            aria-label={"Occurrences by hour: " + board.bins.join(", ")}
+          >
+            {board.bins.map((n, i) => (
+              <i
+                key={i}
+                style={{ height: Math.max(n ? 8 : 3, (n / max) * 100) + "%" }}
+              />
+            ))}
+          </span>
+          <Glyph name="next" size={16} />
+        </button>
+      </div>
+      <div className="sb-section-heading">
+        <h2>Recent problems</h2>
+        <button
+          className="sb-quiet"
+          type="button"
+          onClick={() => navigate(drilldown(scope, board, "events"))}
+        >
+          Activity <Glyph name="next" size={16} />
+        </button>
+      </div>
+      {board.recent.length === 0 ? (
+        <p className="sb-subtle">No recent matching errors.</p>
+      ) : (
+        <ul className="sb-recent">
+          {board.recent.map((issue) => (
+            <li key={issue.id}>
+              <button
+                className="sb-quiet"
+                type="button"
+                onClick={() =>
+                  navigate({
+                    kind: "detail",
+                    issueId: issue.id,
+                    project: issue.project.slug,
+                    eventId: issue.matchingEventId,
+                  })
+                }
+              >
+                <span className="sb-recent-meta">
+                  <span>
+                    {issue.project.name} ·{" "}
+                    <Environment name={issue.source.environment} />
+                  </span>
+                  <time dateTime={issue.lastMatchingAt}>
+                    {time(issue.lastMatchingAt)} UTC
+                  </time>
+                </span>
+                <strong>{issue.source.title || issue.title}</strong>
+                <span className="sb-recent-meta">
+                  <span>
+                    #{issue.id} ·{" "}
+                    {issue.status === "resolved" ? "Resolved" : "Open"} ·{" "}
+                    {issue.source.service}
+                    {archive.includes(archiveKey(issue))
+                      ? " · Hidden here"
+                      : ""}
+                  </span>
+                  <b>{issue.matchingCount}×</b>
+                </span>
+              </button>
+            </li>
+          ))}
+        </ul>
+      )}
+      <h2>Projects</h2>
       {chosen.map((project) => (
-        <section className="sb-card" key={project.id}>
+        <section className="sb-card sb-project-summary" key={project.id}>
           <h3>{project.name}</h3>
           {states.get(project.slug) === "waiting" ? (
             <p>Waiting for the first event</p>
@@ -196,8 +267,10 @@ export function DashboardScreen({
             .filter((row) => row.project === project.slug)
             .map((bucket) => (
               <section className="sb-env" key={bucket.environment}>
-                <h4>{bucket.environment}</h4>
-                <div className="sb-metrics sb-metrics-small">
+                <h4>
+                  <Environment name={bucket.environment} />
+                </h4>
+                <div>
                   {metrics.map(([metric, label]) => (
                     <button
                       type="button"
@@ -209,7 +282,7 @@ export function DashboardScreen({
                       }
                     >
                       <b>{bucket[metric]}</b>
-                      <span>{label}</span>
+                      {labels[metric]}
                     </button>
                   ))}
                 </div>
@@ -217,36 +290,15 @@ export function DashboardScreen({
             ))}
         </section>
       ))}
-      <h2>Recent problems</h2>
-      {board.recent.length === 0 ? (
-        <p>No recent matching errors.</p>
-      ) : (
-        <ul className="sb-issue-list">
-          {board.recent.map((issue) => (
-            <li key={issue.id}>
-              <button
-                type="button"
-                className="sb-quiet"
-                onClick={() =>
-                  navigate({
-                    kind: "detail",
-                    issueId: issue.id,
-                    project: issue.project.slug,
-                    eventId: issue.matchingEventId,
-                  })
-                }
-              >
-                <strong>{issue.source.title || issue.title}</strong>
-                <small>
-                  {issue.project.slug} · {issue.source.environment} ·{" "}
-                  {issue.matchingCount} received
-                  {archive.includes(archiveKey(issue)) ? " · Hidden here" : ""}
-                </small>
-              </button>
-            </li>
-          ))}
-        </ul>
-      )}
+      <details>
+        <summary>About these numbers</summary>
+        <p>
+          Open counts unresolved groups across all time. New and returned groups
+          are still open. Events include resolved groups. No events does not
+          prove a service is healthy.
+        </p>
+        <p>Through {board.asOf.replace("T", " ").slice(0, 16)} UTC</p>
+      </details>
     </section>
   );
 }

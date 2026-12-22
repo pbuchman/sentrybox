@@ -1,4 +1,5 @@
 import { useEffect, useRef, type ReactNode } from "react";
+import { SignalMark } from "./mark.js";
 
 const failures: Record<string, string> = {
   DNS_ERROR:
@@ -74,12 +75,7 @@ export function Entry({
   return (
     <main className="sb-mobile sb-shell sb-entry">
       <header className="sb-top">
-        <svg aria-hidden="true" width="30" height="30" viewBox="0 0 32 32">
-          <rect width="32" height="32" rx="6" fill="#29263d" />
-          <path fill="#edeaff" d="M16 3 29 10 16 17 3 10Z" />
-          <path fill="#b7acff" d="M3 12 15 19V30L3 23Z" />
-          <path fill="#8f7eff" d="M29 12 17 19V30L29 23Z" />
-        </svg>
+        <SignalMark />
         <strong>SentryBox</strong>
         {menu}
       </header>
