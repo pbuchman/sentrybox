@@ -1,5 +1,16 @@
 apply plugin: 'com.android.application'
 
+def uxAcceptance = providers.gradleProperty('uxAcceptance').orNull == 'true'
+if (uxAcceptance) {
+    if (gradle.startParameter.taskNames != [':app:assembleDebug']) {
+        throw new GradleException('UX acceptance requires :app:assembleDebug')
+    }
+    def index = file('build/ux-assets/public/index.html')
+    if (!index.isFile() || !index.getText('UTF-8').contains('SB_UX_ONLY')) {
+        throw new GradleException('Missing UX acceptance index or marker')
+    }
+}
+
 def pushEnabled = System.getenv('SENTRYBOX_FCM_ENABLED') == 'true'
 if (pushEnabled) {
     if (!file('google-services.json').isFile()) throw new GradleException('Push-enabled build requires approved Firebase configuration')
@@ -73,6 +84,10 @@ android {
                 keyPassword = keySecret
             }
         }
+    }
+    if (uxAcceptance) {
+        sourceSets.debug.assets.srcDir("build/ux-assets")
+        buildTypes.debug.applicationIdSuffix ".ux"
     }
     buildTypes {
         release {
