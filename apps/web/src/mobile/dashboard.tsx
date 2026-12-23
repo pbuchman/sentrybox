@@ -364,7 +364,10 @@ export function DashboardScreen({
               {result.busy ? (
                 "Updating…"
               ) : result.failed ? null : (
-                <time dateTime={board.asOf}>
+                <time
+                  dateTime={board.asOf}
+                  aria-label={"Updated " + ageText(board.asOf, nowMs, "spoken")}
+                >
                   Updated {ageText(board.asOf, nowMs)}
                 </time>
               )}
@@ -387,6 +390,11 @@ export function DashboardScreen({
               <button
                 type="button"
                 key={metric}
+                aria-label={
+                  metric === "events" && total.events === 1
+                    ? "1 event"
+                    : undefined
+                }
                 onClick={() => navigate(drilldown(scope, board, metric))}
               >
                 <span>

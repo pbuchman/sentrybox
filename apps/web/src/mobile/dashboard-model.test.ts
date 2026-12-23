@@ -118,3 +118,15 @@ it("legacy_and_suppressed_ranking_keep_activity", async () => {
   expect(singles.frequent).toEqual([]);
   expect(singles.recent.map((row) => row.id)).toContain(57);
 });
+
+it("reads age units in full without silent zeroes or ambiguous abbreviations", () => {
+  const iso = "2026-12-23T00:00:00Z";
+  const spoken = (minutes: number) =>
+    ageText(iso, Date.parse(iso) + minutes * 60000, "spoken");
+  expect(spoken(0)).toBe("just now");
+  expect(spoken(1)).toBe("1 minute ago");
+  expect(spoken(61)).toBe("1 hour 1 minute ago");
+  expect(spoken(120)).toBe("2 hours ago");
+  expect(spoken(1440)).toBe("1 day ago");
+  expect(spoken(2880)).toBe("2 days ago");
+});

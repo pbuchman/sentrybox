@@ -44,11 +44,29 @@ export function utcText(iso: string): string {
   return new Date(iso).toISOString().slice(0, 16).replace("T", " ") + " UTC";
 }
 
-export function ageText(iso: string, nowMs: number): string {
+export function ageText(
+  iso: string,
+  nowMs: number,
+  format: "short" | "spoken" = "short",
+): string {
   const elapsed = nowMs - Date.parse(iso);
   if (elapsed < 0) return utcText(iso);
   const minutes = Math.floor(elapsed / 60_000);
   if (minutes === 0) return "just now";
+  if (format === "spoken") {
+    const unit = (value: number, name: string) =>
+      value + " " + name + (value === 1 ? "" : "s");
+    if (minutes >= 1440)
+      return unit(Math.floor(minutes / 1440), "day") + " ago";
+    const hours = Math.floor(minutes / 60);
+    return [
+      hours && unit(hours, "hour"),
+      minutes % 60 && unit(minutes % 60, "minute"),
+      "ago",
+    ]
+      .filter(Boolean)
+      .join(" ");
+  }
   if (minutes < 60) return minutes + "m ago";
   if (minutes < 1440)
     return Math.floor(minutes / 60) + "h " + (minutes % 60) + "m ago";

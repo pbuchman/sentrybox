@@ -612,6 +612,12 @@ it("updates the shared age clock and clears dashboard timers on unmount", async 
     );
     await act(async () => {});
     expect(screen.getAllByText("Last received 1h 59m ago")).toHaveLength(2);
+    expect(
+      screen.getAllByRole("button", {
+        name: /Last received 1 hour 59 minutes ago/,
+      }),
+    ).toHaveLength(2);
+    expect(screen.getByLabelText("Updated 1 hour 56 minutes ago")).toBeTruthy();
     expect(screen.getByText("Updated 1h 56m ago")).toBeTruthy();
 
     await act(async () => vi.advanceTimersByTimeAsync(30_000));

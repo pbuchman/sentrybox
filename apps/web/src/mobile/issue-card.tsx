@@ -60,7 +60,12 @@ export function IssueCard({
           <b>
             {issue.matchingCount} {occurrenceLabel}
           </b>
-          <time dateTime={issue.lastMatchingAt}>
+          <time
+            dateTime={issue.lastMatchingAt}
+            aria-label={
+              "Last received " + ageText(issue.lastMatchingAt, nowMs, "spoken")
+            }
+          >
             Last received {ageText(issue.lastMatchingAt, nowMs)}
           </time>
         </span>
