@@ -69,9 +69,16 @@ function accountFor(id: string) {
   return "qa-" + id;
 }
 const libraryKey = (account: string) => "qa.library." + account;
+const datasetMinuteKey = (account: string) => "qa.dataset-minute." + account;
+const floorMinute = (ms: number) => Math.floor(ms / minute) * minute;
 const group41CreatedAt = "2026-01-01T00:00:00.000Z";
 export function seedScenario(id: string) {
   const key = accountFor(id);
+  if (!id.startsWith("S6"))
+    localStorage.setItem(
+      datasetMinuteKey(key),
+      String(floorMinute(Date.now())),
+    );
   const slugs = id.startsWith("S2")
     ? ["C"]
     : id.startsWith("S3")
@@ -469,8 +476,12 @@ function nativePort(): MobileBridge {
 }
 export function createScenario(id: string, now: number): OperatorContext {
   const accountKey = accountFor(id);
-  const t = Math.floor(now / minute) * minute;
-  const data = dataset(id, t);
+  const t = floorMinute(now);
+  // A resumed drilldown can still carry the original dashboard's asOf.
+  const seededMinute = id.startsWith("S6")
+    ? NaN
+    : Number(localStorage.getItem(datasetMinuteKey(accountKey)) ?? NaN);
+  const data = dataset(id, Number.isFinite(seededMinute) ? seededMinute : t);
   // Only the detail API has seen the subsequent delivery, after the pinned list read.
   const detail = id === "S6-newer" || id === "S6" ? dataset(id, t, true) : data;
   const start = Date.now();

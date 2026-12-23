@@ -60,6 +60,30 @@ it("keeps all S3 groups in drilldowns including old and resolved events", async 
     expect(page.items.map((row) => row.id)).toEqual(ids);
   }
 });
+it("keeps the pinned S3 regression after resuming 31 minutes later", async () => {
+  vi.useFakeTimers();
+  try {
+    vi.setSystemTime(now);
+    seedScenario("S3");
+    const scope = new URLSearchParams("scope=set&project=A&project=B");
+    const board = await createScenario("S3", Date.now()).api.getDashboard(
+      scope,
+      signal,
+    );
+    const pinned = new URLSearchParams(scope);
+    pinned.set("attention", "regressed");
+    pinned.set("window", "24h");
+    pinned.set("asOf", board.asOf);
+
+    vi.setSystemTime(now + 31 * 60_000);
+    const resumed = createScenario("S3", Date.now());
+    const page = await resumed.api.operatorIssues(pinned, signal);
+    expect(page.items.map((row) => row.id)).toEqual([41]);
+  } finally {
+    localStorage.clear();
+    vi.useRealTimers();
+  }
+});
 it("opens S6 e309 even if e310 has arrived", async () => {
   const api = createScenario("S6-newer", now).api;
   const board = await api.getDashboard(single, signal);
