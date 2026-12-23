@@ -1,4 +1,4 @@
-import { useState } from "react";
+import { useState, type Ref } from "react";
 import { Glyph } from "./glyph.js";
 import { ProjectName } from "./project-name.js";
 import { selection } from "./scope.js";
@@ -15,7 +15,7 @@ type Props = Pick<
   | "place"
   | "refreshing"
   | "refreshError"
-> & { activeScope: Scope | null };
+> & { activeScope: Scope | null; scrollRef: Ref<HTMLDivElement> };
 
 export function ProjectPicker({
   device,
@@ -27,6 +27,7 @@ export function ProjectPicker({
   refreshing,
   refreshError,
   activeScope,
+  scrollRef,
 }: Props) {
   const [query, setQuery] = useState("");
   const [multiple, setMultiple] = useState<readonly string[] | null>(null);
@@ -66,8 +67,18 @@ export function ProjectPicker({
   }
   return (
     <>
-      <div className="sb-drawer-scroll">
+      <div className="sb-drawer-scroll" ref={scrollRef}>
         <section aria-label="Project scope" className="sb-drawer-projects">
+          {refreshing && (
+            <p className="sb-project-refresh-message" role="status">
+              Refreshing…
+            </p>
+          )}
+          {refreshError && (
+            <p className="sb-project-refresh-message" role="alert">
+              {refreshError}
+            </p>
+          )}
           <header className="sb-project-mode">
             <button
               type="button"
@@ -98,8 +109,6 @@ export function ProjectPicker({
               onChange={(event) => setQuery(event.target.value)}
             />
           </label>
-          {refreshing && <p role="status">Refreshing…</p>}
-          {refreshError && <p role="alert">{refreshError}</p>}
           <ul className="sb-project-list" aria-label="Project scopes">
             {multiple === null && filter === "" && (
               <li>

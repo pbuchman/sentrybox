@@ -43,6 +43,7 @@ export function Drawer({
 }: DrawerProps) {
   const dialog = useRef<HTMLDialogElement>(null);
   const title = useRef<HTMLHeadingElement>(null);
+  const projectScroll = useRef<HTMLDivElement>(null);
   const projectsButton = useRef<HTMLButtonElement>(null);
   const previous = useRef<Panel>(null);
   const titleId = useId();
@@ -64,6 +65,18 @@ export function Drawer({
     }
     previous.current = panel;
   }, [panel]);
+  const { refreshing, refreshError } = picker;
+  useLayoutEffect(() => {
+    const scroll = projectScroll.current;
+    if (
+      scroll &&
+      !refreshing &&
+      refreshError &&
+      !scroll.contains(document.activeElement)
+    ) {
+      scroll.scrollTop = 0;
+    }
+  }, [refreshing, refreshError]);
   return (
     <dialog
       ref={dialog}
@@ -104,7 +117,10 @@ export function Drawer({
           <button
             type="button"
             className="sb-quiet"
-            onClick={refresh}
+            onClick={() => {
+              if (projectScroll.current) projectScroll.current.scrollTop = 0;
+              refresh();
+            }}
             disabled={refreshDisabled}
             aria-label="Refresh projects and views"
           >
@@ -163,7 +179,7 @@ export function Drawer({
           </footer>
         </div>
       ) : (
-        <ProjectPicker {...picker} />
+        <ProjectPicker {...picker} scrollRef={projectScroll} />
       )}
     </dialog>
   );

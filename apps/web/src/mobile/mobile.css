@@ -109,6 +109,13 @@ body {
   border-bottom: 1px solid var(--sb-rule);
   padding: 0.25rem max(0.5rem, env(safe-area-inset-left));
 }
+.sb-top[data-tall] {
+  position: relative;
+}
+.sb-top[data-tall] + .sb-screen {
+  box-sizing: border-box;
+  min-height: 100dvh;
+}
 .sb-brand-mark {
   display: flex;
   padding-inline: 0.25rem;
@@ -210,6 +217,9 @@ html:has(.sb-drawer[open]) {
 .sb-drawer-projects {
   display: grid;
   gap: 0.25rem;
+}
+.sb-project-refresh-message {
+  margin: 0.25rem 0;
 }
 .sb-drawer .sb-project-search {
   display: grid;

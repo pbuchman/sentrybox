@@ -78,6 +78,7 @@ export function MobileShell(
   const [confirmAll, setConfirmAll] = useState(false);
   const trail = useRef<ReturnPoint[]>([]);
   const restore = useRef(0);
+  const header = useRef<HTMLElement>(null);
   const menu = useRef<HTMLButtonElement>(null);
   const opener = useRef<HTMLButtonElement | null>(null);
   const catalogue = useProjectCatalogue(api, 0);
@@ -142,6 +143,26 @@ export function MobileShell(
   function closeDrawer() {
     setPanel(null);
   }
+  useLayoutEffect(() => {
+    const element = header.current;
+    if (!element) return;
+    // Keep at least two thirds of the viewport free for scrolling content.
+    const update = () => {
+      element.toggleAttribute(
+        "data-tall",
+        element.getBoundingClientRect().height > window.innerHeight / 3,
+      );
+    };
+    update();
+    const observer =
+      typeof ResizeObserver === "undefined" ? null : new ResizeObserver(update);
+    observer?.observe(element, { box: "border-box" });
+    window.addEventListener("resize", update);
+    return () => {
+      observer?.disconnect();
+      window.removeEventListener("resize", update);
+    };
+  }, []);
   useLayoutEffect(() => {
     if (panel !== null || !opener.current) return;
     const trigger = opener.current.isConnected ? opener.current : menu.current;
@@ -218,7 +239,7 @@ export function MobileShell(
   }
   return (
     <div className="sb-mobile sb-shell">
-      <header className="sb-top">
+      <header ref={header} className="sb-top">
         {route.kind !== "dashboard" && (
           <button
             type="button"

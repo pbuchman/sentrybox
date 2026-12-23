@@ -215,12 +215,15 @@ it.each(["projects", "library"] as const)(
     const libraryCalls = library.mock.calls.length;
     const search = picker.getByRole<HTMLInputElement>("searchbox");
     fireEvent.change(search, { target: { value: "IntexuraOS" } });
+    const scroll = search.closest<HTMLDivElement>(".sb-drawer-scroll")!;
+    scroll.scrollTop = 300;
 
     fireEvent.click(button);
     fireEvent.click(button);
     expect(projects).toHaveBeenCalledTimes(projectCalls + 1);
     expect(library).toHaveBeenCalledTimes(libraryCalls + 1);
     expect(picker.getByRole("status").textContent).toBe("Refreshing…");
+    expect(scroll.scrollTop).toBe(0);
     expect(favourite.disabled).toBe(true);
     fireEvent.click(favourite);
     expect(saveLibrary).not.toHaveBeenCalled();
@@ -233,6 +236,7 @@ it.each(["projects", "library"] as const)(
     await act(async () => failed[first]());
     expect(button.disabled).toBe(true);
     expect(favourite.disabled).toBe(true);
+    scroll.scrollTop = 150;
     await act(async () =>
       failed[first === "projects" ? "library" : "projects"](),
     );
@@ -240,6 +244,7 @@ it.each(["projects", "library"] as const)(
     expect(favourite.disabled).toBe(false);
     expect(picker.getByRole("alert").textContent).toContain("Projects");
     expect(picker.getByRole("alert").textContent).toContain("Views");
+    expect(scroll.scrollTop).toBe(0);
     expect(search.value).toBe("IntexuraOS");
     expect(
       picker
