@@ -1,6 +1,11 @@
 import { expect, it } from "vitest";
 import { createScenario } from "../../test/mobile-ux/scenarios.js";
-import { comparisonText, summarize } from "./dashboard-model.js";
+import {
+  ageText,
+  comparisonText,
+  summarize,
+  utcText,
+} from "./dashboard-model.js";
 
 it("open_is_all_time_events_are_occurrences", async () => {
   const b = await createScenario(
@@ -33,4 +38,19 @@ it("open_is_all_time_events_are_occurrences", async () => {
 it("comparison_distinguishes_zero_from_missing", () => {
   expect(comparisonText(0)).toBe("0 in previous 24h");
   expect(comparisonText(null)).toBe("Previous 24h unavailable");
+});
+
+it("relative_age_boundaries", () => {
+  const stamp = "2026-12-23T04:00:00.000Z";
+  expect(ageText(stamp, Date.parse("2026-12-23T05:59:00Z"))).toBe("1h 59m ago");
+  expect(ageText(stamp, Date.parse("2026-12-23T04:00:59Z"))).toBe("just now");
+  expect(ageText(stamp, Date.parse("2026-12-23T04:01:00Z"))).toBe("1m ago");
+  expect(ageText(stamp, Date.parse("2026-12-24T04:00:00Z"))).toBe("1d ago");
+  expect(
+    ageText("2026-12-23T23:59:00Z", Date.parse("2026-12-24T00:01:00Z")),
+  ).toBe("2m ago");
+  expect(ageText(stamp, Date.parse("2026-12-23T03:59:59Z"))).toBe(
+    "2026-12-23 04:00 UTC",
+  );
+  expect(utcText("2026-12-23T05:00:00+01:00")).toBe("2026-12-23 04:00 UTC");
 });

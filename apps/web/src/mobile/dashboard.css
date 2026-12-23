@@ -158,3 +158,27 @@
 .sb-dashboard summary > span {
   min-width: 0;
 }
+.sb-dashboard .sb-period .sb-freshness {
+  color: inherit;
+  font-weight: 400;
+  overflow-wrap: anywhere;
+}
+.sb-dashboard .sb-recent-meta time {
+  white-space: normal;
+  overflow-wrap: anywhere;
+}
+.sb-exact-times dl {
+  margin: 0 0 0.6rem;
+}
+.sb-exact-times dl > div {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: space-between;
+  column-gap: 0.5rem;
+  padding-block: 0.25rem;
+  overflow-wrap: anywhere;
+}
+.sb-exact-times dd {
+  margin: 0;
+  font-variant-numeric: tabular-nums;
+}

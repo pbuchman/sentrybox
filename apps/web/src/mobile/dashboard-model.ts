@@ -35,3 +35,18 @@ export function openIssueText(open: number): string {
 export function eventPeriodText(events: number): string {
   return events + (events === 1 ? " event" : " events") + " in last 24h";
 }
+
+export function utcText(iso: string): string {
+  return new Date(iso).toISOString().slice(0, 16).replace("T", " ") + " UTC";
+}
+
+export function ageText(iso: string, nowMs: number): string {
+  const elapsed = nowMs - Date.parse(iso);
+  if (elapsed < 0) return utcText(iso);
+  const minutes = Math.floor(elapsed / 60_000);
+  if (minutes === 0) return "just now";
+  if (minutes < 60) return minutes + "m ago";
+  if (minutes < 1440)
+    return Math.floor(minutes / 60) + "h " + (minutes % 60) + "m ago";
+  return Math.floor(minutes / 1440) + "d ago";
+}

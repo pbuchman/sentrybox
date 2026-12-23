@@ -11,6 +11,9 @@ import { afterEach, expect, it, vi } from "vitest";
 import { parseDashboard, type Dashboard } from "../api/dashboard.js";
 import { DashboardScreen } from "./dashboard.js";
 afterEach(cleanup);
+async function unavailableStatus(): Promise<never> {
+  throw new Error("offline");
+}
 const board: Dashboard = {
   v: 1,
   asOf: "2026-12-22T12:00:00.000Z",
@@ -112,22 +115,29 @@ it("home_opens_exact_scope", async () => {
   }
   expect(screen.getByText("Waiting for the first event")).toBeTruthy();
 });
-it("shows a network error, not zero", async () => {
+it("shows a network error before loading any totals and retries", async () => {
+  const getDashboard = vi
+    .fn<() => Promise<Dashboard>>()
+    .mockRejectedValueOnce(new Error("offline"))
+    .mockResolvedValue(board);
   render(
     <DashboardScreen
       scope={{ kind: "all" }}
       projects={projects}
       navigate={vi.fn()}
       api={{
-        getDashboard: async () => {
-          throw new Error("offline");
-        },
-        getSystemStatus: vi.fn(),
+        getDashboard,
+        getSystemStatus: unavailableStatus,
       }}
     />,
   );
   expect(await screen.findByRole("alert")).toBeTruthy();
   expect(screen.queryByText(/no matching errors/iu)).toBeNull();
+  fireEvent.click(screen.getByRole("button", { name: "Retry" }));
+  expect(
+    await screen.findByRole("button", { name: "2 open issues" }),
+  ).toBeTruthy();
+  expect(getDashboard).toHaveBeenCalledTimes(2);
 });
 
 const sample = {
@@ -267,3 +277,150 @@ it("accepts legacy responses but rejects incomplete or cross-scope rankings", ()
       /incompatible dashboard/iu,
     );
 });
+
+it("failed_refresh_keeps_as_of", async () => {
+  const getDashboard = vi
+    .fn<() => Promise<Dashboard>>()
+    .mockResolvedValueOnce(ranked)
+    .mockRejectedValueOnce(new Error("offline"))
+    .mockResolvedValue({ ...ranked, asOf: "2026-12-22T12:01:00.000Z" });
+  render(
+    <DashboardScreen
+      scope={{ kind: "all" }}
+      projects={projects}
+      navigate={vi.fn()}
+      api={{
+        getDashboard,
+        getSystemStatus: vi
+          .fn()
+          .mockResolvedValueOnce({ ingest: { accepting: false } })
+          .mockResolvedValue({ ingest: { accepting: true } }),
+      }}
+    />,
+  );
+  const priority = within(
+    await screen.findByRole("region", { name: "Needs attention" }),
+  );
+  expect(screen.getByRole("alert").textContent).toContain(
+    "SentryBox is not accepting new events.",
+  );
+  const refresh = screen.getByRole("button", { name: "Refresh" });
+  fireEvent.click(refresh);
+  expect(screen.getByText("Updating…")).toBeTruthy();
+  const alert = await screen.findByText(/Showing data from/u);
+  expect(screen.getByRole("alert")).toBe(alert);
+  expect(alert.textContent).toContain("Showing data from 2026-12-22 12:00 UTC");
+  expect(
+    priority.getByRole("button", { name: /Sign-in failed/u }),
+  ).toBeTruthy();
+
+  const dashboard = refresh.closest("section")!;
+  fireEvent.touchStart(dashboard, { touches: [{ clientY: 10 }] });
+  fireEvent.touchEnd(dashboard, { changedTouches: [{ clientY: 120 }] });
+  await screen.findByText(/^Updated /u);
+  const exact = screen.getByText("Exact times (UTC)").closest("details")!;
+  fireEvent.click(within(exact).getByText("Exact times (UTC)"));
+  const timestamp = within(exact).getByText("2026-12-22 12:01 UTC");
+  expect(timestamp.closest("time")?.dateTime).toBe("2026-12-22T12:01:00.000Z");
+  expect(screen.queryByRole("alert")).toBeNull();
+});
+
+it("updates the shared age clock and clears dashboard timers on unmount", async () => {
+  vi.useFakeTimers();
+  vi.setSystemTime(new Date("2026-12-22T13:56:30Z"));
+  const setInterval = vi.spyOn(window, "setInterval");
+  const clearInterval = vi.spyOn(window, "clearInterval");
+  try {
+    const getDashboard = vi.fn(async () => ranked);
+    const { unmount } = render(
+      <DashboardScreen
+        scope={{ kind: "all" }}
+        projects={projects}
+        navigate={vi.fn()}
+        api={{ getDashboard, getSystemStatus: unavailableStatus }}
+      />,
+    );
+    await act(async () => {});
+    expect(screen.getAllByText("Last received 1h 59m ago")).toHaveLength(3);
+    expect(screen.getByText("Updated 1h 56m ago")).toBeTruthy();
+
+    await act(async () => vi.advanceTimersByTimeAsync(30_000));
+    expect(screen.getAllByText("Last received 2h 0m ago")).toHaveLength(3);
+    expect(screen.getByText("Updated 1h 57m ago")).toBeTruthy();
+    expect(getDashboard).toHaveBeenCalledTimes(2);
+
+    const refreshedAsOf = "2026-12-22T13:57:10.000Z";
+    vi.setSystemTime(new Date(refreshedAsOf));
+    getDashboard.mockResolvedValueOnce({ ...ranked, asOf: refreshedAsOf });
+    await act(async () =>
+      fireEvent.click(screen.getByRole("button", { name: "Refresh" })),
+    );
+    expect(screen.getByText("Updated just now")).toBeTruthy();
+
+    vi.setSystemTime(new Date("2026-12-22T14:01:00Z"));
+    await act(async () => fireEvent(document, new Event("visibilitychange")));
+    expect(screen.getAllByText("Last received 2h 4m ago")).toHaveLength(3);
+    const exact = screen.getByText("Exact times (UTC)").closest("details")!;
+    fireEvent.click(within(exact).getByText("Exact times (UTC)"));
+    expect(exact.open).toBe(true);
+    expect(within(exact).getByText("A · #41 last received")).toBeTruthy();
+    expect(within(exact).getAllByText("2026-12-22 11:57 UTC")).toHaveLength(2);
+
+    getDashboard.mockRejectedValueOnce(new Error("offline"));
+    vi.setSystemTime(new Date("2026-12-22T11:56:00Z"));
+    await act(async () => fireEvent(document, new Event("visibilitychange")));
+    expect(
+      screen.getAllByText("Last received 2026-12-22 11:57 UTC"),
+    ).toHaveLength(3);
+    expect(screen.getByRole("alert").textContent).toContain(
+      "Showing data from",
+    );
+
+    unmount();
+    expect(setInterval).toHaveBeenCalledTimes(2);
+    for (const { value } of setInterval.mock.results) {
+      expect(clearInterval).toHaveBeenCalledWith(value);
+    }
+  } finally {
+    setInterval.mockRestore();
+    clearInterval.mockRestore();
+    vi.useRealTimers();
+  }
+});
+
+it.each([
+  ["waiting", "Waiting for the first event", true],
+  ["received", "No matching errors received in this period", true],
+  ["unknown", "First-event status unknown", false],
+] as const)(
+  "shows %s ingest state alongside a verified zero",
+  async (state, label, accepting) => {
+    render(
+      <DashboardScreen
+        scope={{ kind: "single", slug: "C" }}
+        projects={projects}
+        navigate={vi.fn()}
+        api={{
+          getDashboard: async () => ({
+            ...board,
+            rows: board.rows.filter((row) => row.project === "C"),
+            bins: Array(24).fill(0),
+          }),
+          getSystemStatus: async () => ({
+            status: "ok",
+            storage: { budgetBytes: 100, physicalBytes: 1 },
+            ingest: { accepting },
+            outbox: { deadLetter: 0 },
+          }),
+          ingestState: async () => state,
+        }}
+      />,
+    );
+    expect(await screen.findByText(label)).toBeTruthy();
+    expect(screen.getByRole("button", { name: "0 Events" })).toBeTruthy();
+    expect(screen.queryByText(/service (healthy|operational)/iu)).toBeNull();
+    expect(
+      Boolean(screen.queryByText("SentryBox is not accepting new events.")),
+    ).toBe(!accepting);
+  },
+);

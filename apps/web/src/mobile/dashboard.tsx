@@ -1,7 +1,7 @@
 import { ProjectName } from "./project-name.js";
 import { Environment } from "./environment.js";
 import { Glyph } from "./glyph.js";
-import { useCallback, useEffect } from "react";
+import { useCallback, useEffect, useEffectEvent, useState } from "react";
 import { archiveKey } from "../local-archive.js";
 import type { IngestState, OperatorApi } from "../api/client.js";
 import "./dashboard.css";
@@ -14,10 +14,12 @@ import type { ProjectEntry } from "../api/project-contract.js";
 import { scopeParams, scopeSlugs, type Scope } from "../project-scope.js";
 import type { MobileRoute } from "./navigation.js";
 import {
+  ageText,
   comparisonText,
   eventPeriodText,
   openIssueText,
   summarize,
+  utcText,
 } from "./dashboard-model.js";
 import { useMobileResource, usePullRefresh } from "./resource.js";
 
@@ -51,14 +53,14 @@ export function drilldown(
 }
 type Highlight = DashboardIssue & { cause?: "regressed" | "created" };
 function RankedIssues({
-  asOf,
+  nowMs,
   items,
   projects,
   archive,
   navigate,
   empty,
 }: {
-  asOf: string;
+  nowMs: number;
   items: readonly Highlight[] | undefined;
   projects: readonly ProjectEntry[];
   archive: readonly string[];
@@ -104,9 +106,7 @@ function RankedIssues({
                   <b>{label}</b> · <Environment name={issue.environment} />
                 </span>
                 <time dateTime={issue.lastMatchingAt}>
-                  {issue.lastMatchingAt.slice(0, 10) !== asOf.slice(0, 10) &&
-                    "Yesterday "}
-                  {issue.lastMatchingAt.slice(11, 16)} UTC
+                  Last received {ageText(issue.lastMatchingAt, nowMs)}
                 </time>
               </span>
               <strong>
@@ -203,15 +203,35 @@ export function DashboardScreen({
   );
   const result = useMobileResource(key, load);
   const interaction = usePullRefresh(() => void result.refresh());
+  const [clock, setClock] = useState(() => ({
+    nowMs: Date.now(),
+    lastChecked: result.lastChecked,
+  }));
+  const sampleTime = useEffectEvent(() =>
+    setClock({ nowMs: Date.now(), lastChecked: result.lastChecked }),
+  );
+  useEffect(() => {
+    const tick = () => sampleTime();
+    const timer = window.setInterval(tick, 30_000);
+    document.addEventListener("visibilitychange", tick);
+    return () => {
+      window.clearInterval(timer);
+      document.removeEventListener("visibilitychange", tick);
+    };
+  }, []);
   useEffect(() => {
     if (result.value) onLoaded?.();
   }, [result.value, onLoaded]);
+  const nowMs =
+    clock.lastChecked === result.lastChecked
+      ? clock.nowMs
+      : (result.lastChecked ?? clock.nowMs);
   const data = result.value;
   if (!data)
     return (
       <section {...interaction}>
         <h1>Dashboard</h1>
-        {result.failed ? (
+        {result.failed && !result.busy ? (
           <div role="alert">
             <p>Dashboard unavailable. No numbers could be verified.</p>
             <button type="button" onClick={() => void result.refresh()}>
@@ -244,7 +264,12 @@ export function DashboardScreen({
     matchingEventId: row.matchingEventId,
     lastMatchingAt: row.lastMatchingAt,
   }));
-  const common = { asOf: board.asOf, projects: chosen, archive, navigate };
+  const common = { nowMs, projects: chosen, archive, navigate };
+  const exactReceipts = new Map(
+    [...(board.priority ?? []), ...(board.frequent ?? []), ...recent].map(
+      (issue) => [issue.project + "#" + issue.id, issue] as const,
+    ),
+  );
   const summaries = chosen
     .map((project) => {
       const rows = board.rows.filter((row) => row.project === project.slug);
@@ -318,7 +343,7 @@ export function DashboardScreen({
     );
   };
   const dailyMetrics = metrics.filter(([metric]) => metric !== "open");
-  const time = (stamp: string) => stamp.slice(11, 16);
+
   return (
     <section {...interaction} className="sb-dashboard">
       <div className="sb-section-heading">
@@ -335,14 +360,15 @@ export function DashboardScreen({
       </div>
       {result.failed && (
         <p role="alert">
-          Connection unavailable. Showing data from {board.asOf}.
+          Connection unavailable. Showing data from {utcText(board.asOf)}.
         </p>
       )}
-      {!health ? (
-        <p role="status">Ingest status unknown.</p>
-      ) : !health.ingest.accepting ? (
-        <p role="alert">SentryBox is not accepting new events.</p>
-      ) : null}
+      {!result.failed &&
+        (!health ? (
+          <p role="status">Ingest status unknown.</p>
+        ) : !health.ingest.accepting ? (
+          <p role="alert">SentryBox is not accepting new events.</p>
+        ) : null)}
       <div className="sb-overview">
         <div className="sb-period sb-open-period">
           <button
@@ -352,9 +378,15 @@ export function DashboardScreen({
           >
             {openIssueText(total.open)} <Glyph name="next" size={14} />
           </button>
-          <time dateTime={board.asOf}>
-            {result.busy ? "Updating…" : time(board.asOf) + " UTC"}
-          </time>
+          <span className="sb-freshness" role="status">
+            {result.busy ? (
+              "Updating…"
+            ) : result.failed ? null : (
+              <time dateTime={board.asOf}>
+                Updated {ageText(board.asOf, nowMs)}
+              </time>
+            )}
+          </span>
         </div>
         <div className="sb-daily">
           <div className="sb-period">
@@ -450,7 +482,7 @@ export function DashboardScreen({
           </span>
           <span className="sb-trend-heading">
             <span>24h ago</span>
-            <span>{time(board.asOf)} UTC</span>
+            <span>{utcText(board.asOf).slice(11)}</span>
           </span>
         </button>
       </section>
@@ -471,6 +503,31 @@ export function DashboardScreen({
           empty="No recent matching errors."
         />
       </section>
+      <details className="sb-exact-times">
+        <summary>
+          Exact times (UTC) <Glyph name="down" size={16} />
+        </summary>
+        <dl>
+          <div>
+            <dt>Dashboard as of</dt>
+            <dd>
+              <time dateTime={board.asOf}>{utcText(board.asOf)}</time>
+            </dd>
+          </div>
+          {Array.from(exactReceipts, ([key, issue]) => (
+            <div key={key}>
+              <dt>
+                {issue.project} · #{issue.id} last received
+              </dt>
+              <dd>
+                <time dateTime={issue.lastMatchingAt}>
+                  {utcText(issue.lastMatchingAt)}
+                </time>
+              </dd>
+            </div>
+          ))}
+        </dl>
+      </details>
       <details>
         <summary>
           About these numbers <Glyph name="down" size={16} />
@@ -483,7 +540,6 @@ export function DashboardScreen({
           shows up to five new or reopened issues, ordered by production
           environment, reopening, then event count.
         </p>
-        <p>Through {board.asOf.replace("T", " ").slice(0, 16)} UTC</p>
       </details>
     </section>
   );
