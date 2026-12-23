@@ -4,6 +4,7 @@ import {
   ageText,
   cardTitle,
   comparisonText,
+  rankSections,
   summarize,
   utcText,
 } from "./dashboard-model.js";
@@ -65,4 +66,55 @@ it("keep_diagnostic_suffix", () => {
     "Connection failed — connection failure in staging",
   );
   expect(cardTitle("")).toBe("Untitled error");
+});
+
+function scenarioBoard(id: string, scope = "project=A") {
+  return createScenario(id, Date.UTC(2026, 11, 23, 12)).api.getDashboard(
+    new URLSearchParams(scope),
+    new AbortController().signal,
+  );
+}
+
+it("one_card_per_project_issue_generation", async () => {
+  const r = rankSections(await scenarioBoard("S1"));
+  expect([r.priority?.length, r.frequent?.length, r.recent.length]).toEqual([
+    1, 0, 0,
+  ]);
+
+  const board = await scenarioBoard("S3", "scope=set&project=A&project=B");
+  const ranked = rankSections(board);
+  expect(ranked.priority?.map((row) => row.id)).toEqual([41, 42]);
+  expect(ranked.frequent?.map((row) => row.id)).toEqual([44, 45, 46]);
+  expect(ranked.frequent?.map((row) => row.matchingCount)).toEqual([7, 2, 1]);
+  expect(ranked.priority?.[0]?.title).toBe(ranked.priority?.[1]?.title);
+});
+
+it("keeps the winning event and treats different generations as distinct", async () => {
+  const board = await scenarioBoard("S1");
+  const recent = board.recent[0]!;
+  const ranked = rankSections({
+    ...board,
+    recent: [
+      { ...recent, matchingEventId: "another-event" },
+      { ...recent, generation: recent.generation + 1 },
+    ],
+  });
+  expect(ranked.priority?.[0]).toEqual(board.priority?.[0]);
+  expect(ranked.recent.map((row) => row.generation)).toEqual([
+    recent.generation + 1,
+  ]);
+});
+
+it("legacy_and_suppressed_ranking_keep_activity", async () => {
+  const legacy = rankSections(await scenarioBoard("S4-legacy"));
+  expect(legacy.priority).toBeNull();
+  expect(legacy.frequent).toBeNull();
+  expect(legacy.recent.length).toBeGreaterThan(0);
+
+  const short = rankSections(await scenarioBoard("S4-one"));
+  expect(short.frequent).toEqual([]);
+  expect(short.recent.map((row) => row.id)).toContain(57);
+  const singles = rankSections(await scenarioBoard("S4-singles"));
+  expect(singles.frequent).toEqual([]);
+  expect(singles.recent.map((row) => row.id)).toContain(57);
 });

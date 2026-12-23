@@ -1,4 +1,8 @@
-import type { DashboardBucket, DashboardIssue } from "../api/dashboard.js";
+import type {
+  Dashboard,
+  DashboardBucket,
+  DashboardIssue,
+} from "../api/dashboard.js";
 
 export function summarize(rows: readonly DashboardBucket[]) {
   return rows.reduce(
@@ -57,4 +61,50 @@ export function cardTitle(title: string): string {
   return title.trim()
     ? title.replace(/\b(connection failed) — connection failure$/iu, "$1")
     : "Untitled error";
+}
+
+export function issueGroupKey(issue: Highlight): string {
+  return JSON.stringify([issue.project, issue.id, issue.generation]);
+}
+
+export function rankSections(board: Dashboard): {
+  priority: readonly Highlight[] | null;
+  frequent: readonly Highlight[] | null;
+  recent: readonly Highlight[];
+} {
+  const claimed = new Set<string>();
+  const claim = (items: readonly Highlight[]) =>
+    items.filter((issue) => {
+      const key = issueGroupKey(issue);
+      if (claimed.has(key)) return false;
+      claimed.add(key);
+      return true;
+    });
+
+  const priority = board.priority ? claim(board.priority) : null;
+  const candidates = board.frequent
+    ? board.frequent.filter((issue) => !claimed.has(issueGroupKey(issue)))
+    : null;
+  const frequent = candidates
+    ? candidates.length >= 2 && candidates[0]!.matchingCount > 1
+      ? claim(candidates)
+      : []
+    : null;
+  const recent = claim(
+    board.recent.map((row): Highlight => ({
+      id: row.id,
+      project: row.project.slug,
+      generation: row.generation,
+      createdAt: row.createdAt,
+      title: row.source.title || row.title,
+      service: row.source.service,
+      environment: row.source.environment,
+      status: row.status,
+      matchingLevel: row.matchingLevel,
+      matchingCount: row.matchingCount,
+      matchingEventId: row.matchingEventId,
+      lastMatchingAt: row.lastMatchingAt,
+    })),
+  );
+  return { priority, frequent, recent };
 }

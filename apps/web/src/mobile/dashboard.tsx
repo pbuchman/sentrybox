@@ -6,11 +6,7 @@ import { useCallback, useEffect, useEffectEvent, useState } from "react";
 import { archiveKey } from "../local-archive.js";
 import type { IngestState, OperatorApi } from "../api/client.js";
 import "./dashboard.css";
-import type {
-  Dashboard,
-  DashboardBucket,
-  DashboardIssue,
-} from "../api/dashboard.js";
+import type { Dashboard, DashboardBucket } from "../api/dashboard.js";
 import type { ProjectEntry } from "../api/project-contract.js";
 import { scopeParams, scopeSlugs, type Scope } from "../project-scope.js";
 import type { MobileRoute } from "./navigation.js";
@@ -18,7 +14,9 @@ import {
   ageText,
   comparisonText,
   eventPeriodText,
+  issueGroupKey,
   openIssueText,
+  rankSections,
   summarize,
   utcText,
   type Highlight,
@@ -59,21 +57,13 @@ function RankedIssues({
   projects,
   archive,
   navigate,
-  empty,
 }: {
   nowMs: number;
-  items: readonly Highlight[] | undefined;
+  items: readonly Highlight[];
   projects: readonly ProjectEntry[];
   archive: readonly string[];
   navigate(route: MobileRoute): void;
-  empty: string;
 }) {
-  if (!items?.length)
-    return (
-      <p className="sb-subtle">
-        {items ? empty : "Ranking unavailable on this server."}
-      </p>
-    );
   const list = (issues: readonly Highlight[]) => (
     <ul className="sb-recent">
       {issues.map((issue) => {
@@ -81,7 +71,7 @@ function RankedIssues({
         const hidden =
           !!project && archive.includes(archiveKey({ ...issue, project }));
         return (
-          <li key={issue.id}>
+          <li key={issueGroupKey(issue)}>
             <IssueCard
               issue={issue}
               projectName={project?.name ?? issue.project}
@@ -211,25 +201,37 @@ export function DashboardScreen({
   );
   const total = summarize(board.rows);
   const max = Math.max(1, ...board.bins);
-  const recent = board.recent.map((row): DashboardIssue => ({
-    id: row.id,
-    project: row.project.slug,
-    generation: row.generation,
-    createdAt: row.createdAt,
-    title: row.source.title || row.title,
-    service: row.source.service,
-    environment: row.source.environment,
-    status: row.status,
-    matchingLevel: row.matchingLevel,
-    matchingCount: row.matchingCount,
-    matchingEventId: row.matchingEventId,
-    lastMatchingAt: row.lastMatchingAt,
-  }));
+  const { priority, frequent, recent } = rankSections(board);
   const common = { nowMs, projects: chosen, archive, navigate };
-  const exactReceipts = new Map(
-    [...(board.priority ?? []), ...(board.frequent ?? []), ...recent].map(
-      (issue) => [issue.project + "#" + issue.id, issue] as const,
-    ),
+  const exactReceipts = [...(priority ?? []), ...(frequent ?? []), ...recent];
+  const priorityHeading = "New and reopened · last 24h";
+  const frequentHeading =
+    frequent?.length !== board.frequent?.length
+      ? "Most frequent · other issues"
+      : "Most frequent";
+  const recentHeading =
+    recent.length < board.recent.length
+      ? "Recent activity · other issues"
+      : "Recent activity";
+  const byFrequency = (
+    <button
+      className="sb-quiet"
+      type="button"
+      onClick={() =>
+        navigate(drilldown(scope, board, "events", undefined, "events-desc"))
+      }
+    >
+      All issues by frequency <Glyph name="next" size={16} />
+    </button>
+  );
+  const activity = (
+    <button
+      className="sb-quiet"
+      type="button"
+      onClick={() => navigate(drilldown(scope, board, "events"))}
+    >
+      Activity <Glyph name="next" size={16} />
+    </button>
   );
   const summaries = chosen
     .map((project) => {
@@ -369,13 +371,22 @@ export function DashboardScreen({
           <p>New and reopened issues are still open.</p>
         </div>
       </div>
-      <section aria-label="Needs attention">
-        <h2>Needs attention</h2>
-        <RankedIssues
-          {...common}
-          items={board.priority}
-          empty="No new or reopened issues still open."
-        />
+      <section aria-label={priorityHeading}>
+        <h2>{priorityHeading}</h2>
+        {!!priority?.length && (
+          <>
+            <p className="sb-subtle">
+              Showing up to 5 open issues, production first
+            </p>
+            <RankedIssues {...common} items={priority} />
+          </>
+        )}
+        {total.created + total.regressed === 0 && (
+          <p className="sb-subtle">No new or reopened issues still open.</p>
+        )}
+        {(priority === null || frequent === null) && (
+          <p className="sb-subtle">Ranking unavailable on this server.</p>
+        )}
       </section>
       <section aria-label="Projects">
         <h2>Projects</h2>
@@ -396,27 +407,17 @@ export function DashboardScreen({
           )}
         </div>
       </section>
-      <section aria-label="Most frequent">
-        <div className="sb-section-heading">
-          <h2>Most frequent</h2>
-          <button
-            className="sb-quiet"
-            type="button"
-            onClick={() =>
-              navigate(
-                drilldown(scope, board, "events", undefined, "events-desc"),
-              )
-            }
-          >
-            All issues by frequency <Glyph name="next" size={16} />
-          </button>
-        </div>
-        <RankedIssues
-          {...common}
-          items={board.frequent}
-          empty="No events received in the last 24 hours."
-        />
-      </section>
+      {frequent?.length ? (
+        <section aria-label={frequentHeading}>
+          <div className="sb-section-heading">
+            <h2>{frequentHeading}</h2>
+            {byFrequency}
+          </div>
+          <RankedIssues {...common} items={frequent} />
+        </section>
+      ) : (
+        byFrequency
+      )}
       <section aria-label="Event trend">
         <h2>Event trend</h2>
         <button
@@ -447,23 +448,17 @@ export function DashboardScreen({
           </span>
         </button>
       </section>
-      <section aria-label="Recent activity">
-        <div className="sb-section-heading">
-          <h2>Recent activity</h2>
-          <button
-            className="sb-quiet"
-            type="button"
-            onClick={() => navigate(drilldown(scope, board, "events"))}
-          >
-            Activity <Glyph name="next" size={16} />
-          </button>
-        </div>
-        <RankedIssues
-          {...common}
-          items={recent}
-          empty="No recent matching errors."
-        />
-      </section>
+      {recent.length ? (
+        <section aria-label={recentHeading}>
+          <div className="sb-section-heading">
+            <h2>{recentHeading}</h2>
+            {activity}
+          </div>
+          <RankedIssues {...common} items={recent} />
+        </section>
+      ) : (
+        activity
+      )}
       <details className="sb-exact-times">
         <summary>
           Exact times (UTC) <Glyph name="down" size={16} />
@@ -475,8 +470,8 @@ export function DashboardScreen({
               <time dateTime={board.asOf}>{utcText(board.asOf)}</time>
             </dd>
           </div>
-          {Array.from(exactReceipts, ([key, issue]) => (
-            <div key={key}>
+          {exactReceipts.map((issue) => (
+            <div key={issueGroupKey(issue)}>
               <dt>
                 {issue.project} · #{issue.id} last received
               </dt>
@@ -497,9 +492,7 @@ export function DashboardScreen({
           Open issues count unresolved groups across all time. New and reopened
           issues are still open. Events count occurrences, including those from
           resolved issues. Zero events does not establish service health. The
-          previous 24 hours immediately precede the last 24 hours. Priority
-          shows up to five new or reopened issues, ordered by production
-          environment, reopening, then event count.
+          previous 24 hours immediately precede the last 24 hours.
         </p>
       </details>
     </section>

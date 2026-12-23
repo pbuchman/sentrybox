@@ -189,7 +189,7 @@ it("shows the top priority, expands the others and opens the exact event or the 
     />,
   );
   const priority = within(
-    await screen.findByRole("region", { name: "Needs attention" }),
+    await screen.findByRole("region", { name: "New and reopened · last 24h" }),
   );
   const card = priority.getByRole("button", { name: /#41/u });
   for (const text of [
@@ -251,14 +251,14 @@ async function renderRanking(id: string) {
 it("cause_does_not_replace_state", async () => {
   await renderRanking("S3");
   const priority = within(
-    await screen.findByRole("region", { name: "Needs attention" }),
+    await screen.findByRole("region", { name: "New and reopened · last 24h" }),
   );
   const reopened = await priority.findByRole("button", { name: /#41/u });
   expect(within(reopened).getByText("Open")).toBeTruthy();
   expect(within(reopened).getByText("Reopened")).toBeTruthy();
 
   const frequent = within(
-    screen.getByRole("region", { name: "Most frequent" }),
+    screen.getByRole("region", { name: "Most frequent · other issues" }),
   );
   const resolved = frequent.getByRole("button", { name: /#44/u });
   expect(within(resolved).getByText("Resolved")).toBeTruthy();
@@ -270,7 +270,7 @@ it("cause_does_not_replace_state", async () => {
 it("shows Open and New in the same card", async () => {
   await renderRanking("S1");
   const priority = within(
-    await screen.findByRole("region", { name: "Needs attention" }),
+    await screen.findByRole("region", { name: "New and reopened · last 24h" }),
   );
   const card = await priority.findByRole("button", { name: /#309/u });
   expect(within(card).getByText("Open")).toBeTruthy();
@@ -281,7 +281,7 @@ it("shows Open and New in the same card", async () => {
 it("keeps the project's name and the event's environment distinct", async () => {
   const { navigate } = await renderRanking("S6-staging");
   const priority = within(
-    await screen.findByRole("region", { name: "Needs attention" }),
+    await screen.findByRole("region", { name: "New and reopened · last 24h" }),
   );
   const card = await priority.findByRole("button", { name: /#309/u });
   expect(within(card).getByText("PROD")).toBeTruthy();
@@ -298,7 +298,7 @@ it("keeps the project's name and the event's environment distinct", async () => 
 it("exact_occurrence_and_raw_detail", async () => {
   const { api, native, navigate } = await renderRanking("S6");
   const priority = within(
-    await screen.findByRole("region", { name: "Needs attention" }),
+    await screen.findByRole("region", { name: "New and reopened · last 24h" }),
   );
   const card = await priority.findByRole("button", { name: /#309/u });
   fireEvent.click(card);
@@ -410,7 +410,7 @@ it("failed_refresh_keeps_as_of", async () => {
     />,
   );
   const priority = within(
-    await screen.findByRole("region", { name: "Needs attention" }),
+    await screen.findByRole("region", { name: "New and reopened · last 24h" }),
   );
   expect(screen.getByRole("alert").textContent).toContain(
     "SentryBox is not accepting new events.",
@@ -452,11 +452,11 @@ it("updates the shared age clock and clears dashboard timers on unmount", async 
       />,
     );
     await act(async () => {});
-    expect(screen.getAllByText("Last received 1h 59m ago")).toHaveLength(3);
+    expect(screen.getAllByText("Last received 1h 59m ago")).toHaveLength(2);
     expect(screen.getByText("Updated 1h 56m ago")).toBeTruthy();
 
     await act(async () => vi.advanceTimersByTimeAsync(30_000));
-    expect(screen.getAllByText("Last received 2h 0m ago")).toHaveLength(3);
+    expect(screen.getAllByText("Last received 2h 0m ago")).toHaveLength(2);
     expect(screen.getByText("Updated 1h 57m ago")).toBeTruthy();
     expect(getDashboard).toHaveBeenCalledTimes(2);
 
@@ -470,7 +470,7 @@ it("updates the shared age clock and clears dashboard timers on unmount", async 
 
     vi.setSystemTime(new Date("2026-12-22T14:01:00Z"));
     await act(async () => fireEvent(document, new Event("visibilitychange")));
-    expect(screen.getAllByText("Last received 2h 4m ago")).toHaveLength(3);
+    expect(screen.getAllByText("Last received 2h 4m ago")).toHaveLength(2);
     const exact = screen.getByText("Exact times (UTC)").closest("details")!;
     fireEvent.click(within(exact).getByText("Exact times (UTC)"));
     expect(exact.open).toBe(true);
@@ -482,7 +482,7 @@ it("updates the shared age clock and clears dashboard timers on unmount", async 
     await act(async () => fireEvent(document, new Event("visibilitychange")));
     expect(
       screen.getAllByText("Last received 2026-12-22 11:57 UTC"),
-    ).toHaveLength(3);
+    ).toHaveLength(2);
     expect(screen.getByRole("alert").textContent).toContain(
       "Showing data from",
     );
@@ -535,3 +535,77 @@ it.each([
     ).toBe(!accepting);
   },
 );
+
+it("all_actions_survive_suppression", async () => {
+  const { api, navigate } = await renderRanking("S4");
+  const priority = within(
+    await screen.findByRole("region", { name: "New and reopened · last 24h" }),
+  );
+  expect(
+    priority.getByText("Showing up to 5 open issues, production first"),
+  ).toBeTruthy();
+  fireEvent.click(priority.getByText("Show 4 more"));
+  expect(priority.getAllByRole("button", { name: /#\d+/u })).toHaveLength(5);
+  const fold = priority.getByText("Show less").closest("details");
+  expect(fold?.open).toBe(true);
+  fireEvent.click(priority.getByText("Show less"));
+  expect(fold?.open).toBe(false);
+  const actions = [
+    ["6 New", "attention", "created"],
+    ["All issues by frequency", "sort", "events-desc"],
+    ["Activity", "activity", "received"],
+  ] as const;
+  expect(screen.queryByRole("region", { name: /^Most frequent/u })).toBeNull();
+  for (const [label, key, value] of actions) {
+    fireEvent.click(screen.getByRole("button", { name: label }));
+    const route = navigate.mock.calls.at(-1)![0];
+    const params = new URLSearchParams(route.params);
+    expect(params.get(key)).toBe(value);
+    expect(params.get("window")).toBe("24h");
+    if (key === "attention") {
+      const result = await api.operatorIssues(
+        params,
+        new AbortController().signal,
+      );
+      expect(result.items).toHaveLength(6);
+    }
+  }
+});
+
+it.each([
+  ["S1", [309]],
+  ["S3", [41, 42, 44, 45, 46]],
+] as const)("shows each ranked group once in %s", async (id, ids) => {
+  await renderRanking(id);
+  await screen.findByText("Showing up to 5 open issues, production first");
+  screen.queryAllByText(/Show \d+ more/u).forEach((label) => {
+    const fold = label.closest("details");
+    if (fold && !fold.open) fireEvent.click(label);
+  });
+  const cards = screen.getAllByRole("button", { name: /#\d+/u });
+  expect(cards).toHaveLength(ids.length);
+  for (const id of ids) {
+    expect(
+      cards.filter((card) => within(card).queryByText("#" + id)),
+    ).toHaveLength(1);
+    expect(
+      screen.getAllByText(new RegExp("#" + id + " last received", "u")),
+    ).toHaveLength(1);
+  }
+});
+
+it("shows one legacy notice while retaining recent activity", async () => {
+  await renderRanking("S4-legacy");
+  expect(
+    await screen.findAllByText("Ranking unavailable on this server."),
+  ).toHaveLength(1);
+  expect(
+    screen.queryByText("No new or reopened issues still open."),
+  ).toBeNull();
+  const recent = within(
+    screen.getByRole("region", { name: "Recent activity" }),
+  );
+  expect(
+    recent.getAllByRole("button", { name: /#\d+/u }).length,
+  ).toBeGreaterThan(0);
+});
