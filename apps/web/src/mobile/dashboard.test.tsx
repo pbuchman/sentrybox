@@ -96,7 +96,7 @@ it("home_opens_exact_scope", async () => {
   for (const [name, key, value] of [
     ["1 New", "attention", "created"],
     ["1 Reopened", "attention", "regressed"],
-    ["2 open issues", "dashboardOpen", "1"],
+    ["2 open issues All time", "dashboardOpen", "1"],
     ["4 Events", "activity", "received"],
     [/4 events in last 24h Previous 24h unavailable/u, "activity", "received"],
     ["All issues by frequency", "sort", "events-desc"],
@@ -262,7 +262,7 @@ it("shows a network error before loading any totals and retries", async () => {
   expect(screen.queryByText(/no matching errors/iu)).toBeNull();
   fireEvent.click(screen.getByRole("button", { name: "Retry" }));
   expect(
-    await screen.findByRole("button", { name: "2 open issues" }),
+    await screen.findByRole("button", { name: "2 open issues All time" }),
   ).toBeTruthy();
   expect(getDashboard).toHaveBeenCalledTimes(2);
 });
@@ -298,7 +298,7 @@ const ranked: Dashboard = {
   frequent: [sample],
 };
 
-it("shows the top priority, expands the others and opens the exact event or the same ranked window", async () => {
+it("shows both priorities immediately and opens the exact event or the same ranked window", async () => {
   const navigate = vi.fn();
   render(
     <DashboardScreen
@@ -335,10 +335,16 @@ it("shows the top priority, expands the others and opens the exact event or the 
     issueId: 41,
     eventId: "sample-event",
   });
-  const fold = priority.getByText(/Slow request/u).closest("details");
-  expect(fold?.open).toBe(false);
-  fireEvent.click(priority.getByText(/Show 1 more/u));
-  expect(fold?.open).toBe(true);
+  expect(priority.getByText(/Slow request/u).closest("details")).toBeNull();
+  expect(priority.queryByText(/Show .+ more/u)).toBeNull();
+  expect(within(card).getByText("11:57 UTC")).toBeTruthy();
+  fireEvent.click(screen.getByText("Exact times (UTC)"));
+  const receipts = within(screen.getByRole("region", { name: "Event trend" }));
+  expect(receipts.getByText("12-21 12:00–13:00 UTC")).toBeTruthy();
+  const receipt = receipts.getByRole("button", { name: /#41/u });
+  expect(within(receipt).getByText("Project A")).toBeTruthy();
+  fireEvent.click(receipt);
+  expect(navigate.mock.calls.at(-1)).toEqual(navigate.mock.calls[0]);
   const trend = screen.getByRole("region", { name: "Event trend" });
   expect(trend.textContent).toContain("4 events");
   expect(trend.textContent).toContain("0 in previous 24h");
@@ -382,10 +388,10 @@ it("dashboard_accessible_heading_and_refresh", async () => {
     screen
       .getByRole("heading", { level: 1, name: "Dashboard" })
       .classList.contains("sb-visually-hidden"),
-  ).toBe(true);
+  ).toBe(false);
   expect(refresh.parentElement?.textContent).toContain("Updated");
-  expect(refresh.closest(".sb-open-period")?.textContent).toMatch(
-    /open issues?/u,
+  expect(refresh.closest(".sb-section-heading")?.textContent).toMatch(
+    /Dashboard/u,
   );
   expect(screen.queryAllByRole("button", { name: "" })).toHaveLength(0);
   const daily = screen.getByRole("group", { name: "Last 24 hours" });
@@ -427,7 +433,7 @@ it("shows Open and New in the same card", async () => {
   const card = await priority.findByRole("button", { name: /#309/u });
   expect(within(card).getByText("Open")).toBeTruthy();
   expect(within(card).getByText("New")).toBeTruthy();
-  expect(within(card).getByText("1 occurrence")).toBeTruthy();
+  expect(within(card).getByText("1 event · 24h")).toBeTruthy();
 });
 
 it("keeps the project's name and the event's environment distinct", async () => {
@@ -437,7 +443,7 @@ it("keeps the project's name and the event's environment distinct", async () => 
   );
   const card = await priority.findByRole("button", { name: /#309/u });
   expect(within(card).getByText("PROD")).toBeTruthy();
-  expect(within(card).getByText("staging")).toBeTruthy();
+  expect(within(card).getByText("Env: staging")).toBeTruthy();
   fireEvent.click(card);
   expect(navigate).toHaveBeenCalledWith({
     kind: "detail",
@@ -611,7 +617,7 @@ it("updates the shared age clock and clears dashboard timers on unmount", async 
       />,
     );
     await act(async () => {});
-    expect(screen.getAllByText("Last received 1h 59m ago")).toHaveLength(2);
+    expect(screen.getAllByText("1h 59m ago")).toHaveLength(2);
     expect(
       screen.getAllByRole("button", {
         name: /Last received 1 hour 59 minutes ago/,
@@ -621,7 +627,7 @@ it("updates the shared age clock and clears dashboard timers on unmount", async 
     expect(screen.getByText("Updated 1h 56m ago")).toBeTruthy();
 
     await act(async () => vi.advanceTimersByTimeAsync(30_000));
-    expect(screen.getAllByText("Last received 2h 0m ago")).toHaveLength(2);
+    expect(screen.getAllByText("2h 0m ago")).toHaveLength(2);
     expect(screen.getByText("Updated 1h 57m ago")).toBeTruthy();
     expect(getDashboard).toHaveBeenCalledTimes(2);
 
@@ -635,18 +641,20 @@ it("updates the shared age clock and clears dashboard timers on unmount", async 
 
     vi.setSystemTime(new Date("2026-12-22T14:01:00Z"));
     await act(async () => fireEvent(document, new Event("visibilitychange")));
-    expect(screen.getAllByText("Last received 2h 4m ago")).toHaveLength(2);
+    expect(screen.getAllByText("2h 4m ago")).toHaveLength(2);
     const exact = screen.getByText("Exact times (UTC)").closest("details")!;
     fireEvent.click(within(exact).getByText("Exact times (UTC)"));
     expect(exact.open).toBe(true);
-    expect(within(exact).getByText("A · #41 last received")).toBeTruthy();
+    expect(within(exact).getByRole("button", { name: /#41/u })).toBeTruthy();
     expect(within(exact).getAllByText("2026-12-22 11:57 UTC")).toHaveLength(2);
 
     getDashboard.mockRejectedValueOnce(new Error("offline"));
     vi.setSystemTime(new Date("2026-12-22T11:56:00Z"));
     await act(async () => fireEvent(document, new Event("visibilitychange")));
     expect(
-      screen.getAllByText("Last received 2026-12-22 11:57 UTC"),
+      within(
+        screen.getByRole("region", { name: "New and reopened · last 24h" }),
+      ).getAllByText("2026-12-22 11:57 UTC"),
     ).toHaveLength(2);
     expect(screen.getByRole("alert").textContent).toContain(
       "Showing data from",
@@ -709,7 +717,7 @@ it("all_actions_survive_suppression", async () => {
   expect(
     priority.getByText("Up to 5 open issues · production first"),
   ).toBeTruthy();
-  fireEvent.click(priority.getByText("Show 4 more"));
+  fireEvent.click(priority.getByText("Show 3 more"));
   expect(priority.getAllByRole("button", { name: /#\d+/u })).toHaveLength(5);
   const fold = priority.getByText("Show less").closest("details");
   expect(fold?.open).toBe(true);
@@ -742,19 +750,23 @@ it.each([
   ["S3", [41, 42, 44, 45, 46]],
 ] as const)("shows each ranked group once in %s", async (id, ids) => {
   await renderRanking(id);
-  await screen.findByText("Up to 5 open issues · production first");
+  await screen.findByRole("button", { name: "Activity" });
   screen.queryAllByText(/Show \d+ more/u).forEach((label) => {
     const fold = label.closest("details");
     if (fold && !fold.open) fireEvent.click(label);
   });
-  const cards = screen.getAllByRole("button", { name: /#\d+/u });
+  const cards = screen
+    .getAllByRole("button", { name: /#\d+/u })
+    .filter((button) => button.classList.contains("sb-issue-card"));
   expect(cards).toHaveLength(ids.length);
   for (const id of ids) {
     expect(
       cards.filter((card) => within(card).queryByText("#" + id)),
     ).toHaveLength(1);
     expect(
-      screen.getAllByText(new RegExp("#" + id + " last received", "u")),
+      within(screen.getByRole("region", { name: "Event trend" })).getAllByText(
+        new RegExp("#" + id + "$", "u"),
+      ),
     ).toHaveLength(1);
   }
 });

@@ -1,6 +1,15 @@
+import { RefreshButton } from "./refresh.js";
 import { Environment } from "./environment.js";
-import { useCallback, useState, type ReactNode } from "react";
+import { useCallback, useState, useRef, useId, type ReactNode } from "react";
 import "./issues.css";
+import "./detail.css";
+import {
+  DiagnosticContext,
+  EventMessage,
+  OccurrenceDetails,
+  historyIdLabel,
+} from "./detail-evidence.js";
+import { cardTitle } from "./dashboard-model.js";
 import type { OperatorApi } from "../api/client.js";
 import { MobileStackTrace } from "./stack-trace.js";
 import type { MobileBridge } from "./transport.js";
@@ -18,6 +27,7 @@ export function DetailScreen({
   filters,
   native,
   actions,
+  singleProject,
 }: {
   api: Pick<
     OperatorApi,
@@ -26,8 +36,17 @@ export function DetailScreen({
   target: EventTarget;
   filters: string;
   native: Pick<MobileBridge, "openWeb">;
+  singleProject?: string | undefined;
   actions?(data: Occurrence, refresh: () => void): ReactNode;
 }) {
+  const [showActions, setShowActions] = useState(false);
+  const managementId = useId();
+  const stack = useRef<HTMLDivElement>(null);
+  const historyRegion = useRef<HTMLElement>(null);
+  function jumpTo(region: HTMLElement | null) {
+    region?.focus({ preventScroll: true });
+    region?.scrollIntoView({ block: "start" });
+  }
   const [picked, setPicked] = useState(target.eventId);
   const [linkProblem, setLinkProblem] = useState(false);
   const key = JSON.stringify([target.project, target.issueId, picked, filters]);
@@ -74,7 +93,9 @@ export function DetailScreen({
   const frames = event?.normalized?.exception?.frames ?? [];
   const environment =
     event?.environment ??
-    issue.facets.environment[0]?.value ??
+    (issue.facets.environment.length === 1
+      ? issue.facets.environment[0]?.value
+      : null) ??
     "Unknown environment";
   function more(direction: "older" | "newer") {
     const cursor =
@@ -108,55 +129,48 @@ export function DetailScreen({
       };
     });
   }
+  const hasStack = Array.isArray(frames) && frames.length > 0;
+  const title = issue.title || event?.title || "Untitled issue";
+  const level = event?.level ?? issue.highestLevel;
+  const eventLabel = historyIdLabel(history.items.map((row) => row.id));
+  const releaseLabel = historyIdLabel(
+    history.items.flatMap((row) => (row.release ? [row.release] : [])),
+  );
   return (
     <section className="sb-investigation">
       <div className="sb-row-meta">
+        <span className="sb-level" data-level={level}>
+          {level}
+        </span>
+        <b>#{issue.id}</b>
         <span className="sb-state" data-open={issue.status === "unresolved"}>
           {issue.status === "unresolved" ? "Open" : "Resolved"}
         </span>
-        <b>#{issue.id}</b>
         <span>
-          {issue.project.name} · <Environment name={environment} />
+          Env: <Environment name={environment} />
         </span>
       </div>
-      <h1>{event?.exceptionType ?? "Issue"}</h1>
-      <p className="sb-detail-message">
-        {event?.message || event?.title || issue.title}
-      </p>
-      <div className="sb-lifetime">
-        <b>
-          {history.matchingCount === issue.occurrenceCount
-            ? issue.occurrenceCount
-            : history.matchingCount + " of " + issue.occurrenceCount}{" "}
-          {issue.occurrenceCount === 1 ? "event" : "events"}
-        </b>
-        <span>
-          First{" "}
-          <time dateTime={issue.firstSeen}>
-            {issue.firstSeen.slice(0, 19).replace("T", " ")} UTC
-          </time>
-        </span>
-        <span>
-          Last{" "}
-          <time dateTime={issue.lastSeen}>
-            {issue.lastSeen.slice(0, 19).replace("T", " ")} UTC
-          </time>
-        </span>
+      <h1>{cardTitle(title)}</h1>
+      <div className="sb-detail-meta">
+        {singleProject !== issue.project.slug && <b>{issue.project.name} · </b>}
+        {event && <>{event.service || "Unknown service"} · </>}
+        {event ? "Received" : "Last received"}{" "}
+        <time dateTime={event?.receivedAt ?? issue.lastReceivedAt}>
+          {(event?.receivedAt ?? issue.lastReceivedAt)
+            .slice(0, 16)
+            .replace("T", " ")}{" "}
+          UTC
+        </time>
       </div>
       {resource.failed && (
         <p role="alert">
           Could not refresh the occurrence. Showing the last verified read.
         </p>
       )}
-      {actions?.(data, () => void resource.refresh())}
-      <div className="sb-detail-links">
-        <button
-          type="button"
-          className="sb-quiet"
-          onClick={() => void resource.refresh()}
-        >
-          Refresh
-        </button>
+      {history.membership === "outside" && (
+        <p role="status">This occurrence is outside the current filters.</p>
+      )}
+      <div className="sb-actions sb-detail-tools">
         <button
           type="button"
           onClick={() => {
@@ -172,57 +186,55 @@ export function DetailScreen({
         >
           Open in web ↗
         </button>
-        {linkProblem && (
-          <span role="alert">Could not open the web console.</span>
+        {actions && (
+          <button
+            type="button"
+            className="sb-quiet"
+            aria-expanded={showActions}
+            aria-controls={managementId}
+            onClick={() => setShowActions(!showActions)}
+          >
+            Issue actions
+          </button>
+        )}
+        <RefreshButton
+          busy={resource.busy}
+          refresh={() => void resource.refresh()}
+        />
+      </div>
+      {linkProblem && <p role="alert">Could not open the web console.</p>}
+      {actions && (
+        <div id={managementId} hidden={!showActions}>
+          {actions(data, () => void resource.refresh())}
+        </div>
+      )}
+      <div className="sb-detail-links">
+        <button
+          type="button"
+          className="sb-quiet"
+          onClick={() => jumpTo(historyRegion.current)}
+        >
+          History ({issue.occurrenceCount}) ↓
+        </button>
+        {hasStack && (
+          <button
+            type="button"
+            className="sb-quiet"
+            onClick={() => jumpTo(stack.current)}
+          >
+            Jump to stack ↓
+          </button>
         )}
       </div>
-      {event && (
-        <MobileStackTrace
-          key={event.eventId}
-          frames={Array.isArray(frames) ? frames : []}
-        />
-      )}
       {event ? (
-        <section className="sb-card">
-          <h2>Occurrence</h2>
-          {history.membership === "outside" && (
-            <p role="status">This occurrence is outside the current filters.</p>
-          )}
-          <dl className="sb-data">
-            <dt>Release</dt>
-            <dd>{event.release ?? "Not reported"}</dd>
-            <dt>Service</dt>
-            <dd>{event.service ?? "Not reported"}</dd>
-            <dt>Occurred UTC</dt>
-            <dd>{event.occurredAt.replace("T", " ")}</dd>
-          </dl>
-          <details>
-            <summary>Event identifiers and receipt</summary>
-            <dl className="sb-data">
-              <dt>Event ID</dt>
-              <dd>{event.eventId}</dd>
-              <dt>Received UTC</dt>
-              <dd>{event.receivedAt.replace("T", " ")}</dd>
-              <dt>Request ID</dt>
-              <dd>{event.requestId ?? "Not reported"}</dd>
-            </dl>
-          </details>
-          <details>
-            <summary>Diagnostic context</summary>
-            <pre>
-              {JSON.stringify(
-                {
-                  tags: event.normalized?.tags ?? {},
-                  contexts: event.normalized?.payload?.contexts ?? {},
-                  extras: event.normalized?.payload?.extras ?? {},
-                  breadcrumbs: event.normalized?.breadcrumbs ?? [],
-                },
-                null,
-                2,
-              )}
-            </pre>
-          </details>
-        </section>
+        <div key={event.eventId}>
+          <EventMessage event={event} title={title} />
+          <DiagnosticContext event={event} />
+          <OccurrenceDetails event={event} />
+          <div ref={stack} tabIndex={-1} className="sb-detail-anchor">
+            <MobileStackTrace frames={hasStack ? frames : []} />
+          </div>
+        </div>
       ) : (
         <section className="sb-card">
           <h2>
@@ -241,8 +253,37 @@ export function DetailScreen({
           )}
         </section>
       )}
-      <section className="sb-card">
+      {cardTitle(title) !== title && (
+        <details>
+          <summary>Full issue title</summary>
+          <p>{title}</p>
+        </details>
+      )}
+      <section
+        ref={historyRegion}
+        className="sb-card sb-detail-anchor"
+        tabIndex={-1}
+        aria-label="Occurrence history"
+      >
         <h2>Occurrence history</h2>
+        <div className="sb-lifetime">
+          <b>
+            {history.matchingCount} of {history.retainedCount} retained{" "}
+            {history.retainedCount === 1 ? "event" : "events"} matching filters
+          </b>
+          <span>
+            First{" "}
+            <time dateTime={issue.firstSeen}>
+              {issue.firstSeen.slice(0, 19).replace("T", " ")} UTC
+            </time>
+          </span>
+          <span>
+            Last{" "}
+            <time dateTime={issue.lastSeen}>
+              {issue.lastSeen.slice(0, 19).replace("T", " ")} UTC
+            </time>
+          </span>
+        </div>
         {history.newerCursor && (
           <button
             type="button"
@@ -262,10 +303,14 @@ export function DetailScreen({
                 aria-pressed={event?.eventId === row.id}
                 onClick={() => setPicked(row.id)}
               >
-                <strong>{row.occurredAt.replace("T", " ")}</strong>
+                {event?.eventId === row.id && <b>✓ Selected</b>}
+                <strong>Occurred {row.occurredAt.replace("T", " ")}</strong>
+                <small>Received {row.receivedAt.replace("T", " ")}</small>
                 <small>
-                  {row.release ?? "Unknown release"} · {row.id}
+                  Release:{" "}
+                  {row.release ? releaseLabel(row.release) : "Not reported"}
                 </small>
+                <small>Event ID: {eventLabel(row.id)}</small>
               </button>
             </li>
           ))}

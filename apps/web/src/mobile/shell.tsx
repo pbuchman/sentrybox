@@ -1,5 +1,5 @@
+import { RefreshSlot } from "./refresh.js";
 import { Glyph } from "./glyph.js";
-import { SignalMark } from "./mark.js";
 import {
   useCallback,
   useEffect,
@@ -76,8 +76,13 @@ export function MobileShell(
   const [route, setRoute] = useState<MobileRoute>(home);
   const [message, setMessage] = useState("");
   const [confirmAll, setConfirmAll] = useState(false);
+  const listPosition = useRef<{
+    source: MobileRoute;
+    pinned: MobileRoute;
+  } | null>(null);
   const trail = useRef<ReturnPoint[]>([]);
   const restore = useRef(0);
+  const [refreshSlot, setRefreshSlot] = useState<HTMLSpanElement | null>(null);
   const header = useRef<HTMLElement>(null);
   const menu = useRef<HTMLButtonElement>(null);
   const opener = useRef<HTMLButtonElement | null>(null);
@@ -131,7 +136,41 @@ export function MobileShell(
     closeDrawer();
     setRoute(next);
   }
-  const alerts = usePendingAlert(props.native, props.request, navigate, online);
+  function openNotification(next: MobileRoute) {
+    if (next.kind !== "detail") return;
+    const previous =
+      listPosition.current?.source === route
+        ? listPosition.current.pinned
+        : route;
+    // Keep an existing list (including its filters) when it already targets
+    // this project. For a cold start, add the project list under the alert.
+    if (
+      route.kind !== "issues" ||
+      scope?.kind !== "single" ||
+      scope.slug !== next.project
+    ) {
+      trail.current.push({ route: previous, scroll: window.scrollY });
+      trail.current.push({
+        route: {
+          kind: "issues",
+          params: new URLSearchParams({
+            project: next.project,
+            status: "unresolved",
+          }).toString(),
+        },
+        scroll: 0,
+      });
+      restore.current = 0;
+      closeDrawer();
+      setRoute(next);
+    } else navigate(next, previous);
+  }
+  const alerts = usePendingAlert(
+    props.native,
+    props.request,
+    openNotification,
+    online,
+  );
   function replace(next: MobileRoute) {
     restore.current = 0;
     setRoute(next);
@@ -148,9 +187,12 @@ export function MobileShell(
     if (!element) return;
     // Keep at least two thirds of the viewport free for scrolling content.
     const update = () => {
-      element.toggleAttribute(
-        "data-tall",
-        element.getBoundingClientRect().height > window.innerHeight / 3,
+      const height = element.getBoundingClientRect().height;
+      const tall = height > window.innerHeight / 3;
+      element.toggleAttribute("data-tall", tall);
+      element.parentElement?.style.setProperty(
+        "--sb-sticky-height",
+        (tall ? 0 : height) + "px",
       );
     };
     update();
@@ -200,6 +242,13 @@ export function MobileShell(
     restore.current = 0;
     requestAnimationFrame(() => window.scrollTo(0, position));
   }, []);
+  const onListLoaded = useCallback(
+    (pinned: MobileRoute) => {
+      listPosition.current = { source: route, pinned };
+      onLoaded();
+    },
+    [route, onLoaded],
+  );
   useLayoutEffect(() => {
     document.documentElement.dataset.theme = theme;
     return () => {
@@ -250,19 +299,18 @@ export function MobileShell(
             <Glyph name="back" />
           </button>
         )}
-        <button
-          className="sb-quiet sb-menu"
-          ref={menu}
-          type="button"
-          aria-label="Open menu"
-          aria-haspopup="dialog"
-          onClick={(event) => openPanel("menu", event.currentTarget)}
-        >
-          <Glyph name="menu" />
-        </button>
-        <span className="sb-brand-mark" role="img" aria-label="SentryBox">
-          <SignalMark size={26} />
-        </span>
+        {route.kind !== "detail" && route.kind !== "issues" && (
+          <button
+            className="sb-quiet sb-menu"
+            ref={menu}
+            type="button"
+            aria-label="Open menu"
+            aria-haspopup="dialog"
+            onClick={(event) => openPanel("menu", event.currentTarget)}
+          >
+            <Glyph name="menu" />
+          </button>
+        )}
         {route.kind !== "settings" && route.kind !== "views" && (
           <ScopeButton
             scope={available ? scope : null}
@@ -270,6 +318,7 @@ export function MobileShell(
             open={(event) => openPanel("projects", event.currentTarget)}
           />
         )}
+        <span className="sb-refresh-slot" ref={setRefreshSlot} />
       </header>
       <main className="sb-screen">
         {route.kind !== "settings" && updates.banner}
@@ -500,32 +549,36 @@ export function MobileShell(
             </button>
           </div>
         ) : route.kind === "dashboard" ? (
-          <DashboardScreen
-            api={api}
-            scope={scope}
-            projects={items}
-            navigate={navigate}
-            onLoaded={onLoaded}
-            archive={archive}
-          />
+          <RefreshSlot value={refreshSlot}>
+            <DashboardScreen
+              api={api}
+              scope={scope}
+              projects={items}
+              navigate={navigate}
+              onLoaded={onLoaded}
+              archive={archive}
+            />
+          </RefreshSlot>
         ) : route.kind === "issues" ? (
-          <IssuesScreen
-            api={api}
-            params={
-              explicit ??
-              new URLSearchParams(
-                scopeParams(scope).toString() + "&status=unresolved",
-              )
-            }
-            online={online}
-            navigate={navigate}
-            replace={replace}
-            activateViews={library.edit}
-            views={library.library.views}
-            onLoaded={onLoaded}
-            depth={route.depth ?? 0}
-            archive={archive}
-          />
+          <RefreshSlot value={refreshSlot}>
+            <IssuesScreen
+              api={api}
+              params={
+                explicit ??
+                new URLSearchParams(
+                  scopeParams(scope).toString() + "&status=unresolved",
+                )
+              }
+              online={online}
+              navigate={navigate}
+              replace={replace}
+              activateViews={library.edit}
+              views={library.library.views}
+              onLoaded={onListLoaded}
+              depth={route.depth ?? 0}
+              archive={archive}
+            />
+          </RefreshSlot>
         ) : props.renderScreen ? (
           props.renderScreen({
             ...props,
@@ -536,32 +589,35 @@ export function MobileShell(
             activateViews: library.edit,
           })
         ) : route.kind === "detail" ? (
-          <DetailScreen
-            key={`${route.project}/${route.issueId}/${route.eventId ?? ""}`}
-            api={api}
-            target={route}
-            filters={route.filters ?? ""}
-            native={props.native}
-            actions={(data, refresh) => (
-              <IssueActions
-                api={api}
-                data={data}
-                online={online}
-                canChange={
-                  !catalogue.unavailable &&
-                  items.some(
-                    (item) =>
-                      item.slug === data.group.issue.project.slug &&
-                      item.id === data.group.issue.project.id &&
-                      item.enabled,
-                  )
-                }
-                hidden={archive.includes(archiveKey(data.group.issue))}
-                archive={(hidden) => setHidden(data.group.issue, hidden)}
-                refresh={refresh}
-              />
-            )}
-          />
+          <RefreshSlot value={refreshSlot}>
+            <DetailScreen
+              key={`${route.project}/${route.issueId}/${route.eventId ?? ""}`}
+              api={api}
+              target={route}
+              singleProject={route.project}
+              filters={route.filters ?? ""}
+              native={props.native}
+              actions={(data, refresh) => (
+                <IssueActions
+                  api={api}
+                  data={data}
+                  online={online}
+                  canChange={
+                    !catalogue.unavailable &&
+                    items.some(
+                      (item) =>
+                        item.slug === data.group.issue.project.slug &&
+                        item.id === data.group.issue.project.id &&
+                        item.enabled,
+                    )
+                  }
+                  hidden={archive.includes(archiveKey(data.group.issue))}
+                  archive={(hidden) => setHidden(data.group.issue, hidden)}
+                  refresh={refresh}
+                />
+              )}
+            />
+          </RefreshSlot>
         ) : null}
       </main>
       {panel !== null && (

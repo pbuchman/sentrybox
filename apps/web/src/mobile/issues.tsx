@@ -1,8 +1,11 @@
+import { RefreshButton } from "./refresh.js";
 import { ProjectName } from "./project-name.js";
 import { Environment } from "./environment.js";
 import { Glyph } from "./glyph.js";
 import { useCallback, useEffect, useRef, useState } from "react";
 import "./issues.css";
+import "./triage.css";
+import { cardTitle, utcText } from "./dashboard-model.js";
 import { archiveKey } from "../local-archive.js";
 import type { OperatorApi } from "../api/client.js";
 import type { IssuePage, OperatorRow } from "../api/operator-contract.js";
@@ -29,7 +32,7 @@ interface Props {
   replace(route: MobileRoute): void;
   activateViews(patch: LibraryPatch): boolean;
   views: NonNullable<LibraryPatch["views"]>;
-  onLoaded?(): void;
+  onLoaded?(returnTo: MobileRoute): void;
   depth?: number;
   archive?: readonly string[];
 }
@@ -94,9 +97,18 @@ export function IssuesScreen({
   const result = useMobileResource(key, list);
   const interaction = usePullRefresh(() => void result.refresh());
   const page = result.value;
+  const returnToList = useCallback((): MobileRoute => {
+    const pinned = new URLSearchParams(key);
+    if (page) pinned.set("asOf", page.asOf);
+    return {
+      kind: "issues",
+      params: pinned.toString(),
+      depth: page?.items.length ?? 0,
+    };
+  }, [page, key]);
   useEffect(() => {
-    if (page) onLoaded?.();
-  }, [page, onLoaded]);
+    if (page) onLoaded?.(returnToList());
+  }, [page, onLoaded, returnToList]);
   const metric = dashboardFilter(params);
   const showHidden =
     metric !== null ||
@@ -180,8 +192,6 @@ export function IssuesScreen({
     });
   }
   function open(row: OperatorRow) {
-    const pinned = new URLSearchParams(key);
-    if (page) pinned.set("asOf", page.asOf);
     navigate(
       {
         kind: "detail",
@@ -190,11 +200,7 @@ export function IssuesScreen({
         eventId: row.matchingEventId,
         filters: key,
       },
-      {
-        kind: "issues",
-        params: pinned.toString(),
-        depth: page?.items.length ?? 0,
-      },
+      returnToList(),
     );
   }
   function locallyHidden(row: OperatorRow) {
@@ -211,10 +217,17 @@ export function IssuesScreen({
   }
   const status = params.get("status");
   const period = operatorParams(params).get("window") ?? "all";
-  const pinnedAt = params.get("asOf");
+  const rolling = period !== "all" && period !== "custom";
+  const timestamp = rolling
+    ? (page?.asOf ?? params.get("asOf"))
+    : page?.serverTime;
+  const singleProject =
+    !params.has("scope") && params.getAll("project").length === 1
+      ? params.get("project")
+      : null;
   const facetLabel = (field: string, value: string) =>
     field === "service" || field === "release" ? facetText(value) : value;
-  const selection = [
+  const heading =
     metric === "received" && params.get("sort") === "events-desc"
       ? "All issues by frequency"
       : metric === "received"
@@ -222,39 +235,58 @@ export function IssuesScreen({
         : metric === "created"
           ? "New issues"
           : metric === "regressed"
-            ? "Reopened"
+            ? "Reopened issues"
             : status === "resolved"
               ? "Resolved"
               : status === "all"
                 ? "All issues"
                 : status === "archived"
                   ? "Hidden here"
-                  : "Open issues",
+                  : "Open issues";
+  const periodLabel =
     period === "all"
       ? "All time"
       : period === "custom"
         ? [params.get("from"), params.get("to")].join(" – ")
-        : "Last " + period,
-    ...fields.map((field) => facetLabel(field, params.get(field) ?? "")),
-    params.get("query"),
-  ]
-    .filter(Boolean)
-    .join(" · ");
+        : "Last " + period;
+  // Attention selects groups by transition time, but counts all matching
+  // events received before asOf, including events older than that window.
+  const eventPeriod =
+    metric === "created" || metric === "regressed"
+      ? "Through snapshot"
+      : period === "custom"
+        ? "Custom period"
+        : periodLabel;
+  const facets = fields.flatMap((field) =>
+    params
+      .getAll(field)
+      .map((value) => field + ": " + facetLabel(field, value)),
+  );
+  if (params.has("query")) facets.push("Search: " + params.get("query"));
+  if (params.has("issueId")) facets.push("#" + params.get("issueId"));
+  const filterCount =
+    facets.length +
+    (metric
+      ? 1
+      : Number(period !== "all") + Number(!!status && status !== "unresolved"));
+  const count = rows
+    ? " (" + rows.length + (page?.nextCursor ? " shown" : "") + ")"
+    : "";
+
   return (
     <section className="sb-triage" {...interaction}>
       <div className="sb-section-heading">
-        <h1>Issues</h1>
-        <button
-          type="button"
-          className="sb-quiet sb-icon"
-          aria-label="Refresh"
-          disabled={result.busy}
-          onClick={() => void result.refresh()}
-        >
-          <Glyph name="refresh" />
-        </button>
+        <h1>
+          {heading}
+          {count}
+        </h1>
+        <RefreshButton
+          busy={result.busy}
+          refresh={() => void result.refresh()}
+        />
       </div>
       <div className="sb-tool-row">
+        <strong>{periodLabel}</strong>
         <button
           type="button"
           className="sb-quiet"
@@ -274,53 +306,51 @@ export function IssuesScreen({
             <circle cx="9.5" cy="7" r="2.5" />
             <circle cx="14.5" cy="17" r="2.5" />
           </svg>
-          Filters
+          Filters{filterCount ? " (" + filterCount + ")" : ""}
         </button>
         <button
           type="button"
           className="sb-quiet"
+          aria-label="Save this view"
           aria-expanded={panel === "save"}
           onClick={() => toggle("save")}
         >
-          <svg
-            width="18"
-            height="18"
-            viewBox="0 0 24 24"
-            fill="none"
-            stroke="currentColor"
-            strokeWidth="2"
-            aria-hidden="true"
-          >
-            <path d="M5 3h14v18l-7-5-7 5z" />
-          </svg>
-          Save this view
+          <Glyph name="views" size={18} />
+          Save
         </button>
       </div>
       <p className="sb-selection">
-        <span>{selection}</span>
-        {pinnedAt && (
-          <span>Through {pinnedAt.slice(0, 16).replace("T", " ")} UTC</span>
+        {facets.length > 0 && <span>{facets.join(" · ")}</span>}
+        {timestamp && (
+          <time dateTime={timestamp}>
+            {rolling ? "Through" : "Updated"}{" "}
+            {timestamp.slice(0, 16).replace("T", " ")} UTC
+          </time>
         )}
       </p>
       {metric && (
         <div className="sb-metric-context">
           <span>
             {metric === "received"
-              ? "Includes resolved and hidden issues."
-              : "Includes hidden issues."}
+              ? "Includes resolved issues and those hidden here."
+              : "Includes issues hidden on this device."}
           </span>
           <button
             type="button"
             className="sb-quiet"
-            aria-label="Leave dashboard filter"
-            onClick={() =>
+            onClick={() => {
+              setPanel(null);
+              setMessage("");
               replace({
                 kind: "issues",
                 params: leaveDashboard(params).toString(),
-              })
-            }
+              });
+            }}
           >
-            Clear metric
+            <Glyph name="close" size={16} />{" "}
+            {metric === "open"
+              ? "Remove filter · Exclude hidden issues"
+              : "Remove filter · Open issues, all time"}
           </button>
         </div>
       )}
@@ -450,7 +480,11 @@ export function IssuesScreen({
       )}
       {!page && !result.failed && <p role="status">Loading issues…</p>}
       {page && rows?.length === 0 && !result.failed && (
-        <p>No matching issues.</p>
+        <p>
+          {page.nextCursor
+            ? "No matches on the pages loaded. Load more to continue."
+            : "No matching issues."}
+        </p>
       )}
       <ul className="sb-issue-list sb-triage-results">
         {rows?.map((row) => (
@@ -461,31 +495,39 @@ export function IssuesScreen({
               onClick={() => open(row)}
             >
               <span className="sb-row-meta">
-                <span
-                  className="sb-state"
-                  data-open={row.status === "unresolved"}
-                >
-                  {row.status === "resolved" ? "Resolved" : "Open"}
-                </span>
-                {row.status === "unresolved" && metric === "created" && (
-                  <span>New</span>
-                )}
-                {row.status === "unresolved" && metric === "regressed" && (
-                  <span>Reopened</span>
-                )}
                 <span className="sb-level" data-level={row.matchingLevel}>
                   {row.matchingLevel}
                 </span>
-                <span>#{row.id}</span>
+                <b>#{row.id}</b>
+                {row.status === "resolved" ? (
+                  <span className="sb-state">Resolved</span>
+                ) : metric === "created" || metric === "regressed" ? (
+                  <span className="sb-issue-card-cause">
+                    <span className="sb-visually-hidden">Open </span>
+                    {metric === "created" ? "New" : "Reopened"}
+                  </span>
+                ) : (
+                  <span
+                    className={
+                      status === "all" || metric === "received"
+                        ? "sb-state"
+                        : "sb-visually-hidden"
+                    }
+                  >
+                    Open
+                  </span>
+                )}
                 <time dateTime={row.lastMatchingAt}>
-                  {row.lastMatchingAt.slice(0, 16).replace("T", " ")} UTC
+                  {utcText(row.lastMatchingAt)}
                 </time>
               </span>
-              <strong>{row.source.title || row.title}</strong>
-              <small>
+              <strong>{cardTitle(row.source.title || row.title)}</strong>
+              {row.project.slug !== singleProject && (
                 <ProjectName name={row.project.name} compact />
-                <Environment name={row.source.environment} /> ·{" "}
-                {row.source.service ?? "Unknown service"}
+              )}
+              <small>
+                {row.source.service ?? "Unknown service"} · Env:{" "}
+                <Environment name={row.source.environment} />
               </small>
               <small>
                 <b>
@@ -494,6 +536,8 @@ export function IssuesScreen({
                     : row.matchingCount + " of " + row.occurrenceCount}{" "}
                   {row.occurrenceCount === 1 ? "event" : "events"}
                 </b>
+                {" · "}
+                {eventPeriod}
                 {locallyHidden(row) ? " · Hidden here" : ""}
               </small>
               <Glyph name="next" size={16} />

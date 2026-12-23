@@ -1,0 +1,65 @@
+.sb-detail-meta,
+.sb-investigation .sb-request-id {
+  color: var(--sb-subtle);
+  font-size: var(--sb-meta);
+  line-height: 1.5;
+}
+.sb-investigation .sb-detail-tools {
+  margin-bottom: 0;
+}
+.sb-mobile .sb-detail-tools button {
+  padding-inline: 0.5rem;
+  font-weight: 600;
+  font-size: var(--sb-meta);
+}
+.sb-mobile .sb-detail-tools button:not(.sb-icon) {
+  flex: auto;
+}
+.sb-mobile .sb-detail-tools button.sb-quiet:not(.sb-icon) {
+  color: var(--sb-accent);
+  border-color: var(--sb-accent);
+}
+.sb-detail-anchor {
+  scroll-margin-block-start: calc(var(--sb-sticky-height, 4rem) + 0.5rem);
+}
+.sb-investigation .sb-message-card {
+  border-inline-start: 3px solid var(--sb-accent);
+}
+.sb-investigation .sb-message-card .sb-detail-message {
+  margin-block-end: 0;
+}
+.sb-investigation .sb-diagnostic-fields dd {
+  text-align: end;
+}
+.sb-investigation .sb-diagnostic-fields code {
+  white-space: pre-wrap;
+  font-weight: 600;
+}
+.sb-investigation .sb-request-id {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 0.5rem;
+  margin-block: 0.5rem;
+}
+.sb-request-id code {
+  display: block;
+  color: var(--sb-fg);
+  user-select: all;
+}
+.sb-request-id [role="status"]:empty {
+  display: none;
+}
+.sb-investigation .sb-issue-list li {
+  min-width: 0;
+}
+.sb-investigation .sb-issue-list button {
+  overflow-wrap: anywhere;
+}
+.sb-message-card details {
+  margin-block-start: 0.75rem;
+}
+.sb-investigation .sb-counts-label {
+  flex-wrap: wrap;
+}

@@ -129,7 +129,7 @@ export function Drawer({
         )}
         <button
           type="button"
-          className="sb-quiet"
+          className="sb-quiet sb-drawer-close"
           onClick={close}
           aria-label={isMenu ? "Close menu" : "Close projects"}
         >
@@ -179,7 +179,7 @@ export function Drawer({
           </footer>
         </div>
       ) : (
-        <ProjectPicker {...picker} scrollRef={projectScroll} />
+        <ProjectPicker {...picker} close={close} scrollRef={projectScroll} />
       )}
     </dialog>
   );

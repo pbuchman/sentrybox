@@ -65,6 +65,9 @@ it("shows the single project name only in the scope control", async () => {
   });
   await screen.findByRole("region", { name: "Event trend" });
   const control = screen.getByRole("button", { name: "Librus Calendar PROD" });
+  expect(
+    within(screen.getByRole("banner")).getByRole("button", { name: "Refresh" }),
+  ).toBeTruthy();
   expect(screen.getAllByText("Librus Calendar")).toEqual([
     within(control).getByText("Librus Calendar"),
   ]);
@@ -142,7 +145,11 @@ it("takes the selection from the Issues route and closes the whole dialog with X
   back();
   expect(document.activeElement).toBe(trigger);
 
-  fireEvent.click(menu);
+  expect(screen.queryByRole("button", { name: "Open menu" })).toBeNull();
+  back();
+  expect(screen.getByRole("heading", { name: "Views" })).toBeTruthy();
+  const viewsMenu = screen.getByRole("button", { name: "Open menu" });
+  fireEvent.click(viewsMenu);
   fireEvent.click(screen.getByRole("button", { name: "Projects" }));
   fireEvent(
     screen.getByRole("dialog", { name: "Projects" }),
@@ -153,10 +160,8 @@ it("takes the selection from the Issues route and closes the whole dialog with X
   );
   fireEvent.click(screen.getByRole("button", { name: "Projects" }));
   fireEvent.click(screen.getByRole("button", { name: "Close projects" }));
-  expect(document.activeElement).toBe(menu);
+  expect(document.activeElement).toBe(viewsMenu);
   expect(screen.queryByRole("dialog")).toBeNull();
-  back();
-  expect(screen.getByRole("heading", { name: "Views" })).toBeTruthy();
 });
 
 it("recovers a removed project from the dashboard action", async () => {
@@ -275,5 +280,28 @@ it("can retry an unavailable initial catalogue from the picker", async () => {
   expect(picker.queryByRole("alert")).toBeNull();
   expect(
     picker.getByRole("button", { name: "IntexuraOS Backend" }),
+  ).toBeTruthy();
+});
+
+it("returns from a notification to the alert project, then the original dashboard", async () => {
+  const { back, account } = showShell("S3", (scenario) => {
+    scenario.native.pendingAlert = async () => ({
+      id: "11111111-1111-4111-8111-111111111111",
+    });
+    scenario.native.finishAlert = vi.fn(async () => undefined);
+    scenario.request = async () =>
+      Response.json({ project: "A", issueId: 41, eventId: "e41" });
+  });
+  await screen.findByRole("button", { name: /Open in web/u });
+  expect(screen.queryByRole("button", { name: "Open menu" })).toBeNull();
+  back();
+  await screen.findByRole("button", { name: /Connection timed out/u });
+  expect(
+    screen.getByRole("button", { name: "Librus Calendar PROD" }),
+  ).toBeTruthy();
+  expect(readScope(account).active).toEqual({ kind: "single", slug: "C" });
+  back();
+  expect(
+    screen.getByRole("button", { name: "IntexuraOS Backend" }),
   ).toBeTruthy();
 });
