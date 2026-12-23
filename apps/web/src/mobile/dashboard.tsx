@@ -1,7 +1,8 @@
+import { RefreshButton } from "./refresh.js";
 import { ProjectName } from "./project-name.js";
 import { Environment } from "./environment.js";
 import { Glyph } from "./glyph.js";
-import { IssueCard } from "./issue-card.js";
+import { IssueCard, issueDestination } from "./issue-card.js";
 import {
   useCallback,
   useEffect,
@@ -18,6 +19,7 @@ import { scopeParams, scopeSlugs, type Scope } from "../project-scope.js";
 import type { MobileRoute } from "./navigation.js";
 import {
   ageText,
+  cardTitle,
   comparisonText,
   eventPeriodText,
   issueGroupKey,
@@ -96,15 +98,15 @@ function RankedIssues({
   );
   return (
     <div className="sb-ranking">
-      {list(items.slice(0, 1))}
-      {items.length > 1 && (
+      {list(items.slice(0, 2))}
+      {items.length > 2 && (
         <details>
           <summary>
-            <span className="sb-more">Show {items.length - 1} more</span>
+            <span className="sb-more">Show {items.length - 2} more</span>
             <span className="sb-less">Show less</span>
             <Glyph name="down" size={16} />
           </summary>
-          {list(items.slice(1))}
+          {list(items.slice(2))}
         </details>
       )}
     </div>
@@ -210,7 +212,7 @@ export function DashboardScreen({
       scope.kind === "all" || scopeSlugs(scope).includes(project.slug),
   );
   const total = summarize(board.rows);
-  const max = Math.max(1, ...board.bins);
+  const max = Math.max(0, ...board.bins);
   const { priority, frequent, recent } = rankSections(board);
   const single = scope.kind === "single";
   const common = {
@@ -227,7 +229,11 @@ export function DashboardScreen({
         ? "No matching errors received in this period"
         : "First-event status unknown";
   const singleIngestState = single ? states.get(scope.slug) : undefined;
-  const exactReceipts = [...(priority ?? []), ...(frequent ?? []), ...recent];
+  const exactReceipts = [
+    ...(priority ?? []),
+    ...(frequent ?? []),
+    ...recent,
+  ].sort((a, b) => b.lastMatchingAt.localeCompare(a.lastMatchingAt));
   const priorityHeading = "New and reopened · last 24h";
   const frequentHeading =
     frequent?.length !== board.frequent?.length
@@ -334,7 +340,27 @@ export function DashboardScreen({
 
   return (
     <section {...interaction} className="sb-dashboard">
-      <h1 className="sb-visually-hidden">Dashboard</h1>
+      <div className="sb-section-heading">
+        <h1>Dashboard</h1>
+        <div className="sb-refresh-status">
+          <span className="sb-freshness" role="status">
+            {result.busy ? (
+              "Updating…"
+            ) : result.failed ? null : (
+              <time
+                dateTime={board.asOf}
+                aria-label={"Updated " + ageText(board.asOf, nowMs, "spoken")}
+              >
+                Updated {ageText(board.asOf, nowMs)}
+              </time>
+            )}
+          </span>
+          <RefreshButton
+            busy={result.busy}
+            refresh={() => void result.refresh()}
+          />
+        </div>
+      </div>
       {result.failed && (
         <p role="alert">
           Connection unavailable. Showing data from {utcText(board.asOf)}.
@@ -350,39 +376,18 @@ export function DashboardScreen({
         <p role="status">{ingestText(singleIngestState)}</p>
       )}
       <div className="sb-overview">
-        <div className="sb-open-period">
-          <button
-            className="sb-open-total"
-            type="button"
-            onClick={() => navigate(drilldown(scope, board, "open"))}
-          >
-            <span>{openIssueText(total.open)}</span>
-            <Glyph name="next" size={14} />
-          </button>
-          <div className="sb-refresh-status">
-            <span className="sb-freshness" role="status">
-              {result.busy ? (
-                "Updating…"
-              ) : result.failed ? null : (
-                <time
-                  dateTime={board.asOf}
-                  aria-label={"Updated " + ageText(board.asOf, nowMs, "spoken")}
-                >
-                  Updated {ageText(board.asOf, nowMs)}
-                </time>
-              )}
-            </span>
-            <button
-              type="button"
-              className="sb-quiet sb-icon"
-              aria-label="Refresh"
-              disabled={result.busy}
-              onClick={() => void result.refresh()}
-            >
-              <Glyph name="refresh" />
-            </button>
-          </div>
-        </div>
+        <button
+          className="sb-open-total"
+          type="button"
+          onClick={() => navigate(drilldown(scope, board, "open"))}
+        >
+          <span>
+            <b>{total.open}</b>{" "}
+            {total.open === 1 ? "open issue" : "open issues"}
+          </span>{" "}
+          <span className="sb-open-scope">All time</span>
+          <Glyph name="next" size={14} />
+        </button>
         <div className="sb-daily">
           <div className="sb-period">Last 24 hours</div>
           <div className="sb-totals" role="group" aria-label="Last 24 hours">
@@ -410,7 +415,12 @@ export function DashboardScreen({
         <h2>{priorityHeading}</h2>
         {!!priority?.length && (
           <>
-            <p className="sb-subtle">Up to 5 open issues · production first</p>
+            {(priority.length > 2 ||
+              total.created + total.regressed > priority.length) && (
+              <p className="sb-subtle">
+                Up to 5 open issues · production first
+              </p>
+            )}
             <RankedIssues {...common} items={priority} />
           </>
         )}
@@ -454,11 +464,8 @@ export function DashboardScreen({
             <span>{comparisonText(total.previousEvents)}</span>
             <Glyph name="next" size={16} />
           </span>
-          <span
-            className="sb-bars"
-            role="img"
-            aria-label={"Occurrences by hour: " + board.bins.join(", ")}
-          >
+          <span className="sb-bars" aria-hidden="true">
+            <span className="sb-peak">{max}</span>
             {board.bins.map((n, i) => (
               <i
                 key={i}
@@ -467,10 +474,95 @@ export function DashboardScreen({
             ))}
           </span>
           <span className="sb-trend-heading">
-            <span>24h ago</span>
-            <span>{utcText(board.asOf).slice(11)}</span>
+            <time dateTime={board.from}>{utcText(board.from).slice(5)}</time>{" "}
+            <time dateTime={board.asOf}>{utcText(board.asOf).slice(5)}</time>
           </span>
         </button>
+        <details className="sb-exact-times">
+          <summary>
+            Exact times (UTC) <Glyph name="down" size={16} />
+          </summary>
+          <p>
+            Dashboard as of{" "}
+            <time dateTime={board.asOf}>{utcText(board.asOf)}</time>
+          </p>
+          {exactReceipts.length > 0 && (
+            <>
+              <h3>Last received by displayed issue</h3>
+              {exactReceipts.map((issue) => (
+                <button
+                  key={issueGroupKey(issue)}
+                  type="button"
+                  className="sb-quiet sb-receipt"
+                  onClick={() => navigate(issueDestination(issue))}
+                >
+                  <span>
+                    <time dateTime={issue.lastMatchingAt}>
+                      {utcText(issue.lastMatchingAt)}
+                    </time>{" "}
+                    · #{issue.id}
+                  </span>
+                  <strong>{cardTitle(issue.title)}</strong>
+                  {!single && (
+                    <ProjectName
+                      name={
+                        chosen.find((project) => project.slug === issue.project)
+                          ?.name ?? issue.project
+                      }
+                      compact
+                    />
+                  )}
+                  <Glyph name="next" size={16} />
+                </button>
+              ))}
+            </>
+          )}
+          {total.events > 0 && (
+            <>
+              <h3>Events by hour · non-empty intervals</h3>
+              <dl>
+                {board.bins.map((events, index) => {
+                  if (!events) return null;
+                  const start = Date.parse(board.from) + index * 3_600_000;
+                  const end = new Date(start + 3_600_000);
+                  return (
+                    <div key={index}>
+                      <dt>
+                        {new Date(start)
+                          .toISOString()
+                          .slice(5, 16)
+                          .replace("T", " ")}
+                        –{end.toISOString().slice(11, 16)} UTC
+                      </dt>
+                      <dd>
+                        {events} {events === 1 ? "event" : "events"}
+                      </dd>
+                    </div>
+                  );
+                })}
+              </dl>
+            </>
+          )}
+        </details>
+        <details>
+          <summary>
+            About these numbers <Glyph name="down" size={16} />
+          </summary>
+          <p>
+            <b>Open</b> includes unresolved groups across all time.
+          </p>
+          <p>
+            <b>New and Reopened</b> cover issues that opened or reopened during
+            the last 24 hours and are still open.
+          </p>
+          <p>
+            <b>Events</b> include occurrences from resolved issues. Zero events
+            does not establish service health.
+          </p>
+          <p>
+            <b>Previous 24h</b> immediately precedes the displayed window.
+          </p>
+        </details>
       </section>
       {single && (
         <section aria-label="Environments">
@@ -504,43 +596,6 @@ export function DashboardScreen({
       ) : (
         activity
       )}
-      <details className="sb-exact-times">
-        <summary>
-          Exact times (UTC) <Glyph name="down" size={16} />
-        </summary>
-        <dl>
-          <div>
-            <dt>Dashboard as of</dt>
-            <dd>
-              <time dateTime={board.asOf}>{utcText(board.asOf)}</time>
-            </dd>
-          </div>
-          {exactReceipts.map((issue) => (
-            <div key={issueGroupKey(issue)}>
-              <dt>
-                {issue.project} · #{issue.id} last received
-              </dt>
-              <dd>
-                <time dateTime={issue.lastMatchingAt}>
-                  {utcText(issue.lastMatchingAt)}
-                </time>
-              </dd>
-            </div>
-          ))}
-        </dl>
-      </details>
-      <details>
-        <summary>
-          About these numbers <Glyph name="down" size={16} />
-        </summary>
-        <p>
-          Open issues count unresolved groups across all time. New and Reopened
-          cover issues that opened or reopened during the last 24 hours and are
-          still open. Events count occurrences, including those from resolved
-          issues. Zero events does not establish service health. The previous 24
-          hours immediately precede the last 24 hours.
-        </p>
-      </details>
     </section>
   );
 }

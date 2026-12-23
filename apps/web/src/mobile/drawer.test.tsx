@@ -55,7 +55,7 @@ function showDrawer(
   return { place, close, back, favourite };
 }
 
-it("selects a set only on apply and keeps cancelled selections local", () => {
+it("restores the saved set after switching modes and commits only on Apply", () => {
   const { place } = showDrawer();
   fireEvent.click(
     screen.getByRole("button", { name: "Select multiple projects" }),
@@ -69,7 +69,7 @@ it("selects a set only on apply and keeps cancelled selections local", () => {
       .checked,
   ).toBe(true);
   fireEvent.click(screen.getByRole("checkbox", { name: "Project C" }));
-  fireEvent.click(screen.getByRole("button", { name: "Cancel selection" }));
+  fireEvent.click(screen.getByRole("button", { name: "One" }));
   expect(place).not.toHaveBeenCalled();
   fireEvent.click(
     screen.getByRole("button", { name: "Select multiple projects" }),
@@ -195,7 +195,7 @@ it("all_icon_actions_named", () => {
 it("search_and_limits", () => {
   const slugs = Array.from({ length: 21 }, (_, index) => "slug-" + index);
   const names = slugs.map((_, index) => "Item " + index);
-  const { place } = showDrawer(names, "projects", slugs, [
+  const { place, close } = showDrawer(names, "projects", slugs, [
     slugs[0]!,
     "missing",
   ]);
@@ -231,13 +231,49 @@ it("search_and_limits", () => {
   const extra = screen.getByRole<HTMLInputElement>("checkbox", {
     name: "Item 20",
   });
-  fireEvent.click(extra);
+  expect(extra.disabled).toBe(true);
   expect(extra.checked).toBe(false);
-  expect(screen.getByRole("status").textContent).toContain(
-    "Choose at most 20 projects.",
-  );
+  expect(screen.getByRole("status").textContent).toContain("Limit reached");
   fireEvent.change(search, { target: { value: "SLUG-20" } });
   expect(screen.getByRole("status").textContent).toContain("20 selected");
+  fireEvent.click(screen.getByRole("button", { name: "Clear search" }));
+  expect(document.activeElement).toBe(search);
+  fireEvent.click(screen.getByRole("checkbox", { name: "Item 1" }));
+  expect(extra.disabled).toBe(false);
   fireEvent.click(screen.getByRole("button", { name: "Cancel selection" }));
+  expect(close).toHaveBeenCalledOnce();
+  expect(place).not.toHaveBeenCalled();
+});
+
+it("reviews all selected projects across searches and explains the minimum", () => {
+  const { place } = showDrawer(undefined, "projects", undefined, []);
+  const multi = screen.getByRole("button", {
+    name: "Select multiple projects",
+  });
+  fireEvent.click(multi);
+  expect(multi.getAttribute("aria-pressed")).toBe("true");
+  expect(screen.getByText("Select 2 more")).toBeTruthy();
+  const search = screen.getByRole<HTMLInputElement>("searchbox");
+  for (const name of ["Project A", "Project C"]) {
+    fireEvent.change(search, { target: { value: name } });
+    fireEvent.click(screen.getByRole("checkbox", { name }));
+  }
+  const apply = screen.getByRole<HTMLButtonElement>("button", {
+    name: "Apply projects",
+  });
+  expect(apply.textContent).toBe("Apply (2)");
+  expect(apply.disabled).toBe(false);
+  fireEvent.change(search, { target: { value: "Project B" } });
+  fireEvent.click(screen.getByRole("button", { name: "Selected (2)" }));
+  expect(search.value).toBe("");
+  expect(screen.getAllByRole("checkbox")).toHaveLength(2);
+  expect(screen.queryByRole("checkbox", { name: "Project B" })).toBeNull();
+  fireEvent.click(screen.getByRole("checkbox", { name: "Project C" }));
+  expect(screen.getByText("Select 1 more")).toBeTruthy();
+  expect(apply.disabled).toBe(true);
+  const showAll = screen.getByRole("button", { name: "Show all" });
+  expect(document.activeElement).toBe(showAll);
+  fireEvent.click(showAll);
+  expect(screen.getAllByRole("checkbox")).toHaveLength(4);
   expect(place).not.toHaveBeenCalled();
 });

@@ -85,10 +85,12 @@ it("SB-R01 preserves the exact regression selection across Apply, save and a sec
   render(<Harness />);
   expect(await screen.findByText("Matching regression")).toBeTruthy();
   expect(screen.getByText("Reopened")).toBeTruthy();
+  expect(screen.getByText("Last 24h")).toBeTruthy();
+  expect(screen.getByText(/Through snapshot/u)).toBeTruthy();
   expect(screen.getByText("Open")).toBeTruthy();
   expect(screen.getByText("prod", { selector: ".sb-production" })).toBeTruthy();
   expect(screen.queryByText("Unrelated open group")).toBeNull();
-  fireEvent.click(screen.getByText("Save this view"));
+  fireEvent.click(screen.getByRole("button", { name: "Save this view" }));
   fireEvent.change(screen.getByLabelText("View name"), {
     target: { value: "A prod regressions" },
   });
@@ -99,7 +101,7 @@ it("SB-R01 preserves the exact regression selection across Apply, save and a sec
   expect(applied.get("attention")).toBe("regressed");
   const secondRows = (await list(applied)).items.map((item) => item.id);
   expect(screen.queryByLabelText("Search")).toBeNull();
-  fireEvent.click(screen.getByRole("button", { name: "Filters" }));
+  fireEvent.click(screen.getByRole("button", { name: "Filters (2)" }));
   fireEvent.change(screen.getByLabelText("Search"), {
     target: { value: "matching" },
   });
@@ -113,9 +115,7 @@ it("SB-R01 preserves the exact regression selection across Apply, save and a sec
     expect(screen.queryByText("Matching regression")).toBeTruthy(),
   );
   expect(screen.queryByLabelText("Search")).toBeNull();
-  expect(
-    screen.getByText("Reopened · Last 24h · prod · matching"),
-  ).toBeTruthy();
+  expect(screen.getByText("environment: prod · Search: matching")).toBeTruthy();
   expect({
     secondRows,
     secondAsOf: applied.get("asOf"),
@@ -183,18 +183,26 @@ it("labels pinned open and frequency lists with their windows", async () => {
     display("project=A&window=all&status=unresolved&dashboardOpen=1"),
   );
   expect(await screen.findByText("Matching regression")).toBeTruthy();
-  expect(screen.getByText("Open issues · All time")).toBeTruthy();
+  expect(screen.getByRole("heading", { name: "Open issues (2)" })).toBeTruthy();
+  expect(screen.getByText("All time")).toBeTruthy();
+  expect(screen.getByText("Updated 2026-12-22 12:00 UTC")).toBeTruthy();
+  expect(screen.queryByText(/^Through /u)).toBeNull();
   rerender(
     display(
       "project=A&window=24h&status=all&activity=received&sort=events-desc",
     ),
   );
   expect(await screen.findByText("Resolved in this window")).toBeTruthy();
-  expect(screen.getByText("All issues by frequency · Last 24h")).toBeTruthy();
+  expect(
+    screen.getByRole("heading", { name: "All issues by frequency (3)" }),
+  ).toBeTruthy();
+  expect(screen.getByText("Last 24h")).toBeTruthy();
   expect(operatorIssues.mock.calls.at(-1)?.[0].get("sort")).toBe("events-desc");
   expect(operatorIssues.mock.calls.at(-1)?.[0].get("asOf")).toBe(asOf);
   fireEvent.click(
-    screen.getByRole("button", { name: "Leave dashboard filter" }),
+    screen.getByRole("button", {
+      name: "Remove filter · Open issues, all time",
+    }),
   );
   const cleared = replace.mock.calls.at(-1)?.[0];
   expect(cleared?.kind).toBe("issues");
@@ -203,6 +211,75 @@ it("labels pinned open and frequency lists with their windows", async () => {
   expect(params.get("status")).toBe("unresolved");
   expect(params.get("sort")).toBe("events-desc");
   rerender(display(params.toString(), false));
-  expect(await screen.findByText("Open issues · All time")).toBeTruthy();
+  expect(
+    await screen.findByRole("heading", { name: "Open issues (2)" }),
+  ).toBeTruthy();
+  expect(screen.getByText("All time")).toBeTruthy();
   expect(screen.queryByText(/All issues by frequency/u)).toBeNull();
+});
+
+it("distinguishes the transition window from retained events through the snapshot", async () => {
+  const title = "Discovery connection failed — connection failure";
+  const issue = {
+    ...row(43, title),
+    matchingEventId: "exact-match",
+    occurrenceCount: 2,
+    matchingLevel: "error",
+  } as const;
+  const navigate = vi.fn();
+  const replace = vi.fn();
+  const display = (scope: string) => (
+    <IssuesScreen
+      api={{
+        operatorIssues: async (query) => ({
+          ...(await list(query)),
+          items: [issue],
+          nextCursor: "another-page",
+        }),
+      }}
+      params={
+        new URLSearchParams(
+          scope +
+            "&status=unresolved&attention=created&window=24h&asOf=" +
+            encodeURIComponent(asOf),
+        )
+      }
+      online={true}
+      navigate={navigate}
+      replace={replace}
+      activateViews={vi.fn()}
+      views={[]}
+      archive={["A#43@" + asOf + "/1"]}
+    />
+  );
+  const { rerender } = render(display("project=A"));
+  await screen.findByRole("heading", { name: "New issues (1 shown)" });
+  expect(screen.getByText("Filters (1)")).toBeTruthy();
+  expect(screen.getByText("Through 2026-12-22 12:00 UTC")).toBeTruthy();
+  expect(screen.queryByText("A")).toBeNull();
+  const card = screen
+    .getByText("Discovery connection failed")
+    .closest("button")!;
+  expect(card.textContent).toContain(
+    "1 of 2 events · Through snapshot · Hidden here",
+  );
+  fireEvent.click(card);
+  expect(navigate).toHaveBeenCalledWith(
+    expect.objectContaining({ eventId: "exact-match", issueId: 43 }),
+    expect.objectContaining({
+      depth: 1,
+      params: expect.stringContaining(encodeURIComponent(asOf)),
+    }),
+  );
+  fireEvent.click(
+    screen.getByRole("button", {
+      name: "Remove filter · Open issues, all time",
+    }),
+  );
+  expect(replace).toHaveBeenCalledWith({
+    kind: "issues",
+    params: "project=A&status=unresolved",
+  });
+  rerender(display("scope=all"));
+  expect(await screen.findByText("A")).toBeTruthy();
 });

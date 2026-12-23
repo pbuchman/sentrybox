@@ -1,0 +1,54 @@
+.sb-mobile .sb-screen:has(> .sb-triage) {
+  padding-block-start: 0.5rem;
+}
+.sb-mobile .sb-triage .sb-tool-row {
+  margin: 0;
+  gap: 0 0.5rem;
+  font-size: var(--sb-meta);
+}
+.sb-triage .sb-tool-row strong {
+  margin-inline-end: auto;
+}
+.sb-mobile .sb-triage .sb-tool-row .sb-quiet {
+  flex: none;
+  padding-inline: 0.25rem;
+  color: var(--sb-accent);
+  background: transparent;
+  border-color: transparent;
+  font-size: inherit;
+  gap: 0.25rem;
+}
+.sb-mobile .sb-triage .sb-tool-row .sb-quiet[aria-expanded="true"] {
+  border-color: var(--sb-accent);
+}
+.sb-triage .sb-selection {
+  margin: 0 0 0.625rem;
+}
+.sb-triage .sb-metric-context {
+  color: var(--sb-subtle);
+  margin: 0 0 0.5rem;
+  padding-inline-start: 0.625rem;
+  border-inline-start: 3px solid var(--sb-accent);
+  gap: 0;
+}
+.sb-mobile .sb-triage .sb-metric-context .sb-quiet {
+  display: flex;
+  align-items: center;
+  gap: 0.25rem;
+  padding-inline: 0;
+  text-align: start;
+}
+.sb-mobile .sb-triage-results .sb-row-meta > b {
+  color: var(--sb-fg);
+}
+.sb-mobile .sb-triage .sb-triage-results .sb-quiet {
+  gap: 0.25rem;
+  border-radius: 0.75rem;
+}
+.sb-mobile .sb-triage-results .sb-issue-card-cause {
+  background: color-mix(in srgb, var(--sb-accent) 10%, var(--sb-panel));
+  color: var(--sb-accent);
+  padding-inline: 0.35rem;
+  border-radius: 0.25rem;
+  font-weight: 700;
+}

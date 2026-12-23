@@ -1,0 +1,107 @@
+.sb-drawer .sb-drawer-projects {
+  grid-template-columns: minmax(0, 1fr);
+  gap: 0.5rem;
+  padding-top: 0.75rem;
+}
+.sb-drawer .sb-project-mode {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  padding: 0.25rem;
+  border-radius: 0.75rem;
+  background: var(--sb-bg);
+}
+.sb-drawer .sb-project-mode .sb-quiet[aria-pressed="false"] {
+  color: var(--sb-subtle);
+}
+.sb-drawer .sb-project-mode .sb-quiet[aria-pressed="true"] {
+  background: var(--sb-panel);
+  font-weight: 650;
+  border-color: var(--sb-rule);
+}
+.sb-drawer .sb-drawer-projects .sb-project-search {
+  grid-template-columns: auto minmax(0, 1fr) auto;
+  grid-template-areas: "icon field clear";
+  padding: 0 0 0 0.75rem;
+  background: var(--sb-panel);
+}
+.sb-drawer .sb-project-search input::placeholder {
+  color: var(--sb-subtle);
+  opacity: 1;
+}
+.sb-project-search input::-webkit-search-cancel-button {
+  display: none;
+}
+.sb-drawer .sb-project-search button.sb-quiet {
+  grid-area: clear;
+  min-width: 48px;
+  color: var(--sb-subtle);
+  outline-offset: -3px;
+  border: none;
+}
+.sb-picker-help {
+  font-size: var(--sb-meta);
+  color: var(--sb-subtle);
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  padding-inline: 0.45rem;
+}
+.sb-drawer .sb-picker-help button.sb-quiet,
+.sb-drawer .sb-drawer-selection button.sb-quiet {
+  color: var(--sb-accent);
+  font-weight: 600;
+}
+.sb-drawer .sb-project-item[aria-pressed] {
+  justify-content: space-between;
+}
+.sb-drawer .sb-project-item[aria-pressed="true"] {
+  color: var(--sb-accent);
+}
+.sb-drawer .sb-project-item:has(input:disabled) {
+  color: var(--sb-subtle);
+  background: var(--sb-bg);
+}
+.sb-project-item input[type="checkbox"]:disabled {
+  cursor: default;
+}
+.sb-drawer:has(.sb-drawer-selection) .sb-drawer-close {
+  display: none;
+}
+.sb-drawer .sb-drawer-selection {
+  padding: 0.5rem;
+  gap: 0.5rem;
+}
+.sb-drawer .sb-drawer-selection span {
+  text-align: center;
+}
+.sb-drawer .sb-drawer-selection button {
+  min-width: 48px;
+  padding-inline: 0.5rem;
+}
+/* Leave the results scrollable with an enlarged font and the IME open. */
+.sb-drawer[data-panel="projects"] {
+  container-type: inline-size;
+}
+@media (width < 420px) or (height > 260px) {
+  .sb-drawer .sb-drawer-selection {
+    box-sizing: border-box;
+    max-height: 50dvh;
+    overflow-y: auto;
+  }
+}
+@container (max-width: 18rem) {
+  .sb-drawer .sb-drawer-selection {
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: 4px;
+    padding: 4px;
+  }
+  .sb-drawer .sb-drawer-selection span {
+    grid-area: 1 / 1 / 2 / -1;
+  }
+  .sb-drawer .sb-drawer-selection button {
+    overflow-wrap: anywhere;
+    padding-inline: 0.125rem;
+  }
+}

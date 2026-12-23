@@ -29,7 +29,12 @@ export function ProjectName({
         {suffix && (
           <>
             {" "}
-            <bdi className="sb-project-suffix">{suffix}</bdi>
+            <bdi
+              className="sb-project-suffix"
+              data-suffix={suffix.toUpperCase()}
+            >
+              {suffix}
+            </bdi>
           </>
         )}
       </span>
@@ -58,6 +63,7 @@ export function ScopeButton({
       className="sb-quiet sb-scope-label"
       aria-haspopup="dialog"
       aria-label={name}
+      title={name}
       onClick={open}
     >
       <ProjectName name={name} compact />
