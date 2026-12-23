@@ -6,7 +6,7 @@ import { ScopeButton } from "./project-name.js";
 
 afterEach(cleanup);
 
-function showDrawer(prefix = "Project ") {
+function showDrawer(names = ["Project A", "Project B", "Project C"]) {
   const close = vi.fn();
   const place = vi.fn();
   render(
@@ -19,7 +19,7 @@ function showDrawer(prefix = "Project ") {
       projects={["A", "B", "C"].map((slug, i) => ({
         id: String(i + 1),
         slug,
-        name: prefix + slug,
+        name: names[i]!,
         enabled: true,
       }))}
       email="test@workspace.invalid"
@@ -81,7 +81,11 @@ it("retains the full single name and distinguishes a set by count", () => {
   const open = vi.fn();
   const name =
     "Customer Portal · Data Export and Reporting · Production Europe";
-  const items = [{ id: "1", name, slug: "portal", enabled: true }];
+  const secondName = name.replace("Europe", "America");
+  const items = [
+    { id: "1", name, slug: "portal", enabled: true },
+    { id: "2", name: secondName, slug: "portal-us", enabled: true },
+  ];
   const { rerender } = render(
     <ScopeButton
       open={open}
@@ -89,9 +93,18 @@ it("retains the full single name and distinguishes a set by count", () => {
       items={items}
     />,
   );
-  expect(screen.getByText("Production Europe")).toBeTruthy();
+  expect(screen.getByText(name).textContent).toMatch(/Production Europe$/u);
   fireEvent.click(screen.getByRole("button", { name }));
   expect(open).toHaveBeenCalledOnce();
+  rerender(
+    <ScopeButton
+      open={open}
+      scope={{ kind: "single", slug: "portal-us" }}
+      items={items}
+    />,
+  );
+  expect(screen.getByRole("button", { name: secondName })).toBeTruthy();
+  expect(screen.getByText(secondName).textContent).toMatch(/Production America$/u);
   const slugs = Array.from({ length: 20 }, (_, i) => "project-" + i);
   rerender(
     <ScopeButton open={open} scope={{ kind: "set", slugs }} items={items} />,
@@ -99,17 +112,18 @@ it("retains the full single name and distinguishes a set by count", () => {
   expect(screen.getByRole("button", { name: "20 projects" })).toBeTruthy();
 });
 
-it("shows distinguishing suffixes and can reveal names without selecting a project", () => {
-  const { place } = showDrawer(
-    "ContinentalCustomerPlatformDeliveryPipelineProduction",
-  );
-  const names = document.querySelectorAll(
-    ".sb-project-item .sb-project-name[data-compact]",
-  );
-  expect(names).toHaveLength(3);
-  expect(names[0]?.textContent).toMatch(/ProductionC$/u);
-  fireEvent.click(screen.getByText("Show full names"));
-  expect(document.querySelector(".sb-project-item [data-compact]")).toBeNull();
-  fireEvent.click(screen.getByText("Shorten names"));
+it("keeps_whole_names_and_explicit_suffixes", () => {
+  const { place } = showDrawer([
+    "Librus Calendar PROD",
+    "Librus Calendar DEV",
+    "Calendar PRODUCTION",
+  ]);
+  expect(screen.getAllByText("Librus Calendar")).toHaveLength(2);
+  expect(screen.getByText("PROD")).toBeTruthy();
+  expect(screen.getByText("DEV")).toBeTruthy();
+  expect(screen.getByRole("button", { name: "Librus Calendar PROD" })).toBeTruthy();
+  expect(screen.getByRole("button", { name: "Librus Calendar DEV" })).toBeTruthy();
+  expect(screen.getByText("Calendar PRODUCTION")).toBeTruthy();
+  expect(screen.queryByText("Show full names")).toBeNull();
   expect(place).not.toHaveBeenCalled();
 });

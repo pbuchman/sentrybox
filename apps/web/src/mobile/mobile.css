@@ -222,8 +222,21 @@ html:has(.sb-drawer[open]) {
   display: grid;
   min-width: 0;
   flex: 1;
+  row-gap: 0.2rem;
   text-align: left;
   font-weight: 600;
+  overflow-wrap: anywhere;
+}
+.sb-project-name[data-compact] {
+  row-gap: 0;
+}
+.sb-project-suffix {
+  display: inline-block;
+  padding-inline: 0.25em;
+  border: 1px solid currentColor;
+  border-radius: 0.25em;
+  font-size: 0.75em;
+  white-space: nowrap;
 }
 .sb-project-name small {
   color: var(--sb-subtle);
@@ -491,15 +504,6 @@ html:has(.sb-drawer[open]) {
   gap: 0.25rem;
   color: var(--sb-accent);
   font-weight: 600;
-}
-.sb-project-name[data-compact] > * {
-  white-space: nowrap;
-  overflow: hidden;
-  text-overflow: ellipsis;
-}
-.sb-project-name[data-compact] .sb-project-tail {
-  /* Clip the start while preserving the original text direction inside bdi. */
-  direction: rtl;
 }
 .sb-mobile .sb-icon {
   color: var(--sb-accent);

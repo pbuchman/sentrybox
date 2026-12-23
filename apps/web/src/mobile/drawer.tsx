@@ -33,7 +33,6 @@ export function Drawer({
   close,
   refresh,
 }: Props) {
-  const [fullNames, setFullNames] = useState(false);
   const [query, setQuery] = useState("");
   const [multiple, setMultiple] = useState<readonly string[] | null>(null);
   const [message, setMessage] = useState("");
@@ -165,16 +164,6 @@ export function Drawer({
               onChange={(event) => setQuery(event.target.value)}
             />
           </label>
-          {projects.some((p) => p.name.length > 18) && (
-            <button
-              type="button"
-              className="sb-quiet sb-name-toggle"
-              aria-pressed={fullNames}
-              onClick={() => setFullNames(!fullNames)}
-            >
-              {fullNames ? "Shorten names" : "Show full names"}
-            </button>
-          )}
           {!multiple && (
             <>
               <button
@@ -226,7 +215,6 @@ export function Drawer({
                     }
                   >
                     <ProjectName
-                      compact={!fullNames && project.name.length > 18}
                       name={project.name}
                       disabled={!project.enabled}
                     />
@@ -239,7 +227,6 @@ export function Drawer({
                       onChange={() => toggle(project.slug)}
                     />
                     <ProjectName
-                      compact={!fullNames && project.name.length > 18}
                       name={project.name}
                       disabled={!project.enabled}
                     />
