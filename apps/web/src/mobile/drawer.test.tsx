@@ -1,5 +1,11 @@
 // @vitest-environment jsdom
-import { cleanup, fireEvent, render, screen } from "@testing-library/react";
+import {
+  cleanup,
+  fireEvent,
+  render,
+  screen,
+  within,
+} from "@testing-library/react";
 import { afterEach, expect, it, vi } from "vitest";
 import { Drawer } from "./drawer.js";
 import { ScopeButton } from "./project-name.js";
@@ -9,10 +15,13 @@ afterEach(cleanup);
 function showDrawer(
   names = ["Project A", "Project B", "Project C"],
   panel: "projects" | "menu" = "projects",
+  slugs = ["A", "B", "C", "D"],
+  lastSet = ["A", "B"],
 ) {
   const close = vi.fn();
   const place = vi.fn();
   const back = vi.fn();
+  const favourite = vi.fn();
   render(
     <Drawer
       panel={panel}
@@ -22,31 +31,31 @@ function showDrawer(
       device={{
         active: { kind: "single", slug: "C" },
         lastSingle: "C",
-        lastSet: ["A", "B"],
+        lastSet,
       }}
-      projects={["A", "B", "C"].map((slug, i) => ({
+      projects={slugs.map((slug, i) => ({
         id: String(i + 1),
         slug,
-        name: names[i]!,
+        name: names[i] ?? "Project " + slug,
         enabled: true,
       }))}
       email="test@workspace.invalid"
       favourites={["C"]}
       canFavourite={true}
-      favourite={vi.fn()}
+      favourite={favourite}
       place={place}
       navigate={vi.fn()}
       close={close}
       refresh={vi.fn()}
     />,
   );
-  return { place, close, back };
+  return { place, close, back, favourite };
 }
 
 it("selects a set only on apply and keeps cancelled selections local", () => {
   const { place } = showDrawer();
   fireEvent.click(
-    screen.getByRole("button", { name: "Choose multiple projects" }),
+    screen.getByRole("button", { name: "Select multiple projects" }),
   );
   expect(
     screen.getByRole<HTMLInputElement>("checkbox", { name: "Project A" })
@@ -60,7 +69,7 @@ it("selects a set only on apply and keeps cancelled selections local", () => {
   fireEvent.click(screen.getByRole("button", { name: "Cancel selection" }));
   expect(place).not.toHaveBeenCalled();
   fireEvent.click(
-    screen.getByRole("button", { name: "Choose multiple projects" }),
+    screen.getByRole("button", { name: "Select multiple projects" }),
   );
   fireEvent.click(screen.getByRole("button", { name: "Apply projects" }));
   expect(place).toHaveBeenCalledWith({ kind: "set", slugs: ["A", "B"] });
@@ -81,7 +90,7 @@ it("dismisses the menu on the exposed edge", () => {
 it("routes native cancel through Back without committing the projects", () => {
   const { place, close, back } = showDrawer();
   fireEvent.click(
-    screen.getByRole("button", { name: "Choose multiple projects" }),
+    screen.getByRole("button", { name: "Select multiple projects" }),
   );
   fireEvent.click(screen.getByRole("checkbox", { name: "Project C" }));
   fireEvent(
@@ -147,5 +156,71 @@ it("keeps_whole_names_and_explicit_suffixes", () => {
   ).toBeTruthy();
   expect(screen.getByText("Calendar PRODUCTION")).toBeTruthy();
   expect(screen.queryByText("Show full names")).toBeNull();
+  expect(place).not.toHaveBeenCalled();
+});
+
+it("selection_is_independent_of_favourite", () => {
+  const { favourite, place } = showDrawer();
+  fireEvent.click(screen.getByRole("button", { name: "Favourite Project D" }));
+  const active = screen.getByRole("button", { name: "Project C" });
+  expect(favourite).toHaveBeenCalledWith("D");
+  expect(place).not.toHaveBeenCalled();
+  expect(active.getAttribute("aria-pressed")).toBe("true");
+  expect(active.querySelector(".sb-selection-mark svg")).toBeTruthy();
+});
+
+it("all_is_first_scope_row", () => {
+  showDrawer();
+  const list = screen.getByRole("list");
+  expect(within(list).getAllByRole("listitem")[0]?.textContent).toContain(
+    "All projects",
+  );
+});
+
+it("search_and_limits", () => {
+  const slugs = Array.from({ length: 21 }, (_, index) => "slug-" + index);
+  const names = slugs.map((_, index) => "Item " + index);
+  const { place } = showDrawer(names, "projects", slugs, [
+    slugs[0]!,
+    "missing",
+  ]);
+  const search = screen.getByRole("searchbox", { name: "Find a project" });
+  fireEvent.change(search, { target: { value: "SLUG-20" } });
+  expect(screen.getByRole("button", { name: "Item 20" })).toBeTruthy();
+  expect(screen.queryByRole("button", { name: "All projects" })).toBeNull();
+  fireEvent.change(search, { target: { value: "missing" } });
+  expect(screen.getByText("No matching projects.")).toBeTruthy();
+  fireEvent.click(
+    screen.getByRole("button", { name: "Select multiple projects" }),
+  );
+  fireEvent.click(
+    screen.getByRole("checkbox", {
+      name: "Remove unavailable project missing",
+    }),
+  );
+  const apply = screen.getByRole<HTMLButtonElement>("button", {
+    name: "Apply projects",
+  });
+  expect(apply.disabled).toBe(true);
+  expect(screen.getByRole("status").textContent).toContain("1 selected");
+  fireEvent.change(search, { target: { value: "" } });
+  fireEvent.click(screen.getByRole("checkbox", { name: "Item 1" }));
+  expect(apply.disabled).toBe(false);
+  expect(screen.getByRole("status").textContent).toContain("2 selected");
+  for (const name of names.slice(2, 20)) {
+    fireEvent.click(screen.getByRole("checkbox", { name }));
+  }
+  expect(screen.getByRole("status").textContent).toContain("20 selected");
+  const extra = screen.getByRole<HTMLInputElement>("checkbox", {
+    name: "Item 20",
+  });
+  fireEvent.click(extra);
+  expect(extra.checked).toBe(false);
+  expect(screen.getByRole("status").textContent).toContain(
+    "Choose at most 20 projects.",
+  );
+  fireEvent.change(search, { target: { value: "SLUG-20" } });
+  expect(screen.getByRole("status").textContent).toContain("20 selected");
+  fireEvent.click(screen.getByRole("button", { name: "Cancel selection" }));
   expect(place).not.toHaveBeenCalled();
 });

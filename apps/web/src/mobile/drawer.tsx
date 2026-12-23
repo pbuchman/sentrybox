@@ -141,6 +141,7 @@ export function Drawer({
               type="button"
               onClick={() => navigate({ kind: "settings" })}
             >
+              <Glyph name="settings" />
               Account and settings
             </button>
           </footer>

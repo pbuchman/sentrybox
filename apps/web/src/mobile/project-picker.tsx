@@ -29,12 +29,14 @@ export function ProjectPicker({
   const [query, setQuery] = useState("");
   const [multiple, setMultiple] = useState<readonly string[] | null>(null);
   const [message, setMessage] = useState("");
+  const filter = query.trim().toLowerCase();
+  const lastProject = projects.find(
+    (project) => project.slug === device.lastSingle,
+  );
   const current = activeScope ? scopeSlugs(activeScope) : [];
   const matches = [...projects]
     .filter((project) =>
-      (project.name + " " + project.slug)
-        .toLocaleLowerCase()
-        .includes(query.trim().toLocaleLowerCase()),
+      (project.name + " " + project.slug).toLowerCase().includes(filter),
     )
     .sort(
       (a, b) =>
@@ -64,12 +66,12 @@ export function ProjectPicker({
     <>
       <div className="sb-drawer-scroll">
         <section aria-label="Project scope" className="sb-drawer-projects">
-          <div className="sb-project-mode">
+          <header className="sb-project-mode">
             <button
               type="button"
               className="sb-quiet"
               aria-label={
-                multiple ? "Cancel selection" : "Choose multiple projects"
+                multiple ? "Cancel selection" : "Select multiple projects"
               }
               onClick={() => {
                 setMessage("");
@@ -84,55 +86,45 @@ export function ProjectPicker({
             >
               {multiple ? "Cancel" : "Select multiple"}
             </button>
-          </div>
-          <label className="sb-search">
+          </header>
+          <label className="sb-project-search">
+            <Glyph name="search" />
+            <span>Find a project</span>
             <input
               type="search"
-              aria-label="Find a project"
-              placeholder="Find a project"
               value={query}
               onChange={(event) => setQuery(event.target.value)}
             />
           </label>
-          {!multiple && (
-            <>
-              <button
-                type="button"
-                className="sb-quiet"
-                aria-pressed={activeScope?.kind === "all"}
-                onClick={() => place({ kind: "all" })}
-              >
-                All projects
-              </button>
-              {device.lastSingle &&
-                exists(device.lastSingle) &&
-                device.lastSingle !==
-                  (current.length === 1 ? current[0] : null) && (
-                  <button
-                    type="button"
-                    className="sb-quiet"
-                    onClick={() =>
-                      place({ kind: "single", slug: device.lastSingle! })
-                    }
-                  >
-                    Last project: {device.lastSingle}
-                  </button>
-                )}
-            </>
-          )}
-          {multiple
-            ?.filter((slug) => !exists(slug))
-            .map((slug) => (
-              <button
-                key={slug}
-                type="button"
-                className="sb-quiet"
-                onClick={() => toggle(slug)}
-              >
-                Remove unavailable project {slug}
-              </button>
-            ))}
-          <ul className="sb-project-list">
+          <ul className="sb-project-list" aria-label="Project scopes">
+            {multiple === null && filter === "" && (
+              <li>
+                <button
+                  type="button"
+                  className="sb-project-item"
+                  aria-pressed={activeScope?.kind === "all"}
+                  onClick={() => place({ kind: "all" })}
+                >
+                  <SelectionMark selected={activeScope?.kind === "all"} />
+                  All projects
+                </button>
+              </li>
+            )}
+            {multiple
+              ?.filter((slug) => !exists(slug))
+              .map((slug) => (
+                <li key={slug}>
+                  <label className="sb-project-item">
+                    <input
+                      type="checkbox"
+                      checked
+                      onChange={() => toggle(slug)}
+                    />
+                    <CheckboxMark />
+                    Remove unavailable project {slug}
+                  </label>
+                </li>
+              ))}
             {matches.map((project) => (
               <li key={project.id}>
                 {multiple === null ? (
@@ -144,6 +136,7 @@ export function ProjectPicker({
                       place({ kind: "single", slug: project.slug })
                     }
                   >
+                    <SelectionMark selected={current.includes(project.slug)} />
                     <ProjectName
                       name={project.name}
                       disabled={!project.enabled}
@@ -156,6 +149,7 @@ export function ProjectPicker({
                       checked={multiple.includes(project.slug)}
                       onChange={() => toggle(project.slug)}
                     />
+                    <CheckboxMark />
                     <ProjectName
                       name={project.name}
                       disabled={!project.enabled}
@@ -165,7 +159,7 @@ export function ProjectPicker({
                 {multiple === null && (
                   <button
                     type="button"
-                    className="sb-quiet"
+                    className="sb-quiet sb-project-favourite"
                     aria-pressed={favourites.includes(project.slug)}
                     aria-label={"Favourite " + project.name}
                     disabled={!canFavourite}
@@ -178,6 +172,24 @@ export function ProjectPicker({
             ))}
           </ul>
           {matches.length === 0 && <p>No matching projects.</p>}
+          {multiple === null &&
+            filter === "" &&
+            lastProject &&
+            !current.includes(lastProject.slug) && (
+              <button
+                type="button"
+                className="sb-quiet sb-last-project"
+                onClick={() =>
+                  place({ kind: "single", slug: lastProject.slug })
+                }
+              >
+                <span>Last project</span>
+                <ProjectName
+                  name={lastProject.name}
+                  disabled={!lastProject.enabled}
+                />
+              </button>
+            )}
           <button type="button" className="sb-quiet" onClick={refresh}>
             Refresh projects and views
           </button>
@@ -186,7 +198,8 @@ export function ProjectPicker({
       {multiple && (
         <div className="sb-drawer-selection">
           <span role="status">
-            {message || multiple.length + " selected · 2–20"}
+            {multiple.length} selected · 2–20
+            {message && <small>{message}</small>}
           </span>
           <button
             type="button"
@@ -199,5 +212,21 @@ export function ProjectPicker({
         </div>
       )}
     </>
+  );
+}
+
+function SelectionMark({ selected }: { selected: boolean }) {
+  return (
+    <span className="sb-selection-mark" aria-hidden="true">
+      {selected && <Glyph name="check" size={18} />}
+    </span>
+  );
+}
+
+function CheckboxMark() {
+  return (
+    <span className="sb-project-checkbox-mark" aria-hidden="true">
+      <Glyph name="check" size={14} />
+    </span>
   );
 }

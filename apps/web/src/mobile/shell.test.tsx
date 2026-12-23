@@ -84,7 +84,7 @@ it("back_discards_set_and_restores_trigger", async () => {
   });
   fireEvent.click(trigger);
   fireEvent.click(
-    screen.getByRole("button", { name: "Choose multiple projects" }),
+    screen.getByRole("button", { name: "Select multiple projects" }),
   );
   fireEvent.click(screen.getByRole("checkbox", { name: "IntexuraOS Backend" }));
   back();
