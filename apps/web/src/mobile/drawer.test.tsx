@@ -222,9 +222,11 @@ it("search_and_limits", () => {
   fireEvent.click(screen.getByRole("checkbox", { name: "Item 1" }));
   expect(apply.disabled).toBe(false);
   expect(screen.getByRole("status").textContent).toContain("2 selected");
-  for (const name of names.slice(2, 20)) {
-    fireEvent.click(screen.getByRole("checkbox", { name }));
-  }
+  const remaining = screen.getAllByRole("checkbox", {
+    name: /^Item (?:[2-9]|1[0-9])$/,
+  });
+  expect(remaining).toHaveLength(18);
+  for (const checkbox of remaining) fireEvent.click(checkbox);
   expect(screen.getByRole("status").textContent).toContain("20 selected");
   const extra = screen.getByRole<HTMLInputElement>("checkbox", {
     name: "Item 20",
