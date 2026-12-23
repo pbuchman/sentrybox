@@ -13,7 +13,8 @@ type Props = Pick<
   | "canFavourite"
   | "favourite"
   | "place"
-  | "refresh"
+  | "refreshing"
+  | "refreshError"
 > & { activeScope: Scope | null };
 
 export function ProjectPicker({
@@ -23,7 +24,8 @@ export function ProjectPicker({
   canFavourite,
   favourite,
   place,
-  refresh,
+  refreshing,
+  refreshError,
   activeScope,
 }: Props) {
   const [query, setQuery] = useState("");
@@ -96,6 +98,8 @@ export function ProjectPicker({
               onChange={(event) => setQuery(event.target.value)}
             />
           </label>
+          {refreshing && <p role="status">Refreshing…</p>}
+          {refreshError && <p role="alert">{refreshError}</p>}
           <ul className="sb-project-list" aria-label="Project scopes">
             {multiple === null && filter === "" && (
               <li>
@@ -190,9 +194,6 @@ export function ProjectPicker({
                 />
               </button>
             )}
-          <button type="button" className="sb-quiet" onClick={refresh}>
-            Refresh projects and views
-          </button>
         </section>
       </div>
       {multiple && (

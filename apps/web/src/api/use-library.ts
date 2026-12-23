@@ -60,6 +60,7 @@ export function useOperatorLibrary(port?: LibraryPort) {
   const [draft, setDraft] = useState<LibraryDraft | null>(null);
   const [problem, setProblem] = useState("");
   const [busy, setBusy] = useState(false);
+  const [isReading, setIsReading] = useState(false);
   const lifetime = useRef<AbortController | null>(null);
   const reading = useRef<AbortController | null>(null);
   const current = useRef<Library | null>(null);
@@ -80,6 +81,7 @@ export function useOperatorLibrary(port?: LibraryPort) {
     reading.current?.abort();
     const operation = new AbortController();
     reading.current = operation;
+    setIsReading(true);
     const cancellation = () => operation.abort();
     session.signal.addEventListener("abort", cancellation, { once: true });
     try {
@@ -94,11 +96,15 @@ export function useOperatorLibrary(port?: LibraryPort) {
         );
     } finally {
       session.signal.removeEventListener("abort", cancellation);
-      if (reading.current === operation) reading.current = null;
+      if (reading.current === operation) {
+        reading.current = null;
+        setIsReading(false);
+      }
     }
   }, [port, publish]);
 
   useEffect(() => {
+    setIsReading(false);
     if (!port) return;
     const session = new AbortController();
     lifetime.current = session;
@@ -115,6 +121,8 @@ export function useOperatorLibrary(port?: LibraryPort) {
     document.addEventListener("visibilitychange", focus);
     return () => {
       session.abort();
+      reading.current = null;
+      lifetime.current = null;
       window.removeEventListener("focus", focus);
       document.removeEventListener("visibilitychange", focus);
     };
@@ -141,6 +149,8 @@ export function useOperatorLibrary(port?: LibraryPort) {
         return;
       }
       reading.current?.abort();
+      reading.current = null;
+      setIsReading(false);
       writing.current = true;
       setBusy(true);
       try {
@@ -182,6 +192,7 @@ export function useOperatorLibrary(port?: LibraryPort) {
     library: present ?? emptyLibrary,
     ready: present !== null,
     busy,
+    reading: isReading,
     draft,
     problem,
     edit,

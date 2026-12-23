@@ -23,6 +23,9 @@ export type DrawerProps = {
   openProjects(): void;
   back(): void;
   close(): void;
+  refreshing: boolean;
+  refreshError: string | null;
+  refreshDisabled: boolean;
   refresh(): void;
 };
 
@@ -34,6 +37,8 @@ export function Drawer({
   openProjects,
   back,
   close,
+  refreshDisabled,
+  refresh,
   ...picker
 }: DrawerProps) {
   const dialog = useRef<HTMLDialogElement>(null);
@@ -95,6 +100,17 @@ export function Drawer({
             "Projects"
           )}
         </h2>
+        {!isMenu && (
+          <button
+            type="button"
+            className="sb-quiet"
+            onClick={refresh}
+            disabled={refreshDisabled}
+            aria-label="Refresh projects and views"
+          >
+            <Glyph name="refresh" />
+          </button>
+        )}
         <button
           type="button"
           className="sb-quiet"

@@ -46,6 +46,9 @@ function showDrawer(
       place={place}
       navigate={vi.fn()}
       close={close}
+      refreshing={false}
+      refreshError={null}
+      refreshDisabled={false}
       refresh={vi.fn()}
     />,
   );

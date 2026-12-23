@@ -187,6 +187,14 @@ export function MobileShell(
   }, [theme]);
   const canEditLibrary =
     online && library.ready && !library.busy && !library.draft;
+  const refreshingProjects = catalogue.reading || library.reading;
+  const refreshProjectsDisabled =
+    refreshingProjects || library.busy || Boolean(library.draft) || !online;
+  const refreshProjectsError =
+    [
+      catalogue.unavailable && "Projects are unavailable. Refresh to try again.",
+      !library.draft && library.problem,
+    ].filter(Boolean).join(" ") || null;
   function setHidden(row: ArchiveIssue, hidden: boolean) {
     const observed = pruneArchive(archive, [row]);
     const key = archiveKey(row);
@@ -554,7 +562,11 @@ export function MobileShell(
           place={select}
           navigate={navigate}
           close={closeDrawer}
+          refreshing={refreshingProjects}
+          refreshError={refreshProjectsError}
+          refreshDisabled={refreshProjectsDisabled}
           refresh={() => {
+            if (refreshProjectsDisabled) return;
             catalogue.retry();
             void library.refresh();
           }}
