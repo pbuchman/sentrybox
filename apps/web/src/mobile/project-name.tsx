@@ -1,3 +1,4 @@
+import type { MouseEvent } from "react";
 import { scopeLabel, type Scope } from "../project-scope.js";
 import type { ProjectEntry } from "../api/project-contract.js";
 import { Glyph } from "./glyph.js";
@@ -41,7 +42,7 @@ export function ScopeButton({
 }: {
   scope: Scope | null;
   items: readonly ProjectEntry[];
-  open(): void;
+  open(event: MouseEvent<HTMLButtonElement>): void;
 }) {
   const name = !scope
     ? "Choose projects"

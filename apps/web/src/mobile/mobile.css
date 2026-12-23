@@ -131,10 +131,14 @@ body {
   border-right: 1px solid var(--sb-rule);
   color: var(--sb-fg);
   background: var(--sb-panel);
-  padding: env(safe-area-inset-top) 0 env(safe-area-inset-bottom)
-    env(safe-area-inset-left);
+  padding: env(safe-area-inset-top) env(safe-area-inset-right)
+    env(safe-area-inset-bottom) env(safe-area-inset-left);
   overflow: hidden;
   overflow-wrap: anywhere;
+}
+.sb-drawer[data-panel="projects"] {
+  width: 100%;
+  border-right: 0;
 }
 .sb-drawer[open] {
   display: flex;
@@ -150,7 +154,10 @@ html:has(.sb-drawer[open]) {
   padding: 0 0.625rem 0.5rem;
 }
 .sb-drawer::backdrop {
-  background: #061c3080;
+  background: rgb(6 28 48 / 75%);
+}
+.sb-drawer-title button {
+  min-width: 48px;
 }
 .sb-drawer-title {
   padding: 0.25rem 0.625rem;
@@ -160,17 +167,13 @@ html:has(.sb-drawer[open]) {
   justify-content: space-between;
 }
 .sb-drawer-links {
-  display: flex;
-  flex-wrap: wrap;
+  display: grid;
   margin-block: 0.375rem;
   gap: 0.125rem;
 }
 .sb-drawer-projects {
   display: grid;
   gap: 0.35rem;
-}
-.sb-drawer-projects h2 {
-  margin: 0.35em 0;
 }
 .sb-search {
   display: flex;
@@ -473,7 +476,7 @@ html:has(.sb-drawer[open]) {
   flex: none;
 }
 .sb-top strong,
-.sb-drawer-title strong,
+.sb-drawer-title h2,
 .sb-top button,
 .sb-drawer-links button,
 .sb-mobile .sb-icon,
@@ -484,7 +487,8 @@ html:has(.sb-drawer[open]) {
   gap: 0.55rem;
 }
 .sb-top strong,
-.sb-drawer-title strong {
+.sb-drawer-title h2 {
+  margin: 0;
   letter-spacing: -0.035em;
   font-size: 1.1rem;
 }
@@ -511,11 +515,8 @@ html:has(.sb-drawer[open]) {
 .sb-drawer .sb-drawer-links button {
   color: var(--sb-fg);
   background: transparent;
-  flex: 1 0 auto;
-  flex-direction: column;
-  padding: 0.4rem 0.25rem;
-  gap: 0.25rem;
-  font-size: 0.8125rem;
+  justify-content: start;
+  padding: 0.4rem 0.8rem;
 }
 .sb-drawer .sb-project-item,
 .sb-drawer-account button {
@@ -552,14 +553,6 @@ html:has(.sb-drawer[open]) {
   background: var(--sb-wash);
   font-weight: 600;
 }
-.sb-drawer-projects {
-  border-top: 1px solid var(--sb-rule);
-  padding-top: 0.6rem;
-  gap: 0.18rem;
-}
-.sb-drawer-projects h2 {
-  font-size: 1.1rem;
-}
 .sb-drawer-projects .sb-search {
   margin-block: 0.35rem;
 }
@@ -568,7 +561,6 @@ html:has(.sb-drawer[open]) {
   padding-inline: 0.8rem;
   color: var(--sb-accent);
 }
-.sb-drawer-title strong,
 .sb-drawer-account small {
   margin-left: 0.5rem;
 }

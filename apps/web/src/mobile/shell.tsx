@@ -39,6 +39,7 @@ import type { MobileRoute, ReturnPoint } from "./navigation.js";
 import type { ProjectEntry } from "../api/project-contract.js";
 
 const home: MobileRoute = { kind: "dashboard" };
+export type Panel = "menu" | "projects" | "menu-projects" | null;
 type Theme = "system" | "light" | "dark";
 function themeFor(key: string): Theme {
   try {
@@ -71,13 +72,14 @@ export function MobileShell(
   const [archive, setArchive] = useState(() => readAndroidArchive(account));
   const [theme, setTheme] = useState(() => themeFor(themeKey));
   const [device, setDevice] = useState(() => readScope(account));
-  const [drawer, setDrawer] = useState(false);
+  const [panel, setPanel] = useState<Panel>(null);
   const [route, setRoute] = useState<MobileRoute>(home);
   const [message, setMessage] = useState("");
   const [confirmAll, setConfirmAll] = useState(false);
   const trail = useRef<ReturnPoint[]>([]);
   const restore = useRef(0);
   const menu = useRef<HTMLButtonElement>(null);
+  const opener = useRef<HTMLButtonElement | null>(null);
   const catalogue = useProjectCatalogue(api, 0);
   const library = useOperatorLibrary(props.library);
   const items = catalogue.items ?? [];
@@ -114,7 +116,7 @@ export function MobileShell(
       setMessage("This device could not save the selection.");
     else setMessage("");
     setDevice(next);
-    setDrawer(false);
+    closeDrawer();
     trail.current = [];
     restore.current = 0;
     setRoute({ ...home });
@@ -125,7 +127,7 @@ export function MobileShell(
       scroll: window.scrollY,
     });
     restore.current = 0;
-    setDrawer(false);
+    closeDrawer();
     setRoute(next);
   }
   const alerts = usePendingAlert(props.native, props.request, navigate, online);
@@ -133,13 +135,25 @@ export function MobileShell(
     restore.current = 0;
     setRoute(next);
   }
+  function openPanel(next: "menu" | "projects", trigger: HTMLButtonElement) {
+    opener.current = trigger;
+    setPanel(next);
+  }
   function closeDrawer() {
-    setDrawer(false);
-    menu.current?.focus();
+    setPanel(null);
+  }
+  useLayoutEffect(() => {
+    if (panel !== null || !opener.current) return;
+    const trigger = opener.current.isConnected ? opener.current : menu.current;
+    trigger?.focus();
+    opener.current = null;
+  }, [panel]);
+  function backPanel() {
+    setPanel(panel === "menu-projects" ? "menu" : null);
   }
   function back() {
-    if (drawer) {
-      closeDrawer();
+    if (panel !== null) {
+      backPanel();
       return;
     }
     const previous = trail.current.pop();
@@ -209,7 +223,8 @@ export function MobileShell(
           ref={menu}
           type="button"
           aria-label="Open menu"
-          onClick={() => setDrawer(true)}
+          aria-haspopup="dialog"
+          onClick={(event) => openPanel("menu", event.currentTarget)}
         >
           <Glyph name="menu" />
         </button>
@@ -220,7 +235,7 @@ export function MobileShell(
           <ScopeButton
             scope={available ? scope : null}
             items={items}
-            open={() => setDrawer(true)}
+            open={(event) => openPanel("projects", event.currentTarget)}
           />
         )}
       </header>
@@ -429,16 +444,29 @@ export function MobileShell(
             })}
           </section>
         ) : catalogue.items === null ? (
-          <p role="status">
-            {catalogue.unavailable
-              ? "Projects unavailable. Open the menu to retry."
-              : "Checking projects…"}
-          </p>
+          catalogue.unavailable ? (
+            <div role="status">
+              <p>Projects unavailable.</p>
+              <button
+                type="button"
+                onClick={(event) => openPanel("projects", event.currentTarget)}
+              >
+                Choose projects
+              </button>
+            </div>
+          ) : (
+            <p role="status">Checking projects…</p>
+          )
         ) : !scope || !available ? (
-          <p role="alert">
-            The saved project selection is unavailable. Reopen the menu and
-            choose a scope.
-          </p>
+          <div>
+            <p role="alert">The project selection is unavailable.</p>
+            <button
+              type="button"
+              onClick={(event) => openPanel("projects", event.currentTarget)}
+            >
+              Choose projects
+            </button>
+          </div>
         ) : route.kind === "dashboard" ? (
           <DashboardScreen
             api={api}
@@ -504,8 +532,12 @@ export function MobileShell(
           />
         ) : null}
       </main>
-      {drawer && (
+      {panel !== null && (
         <Drawer
+          panel={panel}
+          activeScope={scope}
+          openProjects={() => setPanel("menu-projects")}
+          back={backPanel}
           currentRoute={route.kind}
           device={device}
           projects={items}
