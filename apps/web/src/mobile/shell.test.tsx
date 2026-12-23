@@ -185,6 +185,7 @@ it.each(["projects", "library"] as const)(
     const pendingLibrary = Promise.withResolvers<Library>();
     const projects = vi.fn();
     const library = vi.fn();
+    const saveLibrary = vi.fn();
     showShell("S2", (scenario) => {
       const listProjects = scenario.api.listProjects;
       const loadLibrary = scenario.library.loadLibrary;
@@ -196,6 +197,8 @@ it.each(["projects", "library"] as const)(
         .mockImplementationOnce(loadLibrary)
         .mockReturnValueOnce(pendingLibrary.promise)
         .mockImplementation(loadLibrary);
+      saveLibrary.mockImplementation(scenario.library.saveLibrary);
+      scenario.library.saveLibrary = saveLibrary;
     });
     fireEvent.click(
       await screen.findByRole("button", { name: "IntexuraOS Backend" }),
@@ -204,6 +207,10 @@ it.each(["projects", "library"] as const)(
     const button = picker.getByRole<HTMLButtonElement>("button", {
       name: "Refresh projects and views",
     });
+    const favourite = picker.getByRole<HTMLButtonElement>("button", {
+      name: "Favourite IntexuraOS Backend",
+    });
+    expect(favourite.disabled).toBe(false);
     const projectCalls = projects.mock.calls.length;
     const libraryCalls = library.mock.calls.length;
     const search = picker.getByRole<HTMLInputElement>("searchbox");
@@ -214,6 +221,10 @@ it.each(["projects", "library"] as const)(
     expect(projects).toHaveBeenCalledTimes(projectCalls + 1);
     expect(library).toHaveBeenCalledTimes(libraryCalls + 1);
     expect(picker.getByRole("status").textContent).toBe("Refreshing…");
+    expect(favourite.disabled).toBe(true);
+    fireEvent.click(favourite);
+    expect(saveLibrary).not.toHaveBeenCalled();
+    expect(library.mock.calls[libraryCalls]![0].aborted).toBe(false);
     const failed = {
       projects: () =>
         pendingProjects.reject(new Error("Catalogue unavailable")),
@@ -221,10 +232,12 @@ it.each(["projects", "library"] as const)(
     };
     await act(async () => failed[first]());
     expect(button.disabled).toBe(true);
+    expect(favourite.disabled).toBe(true);
     await act(async () =>
       failed[first === "projects" ? "library" : "projects"](),
     );
     expect(button.disabled).toBe(false);
+    expect(favourite.disabled).toBe(false);
     expect(picker.getByRole("alert").textContent).toContain("Projects");
     expect(picker.getByRole("alert").textContent).toContain("Views");
     expect(search.value).toBe("IntexuraOS");

@@ -192,9 +192,12 @@ export function MobileShell(
     refreshingProjects || library.busy || Boolean(library.draft) || !online;
   const refreshProjectsError =
     [
-      catalogue.unavailable && "Projects are unavailable. Refresh to try again.",
+      catalogue.unavailable &&
+        "Projects are unavailable. Refresh to try again.",
       !library.draft && library.problem,
-    ].filter(Boolean).join(" ") || null;
+    ]
+      .filter(Boolean)
+      .join(" ") || null;
   function setHidden(row: ArchiveIssue, hidden: boolean) {
     const observed = pruneArchive(archive, [row]);
     const key = archiveKey(row);
@@ -551,7 +554,7 @@ export function MobileShell(
           projects={items}
           email={profile.email}
           favourites={library.library.favourites}
-          canFavourite={!!canEditLibrary}
+          canFavourite={canEditLibrary && !refreshingProjects}
           favourite={(slug) =>
             library.edit({
               favourites: library.library.favourites.includes(slug)
