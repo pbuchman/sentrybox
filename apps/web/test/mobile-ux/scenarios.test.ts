@@ -132,3 +132,39 @@ it("pins dashboard rows to the read before e310", async () => {
   expect(b.recent[0]!.lastReceivedAt).toBe("2026-12-23T04:00:00.000Z");
   expect(b.recent[0]!.occurrenceCount).toBe(1);
 });
+it("crosses midnight in two minutes", async () => {
+  const t = Date.parse("2026-12-24T00:01:00Z");
+  const b = await createScenario("S6-midnight", t).api.getDashboard(
+    single,
+    signal,
+  );
+  expect(b.recent[0]!.lastReceivedAt).toBe("2026-12-23T23:59:00.000Z");
+});
+it.each(["S6", "S6-newer"])(
+  "%s never exposes e310 before its delivery",
+  async (id) => {
+    const api = createScenario(id, now).api;
+    const b = await api.getDashboard(single, signal);
+    const current = await api.operatorHistory(309, single, signal);
+    expect(current.latestId).toBe("e310");
+    expect(Date.parse(current.asOf)).toBeGreaterThan(
+      Date.parse(current.items[0]!.receivedAt),
+    );
+    const pinned = new URLSearchParams(single);
+    pinned.set("mode", "all");
+    pinned.set("asOf", b.asOf);
+    const original = await api.operatorHistory(309, pinned, signal);
+    expect(original.items.map((e) => e.id)).toEqual(["e309"]);
+  },
+);
+it("opens a pinned e309 against the current group validator", async () => {
+  const api = createScenario("S6", now).api;
+  const occurrence = await openOccurrence(
+    api,
+    { project: "A", issueId: 309, eventId: "e309" },
+    "asOf=" + new Date(now).toISOString() + "&activity=received",
+    signal,
+  );
+  expect(occurrence.event?.eventId).toBe("e309");
+  expect(occurrence.history.latestId).toBe("e309");
+});

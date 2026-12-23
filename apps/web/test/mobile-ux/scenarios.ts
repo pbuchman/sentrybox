@@ -214,7 +214,7 @@ function dataset(id: string, t: number, newer = false) {
       309,
       "A",
       id === "S6-staging" ? "staging" : "prod",
-      newer ? [119, -1] : [119],
+      newer ? [119, -1] : [id === "S6-midnight" ? 2 : 119],
       "unresolved",
       "Librus discovery connection failed — " +
         (id === "S6-title" ? "permission denied" : "connection failure"),
@@ -541,8 +541,25 @@ export function createScenario(id: string, now: number): OperatorContext {
       return reads.operatorIssues(params, signal);
     },
     async operatorHistory(n, input, signal) {
-      const { reads, params } = readsFor(detail, serverTime(), input);
-      return reads.operatorHistory(n, params, signal);
+      // Live detail reads happen just after delivery. A pinned history keeps
+      // its original upper bound, even in mode=all.
+      const delivered = t + minute;
+      const asOf =
+        input.get("asOf") ??
+        (detail === data
+          ? serverTime()
+          : iso(Math.max(delivered + 1, Date.parse(serverTime()))));
+      const snapshot = Date.parse(asOf) <= delivered ? data : detail;
+      const { reads, params } = readsFor(snapshot, asOf, input);
+      const page = await reads.operatorHistory(n, params, signal);
+      if (snapshot === detail) return page;
+      // The detail endpoint validates against the current retained group.
+      const current = await api.getOperatorIssue(n, signal);
+      return {
+        ...page,
+        validator: current.groupValidator,
+        retainedCount: current.issue.occurrenceCount,
+      };
     },
     async getOperatorIssue(n, signal) {
       signal?.throwIfAborted();
