@@ -55,6 +55,21 @@ function showShell(
   return { account, back: () => act(() => goBack?.()) };
 }
 
+it("shows the single project name only in the scope control", async () => {
+  showShell("S1", ({ profile }) => {
+    writeScope(profile.accountKey, {
+      active: { kind: "single", slug: "A" },
+      lastSingle: "A",
+      lastSet: ["A", "B"],
+    });
+  });
+  await screen.findByRole("region", { name: "Event trend" });
+  const control = screen.getByRole("button", { name: "Librus Calendar PROD" });
+  expect(screen.getAllByText("Librus Calendar")).toEqual([
+    within(control).getByText("Librus Calendar"),
+  ]);
+});
+
 it("menu_and_scope_have_distinct_destinations", async () => {
   const { back } = showShell();
   const scope = await screen.findByRole("button", {
@@ -163,59 +178,84 @@ it("recovers a removed project from the dashboard action", async () => {
   expect(readScope(account).active).toEqual({ kind: "single", slug: "A" });
 });
 
-it.each(["projects", "library"] as const)("refresh_both_once (%s finishes first)", async (first) => {
-  const pendingProjects = Promise.withResolvers<ProjectCatalogue>();
-  const pendingLibrary = Promise.withResolvers<Library>();
-  const projects = vi.fn();
-  const library = vi.fn();
-  showShell("S2", (scenario) => {
-    const listProjects = scenario.api.listProjects;
-    const loadLibrary = scenario.library.loadLibrary;
-    scenario.api.listProjects = projects.mockImplementationOnce(listProjects)
-      .mockReturnValueOnce(pendingProjects.promise).mockImplementation(listProjects);
-    scenario.library.loadLibrary = library.mockImplementationOnce(loadLibrary)
-      .mockReturnValueOnce(pendingLibrary.promise).mockImplementation(loadLibrary);
-  });
-  fireEvent.click(await screen.findByRole("button", { name: "IntexuraOS Backend" }));
-  const picker = within(screen.getByRole("dialog", { name: "Projects" }));
-  const button = picker.getByRole<HTMLButtonElement>("button", { name: "Refresh projects and views" });
-  const projectCalls = projects.mock.calls.length;
-  const libraryCalls = library.mock.calls.length;
-  const search = picker.getByRole<HTMLInputElement>("searchbox");
-  fireEvent.change(search, { target: { value: "IntexuraOS" } });
+it.each(["projects", "library"] as const)(
+  "refresh_both_once (%s finishes first)",
+  async (first) => {
+    const pendingProjects = Promise.withResolvers<ProjectCatalogue>();
+    const pendingLibrary = Promise.withResolvers<Library>();
+    const projects = vi.fn();
+    const library = vi.fn();
+    showShell("S2", (scenario) => {
+      const listProjects = scenario.api.listProjects;
+      const loadLibrary = scenario.library.loadLibrary;
+      scenario.api.listProjects = projects
+        .mockImplementationOnce(listProjects)
+        .mockReturnValueOnce(pendingProjects.promise)
+        .mockImplementation(listProjects);
+      scenario.library.loadLibrary = library
+        .mockImplementationOnce(loadLibrary)
+        .mockReturnValueOnce(pendingLibrary.promise)
+        .mockImplementation(loadLibrary);
+    });
+    fireEvent.click(
+      await screen.findByRole("button", { name: "IntexuraOS Backend" }),
+    );
+    const picker = within(screen.getByRole("dialog", { name: "Projects" }));
+    const button = picker.getByRole<HTMLButtonElement>("button", {
+      name: "Refresh projects and views",
+    });
+    const projectCalls = projects.mock.calls.length;
+    const libraryCalls = library.mock.calls.length;
+    const search = picker.getByRole<HTMLInputElement>("searchbox");
+    fireEvent.change(search, { target: { value: "IntexuraOS" } });
 
-  fireEvent.click(button);
-  fireEvent.click(button);
-  expect(projects).toHaveBeenCalledTimes(projectCalls + 1);
-  expect(library).toHaveBeenCalledTimes(libraryCalls + 1);
-  expect(picker.getByRole("status").textContent).toBe("Refreshing…");
-  const failed = {
-    projects: () => pendingProjects.reject(new Error("Catalogue unavailable")),
-    library: () => pendingLibrary.reject(new Error("Library unavailable")),
-  };
-  await act(async () => failed[first]());
-  expect(button.disabled).toBe(true);
-  await act(async () => failed[first === "projects" ? "library" : "projects"]());
-  expect(button.disabled).toBe(false);
-  expect(picker.getByRole("alert").textContent).toContain("Projects");
-  expect(picker.getByRole("alert").textContent).toContain("Views");
-  expect(search.value).toBe("IntexuraOS");
-  expect(picker.getByRole("button", { name: "IntexuraOS Backend" }).getAttribute("aria-pressed")).toBe("true");
-  await act(async () => fireEvent.click(button));
-  expect(picker.queryByRole("alert")).toBeNull();
-});
+    fireEvent.click(button);
+    fireEvent.click(button);
+    expect(projects).toHaveBeenCalledTimes(projectCalls + 1);
+    expect(library).toHaveBeenCalledTimes(libraryCalls + 1);
+    expect(picker.getByRole("status").textContent).toBe("Refreshing…");
+    const failed = {
+      projects: () =>
+        pendingProjects.reject(new Error("Catalogue unavailable")),
+      library: () => pendingLibrary.reject(new Error("Library unavailable")),
+    };
+    await act(async () => failed[first]());
+    expect(button.disabled).toBe(true);
+    await act(async () =>
+      failed[first === "projects" ? "library" : "projects"](),
+    );
+    expect(button.disabled).toBe(false);
+    expect(picker.getByRole("alert").textContent).toContain("Projects");
+    expect(picker.getByRole("alert").textContent).toContain("Views");
+    expect(search.value).toBe("IntexuraOS");
+    expect(
+      picker
+        .getByRole("button", { name: "IntexuraOS Backend" })
+        .getAttribute("aria-pressed"),
+    ).toBe("true");
+    await act(async () => fireEvent.click(button));
+    expect(picker.queryByRole("alert")).toBeNull();
+  },
+);
 
 it("can retry an unavailable initial catalogue from the picker", async () => {
   showShell("S2", (scenario) => {
-    scenario.api.listProjects = vi.fn(scenario.api.listProjects)
+    scenario.api.listProjects = vi
+      .fn(scenario.api.listProjects)
       .mockRejectedValueOnce(new Error("Catalogue unavailable"));
   });
-  fireEvent.click(await screen.findByRole("button", { name: "Choose projects" }));
+  fireEvent.click(
+    await screen.findByRole("button", { name: "Choose projects" }),
+  );
   const picker = within(screen.getByRole("dialog", { name: "Projects" }));
   expect(picker.getByRole("alert").textContent).toContain("Projects");
-  const button = picker.getByRole<HTMLButtonElement>("button", { name: "Refresh projects and views" });
+  const button = picker.getByRole<HTMLButtonElement>("button", {
+    name: "Refresh projects and views",
+  });
   expect(button.disabled).toBe(false);
   await act(async () => fireEvent.click(button));
   expect(picker.queryByRole("alert")).toBeNull();
-  expect(picker.getByRole("button", { name: "IntexuraOS Backend" })).toBeTruthy();
+  expect(
+    picker.getByRole("button", { name: "IntexuraOS Backend" }),
+  ).toBeTruthy();
 });

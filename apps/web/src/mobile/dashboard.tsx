@@ -2,7 +2,13 @@ import { ProjectName } from "./project-name.js";
 import { Environment } from "./environment.js";
 import { Glyph } from "./glyph.js";
 import { IssueCard } from "./issue-card.js";
-import { useCallback, useEffect, useEffectEvent, useState } from "react";
+import {
+  useCallback,
+  useEffect,
+  useEffectEvent,
+  useState,
+  type ReactNode,
+} from "react";
 import { archiveKey } from "../local-archive.js";
 import type { IngestState, OperatorApi } from "../api/client.js";
 import "./dashboard.css";
@@ -55,12 +61,14 @@ function RankedIssues({
   nowMs,
   items,
   projects,
+  showProject,
   archive,
   navigate,
 }: {
   nowMs: number;
   items: readonly Highlight[];
   projects: readonly ProjectEntry[];
+  showProject: boolean;
   archive: readonly string[];
   navigate(route: MobileRoute): void;
 }) {
@@ -74,7 +82,9 @@ function RankedIssues({
           <li key={issueGroupKey(issue)}>
             <IssueCard
               issue={issue}
-              projectName={project?.name ?? issue.project}
+              projectName={
+                showProject ? (project?.name ?? issue.project) : null
+              }
               hidden={hidden}
               nowMs={nowMs}
               navigate={navigate}
@@ -202,7 +212,21 @@ export function DashboardScreen({
   const total = summarize(board.rows);
   const max = Math.max(1, ...board.bins);
   const { priority, frequent, recent } = rankSections(board);
-  const common = { nowMs, projects: chosen, archive, navigate };
+  const single = scope.kind === "single";
+  const common = {
+    nowMs,
+    projects: chosen,
+    showProject: !single,
+    archive,
+    navigate,
+  };
+  const ingestText = (state: IngestState) =>
+    state === "waiting"
+      ? "Waiting for the first event"
+      : state === "received"
+        ? "No matching errors received in this period"
+        : "First-event status unknown";
+  const singleIngestState = single ? states.get(scope.slug) : undefined;
   const exactReceipts = [...(priority ?? []), ...(frequent ?? []), ...recent];
   const priorityHeading = "New and reopened · last 24h";
   const frequentHeading =
@@ -245,6 +269,34 @@ export function DashboardScreen({
         b.events - a.events ||
         a.project.name.localeCompare(b.project.name),
     );
+  const renderEnvironments = (rows: readonly DashboardBucket[]): ReactNode => (
+    <div className="sb-environment-rows">
+      {rows.length === 0 && <p>No environments available.</p>}
+      {rows.map((bucket) => (
+        <section className="sb-env" key={bucket.environment}>
+          <h3>
+            <Environment name={bucket.environment} />
+          </h3>
+          <div>
+            {metrics.map(([metric, label]) => (
+              <button
+                type="button"
+                className="sb-quiet"
+                key={metric}
+                aria-label={`${bucket.project} ${bucket.environment} ${label} ${bucket[metric]}`}
+                onClick={() =>
+                  navigate(drilldown(scope, board, metric, bucket))
+                }
+              >
+                <b>{bucket[metric]}</b>
+                {label}
+              </button>
+            ))}
+          </div>
+        </section>
+      ))}
+    </div>
+  );
   const summary = ({
     project,
     rows,
@@ -267,41 +319,12 @@ export function DashboardScreen({
               {comparisonText(previousEvents)}
             </span>
             {state && (
-              <span className="sb-project-numbers">
-                {state === "waiting"
-                  ? "Waiting for the first event"
-                  : state === "received"
-                    ? "No matching errors received in this period"
-                    : "First-event status unknown"}
-              </span>
+              <span className="sb-project-numbers">{ingestText(state)}</span>
             )}
           </span>
           <Glyph name="down" size={17} />
         </summary>
-        {rows.length === 0 && <p>No environments available.</p>}
-        {rows.map((bucket) => (
-          <section className="sb-env" key={bucket.environment}>
-            <h4>
-              <Environment name={bucket.environment} />
-            </h4>
-            <div>
-              {metrics.map(([metric, label]) => (
-                <button
-                  type="button"
-                  className="sb-quiet"
-                  key={metric}
-                  aria-label={`${bucket.project} ${bucket.environment} ${label} ${bucket[metric]}`}
-                  onClick={() =>
-                    navigate(drilldown(scope, board, metric, bucket))
-                  }
-                >
-                  <b>{bucket[metric]}</b>
-                  {label}
-                </button>
-              ))}
-            </div>
-          </section>
-        ))}
+        {renderEnvironments(rows)}
       </details>
     );
   };
@@ -332,6 +355,9 @@ export function DashboardScreen({
         ) : !health.ingest.accepting ? (
           <p role="alert">SentryBox is not accepting new events.</p>
         ) : null)}
+      {singleIngestState && (
+        <p role="status">{ingestText(singleIngestState)}</p>
+      )}
       <div className="sb-overview">
         <div className="sb-period sb-open-period">
           <button
@@ -388,35 +414,26 @@ export function DashboardScreen({
           <p className="sb-subtle">Ranking unavailable on this server.</p>
         )}
       </section>
-      <section aria-label="Projects">
-        <h2>Projects</h2>
-        <div className="sb-projects-overview">
-          {summaries.slice(0, 3).map(summary)}
-          {summaries.length > 3 && (
-            <details>
-              <summary>
-                <span className="sb-more">
-                  Show {summaries.length - 3} more{" "}
-                  {summaries.length === 4 ? "project" : "projects"}
-                </span>
-                <span className="sb-less">Show fewer projects</span>
-                <Glyph name="down" size={16} />
-              </summary>
-              {summaries.slice(3).map(summary)}
-            </details>
-          )}
-        </div>
-      </section>
-      {frequent?.length ? (
-        <section aria-label={frequentHeading}>
-          <div className="sb-section-heading">
-            <h2>{frequentHeading}</h2>
-            {byFrequency}
+      {!single && (
+        <section aria-label="Projects">
+          <h2>Projects</h2>
+          <div className="sb-projects-overview">
+            {summaries.slice(0, 3).map(summary)}
+            {summaries.length > 3 && (
+              <details>
+                <summary>
+                  <span className="sb-more">
+                    Show {summaries.length - 3} more{" "}
+                    {summaries.length === 4 ? "project" : "projects"}
+                  </span>
+                  <span className="sb-less">Show fewer projects</span>
+                  <Glyph name="down" size={16} />
+                </summary>
+                {summaries.slice(3).map(summary)}
+              </details>
+            )}
           </div>
-          <RankedIssues {...common} items={frequent} />
         </section>
-      ) : (
-        byFrequency
       )}
       <section aria-label="Event trend">
         <h2>Event trend</h2>
@@ -448,6 +465,27 @@ export function DashboardScreen({
           </span>
         </button>
       </section>
+      {single && (
+        <section aria-label="Environments">
+          <details className="sb-environments">
+            <summary>
+              Environments <Glyph name="down" size={16} />
+            </summary>
+            {renderEnvironments(board.rows)}
+          </details>
+        </section>
+      )}
+      {frequent?.length ? (
+        <section aria-label={frequentHeading}>
+          <div className="sb-section-heading">
+            <h2>{frequentHeading}</h2>
+            {byFrequency}
+          </div>
+          <RankedIssues {...common} items={frequent} />
+        </section>
+      ) : (
+        byFrequency
+      )}
       {recent.length ? (
         <section aria-label={recentHeading}>
           <div className="sb-section-heading">

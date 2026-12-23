@@ -41,6 +41,7 @@
 }
 .sb-ranking,
 .sb-projects-overview,
+.sb-environments,
 .sb-mobile .sb-dashboard button.sb-event-trend {
   border-radius: 16px;
   background: var(--sb-panel);
@@ -111,6 +112,7 @@
   border-top: 1px solid var(--sb-rule);
 }
 .sb-ranking summary,
+.sb-environments summary,
 .sb-projects-overview summary {
   padding-inline: 0.9rem;
 }
@@ -129,9 +131,15 @@
   font-weight: 400;
   margin-top: 0.15rem;
 }
-.sb-project-summary .sb-env,
-.sb-project-summary p {
+.sb-environment-rows .sb-env,
+.sb-environment-rows p {
   margin: 0 0.9rem 0.7rem;
+}
+.sb-environment-rows h3 {
+  font-size: 0.85rem;
+  font-weight: 500;
+  color: var(--sb-subtle);
+  margin: 0.65rem 0 0.3rem;
 }
 .sb-mobile .sb-dashboard button.sb-event-trend {
   width: 100%;

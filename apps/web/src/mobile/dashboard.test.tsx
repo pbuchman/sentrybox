@@ -117,6 +117,124 @@ it("home_opens_exact_scope", async () => {
   }
   expect(screen.getByText("Waiting for the first event")).toBeTruthy();
 });
+it("single_keeps_environment_drilldowns", async () => {
+  const { navigate } = await renderRanking("S1");
+  const trend = await screen.findByRole("region", { name: "Event trend" });
+  expect(screen.queryByRole("region", { name: "Projects" })).toBeNull();
+  const environments = screen.getByRole("region", { name: "Environments" });
+  expect(trend.nextElementSibling).toBe(environments);
+  fireEvent.click(within(environments).getByText("Environments"));
+  fireEvent.click(
+    within(environments).getByRole("button", { name: /^A prod Reopened /u }),
+  );
+  const params = new URLSearchParams(navigate.mock.calls.at(-1)![0].params);
+  expect(params.get("environment")).toBe("prod");
+  expect(params.get("attention")).toBe("regressed");
+});
+
+it("all_with_one_project_still_has_scope_summary", async () => {
+  render(
+    <DashboardScreen
+      scope={{ kind: "all" }}
+      projects={projects.slice(0, 1)}
+      navigate={vi.fn()}
+      api={{
+        getDashboard: async () => ({
+          ...board,
+          rows: board.rows.filter((row) => row.project === "A"),
+        }),
+        getSystemStatus: unavailableStatus,
+      }}
+    />,
+  );
+  expect(await screen.findByRole("region", { name: "Projects" })).toBeTruthy();
+});
+
+it("keeps all four staging metrics and the fourth project accessible", async () => {
+  const navigate = vi.fn();
+  const staging = { ...board.rows[1]!, environment: "staging" };
+  render(
+    <DashboardScreen
+      scope={{ kind: "all" }}
+      projects={[
+        ...projects,
+        { id: "4", slug: "D", name: "Project D", enabled: true },
+      ]}
+      navigate={navigate}
+      api={{
+        getDashboard: async () => ({
+          ...board,
+          rows: [...board.rows, staging],
+        }),
+        getSystemStatus: unavailableStatus,
+      }}
+    />,
+  );
+  const summary = await screen.findByRole("region", { name: "Projects" });
+  expect(summary.nextElementSibling).toBe(
+    screen.getByRole("region", { name: "Event trend" }),
+  );
+  const overflow = within(summary).getByText("Show 1 more project");
+  const fold = overflow.closest("details");
+  expect(fold?.open).toBe(false);
+  fireEvent.click(overflow);
+  expect(fold?.open).toBe(true);
+  expect(within(fold!).getByText("Project D")).toBeTruthy();
+
+  fireEvent.click(within(summary).getByText("Project A"));
+  for (const [label, filter, value] of [
+    ["Open issues 1", "dashboardOpen", "1"],
+    ["New 1", "attention", "created"],
+    ["Reopened 0", "attention", "regressed"],
+    ["Events 1", "activity", "received"],
+  ] as const) {
+    fireEvent.click(
+      within(summary).getByRole("button", { name: "A staging " + label }),
+    );
+    const params = new URLSearchParams(navigate.mock.calls.at(-1)![0].params);
+    expect(params.get("project")).toBe("A");
+    expect(params.get("environment")).toBe("staging");
+    expect(params.get("asOf")).toBe(board.asOf);
+    expect(params.get(filter)).toBe(value);
+  }
+});
+
+it("shows ingest alerts and first-event status outside the empty environments fold", async () => {
+  render(
+    <DashboardScreen
+      scope={{ kind: "single", slug: "A" }}
+      projects={projects}
+      navigate={vi.fn()}
+      api={{
+        getDashboard: async () => ({
+          ...board,
+          rows: [],
+          bins: Array(24).fill(0),
+        }),
+        getSystemStatus: async () => ({
+          status: "ok",
+          storage: { budgetBytes: 100, physicalBytes: 1 },
+          ingest: { accepting: false },
+          outbox: { deadLetter: 0 },
+        }),
+        ingestState: async () => "waiting",
+      }}
+    />,
+  );
+  expect((await screen.findByRole("alert")).textContent).toBe(
+    "SentryBox is not accepting new events.",
+  );
+  expect(
+    screen.getByText("Waiting for the first event").closest("details"),
+  ).toBeNull();
+  const environments = within(
+    screen.getByRole("region", { name: "Environments" }),
+  );
+  fireEvent.click(environments.getByText("Environments"));
+  expect(environments.getByText("No environments available.")).toBeTruthy();
+  expect(environments.queryByRole("button")).toBeNull();
+});
+
 it("shows a network error before loading any totals and retries", async () => {
   const getDashboard = vi
     .fn<() => Promise<Dashboard>>()
@@ -229,14 +347,14 @@ it("shows the top priority, expands the others and opens the exact event or the 
   expect(query.get("activity")).toEqual("received");
 });
 
-async function renderRanking(id: string) {
+async function renderRanking(id: string, multiple = id === "S3") {
   const { api, native } = createScenario(id, Date.UTC(2026, 11, 23, 12));
   const { items } = await api.listProjects(new AbortController().signal);
   const navigate = vi.fn();
   render(
     <DashboardScreen
       scope={
-        id === "S3"
+        multiple
           ? { kind: "set", slugs: ["A", "B"] }
           : { kind: "single", slug: "A" }
       }
@@ -279,7 +397,7 @@ it("shows Open and New in the same card", async () => {
 });
 
 it("keeps the project's name and the event's environment distinct", async () => {
-  const { navigate } = await renderRanking("S6-staging");
+  const { navigate } = await renderRanking("S6-staging", true);
   const priority = within(
     await screen.findByRole("region", { name: "New and reopened · last 24h" }),
   );
@@ -362,9 +480,16 @@ it("ignores an earlier project's late dashboard after changing selection", async
   );
   const { rerender } = render(display("A"));
   rerender(display("B"));
-  await screen.findByText("Project B");
+  await screen.findByRole("region", { name: "Event trend" });
   await act(async () => finish(ranked));
-  expect(screen.queryByText("Project A")).toBeNull();
+  const environments = screen.getByRole("region", { name: "Environments" });
+  fireEvent.click(within(environments).getByText("Environments"));
+  expect(
+    within(environments).getByRole("button", { name: "B prod Events 1" }),
+  ).toBeTruthy();
+  expect(
+    within(environments).queryByRole("button", { name: /^A /u }),
+  ).toBeNull();
   expect(screen.queryByText(/Sign-in failed/u)).toBeNull();
   expect(
     screen.getByRole("region", { name: "Event trend" }).textContent,
