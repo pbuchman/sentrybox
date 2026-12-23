@@ -1,4 +1,4 @@
-import type { DashboardBucket } from "../api/dashboard.js";
+import type { DashboardBucket, DashboardIssue } from "../api/dashboard.js";
 
 export function summarize(rows: readonly DashboardBucket[]) {
   return rows.reduce(
@@ -49,4 +49,12 @@ export function ageText(iso: string, nowMs: number): string {
   if (minutes < 1440)
     return Math.floor(minutes / 60) + "h " + (minutes % 60) + "m ago";
   return Math.floor(minutes / 1440) + "d ago";
+}
+
+export type Highlight = DashboardIssue & { cause?: "created" | "regressed" };
+
+export function cardTitle(title: string): string {
+  return title.trim()
+    ? title.replace(/\b(connection failed) — connection failure$/iu, "$1")
+    : "Untitled error";
 }

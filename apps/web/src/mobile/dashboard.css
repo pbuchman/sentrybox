@@ -36,19 +36,8 @@
   font-size: clamp(1.3rem, 5.5vw, 1.7rem);
 }
 .sb-dashboard .sb-period,
-.sb-dashboard .sb-recent-meta,
 .sb-dashboard .sb-totals span {
   flex-wrap: wrap;
-}
-.sb-dashboard .sb-recent-meta > span,
-.sb-dashboard .sb-recent-meta > b {
-  min-width: 0;
-}
-.sb-dashboard .sb-recent-meta > span {
-  flex: 1;
-}
-.sb-dashboard .sb-recent-meta > b {
-  max-width: 42%;
 }
 .sb-ranking,
 .sb-projects-overview,
@@ -61,18 +50,44 @@
   border: none;
   background: transparent;
 }
-.sb-ranking:has(> .sb-recent > li[data-cause="regressed"]) {
-  border-color: color-mix(in srgb, var(--sb-danger) 45%, var(--sb-rule));
+.sb-mobile .sb-ranking .sb-issue-card {
+  grid-template-columns: minmax(0, 1fr) auto;
+  align-items: center;
+  gap: 0.55rem;
+  padding: 0.7rem 0.85rem;
 }
-.sb-dashboard [data-cause="regressed"] .sb-recent-meta:first-child b {
-  color: var(--sb-danger);
+.sb-issue-card > svg {
+  color: var(--sb-accent);
 }
-.sb-ranking .sb-recent button {
-  grid-template-columns: minmax(0, 1fr);
-}
-.sb-rank-project {
+.sb-issue-card-content {
+  display: grid;
+  gap: 0.22rem;
+  min-width: 0;
+  overflow-wrap: anywhere;
   font-size: 0.875rem;
-  font-weight: 550;
+  line-height: 1.3;
+}
+.sb-issue-card-title {
+  font-size: 1rem;
+}
+.sb-issue-card-meta {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: 0.15rem 0.55rem;
+  color: var(--sb-subtle);
+}
+.sb-issue-card-meta > * {
+  min-width: 0;
+}
+.sb-issue-card-meta > b {
+  color: var(--sb-fg);
+}
+.sb-issue-card-meta > .sb-issue-card-cause {
+  color: var(--sb-accent);
+}
+.sb-issue-card-meta > .sb-issue-card-cause[data-cause="regressed"] {
+  color: var(--sb-danger);
 }
 .sb-dashboard summary {
   cursor: pointer;
@@ -161,10 +176,6 @@
 .sb-dashboard .sb-period .sb-freshness {
   color: inherit;
   font-weight: 400;
-  overflow-wrap: anywhere;
-}
-.sb-dashboard .sb-recent-meta time {
-  white-space: normal;
   overflow-wrap: anywhere;
 }
 .sb-exact-times dl {

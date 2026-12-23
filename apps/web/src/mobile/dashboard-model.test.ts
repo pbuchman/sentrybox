@@ -2,6 +2,7 @@ import { expect, it } from "vitest";
 import { createScenario } from "../../test/mobile-ux/scenarios.js";
 import {
   ageText,
+  cardTitle,
   comparisonText,
   summarize,
   utcText,
@@ -53,4 +54,15 @@ it("relative_age_boundaries", () => {
     "2026-12-23 04:00 UTC",
   );
   expect(utcText("2026-12-23T05:00:00+01:00")).toBe("2026-12-23 04:00 UTC");
+});
+
+it("keep_diagnostic_suffix", () => {
+  expect(cardTitle("Timeout — upstream 503")).toBe("Timeout — upstream 503");
+  expect(cardTitle("Librus Connection FAILED — Connection Failure")).toBe(
+    "Librus Connection FAILED",
+  );
+  expect(cardTitle("Connection failed — connection failure in staging")).toBe(
+    "Connection failed — connection failure in staging",
+  );
+  expect(cardTitle("")).toBe("Untitled error");
 });

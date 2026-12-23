@@ -1,6 +1,7 @@
 import { ProjectName } from "./project-name.js";
 import { Environment } from "./environment.js";
 import { Glyph } from "./glyph.js";
+import { IssueCard } from "./issue-card.js";
 import { useCallback, useEffect, useEffectEvent, useState } from "react";
 import { archiveKey } from "../local-archive.js";
 import type { IngestState, OperatorApi } from "../api/client.js";
@@ -20,6 +21,7 @@ import {
   openIssueText,
   summarize,
   utcText,
+  type Highlight,
 } from "./dashboard-model.js";
 import { useMobileResource, usePullRefresh } from "./resource.js";
 
@@ -51,7 +53,6 @@ export function drilldown(
     params.set("attention", metric);
   return { kind: "issues", params: params.toString() };
 }
-type Highlight = DashboardIssue & { cause?: "regressed" | "created" };
 function RankedIssues({
   nowMs,
   items,
@@ -78,56 +79,16 @@ function RankedIssues({
       {issues.map((issue) => {
         const project = projects.find((p) => p.slug === issue.project);
         const hidden =
-          project && archive.includes(archiveKey({ ...issue, project }));
-        const label =
-          issue.cause === "regressed"
-            ? "Reopened"
-            : issue.cause === "created"
-              ? "New"
-              : issue.status === "resolved"
-                ? "Resolved"
-                : "Open";
+          !!project && archive.includes(archiveKey({ ...issue, project }));
         return (
-          <li key={issue.id} data-cause={issue.cause}>
-            <button
-              className="sb-quiet"
-              type="button"
-              onClick={() =>
-                navigate({
-                  kind: "detail",
-                  issueId: issue.id,
-                  project: issue.project,
-                  eventId: issue.matchingEventId,
-                })
-              }
-            >
-              <span className="sb-recent-meta">
-                <span>
-                  <b>{label}</b> · <Environment name={issue.environment} />
-                </span>
-                <time dateTime={issue.lastMatchingAt}>
-                  Last received {ageText(issue.lastMatchingAt, nowMs)}
-                </time>
-              </span>
-              <strong>
-                <span className="sb-level" data-level={issue.matchingLevel}>
-                  {issue.matchingLevel}
-                </span>
-                {" · "}
-                {issue.title || "Untitled error"}
-              </strong>
-              <span className="sb-rank-project">
-                <ProjectName compact name={project?.name ?? issue.project} />
-              </span>
-              <span className="sb-recent-meta">
-                <span>
-                  #{issue.id}
-                  {issue.service && " · " + issue.service}
-                  {hidden && " · Hidden here"}
-                </span>
-                <b>{issue.matchingCount}×</b>
-              </span>
-            </button>
+          <li key={issue.id}>
+            <IssueCard
+              issue={issue}
+              projectName={project?.name ?? issue.project}
+              hidden={hidden}
+              nowMs={nowMs}
+              navigate={navigate}
+            />
           </li>
         );
       })}

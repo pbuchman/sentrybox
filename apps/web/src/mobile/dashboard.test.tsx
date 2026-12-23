@@ -9,7 +9,9 @@ import {
 } from "@testing-library/react";
 import { afterEach, expect, it, vi } from "vitest";
 import { parseDashboard, type Dashboard } from "../api/dashboard.js";
+import { createScenario } from "../../test/mobile-ux/scenarios.js";
 import { DashboardScreen } from "./dashboard.js";
+import { DetailScreen } from "./detail.js";
 afterEach(cleanup);
 async function unavailableStatus(): Promise<never> {
   throw new Error("offline");
@@ -189,10 +191,17 @@ it("shows the top priority, expands the others and opens the exact event or the 
   const priority = within(
     await screen.findByRole("region", { name: "Needs attention" }),
   );
-  const card = priority.getByRole("button", {
-    name: /Reopened.*prod.*Sign-in failed.*Project A.*#41.*auth-service/u,
-  });
-  expect(within(card).getByText("fatal")).toBeTruthy();
+  const card = priority.getByRole("button", { name: /#41/u });
+  for (const text of [
+    "fatal",
+    "prod",
+    "Reopened",
+    "Sign-in failed",
+    "Project A",
+    "auth-service",
+  ]) {
+    expect(within(card).getByText(text)).toBeTruthy();
+  }
   expect(card.closest("details")).toBeNull();
   fireEvent.click(card);
   expect(navigate).toHaveBeenCalledWith({
@@ -218,6 +227,108 @@ it("shows the top priority, expands the others and opens the exact event or the 
   expect(query.get("sort")).toEqual("events-desc");
   expect(query.get("window")).toEqual("24h");
   expect(query.get("activity")).toEqual("received");
+});
+
+async function renderRanking(id: string) {
+  const { api, native } = createScenario(id, Date.UTC(2026, 11, 23, 12));
+  const { items } = await api.listProjects(new AbortController().signal);
+  const navigate = vi.fn();
+  render(
+    <DashboardScreen
+      scope={
+        id === "S3"
+          ? { kind: "set", slugs: ["A", "B"] }
+          : { kind: "single", slug: "A" }
+      }
+      projects={items}
+      navigate={navigate}
+      api={api}
+    />,
+  );
+  return { api, native, navigate };
+}
+
+it("cause_does_not_replace_state", async () => {
+  await renderRanking("S3");
+  const priority = within(
+    await screen.findByRole("region", { name: "Needs attention" }),
+  );
+  const reopened = await priority.findByRole("button", { name: /#41/u });
+  expect(within(reopened).getByText("Open")).toBeTruthy();
+  expect(within(reopened).getByText("Reopened")).toBeTruthy();
+
+  const frequent = within(
+    screen.getByRole("region", { name: "Most frequent" }),
+  );
+  const resolved = frequent.getByRole("button", { name: /#44/u });
+  expect(within(resolved).getByText("Resolved")).toBeTruthy();
+  for (const label of ["Open", "New", "Reopened"]) {
+    expect(within(resolved).queryByText(label)).toBeNull();
+  }
+});
+
+it("shows Open and New in the same card", async () => {
+  await renderRanking("S1");
+  const priority = within(
+    await screen.findByRole("region", { name: "Needs attention" }),
+  );
+  const card = await priority.findByRole("button", { name: /#309/u });
+  expect(within(card).getByText("Open")).toBeTruthy();
+  expect(within(card).getByText("New")).toBeTruthy();
+  expect(within(card).getByText("1 occurrence")).toBeTruthy();
+});
+
+it("keeps the project's name and the event's environment distinct", async () => {
+  const { navigate } = await renderRanking("S6-staging");
+  const priority = within(
+    await screen.findByRole("region", { name: "Needs attention" }),
+  );
+  const card = await priority.findByRole("button", { name: /#309/u });
+  expect(within(card).getByText("PROD")).toBeTruthy();
+  expect(within(card).getByText("staging")).toBeTruthy();
+  fireEvent.click(card);
+  expect(navigate).toHaveBeenCalledWith({
+    kind: "detail",
+    project: "A",
+    issueId: 309,
+    eventId: "e309",
+  });
+});
+
+it("exact_occurrence_and_raw_detail", async () => {
+  const { api, native, navigate } = await renderRanking("S6");
+  const priority = within(
+    await screen.findByRole("region", { name: "Needs attention" }),
+  );
+  const card = await priority.findByRole("button", { name: /#309/u });
+  fireEvent.click(card);
+  expect(navigate).toHaveBeenCalledWith({
+    kind: "detail",
+    project: "A",
+    issueId: 309,
+    eventId: "e309",
+  });
+  expect(
+    within(card).getByText("Librus discovery connection failed"),
+  ).toBeTruthy();
+
+  const detail = render(
+    <DetailScreen
+      api={api}
+      target={navigate.mock.calls[0]![0]}
+      filters=""
+      native={native}
+    />,
+  );
+  expect(
+    await detail.findByText(
+      "Librus discovery connection failed — connection failure",
+    ),
+  ).toBeTruthy();
+  expect(await detail.findByText("e309")).toBeTruthy();
+  expect(
+    await api.getIssueEvent(309, "e310", new AbortController().signal),
+  ).toBeTruthy();
 });
 
 it("ignores an earlier project's late dashboard after changing selection", async () => {
