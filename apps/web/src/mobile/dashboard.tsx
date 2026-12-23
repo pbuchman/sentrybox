@@ -239,7 +239,7 @@ export function DashboardScreen({
       : "Recent activity";
   const byFrequency = (
     <button
-      className="sb-quiet"
+      className="sb-quiet sb-dashboard-link"
       type="button"
       onClick={() =>
         navigate(drilldown(scope, board, "events", undefined, "events-desc"))
@@ -250,7 +250,7 @@ export function DashboardScreen({
   );
   const activity = (
     <button
-      className="sb-quiet"
+      className="sb-quiet sb-dashboard-link"
       type="button"
       onClick={() => navigate(drilldown(scope, board, "events"))}
     >
@@ -288,8 +288,10 @@ export function DashboardScreen({
                   navigate(drilldown(scope, board, metric, bucket))
                 }
               >
-                <b>{bucket[metric]}</b>
-                {label}
+                <span>
+                  <b>{bucket[metric]}</b> {label}
+                </span>
+                <Glyph name="next" size={14} />
               </button>
             ))}
           </div>
@@ -332,18 +334,7 @@ export function DashboardScreen({
 
   return (
     <section {...interaction} className="sb-dashboard">
-      <div className="sb-section-heading">
-        <h1>Dashboard</h1>
-        <button
-          type="button"
-          className="sb-quiet sb-icon"
-          aria-label="Refresh"
-          disabled={result.busy}
-          onClick={() => void result.refresh()}
-        >
-          <Glyph name="refresh" />
-        </button>
-      </div>
+      <h1 className="sb-visually-hidden">Dashboard</h1>
       {result.failed && (
         <p role="alert">
           Connection unavailable. Showing data from {utcText(board.asOf)}.
@@ -359,51 +350,59 @@ export function DashboardScreen({
         <p role="status">{ingestText(singleIngestState)}</p>
       )}
       <div className="sb-overview">
-        <div className="sb-period sb-open-period">
+        <div className="sb-open-period">
           <button
             className="sb-open-total"
             type="button"
             onClick={() => navigate(drilldown(scope, board, "open"))}
           >
-            {openIssueText(total.open)} <Glyph name="next" size={14} />
+            <span>{openIssueText(total.open)}</span>
+            <Glyph name="next" size={14} />
           </button>
-          <span className="sb-freshness" role="status">
-            {result.busy ? (
-              "Updating…"
-            ) : result.failed ? null : (
-              <time dateTime={board.asOf}>
-                Updated {ageText(board.asOf, nowMs)}
-              </time>
-            )}
-          </span>
+          <div className="sb-refresh-status">
+            <span className="sb-freshness" role="status">
+              {result.busy ? (
+                "Updating…"
+              ) : result.failed ? null : (
+                <time dateTime={board.asOf}>
+                  Updated {ageText(board.asOf, nowMs)}
+                </time>
+              )}
+            </span>
+            <button
+              type="button"
+              className="sb-quiet sb-icon"
+              aria-label="Refresh"
+              disabled={result.busy}
+              onClick={() => void result.refresh()}
+            >
+              <Glyph name="refresh" />
+            </button>
+          </div>
         </div>
         <div className="sb-daily">
-          <div className="sb-period">
-            <span>Last 24 hours</span>
-          </div>
-          <div className="sb-totals" aria-label="Last 24 hours">
+          <div className="sb-period">Last 24 hours</div>
+          <div className="sb-totals" role="group" aria-label="Last 24 hours">
             {dailyMetrics.map(([metric, label]) => (
               <button
                 type="button"
                 key={metric}
-                data-metric={metric}
-                data-zero={total[metric] === 0}
                 onClick={() => navigate(drilldown(scope, board, metric))}
               >
-                <b>{total[metric]}</b> <span>{label}</span>
+                <span>
+                  <b>{total[metric]}</b> {label}
+                </span>
+                <Glyph name="next" size={14} />
               </button>
             ))}
           </div>
-          <p>New and reopened issues are still open.</p>
         </div>
       </div>
       <section aria-label={priorityHeading}>
         <h2>{priorityHeading}</h2>
         {!!priority?.length && (
           <>
-            <p className="sb-subtle">
-              Showing up to 5 open issues, production first
-            </p>
+            <p className="sb-subtle">Up to 5 open issues · production first</p>
             <RankedIssues {...common} items={priority} />
           </>
         )}
@@ -527,10 +526,11 @@ export function DashboardScreen({
           About these numbers <Glyph name="down" size={16} />
         </summary>
         <p>
-          Open issues count unresolved groups across all time. New and reopened
-          issues are still open. Events count occurrences, including those from
-          resolved issues. Zero events does not establish service health. The
-          previous 24 hours immediately precede the last 24 hours.
+          Open issues count unresolved groups across all time. New and Reopened
+          cover issues that opened or reopened during the last 24 hours and are
+          still open. Events count occurrences, including those from resolved
+          issues. Zero events does not establish service health. The previous 24
+          hours immediately precede the last 24 hours.
         </p>
       </details>
     </section>

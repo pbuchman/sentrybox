@@ -180,6 +180,18 @@ it("all_is_first_scope_row", () => {
   );
 });
 
+it("all_icon_actions_named", () => {
+  showDrawer(undefined, "menu");
+  expect(screen.queryAllByRole("button", { name: "" })).toHaveLength(0);
+  cleanup();
+  showDrawer();
+  expect(screen.queryAllByRole("button", { name: "" })).toHaveLength(0);
+  fireEvent.click(
+    screen.getByRole("button", { name: "Select multiple projects" }),
+  );
+  expect(screen.queryAllByRole("button", { name: "" })).toHaveLength(0);
+});
+
 it("search_and_limits", () => {
   const slugs = Array.from({ length: 21 }, (_, index) => "slug-" + index);
   const names = slugs.map((_, index) => "Item " + index);

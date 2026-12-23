@@ -124,9 +124,11 @@ it("single_keeps_environment_drilldowns", async () => {
   const environments = screen.getByRole("region", { name: "Environments" });
   expect(trend.nextElementSibling).toBe(environments);
   fireEvent.click(within(environments).getByText("Environments"));
-  fireEvent.click(
-    within(environments).getByRole("button", { name: /^A prod Reopened /u }),
-  );
+  const metric = within(environments).getByRole("button", {
+    name: /^A prod Reopened /u,
+  });
+  expect(metric.querySelector('svg[aria-hidden="true"]')).toBeTruthy();
+  fireEvent.click(metric);
   const params = new URLSearchParams(navigate.mock.calls.at(-1)![0].params);
   expect(params.get("environment")).toBe("prod");
   expect(params.get("attention")).toBe("regressed");
@@ -252,6 +254,11 @@ it("shows a network error before loading any totals and retries", async () => {
     />,
   );
   expect(await screen.findByRole("alert")).toBeTruthy();
+  expect(
+    screen
+      .getByRole("heading", { level: 1, name: "Dashboard" })
+      .classList.contains("sb-visually-hidden"),
+  ).toBe(false);
   expect(screen.queryByText(/no matching errors/iu)).toBeNull();
   fireEvent.click(screen.getByRole("button", { name: "Retry" }));
   expect(
@@ -365,6 +372,33 @@ async function renderRanking(id: string, multiple = id === "S3") {
   );
   return { api, native, navigate };
 }
+
+it("dashboard_accessible_heading_and_refresh", async () => {
+  await renderRanking("S1");
+  const refresh = await screen.findByRole("button", { name: "Refresh" });
+  expect(screen.getAllByRole("button", { name: "Refresh" })).toHaveLength(1);
+  expect(screen.getAllByRole("heading", { level: 1 })).toHaveLength(1);
+  expect(
+    screen
+      .getByRole("heading", { level: 1, name: "Dashboard" })
+      .classList.contains("sb-visually-hidden"),
+  ).toBe(true);
+  expect(refresh.parentElement?.textContent).toContain("Updated");
+  expect(refresh.closest(".sb-open-period")?.textContent).toMatch(
+    /open issues?/u,
+  );
+  expect(screen.queryAllByRole("button", { name: "" })).toHaveLength(0);
+  const daily = screen.getByRole("group", { name: "Last 24 hours" });
+  const metrics = within(daily).getAllByRole("button");
+  expect(metrics).toHaveLength(3);
+  for (const metric of metrics) {
+    expect(metric.querySelector('svg[aria-hidden="true"]')).toBeTruthy();
+  }
+  fireEvent.click(screen.getByText("About these numbers"));
+  expect(
+    screen.getByText(/cover issues that opened/u).closest("details")?.open,
+  ).toBe(true);
+});
 
 it("cause_does_not_replace_state", async () => {
   await renderRanking("S3");
@@ -667,7 +701,7 @@ it("all_actions_survive_suppression", async () => {
     await screen.findByRole("region", { name: "New and reopened · last 24h" }),
   );
   expect(
-    priority.getByText("Showing up to 5 open issues, production first"),
+    priority.getByText("Up to 5 open issues · production first"),
   ).toBeTruthy();
   fireEvent.click(priority.getByText("Show 4 more"));
   expect(priority.getAllByRole("button", { name: /#\d+/u })).toHaveLength(5);
@@ -702,7 +736,7 @@ it.each([
   ["S3", [41, 42, 44, 45, 46]],
 ] as const)("shows each ranked group once in %s", async (id, ids) => {
   await renderRanking(id);
-  await screen.findByText("Showing up to 5 open issues, production first");
+  await screen.findByText("Up to 5 open issues · production first");
   screen.queryAllByText(/Show \d+ more/u).forEach((label) => {
     const fold = label.closest("details");
     if (fold && !fold.open) fireEvent.click(label);

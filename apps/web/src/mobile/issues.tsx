@@ -496,6 +496,7 @@ export function IssuesScreen({
                 </b>
                 {locallyHidden(row) ? " · Hidden here" : ""}
               </small>
+              <Glyph name="next" size={16} />
             </button>
           </li>
         ))}

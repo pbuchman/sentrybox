@@ -3,7 +3,10 @@ import { scopeLabel, type Scope } from "../project-scope.js";
 import type { ProjectEntry } from "../api/project-contract.js";
 import { Glyph } from "./glyph.js";
 
-function splitProjectName(name: string): { base: string; suffix: string | null } {
+function splitProjectName(name: string): {
+  base: string;
+  suffix: string | null;
+} {
   const match = /\s+(DEV|PROD)$/iu.exec(name);
   if (!match || match.index === 0) return { base: name, suffix: null };
   return { base: name.slice(0, match.index), suffix: match[1]! };
