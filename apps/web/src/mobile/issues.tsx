@@ -215,19 +215,21 @@ export function IssuesScreen({
   const facetLabel = (field: string, value: string) =>
     field === "service" || field === "release" ? facetText(value) : value;
   const selection = [
-    metric === "received"
-      ? "All activity"
-      : metric === "created"
-        ? "New issues"
-        : metric === "regressed"
-          ? "Regressions"
-          : status === "resolved"
-            ? "Resolved"
-            : status === "all"
-              ? "All issues"
-              : status === "archived"
-                ? "Hidden here"
-                : "Open",
+    metric === "received" && params.get("sort") === "events-desc"
+      ? "All issues by frequency"
+      : metric === "received"
+        ? "All activity"
+        : metric === "created"
+          ? "New issues"
+          : metric === "regressed"
+            ? "Reopened"
+            : status === "resolved"
+              ? "Resolved"
+              : status === "all"
+                ? "All issues"
+                : status === "archived"
+                  ? "Hidden here"
+                  : "Open issues",
     period === "all"
       ? "All time"
       : period === "custom"
@@ -463,14 +465,14 @@ export function IssuesScreen({
                   className="sb-state"
                   data-open={row.status === "unresolved"}
                 >
-                  {row.status === "resolved"
-                    ? "Resolved"
-                    : metric === "created"
-                      ? "New"
-                      : metric === "regressed"
-                        ? "Returned"
-                        : "Open"}
+                  {row.status === "resolved" ? "Resolved" : "Open"}
                 </span>
+                {row.status === "unresolved" && metric === "created" && (
+                  <span>New</span>
+                )}
+                {row.status === "unresolved" && metric === "regressed" && (
+                  <span>Reopened</span>
+                )}
                 <span className="sb-level" data-level={row.matchingLevel}>
                   {row.matchingLevel}
                 </span>

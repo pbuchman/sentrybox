@@ -13,14 +13,20 @@ import type {
 import type { ProjectEntry } from "../api/project-contract.js";
 import { scopeParams, scopeSlugs, type Scope } from "../project-scope.js";
 import type { MobileRoute } from "./navigation.js";
+import {
+  comparisonText,
+  eventPeriodText,
+  openIssueText,
+  summarize,
+} from "./dashboard-model.js";
 import { useMobileResource, usePullRefresh } from "./resource.js";
 
 type Metric = "open" | "created" | "regressed" | "events";
 const metrics: readonly [Metric, string][] = [
-  ["open", "Open groups"],
-  ["created", "New groups"],
-  ["regressed", "Regressions"],
-  ["events", "Occurrences"],
+  ["open", "Open issues"],
+  ["created", "New"],
+  ["regressed", "Reopened"],
+  ["events", "Events"],
 ];
 export function drilldown(
   scope: Scope,
@@ -43,21 +49,6 @@ export function drilldown(
     params.set("attention", metric);
   return { kind: "issues", params: params.toString() };
 }
-function comparison(current: number, rows: readonly DashboardBucket[]) {
-  if (!rows.length || rows.some((row) => row.previousEvents === undefined))
-    return null;
-  const previous = rows.reduce(
-    (sum, row) => sum + (row.previousEvents ?? 0),
-    0,
-  );
-  const delta = current - previous;
-  return previous === 0
-    ? "vs 0"
-    : delta === 0
-      ? "Unchanged"
-      : (delta > 0 ? "+" : "−") + Math.abs(delta) + " vs " + previous;
-}
-
 type Highlight = DashboardIssue & { cause?: "regressed" | "created" };
 function RankedIssues({
   asOf,
@@ -88,7 +79,7 @@ function RankedIssues({
           project && archive.includes(archiveKey({ ...issue, project }));
         const label =
           issue.cause === "regressed"
-            ? "Returned"
+            ? "Reopened"
             : issue.cause === "created"
               ? "New"
               : issue.status === "resolved"
@@ -237,12 +228,7 @@ export function DashboardScreen({
     (project) =>
       scope.kind === "all" || scopeSlugs(scope).includes(project.slug),
   );
-  const total = Object.fromEntries(
-    metrics.map(([key]) => [
-      key,
-      board.rows.reduce((sum, row) => sum + row[key], 0),
-    ]),
-  ) as Record<Metric, number>;
+  const total = summarize(board.rows);
   const max = Math.max(1, ...board.bins);
   const recent = board.recent.map((row): DashboardIssue => ({
     id: row.id,
@@ -262,19 +248,11 @@ export function DashboardScreen({
   const summaries = chosen
     .map((project) => {
       const rows = board.rows.filter((row) => row.project === project.slug);
-      const sum = (metric: Metric) =>
-        rows.reduce((count, row) => count + row[metric], 0);
-      return {
-        project,
-        rows,
-        open: sum("open"),
-        events: sum("events"),
-        returned: sum("regressed"),
-      };
+      return { project, rows, ...summarize(rows) };
     })
     .sort(
       (a, b) =>
-        b.returned - a.returned ||
+        b.regressed - a.regressed ||
         b.open - a.open ||
         b.events - a.events ||
         a.project.name.localeCompare(b.project.name),
@@ -284,9 +262,9 @@ export function DashboardScreen({
     rows,
     open,
     events,
+    previousEvents,
   }: (typeof summaries)[number]) => {
     const state = states.get(project.slug);
-    const change = comparison(events, rows);
     return (
       <details className="sb-project-summary" key={project.id}>
         <summary>
@@ -295,8 +273,10 @@ export function DashboardScreen({
               <ProjectName compact name={project.name} />
             </strong>
             <span className="sb-project-numbers">
-              <b>{open} open</b> · {events} {events === 1 ? "event" : "events"}{" "}
-              {change && <span>({change})</span>}
+              <b>{openIssueText(open)}</b> · {eventPeriodText(events)}
+            </span>
+            <span className="sb-project-numbers">
+              {comparisonText(previousEvents)}
             </span>
             {state && (
               <span className="sb-project-numbers">
@@ -328,7 +308,7 @@ export function DashboardScreen({
                   }
                 >
                   <b>{bucket[metric]}</b>
-                  {labels[metric]}
+                  {label}
                 </button>
               ))}
             </div>
@@ -337,13 +317,7 @@ export function DashboardScreen({
       </details>
     );
   };
-  const labels = {
-    created: "New",
-    regressed: "Returned",
-    open: "Open",
-    events: "Events",
-  };
-  const ordered = ["created", "regressed", "open"] as const;
+  const dailyMetrics = metrics.filter(([metric]) => metric !== "open");
   const time = (stamp: string) => stamp.slice(11, 16);
   return (
     <section {...interaction} className="sb-dashboard">
@@ -370,28 +344,36 @@ export function DashboardScreen({
         <p role="alert">SentryBox is not accepting new events.</p>
       ) : null}
       <div className="sb-overview">
-        <div className="sb-period">
-          <span>Last 24 hours</span>
+        <div className="sb-period sb-open-period">
+          <button
+            className="sb-open-total"
+            type="button"
+            onClick={() => navigate(drilldown(scope, board, "open"))}
+          >
+            {openIssueText(total.open)} <Glyph name="next" size={14} />
+          </button>
           <time dateTime={board.asOf}>
             {result.busy ? "Updating…" : time(board.asOf) + " UTC"}
           </time>
         </div>
-        <div className="sb-totals" aria-label="Scope totals">
-          {ordered.map((metric) => (
-            <button
-              type="button"
-              key={metric}
-              data-metric={metric}
-              data-zero={total[metric] === 0}
-              onClick={() => navigate(drilldown(scope, board, metric))}
-            >
-              <b>{total[metric]}</b>{" "}
-              <span>
-                {metric === "open" ? "Open now" : labels[metric]}
-                <Glyph name="next" size={14} />
-              </span>
-            </button>
-          ))}
+        <div className="sb-daily">
+          <div className="sb-period">
+            <span>Last 24 hours</span>
+          </div>
+          <div className="sb-totals" aria-label="Last 24 hours">
+            {dailyMetrics.map(([metric, label]) => (
+              <button
+                type="button"
+                key={metric}
+                data-metric={metric}
+                data-zero={total[metric] === 0}
+                onClick={() => navigate(drilldown(scope, board, metric))}
+              >
+                <b>{total[metric]}</b> <span>{label}</span>
+              </button>
+            ))}
+          </div>
+          <p>New and reopened issues are still open.</p>
         </div>
       </div>
       <section aria-label="Needs attention">
@@ -399,7 +381,7 @@ export function DashboardScreen({
         <RankedIssues
           {...common}
           items={board.priority}
-          empty="No new or returned groups still open."
+          empty="No new or reopened issues still open."
         />
       </section>
       <section aria-label="Projects">
@@ -433,7 +415,7 @@ export function DashboardScreen({
               )
             }
           >
-            All by count <Glyph name="next" size={16} />
+            All issues by frequency <Glyph name="next" size={16} />
           </button>
         </div>
         <RankedIssues
@@ -444,20 +426,14 @@ export function DashboardScreen({
       </section>
       <section aria-label="Event trend">
         <h2>Event trend</h2>
-        <p className="sb-compare-period">Last 24 hours vs previous 24 hours</p>
         <button
           type="button"
           className="sb-quiet sb-event-trend"
           onClick={() => navigate(drilldown(scope, board, "events"))}
         >
           <span className="sb-trend-heading">
-            <b>
-              {total.events} {total.events === 1 ? "event" : "events"}
-            </b>
-            <span>
-              {comparison(total.events, board.rows) ??
-                "No comparison available"}
-            </span>
+            <b>{eventPeriodText(total.events)}</b>{" "}
+            <span>{comparisonText(total.previousEvents)}</span>
             <Glyph name="next" size={16} />
           </span>
           <span
@@ -500,11 +476,12 @@ export function DashboardScreen({
           About these numbers <Glyph name="down" size={16} />
         </summary>
         <p>
-          Open counts unresolved groups across all time. New and returned groups
-          are still open. Events include resolved groups. No events does not
-          prove a service is healthy. Counts compare events received in the last
-          24 hours with the previous 24 hours. Priority shows up to five new or
-          returned groups, production first, then returns, then volume.
+          Open issues count unresolved groups across all time. New and reopened
+          issues are still open. Events count occurrences, including those from
+          resolved issues. Zero events does not establish service health. The
+          previous 24 hours immediately precede the last 24 hours. Priority
+          shows up to five new or reopened issues, ordered by production
+          environment, reopening, then event count.
         </p>
         <p>Through {board.asOf.replace("T", " ").slice(0, 16)} UTC</p>
       </details>

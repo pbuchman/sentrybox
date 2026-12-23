@@ -1,8 +1,39 @@
+.sb-dashboard .sb-overview {
+  padding: 0.2rem 0.85rem 0.6rem;
+}
+.sb-dashboard .sb-open-period {
+  gap: 0;
+}
+.sb-dashboard .sb-open-total {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.3rem;
+  font-size: 1.15rem;
+  font-weight: 700;
+  overflow-wrap: anywhere;
+  padding-inline: 0 0.3rem;
+}
+.sb-dashboard .sb-daily {
+  padding-top: 0.4rem;
+  border-top: 1px solid #ffffff60;
+}
+.sb-dashboard .sb-daily p {
+  margin: 0.15rem 0 0;
+  color: #c3dbe4;
+  font-size: 0.815rem;
+}
 .sb-dashboard .sb-totals {
-  margin-bottom: 0.25rem;
+  margin-block: 0.2rem 0;
+}
+.sb-dashboard .sb-totals button {
+  overflow-wrap: anywhere;
+}
+.sb-dashboard .sb-totals span {
+  margin-top: 0;
 }
 .sb-dashboard .sb-totals b {
   font-variant-numeric: tabular-nums;
+  font-size: clamp(1.3rem, 5.5vw, 1.7rem);
 }
 .sb-dashboard .sb-period,
 .sb-dashboard .sb-recent-meta,
@@ -116,18 +147,13 @@
   background: var(--sb-accent);
 }
 @media (max-width: 23rem) {
-  .sb-dashboard .sb-totals span svg {
-    display: none;
+  .sb-dashboard .sb-open-total svg {
+    flex: none;
   }
 }
 .sb-dashboard details[open] > summary .sb-more,
 .sb-dashboard details:not([open]) > summary .sb-less {
   display: none;
-}
-.sb-dashboard .sb-compare-period {
-  margin: -0.35rem 0 0.6rem;
-  color: var(--sb-subtle);
-  font-size: 0.875rem;
 }
 .sb-dashboard summary > span {
   min-width: 0;

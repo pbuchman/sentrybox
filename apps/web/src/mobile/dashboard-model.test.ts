@@ -1,0 +1,36 @@
+import { expect, it } from "vitest";
+import { createScenario } from "../../test/mobile-ux/scenarios.js";
+import { comparisonText, summarize } from "./dashboard-model.js";
+
+it("open_is_all_time_events_are_occurrences", async () => {
+  const b = await createScenario(
+    "S3",
+    Date.UTC(2026, 11, 23, 12),
+  ).api.getDashboard(
+    new URLSearchParams("scope=set&project=A&project=B"),
+    new AbortController().signal,
+  );
+  expect(summarize(b.rows)).toMatchObject({
+    open: 3,
+    created: 1,
+    regressed: 1,
+    events: 14,
+  });
+  expect(b.recent).toHaveLength(5);
+  expect(summarize([]).previousEvents).toBeNull();
+  const [first, ...rest] = b.rows;
+  const legacy = { ...first! };
+  delete legacy.previousEvents;
+  expect(summarize([legacy, ...rest]).previousEvents).toBeNull();
+  expect(
+    summarize([{ ...legacy, events: 12345, previousEvents: 0 }]),
+  ).toMatchObject({
+    events: 12345,
+    previousEvents: 0,
+  });
+});
+
+it("comparison_distinguishes_zero_from_missing", () => {
+  expect(comparisonText(0)).toBe("0 in previous 24h");
+  expect(comparisonText(null)).toBe("Previous 24h unavailable");
+});

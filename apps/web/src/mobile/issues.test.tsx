@@ -1,12 +1,20 @@
 // @vitest-environment jsdom
-import { fireEvent, render, screen, waitFor } from "@testing-library/react";
-import { expect, it, vi } from "vitest";
+import {
+  cleanup,
+  fireEvent,
+  render,
+  screen,
+  waitFor,
+} from "@testing-library/react";
+import { afterEach, expect, it, vi } from "vitest";
 import { useState } from "react";
 import type { IssuePage, OperatorRow } from "../api/operator-contract.js";
 import { createLibraryPort, type Library } from "../api/library.js";
 import { operatorParams, viewParams } from "../issue-query.js";
 import { IssuesScreen } from "./issues.js";
 import type { MobileRoute } from "./navigation.js";
+
+afterEach(cleanup);
 
 const asOf = "2026-12-22T12:00:00.000Z";
 const flags =
@@ -76,7 +84,8 @@ it("SB-R01 preserves the exact regression selection across Apply, save and a sec
   }
   render(<Harness />);
   expect(await screen.findByText("Matching regression")).toBeTruthy();
-  expect(screen.getByText("Returned")).toBeTruthy();
+  expect(screen.getByText("Reopened")).toBeTruthy();
+  expect(screen.getByText("Open")).toBeTruthy();
   expect(screen.getByText("prod", { selector: ".sb-production" })).toBeTruthy();
   expect(screen.queryByText("Unrelated open group")).toBeNull();
   fireEvent.click(screen.getByText("Save this view"));
@@ -87,6 +96,7 @@ it("SB-R01 preserves the exact regression selection across Apply, save and a sec
   await waitFor(() => expect(writes).toHaveBeenCalledTimes(1));
   const onWeb = await web.loadLibrary();
   const applied = operatorParams(new URLSearchParams(onWeb.views[0]!.params));
+  expect(applied.get("attention")).toBe("regressed");
   const secondRows = (await list(applied)).items.map((item) => item.id);
   expect(screen.queryByLabelText("Search")).toBeNull();
   fireEvent.click(screen.getByRole("button", { name: "Filters" }));
@@ -104,7 +114,7 @@ it("SB-R01 preserves the exact regression selection across Apply, save and a sec
   );
   expect(screen.queryByLabelText("Search")).toBeNull();
   expect(
-    screen.getByText("Regressions · Last 24h · prod · matching"),
+    screen.getByText("Reopened · Last 24h · prod · matching"),
   ).toBeTruthy();
   expect({
     secondRows,
@@ -136,4 +146,63 @@ it("round-trips received activity and open counter without adding rollout-only f
   expect(operatorParams(viewParams(open, false)).get("status")).toBe(
     "unresolved",
   );
+});
+
+it("labels pinned open and frequency lists with their windows", async () => {
+  const resolved = {
+    ...row(43, "Resolved in this window"),
+    status: "resolved",
+  } as const;
+  const operatorIssues = vi.fn(async (query: URLSearchParams) => {
+    const page = await list(query);
+    return {
+      ...page,
+      items:
+        query.get("activity") === "received"
+          ? [resolved, ...page.items]
+          : page.items,
+    };
+  });
+  const replace = vi.fn<(route: MobileRoute) => void>();
+  const display = (query: string, pin = true) => (
+    <IssuesScreen
+      api={{ operatorIssues }}
+      params={
+        new URLSearchParams(
+          pin ? query + "&asOf=" + encodeURIComponent(asOf) : query,
+        )
+      }
+      online={true}
+      navigate={vi.fn()}
+      replace={replace}
+      activateViews={vi.fn()}
+      views={[]}
+    />
+  );
+  const { rerender } = render(
+    display("project=A&window=all&status=unresolved&dashboardOpen=1"),
+  );
+  expect(await screen.findByText("Matching regression")).toBeTruthy();
+  expect(screen.getByText("Open issues · All time")).toBeTruthy();
+  rerender(
+    display(
+      "project=A&window=24h&status=all&activity=received&sort=events-desc",
+    ),
+  );
+  expect(await screen.findByText("Resolved in this window")).toBeTruthy();
+  expect(screen.getByText("All issues by frequency · Last 24h")).toBeTruthy();
+  expect(operatorIssues.mock.calls.at(-1)?.[0].get("sort")).toBe("events-desc");
+  expect(operatorIssues.mock.calls.at(-1)?.[0].get("asOf")).toBe(asOf);
+  fireEvent.click(
+    screen.getByRole("button", { name: "Leave dashboard filter" }),
+  );
+  const cleared = replace.mock.calls.at(-1)?.[0];
+  expect(cleared?.kind).toBe("issues");
+  if (cleared?.kind !== "issues") throw new Error("Missing issues route");
+  const params = new URLSearchParams(cleared.params);
+  expect(params.get("status")).toBe("unresolved");
+  expect(params.get("sort")).toBe("events-desc");
+  rerender(display(params.toString(), false));
+  expect(await screen.findByText("Open issues · All time")).toBeTruthy();
+  expect(screen.queryByText(/All issues by frequency/u)).toBeNull();
 });

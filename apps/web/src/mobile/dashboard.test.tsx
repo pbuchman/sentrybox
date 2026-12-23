@@ -79,7 +79,7 @@ it("home_opens_exact_scope", async () => {
   );
   fireEvent.click(await screen.findByText("Project A"));
   fireEvent.click(
-    await screen.findByRole("button", { name: "A prod Regressions 1" }),
+    await screen.findByRole("button", { name: "A prod Reopened 1" }),
   );
   const route = navigate.mock.calls[0]![0];
   expect(route.kind).toBe("issues");
@@ -90,13 +90,22 @@ it("home_opens_exact_scope", async () => {
   expect(params.get("asOf")).toBe(board.asOf);
   for (const [name, key, value] of [
     ["1 New", "attention", "created"],
-    ["1 Returned", "attention", "regressed"],
-    ["2 Open now", "dashboardOpen", "1"],
-    ["Activity", "activity", "received"],
+    ["1 Reopened", "attention", "regressed"],
+    ["2 open issues", "dashboardOpen", "1"],
+    ["4 Events", "activity", "received"],
+    [/4 events in last 24h Previous 24h unavailable/u, "activity", "received"],
+    ["All issues by frequency", "sort", "events-desc"],
   ] as const) {
     fireEvent.click(screen.getByRole("button", { name }));
     const drill = new URLSearchParams(navigate.mock.calls.at(-1)![0].params);
     expect(drill.get(key)).toBe(value);
+    expect(drill.get("status")).toBe(
+      key === "activity" || key === "sort" ? "all" : "unresolved",
+    );
+    expect(drill.get("attention")).toBe(key === "attention" ? value : null);
+    expect(drill.get("activity")).toBe(
+      key === "activity" || key === "sort" ? "received" : null,
+    );
     expect(drill.get("asOf")).toBe(board.asOf);
     expect(drill.get("scope")).toBe("all");
     expect(drill.get("window")).toBe(key === "dashboardOpen" ? "all" : "24h");
@@ -171,7 +180,7 @@ it("shows the top priority, expands the others and opens the exact event or the 
     await screen.findByRole("region", { name: "Needs attention" }),
   );
   const card = priority.getByRole("button", {
-    name: /Returned.*prod.*Sign-in failed.*Project A.*#41.*auth-service/u,
+    name: /Reopened.*prod.*Sign-in failed.*Project A.*#41.*auth-service/u,
   });
   expect(within(card).getByText("fatal")).toBeTruthy();
   expect(card.closest("details")).toBeNull();
@@ -188,9 +197,11 @@ it("shows the top priority, expands the others and opens the exact event or the 
   expect(fold?.open).toBe(true);
   const trend = screen.getByRole("region", { name: "Event trend" });
   expect(trend.textContent).toContain("4 events");
-  expect(trend.textContent).toContain("vs 0");
+  expect(trend.textContent).toContain("0 in previous 24h");
   expect(trend.textContent).not.toContain("%");
-  fireEvent.click(screen.getByRole("button", { name: "All by count" }));
+  fireEvent.click(
+    screen.getByRole("button", { name: "All issues by frequency" }),
+  );
   const query = new URLSearchParams(navigate.mock.calls.at(-1)![0].params);
   expect(query.getAll("project")).toEqual(["A", "B"]);
   expect(query.get("asOf")).toEqual(board.asOf);
@@ -236,7 +247,7 @@ it("ignores an earlier project's late dashboard after changing selection", async
   expect(screen.queryByText(/Sign-in failed/u)).toBeNull();
   expect(
     screen.getByRole("region", { name: "Event trend" }).textContent,
-  ).toContain("1 event");
+  ).toContain("1 event in last 24h");
 });
 
 it("accepts legacy responses but rejects incomplete or cross-scope rankings", () => {
