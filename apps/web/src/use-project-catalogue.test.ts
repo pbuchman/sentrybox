@@ -181,3 +181,22 @@ it("T08.2 ignores equal catalogue polls and reads again when membership changes"
   expect(result.current).toBeUndefined();
   expect(countsFor).toHaveBeenCalledTimes(2);
 });
+
+it("reading_tracks_current_request_only", async () => {
+  const first = Promise.withResolvers<ProjectCatalogue>();
+  const second = Promise.withResolvers<ProjectCatalogue>();
+  const initialApi = { ...api, listProjects: vi.fn(() => first.promise) };
+  const nextApi = { ...api, listProjects: vi.fn(() => second.promise) };
+  const { result, rerender } = renderHook(
+    (source) => useProjectCatalogue(source, 0),
+    { initialProps: initialApi },
+  );
+  expect(result.current.reading).toBe(true);
+  rerender(nextApi);
+  expect(initialApi.listProjects.mock.calls).toHaveLength(1);
+  await act(async () => first.resolve(oldValue));
+  expect(result.current.reading).toBe(true);
+  await act(async () => second.reject(new Error("Unavailable")));
+  expect(result.current.reading).toBe(false);
+  expect(result.current.unavailable).toBe(true);
+});

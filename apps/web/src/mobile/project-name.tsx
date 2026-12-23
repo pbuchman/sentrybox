@@ -1,6 +1,16 @@
+import type { MouseEvent } from "react";
 import { scopeLabel, type Scope } from "../project-scope.js";
 import type { ProjectEntry } from "../api/project-contract.js";
 import { Glyph } from "./glyph.js";
+
+function splitProjectName(name: string): {
+  base: string;
+  suffix: string | null;
+} {
+  const match = /\s+(DEV|PROD)$/iu.exec(name);
+  if (!match || match.index === 0) return { base: name, suffix: null };
+  return { base: name.slice(0, match.index), suffix: match[1]! };
+}
 
 export function ProjectName({
   name,
@@ -11,23 +21,17 @@ export function ProjectName({
   disabled?: boolean;
   compact?: boolean;
 }) {
-  // Keep the distinguishing suffix in view when several names share a prefix.
-  const separator = Math.max(
-    ...[" · ", " / ", " - ", " — "].map((part) => name.lastIndexOf(part)),
-  );
-  const split = separator > 0 && separator + 3 < name.length;
-  let start = split ? separator + 3 : 0;
-  if (compact && !split && name.length > 18) {
-    const chars = Array.from(name);
-    const middle = chars.slice(0, Math.ceil(chars.length / 2)).join("").length;
-    const space = name.indexOf(" ", middle);
-    start = space > 0 && space < name.length - 5 ? space + 1 : middle;
-  }
+  const { base, suffix } = splitProjectName(name);
   return (
     <span className="sb-project-name" data-compact={compact || undefined}>
-      {start > 0 && <small>{name.slice(0, start)}</small>}
-      <span className="sb-project-tail">
-        <bdi>{name.slice(start)}</bdi>
+      <span>
+        <bdi>{base}</bdi>
+        {suffix && (
+          <>
+            {" "}
+            <bdi className="sb-project-suffix">{suffix}</bdi>
+          </>
+        )}
       </span>
       {disabled && <small>Disabled · read only</small>}
     </span>
@@ -41,7 +45,7 @@ export function ScopeButton({
 }: {
   scope: Scope | null;
   items: readonly ProjectEntry[];
-  open(): void;
+  open(event: MouseEvent<HTMLButtonElement>): void;
 }) {
   const name = !scope
     ? "Choose projects"

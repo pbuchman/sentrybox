@@ -39,6 +39,7 @@ import type { MobileRoute, ReturnPoint } from "./navigation.js";
 import type { ProjectEntry } from "../api/project-contract.js";
 
 const home: MobileRoute = { kind: "dashboard" };
+export type Panel = "menu" | "projects" | "menu-projects" | null;
 type Theme = "system" | "light" | "dark";
 function themeFor(key: string): Theme {
   try {
@@ -71,13 +72,15 @@ export function MobileShell(
   const [archive, setArchive] = useState(() => readAndroidArchive(account));
   const [theme, setTheme] = useState(() => themeFor(themeKey));
   const [device, setDevice] = useState(() => readScope(account));
-  const [drawer, setDrawer] = useState(false);
+  const [panel, setPanel] = useState<Panel>(null);
   const [route, setRoute] = useState<MobileRoute>(home);
   const [message, setMessage] = useState("");
   const [confirmAll, setConfirmAll] = useState(false);
   const trail = useRef<ReturnPoint[]>([]);
   const restore = useRef(0);
+  const header = useRef<HTMLElement>(null);
   const menu = useRef<HTMLButtonElement>(null);
+  const opener = useRef<HTMLButtonElement | null>(null);
   const catalogue = useProjectCatalogue(api, 0);
   const library = useOperatorLibrary(props.library);
   const items = catalogue.items ?? [];
@@ -114,7 +117,7 @@ export function MobileShell(
       setMessage("This device could not save the selection.");
     else setMessage("");
     setDevice(next);
-    setDrawer(false);
+    closeDrawer();
     trail.current = [];
     restore.current = 0;
     setRoute({ ...home });
@@ -125,7 +128,7 @@ export function MobileShell(
       scroll: window.scrollY,
     });
     restore.current = 0;
-    setDrawer(false);
+    closeDrawer();
     setRoute(next);
   }
   const alerts = usePendingAlert(props.native, props.request, navigate, online);
@@ -133,13 +136,45 @@ export function MobileShell(
     restore.current = 0;
     setRoute(next);
   }
+  function openPanel(next: "menu" | "projects", trigger: HTMLButtonElement) {
+    opener.current = trigger;
+    setPanel(next);
+  }
   function closeDrawer() {
-    setDrawer(false);
-    menu.current?.focus();
+    setPanel(null);
+  }
+  useLayoutEffect(() => {
+    const element = header.current;
+    if (!element) return;
+    // Keep at least two thirds of the viewport free for scrolling content.
+    const update = () => {
+      element.toggleAttribute(
+        "data-tall",
+        element.getBoundingClientRect().height > window.innerHeight / 3,
+      );
+    };
+    update();
+    const observer =
+      typeof ResizeObserver === "undefined" ? null : new ResizeObserver(update);
+    observer?.observe(element, { box: "border-box" });
+    window.addEventListener("resize", update);
+    return () => {
+      observer?.disconnect();
+      window.removeEventListener("resize", update);
+    };
+  }, []);
+  useLayoutEffect(() => {
+    if (panel !== null || !opener.current) return;
+    const trigger = opener.current.isConnected ? opener.current : menu.current;
+    trigger?.focus();
+    opener.current = null;
+  }, [panel]);
+  function backPanel() {
+    setPanel(panel === "menu-projects" ? "menu" : null);
   }
   function back() {
-    if (drawer) {
-      closeDrawer();
+    if (panel !== null) {
+      backPanel();
       return;
     }
     const previous = trail.current.pop();
@@ -173,6 +208,17 @@ export function MobileShell(
   }, [theme]);
   const canEditLibrary =
     online && library.ready && !library.busy && !library.draft;
+  const refreshingProjects = catalogue.reading || library.reading;
+  const refreshProjectsDisabled =
+    refreshingProjects || library.busy || Boolean(library.draft) || !online;
+  const refreshProjectsError =
+    [
+      catalogue.unavailable &&
+        "Projects are unavailable. Refresh to try again.",
+      !library.draft && library.problem,
+    ]
+      .filter(Boolean)
+      .join(" ") || null;
   function setHidden(row: ArchiveIssue, hidden: boolean) {
     const observed = pruneArchive(archive, [row]);
     const key = archiveKey(row);
@@ -193,7 +239,7 @@ export function MobileShell(
   }
   return (
     <div className="sb-mobile sb-shell">
-      <header className="sb-top">
+      <header ref={header} className="sb-top">
         {route.kind !== "dashboard" && (
           <button
             type="button"
@@ -209,7 +255,8 @@ export function MobileShell(
           ref={menu}
           type="button"
           aria-label="Open menu"
-          onClick={() => setDrawer(true)}
+          aria-haspopup="dialog"
+          onClick={(event) => openPanel("menu", event.currentTarget)}
         >
           <Glyph name="menu" />
         </button>
@@ -220,7 +267,7 @@ export function MobileShell(
           <ScopeButton
             scope={available ? scope : null}
             items={items}
-            open={() => setDrawer(true)}
+            open={(event) => openPanel("projects", event.currentTarget)}
           />
         )}
       </header>
@@ -429,16 +476,29 @@ export function MobileShell(
             })}
           </section>
         ) : catalogue.items === null ? (
-          <p role="status">
-            {catalogue.unavailable
-              ? "Projects unavailable. Open the menu to retry."
-              : "Checking projects…"}
-          </p>
+          catalogue.unavailable ? (
+            <div role="status">
+              <p>Projects unavailable.</p>
+              <button
+                type="button"
+                onClick={(event) => openPanel("projects", event.currentTarget)}
+              >
+                Choose projects
+              </button>
+            </div>
+          ) : (
+            <p role="status">Checking projects…</p>
+          )
         ) : !scope || !available ? (
-          <p role="alert">
-            The saved project selection is unavailable. Reopen the menu and
-            choose a scope.
-          </p>
+          <div>
+            <p role="alert">The project selection is unavailable.</p>
+            <button
+              type="button"
+              onClick={(event) => openPanel("projects", event.currentTarget)}
+            >
+              Choose projects
+            </button>
+          </div>
         ) : route.kind === "dashboard" ? (
           <DashboardScreen
             api={api}
@@ -504,14 +564,18 @@ export function MobileShell(
           />
         ) : null}
       </main>
-      {drawer && (
+      {panel !== null && (
         <Drawer
+          panel={panel}
+          activeScope={scope}
+          openProjects={() => setPanel("menu-projects")}
+          back={backPanel}
           currentRoute={route.kind}
           device={device}
           projects={items}
           email={profile.email}
           favourites={library.library.favourites}
-          canFavourite={!!canEditLibrary}
+          canFavourite={canEditLibrary && !refreshingProjects}
           favourite={(slug) =>
             library.edit({
               favourites: library.library.favourites.includes(slug)
@@ -522,7 +586,11 @@ export function MobileShell(
           place={select}
           navigate={navigate}
           close={closeDrawer}
+          refreshing={refreshingProjects}
+          refreshError={refreshProjectsError}
+          refreshDisabled={refreshProjectsDisabled}
           refresh={() => {
+            if (refreshProjectsDisabled) return;
             catalogue.retry();
             void library.refresh();
           }}

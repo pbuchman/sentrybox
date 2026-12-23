@@ -78,6 +78,7 @@ export function useProjectCatalogue(
     value: ProjectCatalogue | null;
     unavailable: boolean;
   }>({ api, value: null, unavailable: false });
+  const [readingApi, setReadingApi] = useState<OperatorApi | null>(null);
   const revision = useRef(0);
   const requestRefresh = useRef<() => void>(() => undefined);
 
@@ -99,6 +100,7 @@ export function useProjectCatalogue(
       if (!mounted || !visible() || flight !== undefined) return;
       const controller = new AbortController();
       flight = controller;
+      setReadingApi(api);
       queued = false;
       const readingRevision = revision.current;
       const timeout = setTimeout(() => controller.abort(), READ_DEADLINE_MS);
@@ -135,6 +137,7 @@ export function useProjectCatalogue(
       } finally {
         clearTimeout(timeout);
         flight = undefined;
+        if (mounted) setReadingApi(null);
         if (queued || pollMs) schedule(queued ? 0 : delay);
       }
     }
@@ -149,6 +152,7 @@ export function useProjectCatalogue(
       else {
         clearTimeout(timer);
         flight?.abort();
+        setReadingApi(null);
       }
     }
     requestRefresh.current = refresh;
@@ -192,6 +196,7 @@ export function useProjectCatalogue(
       !snapshot.unavailable &&
       snapshot.value?.canCreate === true,
     unavailable: snapshot.api === api && snapshot.unavailable,
+    reading: readingApi === api,
     mergeCreated,
     retry,
   };
