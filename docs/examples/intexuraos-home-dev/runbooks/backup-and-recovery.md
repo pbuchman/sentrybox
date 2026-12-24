@@ -2,12 +2,16 @@
 
 ## Current Home Dev state
 
-Home Dev has no configured external backup target, external backup mount, or
-backup transport. The daily job re-applies the 23-day retention profile to
+The Home Dev scripts provide no external backup target, external backup mount
+or backup transport. Check any separately managed service independently.
+The daily job re-applies the 23-day retention profile to
 `predeploy.sqlite` under the deployment lock. It exits zero when the local
 scrub succeeds and records the external backup posture as `disabled_degraded`.
 
-Inspect the explicit degraded state:
+The scrub does not capture newer live writes. Report the original capture
+time separately from the latest scrub and restore validation.
+
+When authorized, run the scrub and inspect the degraded state:
 
 ```bash
 sudo systemctl start sentrybox-backup.service
@@ -32,10 +36,15 @@ source. Revalidate it with the intended image before restarting.
 
 The server checks Workspace membership at login. A departing member's
 existing session may remain valid for seven idle days or thirty days from
-issue. For immediate removal, restrict private ingress, complete Workspace
-offboarding and invalidate **all** operator sessions from an authorized
-host shell. Use the reviewed checkout on stdin and the running container's
-runtime UID. This command consumes no token or cookie argument.
+issue. For immediate removal, isolate all enabled operator access paths,
+including the [optional Internet operator](network-exposure.md#optional-internet-operator).
+Keep SDK intake separate. Complete Workspace offboarding. Under isolation
+let outstanding login transactions and mobile exchange codes expire (allow
+ten minutes) or clear them with a controlled runtime restart.
+
+Invalidate **all** browser and native sessions from an authorized host shell.
+Use the reviewed checkout on stdin and the running container's runtime UID.
+This command consumes no token or cookie argument.
 
 ```bash
 sudo docker compose \
@@ -45,10 +54,10 @@ sudo docker compose \
   < scripts/admin/revoke-sessions.mjs
 ```
 
-Require a successful command and 401 from a previously signed-in browser
-on an API request. Let outstanding login transactions expire (ten minutes)
-under isolation or clear them with a controlled runtime restart. Verify a
-removed account cannot sign in again before reopening access. Revoke
+Require a successful command. Over a restricted verification path,
+confirm that previously valid browser and native sessions
+receive `401` on authenticated API reads. Verify the removed account cannot
+sign in again before reopening either operator surface. Revoke
 compromised machine credentials [individually](network-exposure.md#issue-rotate-and-revoke).
 
 The event backup mounts only the data directory and backup staging.

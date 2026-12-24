@@ -7,7 +7,7 @@ network.
 | Surface | Address | Allowed operations |
 | --- | --- | --- |
 | Public ingest | `https://errors.intexuraos.cloud` | `POST` and `OPTIONS /api/{numericProjectId}/envelope/`, `GET /health/live` |
-| Optional Internet operator | `https://sentrybox.intexuraos.cloud` | Workspace sign-in, console, human API, native session and signed Preview updates |
+| Optional Internet operator | `https://sentrybox.intexuraos.cloud` | Workspace sign-in, console, human API, native sessions and legacy Preview routes |
 | Private application | Runtime `ERROR_HUB_PRIVATE_ORIGIN` on Tailscale HTTPS port `8443` | Google sign-in, UI, private API, exports, authenticated readiness and metrics |
 | Worker | Private TLS relay to Tailscale Serve on port `18442` | Authenticated project-scoped API reads and worker health |
 | Deployment callback | `https://errors-deploy.intexuraos.cloud` | `POST /github/workflow-run` only |
@@ -57,9 +57,10 @@ remain on their existing listeners. Do not change `ERROR_HUB_PRIVATE_ORIGIN`.
 5. Confirm the anonymous and authenticated acceptance checks over Wi-Fi and
    mobile data without VPN. Check Workspace rejection outside the domain,
    session revocation, project filters, an export on test data, push links,
-   private service probes and SDK delivery. If Preview is enabled separately,
-   its index must match the new HTTPS origin exactly. A catalog targeting
-   one origin is deliberately unavailable from the other.
+   private service probes and SDK delivery. If the legacy operator-hosted
+   Preview index is enabled, it must match the serving HTTPS origin exactly.
+   Current Android clients read the independent
+   [GitHub Pages catalog](../../../android.md#install-and-update).
 
 To withdraw access, disable the new tunnel hostname first, remove its Caddy
 fragment, validate and reload, then remove the runtime flag and recreate via
@@ -135,7 +136,9 @@ credential cannot read issues. Keep operator and worker credentials separate.
 
 The provision-only `manage-ingest-key.mjs create-project` CLI cannot sign in
 to Google. Use the signed-in dashboard with its separate grant for staging.
-For production use the [authorized host procedure](onboard-application.md#provision-one-explicitly-approved-production-backend).
+For API-managed production projects, use the [production API grant](protected-control.md#production-api-grant)
+with an authorized Google session. For an explicitly approved local reservation,
+use the [separate host procedure](onboard-application.md#provision-one-explicitly-approved-production-backend).
 Never share a session, combine machine grants or forward Code Agent credentials
 to SentryBox.
 

@@ -3,7 +3,7 @@
 ## Add a backend project without restarting
 
 When the operator has enabled project creation, choose **New project** in the
-private dashboard. Enter the display name and lowercase slug, then authorize
+signed-in dashboard. Enter the display name and lowercase slug, then authorize
 with the separately granted project provision token. Copy the ingestion URL and
 DSN into the intended client’s protected configuration. The project is listed
 before its first event. Configure the client with the returned DSN and
@@ -27,8 +27,9 @@ Cloudflare changes.
 
 On the explicit local profile an approved CLI or API client can also use
 the following provision-only bearer flow. Home Dev requires a Google
-session, same-origin CSRF protection and a separate provisioning grant.
-Use the dashboard there. Never substitute a probe or skill token.
+session, same-origin CSRF protection and a separate provisioning grant for
+API creation. Use the dashboard there for staging. Never substitute a probe
+or skill token.
 
 ```bash
 node scripts/admin/manage-ingest-key.mjs create-project \
@@ -55,8 +56,10 @@ not part of project creation. Do not bypass it by seeding a populated database.
 ### Two environments through the private API
 
 The CLI example below requires an isolated local profile with production
-API support. On Home Dev use the reviewed host production procedure.
-The CLI alone cannot establish a Google session. It sends
+API support. On Home Dev, follow the [production API grant](protected-control.md#production-api-grant)
+with an authorized Google session for API creation. The
+[host production procedure](#provision-one-explicitly-approved-production-backend)
+has separate authority. The CLI alone cannot establish a Google session. It sends
 `POST /api/projects` to the private operator origin. The dashboard still
 creates staging projects. Check the existing catalogue for slug collisions.
 Enable the [two grants](protected-control.md#production-api-grant) before use.

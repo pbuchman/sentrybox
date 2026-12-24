@@ -2,14 +2,15 @@
 
 ## 1. Product scope
 
-SentryBox collects application errors and warnings, groups them into issues
-and can notify one configured receiver on creation or regression. See
+[SentryBox](product.md) collects application errors and warnings, groups them
+into issues and supports web and Android investigation, transition notifications
+and human-directed delegation. See
 [Sentry compatibility](reference/sentry-compatibility.md) for accepted
 Envelope items, response codes, fidelity limits and read routes.
 
 ## 2. Architecture and trust boundaries
 
-One process owns SQLite and separate HTTP listeners.
+One [application process](architecture.md) owns SQLite and separate HTTP listeners.
 
 - Public ingest accepts Envelope POSTs, CORS preflights and minimal
   `/health/live`. It exposes no operator data.
@@ -18,9 +19,22 @@ One process owns SQLite and separate HTTP listeners.
   callers who can reach it. In `google` mode, Workspace sign-in grants
   access to all projects. Browser mutations require same-origin checks
   and a CSRF token. Use separate, scoped machine credentials for services.
+- The optional Internet operator listener requires Google mode and the approved
+  HTTPS origin. It serves the web console, human API and Android sessions.
+  It has its own sign-in rate limits, host cookies and Google redirect.
+  It shares accounts, data and grants with the private operator. It excludes
+  machine bearers, Sentry compatibility routes, metrics and readiness.
 - The optional worker listener serves five compatibility reads scoped to
   one assigned project and separate health probes. An unassigned worker
   has no project access. Operator sessions cannot authorize worker reads.
+
+Google mode checks verified Workspace membership at login. Human permissions
+are flat across projects. Provisioning still needs an environment-specific
+grant. Native mobile sessions have their own route restrictions. Human
+sessions expire after seven days of inactivity or thirty days in total.
+Revoke existing sessions explicitly when removing access. The
+[authorization guard](../apps/server/src/auth/guard.ts) limits machine clients
+by listener, method and route. For installation controls see [network exposure](examples/intexuraos-home-dev/runbooks/network-exposure.md).
 
 ## 3. Product data model
 
@@ -56,8 +70,8 @@ a parsing deadline.
 
 The server checks every event's environment and ID before storing any
 occurrence. A single SQLite transaction commits all admitted events, issue
-changes, facet counts and webhook outbox entries. A failed write rolls back
-the transaction and returns `503`.
+changes, facet counts, webhook outbox entries and mobile alert rows. A failed
+write rolls back the transaction and returns `503`.
 
 A retry of a retained `(project_id, event_id)` does not increase the count.
 Distinct IDs remain separate occurrences even if grouped together.
@@ -168,7 +182,9 @@ messages use the same base digest. Retries of retained event IDs keep their
 original issue within the project.
 
 **Before upgrading**, keep a verified SQLite checkpoint and the matching
-image. Review each migration the database will cross.
+image. Review each migration the database will cross. Append new migrations
+to the [ordered list](../apps/server/src/storage/migrate.ts). Never rewrite a
+migration already applied to an installation.
 
 - **Schema 11 permanently deletes issues spanning multiple retained
   environments**, including their events, facets, tags, deliveries and
@@ -187,13 +203,13 @@ writes after the checkpoint. Restoring it discards those writes.
 
 Issue states are `unresolved` and `resolved`:
 
-- The first occurrence creates an unresolved issue and increments generation.
+- The first occurrence creates an unresolved issue at generation 1.
 - Repeated occurrences update retained counts and facets without generating a
   new issue transition.
 - Resolve records the resolved state and time without deleting evidence.
 - The first later occurrence atomically reopens a resolved issue and increments
   generation.
-- Manual reopen changes state without pretending that a new occurrence arrived.
+- Manual reopen preserves the generation and emits no new error notification.
 - Permanent delete removes the issue, occurrences, facets, and associated
   pending delivery state and agent tasks transactionally. A later matching event creates a new
   issue.
@@ -215,10 +231,17 @@ sent when a destination becomes live.
 
 The dispatcher retries transient failures with bounded backoff for up to seven
 days, treats any `2xx` response as success, and dead-letters permanent client
-failures. The private UI/status API exposes failed delivery state and supports
+failures. The operator UI/status API exposes failed delivery state and supports
 explicit redrive after correction. Retries reuse the exact persisted body and
 signature. The only Sentry-shaped payload contract is defined in
 [Sentry compatibility](reference/sentry-compatibility.md).
+
+Android push uses a [separate queue](../apps/server/src/push/queue.ts).
+Creation and regression each record one alert per issue generation,
+independent of webhook configuration. Delivery requires a configured sender
+and opted-in devices. Provider acceptance alone cannot establish that the
+phone received or displayed the alert. Neither notification path creates
+an [agent task](#agent-queue).
 
 ## 8. Storage and retention
 
@@ -261,13 +284,13 @@ commit. Updates and deletes invalidate scan progress. The physical monitor
 retries an overlapping reading once. A second overlap blocks ingest until
 a stable sample. Cleanup that changes retained data also gates writes.
 
-Private status reports usage, the oldest retained event, retention outcomes
+Operator status reports usage, the oldest retained event, retention outcomes
 and ingest availability. Readiness checks database access, migrations,
 retention and storage safety. Liveness alone does not establish readiness.
 
 ## 9. Operator UI and APIs
 
-The private API provides issue and event reads, lifecycle changes, facets,
+The operator API provides issue and event reads, lifecycle changes, facets,
 exports and delivery status. Find an exact occurrence with
 `GET /api/issues/:id/events/by-id?eventId=<encoded SDK event ID>`.
 Its numeric `id` is the row locator used in `GET /api/events/:id/download`.
@@ -279,7 +302,7 @@ The original `/api/issues` list and issue event routes retain their
 
 ### Investigating a matching event
 
-The private [operator read routes](../apps/server/src/api/operator-routes.ts)
+The [operator read routes](../apps/server/src/api/operator-routes.ts)
 serve the console. They are separate from the Sentry compatibility facade.
 
 - `GET /api/operator/projects/:id/ingest-state` reports `waiting` before the
@@ -293,7 +316,7 @@ serve the console. They are separate from the Sentry compatibility facade.
   matches. Retained totals describe the group. The cursor is bound to the
   ordering, scope, predicates and time window. An explicit refresh can move
   a relative window. Empty chart intervals cannot prove complete coverage.
-- `GET /api/issues/:id?view=operator` is an opt-in private read. Its
+- `GET /api/issues/:id?view=operator` is an opt-in operator read. Its
   `{ issue, groupValidator, agentTask? }` response is assembled in one SQLite read
   transaction and uses `Cache-Control: no-store`. The detail shape without
   `view=operator` is unchanged. The validator describes the issue group,
@@ -320,10 +343,29 @@ export API. [Streaming and retention rules](#8-storage-and-retention)
 
 ### Local and shared actions
 
-Applied filters and search text are visible in the URL. With Google sign-in,
-the theme, sidebar expansion and last project scope follow the account.
-Other modes keep those preferences local. Saved views, recent projects and archive markers are local to the browser profile, origin
-and data source. Saving a view with free text requires explicit consent.
+Applied filters and search text are visible in the URL. Saving a view with
+free text requires explicit consent. Distinguish these stores:
+
+- **Shared library.** Signed-in web and Android clients share saved views and
+  favorite projects per Google account. `GET /auth/library` returns
+  `{revision, views, favourites}`. A `PUT` submits the whole library with the
+  last read revision. Success increments it. A stale write returns `409` and
+  the current library. Review the refreshed state before retrying or discarding
+  a pending draft. A failed read does not establish an empty library.
+- **Account preferences.** Theme and sidebar expansion follow the account.
+  The legacy `lastScope` field remains supported. When an account key is
+  available, a browser can seed its initial local selection from that field.
+  Subsequent selections stay in that browser for that account. Android stores
+  its own active, last single and last multi-project selections.
+- **Local state.** Recent projects and archive markers stay local. Without
+  account synchronization the web console keeps preferences in browser
+  storage. Importing eligible legacy browser views into the shared library
+  requires an explicit action. Existing names are skipped and including
+  search text is opt-in.
+
+See [two-client coverage](../apps/server/src/auth/operator-library.test.ts)
+and the [state ownership map](architecture.md#trace-an-investigation).
+
 **Archive here** hides the current generation from the local Open list.
 **All** and **Hidden on this browser** keep it accessible. Resolution clears the
 marker when observed. A later generation surfaces again. Archiving has
@@ -386,9 +428,10 @@ data out of both.
 
 ### Runtime project creation
 
-The ordinary private operator listener exposes a read-only
-`GET /api/projects` catalogue. It lists projects even before their first
-event and includes a `canCreate` capability flag. It never contains DSNs,
+The operator listeners expose a read-only `GET /api/projects` catalogue.
+The human and local response lists projects even before their first event
+and includes a `canCreate` capability flag. The private skill response lists
+only project slugs and enabled states. Neither response contains DSNs,
 provision credentials, or issue facet counts. The public receiver and the
 scoped worker facade do not expose this endpoint.
 
@@ -396,9 +439,9 @@ Where explicitly enabled, `POST /api/projects` accepts a JSON object with
 required strings `slug` and `name` and an optional `environment` string.
 Only `staging` (the default) and `prod` are accepted. Unknown and duplicate
 fields return `400`. Each environment requires its own provision token.
-A wrong-scope token returns `403`. Requests require a single exact private
-`Origin` and `Host`, plus a client-generated lowercase UUIDv4
-`Idempotency-Key`. With a Google session, send the grant in
+A wrong-scope token returns `403`. Requests must supply the exact
+`Origin` and `Host` of the selected operator listener and a client-generated
+lowercase UUIDv4 `Idempotency-Key`. With a Google session, send the grant in
 `X-SentryBox-Provision-Token` and the session CSRF value in `X-CSRF-Token`.
 In the local profile use `Authorization: Bearer …` for the grant.
 
