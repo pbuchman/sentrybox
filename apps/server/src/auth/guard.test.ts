@@ -1250,3 +1250,36 @@ it("never delivers a mail authorization to the login handler even when mail is u
     finish.mockRestore();
   }
 });
+
+it("returns to the fixed Django settings destination after interactive sign-in", async () => {
+  const target = "/?settings=django";
+  const redirect = await get(target, { ...validHost, accept: "text/html" });
+  expect(redirect.statusCode).toBe(303);
+  const login = await get(String(redirect.headers.location));
+  expect(login.body).toContain(
+    'href="/auth/google/start?next=%2F%3Fsettings%3Ddjango"',
+  );
+  const begin = vi.spyOn(google, "begin").mockResolvedValueOnce({
+    binding,
+    url: new URL("https://accounts.example.test/"),
+  });
+  const finish = vi.spyOn(google, "finish").mockResolvedValueOnce({
+    human: { kind: "human", issuer: "test", sub: "settings" },
+    viewer: { name: null, picture: null, email: "settings@example.test" },
+    next: target,
+  });
+  try {
+    const start = await get(
+      "/auth/google/start?next=" + encodeURIComponent(target),
+    );
+    expect(begin).toHaveBeenCalledWith(target);
+    const callback = await get("/auth/google/callback?code=fake", {
+      ...validHost,
+      cookie: "__Host-sentrybox-login=" + start.cookies[0]!.value,
+    });
+    expect(callback.headers.location).toBe(target);
+  } finally {
+    begin.mockRestore();
+    finish.mockRestore();
+  }
+});

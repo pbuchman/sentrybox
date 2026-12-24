@@ -26,6 +26,8 @@ const reads = new Set([
   "/api/operator/issues",
   "/api/operator/dashboard",
   "/api/operator/agent-queue",
+  "/api/operator/dotmail",
+  "/api/operator/dotmail/tasks/:id",
   "/api/operator/issues/:id/history",
   "/api/operator/project-counts",
   "/api/issues/:id",
@@ -40,12 +42,27 @@ const writes = new Set([
   "/auth/mobile/logout",
   "/auth/mobile/logout-all",
   "/api/issues/:id/agent",
+  "/api/operator/dotmail/preview",
+  "/api/operator/dotmail/test",
+  "/api/operator/dotmail/mode",
+  "/api/operator/dotmail/disconnect",
+  "/api/operator/dotmail/tasks/:id/send",
   "/api/issues/:id/resolve",
   "/api/issues/:id/reopen",
 ]);
 
 export function authorizeMobile(request: FastifyRequest): void {
   const route = request.routeOptions.url;
+  if (route?.startsWith("/api/operator/dotmail")) {
+    const id = (request.params as { id?: string }).id;
+    if (
+      (id !== undefined &&
+        (!/^[1-9]\d*$/u.test(id) || !Number.isSafeInteger(Number(id)))) ||
+      request.url !== route.replace(":id", id ?? "")
+    ) {
+      throw new PrivateApiError(403, "forbidden", "Access denied");
+    }
+  }
   if (route && request.method === "GET" && reads.has(route)) return;
   if (
     !route ||
@@ -70,7 +87,9 @@ export function authorizeMobile(request: FastifyRequest): void {
     );
   }
   if (
-    route.startsWith("/api/issues/") &&
+    (route.startsWith("/api/issues/") ||
+      route === "/api/operator/dotmail/preview" ||
+      route === "/api/operator/dotmail/tasks/:id/send") &&
     request.headers["if-match"] === undefined
   ) {
     throw new PrivateApiError(

@@ -1001,6 +1001,7 @@ function VerifiedIssue({
           refresh={() => reload()}
         />
         <EventDetails
+          linkedTaskId={linkedTask?.id}
           api={api}
           issue={state.issue}
           state={occurrence}

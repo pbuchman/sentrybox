@@ -36,6 +36,8 @@ describe("agent queue in the web console", () => {
 
   it("restores the original assignment after sign-in", async () => {
     const base = createFixtureApi();
+    const user = userEvent.setup();
+    const write = vi.spyOn(navigator.clipboard, "writeText");
     const original = "fixture-42-1";
     const { issue, groupValidator } = await base.getOperatorIssue(42);
     const assigned = await base.changeAgentTask!(42, groupValidator, {
@@ -96,6 +98,12 @@ describe("agent queue in the web console", () => {
           .textContent,
       ).toContain(original);
       expect(location.search).toBe("?agentTask=42");
+      await user.click(
+        screen.getByRole("button", { name: "Copy agent task link" }),
+      );
+      expect(write).toHaveBeenLastCalledWith(
+        location.origin + "/?agentTask=42",
+      );
       expect(fetcher).toHaveBeenLastCalledWith(
         "/api/operator/agent-queue/42",
         expect.objectContaining({

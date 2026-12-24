@@ -1,3 +1,7 @@
+import { TaskDelivery } from "./dotmail-delivery.js";
+import { useActiveMail } from "./dotmail-context.js";
+import { EnqueueMail } from "./dotmail-review.js";
+import type { Decision } from "../api/dotmail.js";
 import {
   useEffect,
   useEffectEvent,
@@ -94,6 +98,7 @@ interface ControlsProps {
   /** Pass the verified issue or row so a fresh read can unlock an uncertain write. */
   readToken?: object;
   /** Lists can replace a row entirely when a conflicting edit is refreshed. */
+  onNotification?: (issueId: number) => void;
   onUnconfirmed?: ((issueId: number) => void) | undefined;
   refresh(): void;
 }
@@ -122,9 +127,12 @@ function TaskActions({
   open,
   canChange,
   readToken,
+  onNotification,
   onUnconfirmed,
   refresh,
 }: ControlsProps) {
+  const mail = useActiveMail();
+  const [sendingMail, setSendingMail] = useState(false);
   const [editing, setEditing] = useState(false);
   const [confirming, setConfirming] = useState(false);
   const [result, setResult] = useState<
@@ -143,6 +151,7 @@ function TaskActions({
   const instructions = draft.trim();
   const disabled =
     !canChange ||
+    sendingMail ||
     (task !== null && (!task.issueAvailable || task.issueId !== issueId)) ||
     !validValidator(validator) ||
     result === "saving" ||
@@ -158,11 +167,24 @@ function TaskActions({
       await api.changeAgentTask(issueId, validator, action);
       setEditing(false);
       setResult("saved");
+      if (action.action === "enqueue" && action.notifyDjango)
+        onNotification?.(issueId);
     } catch {
       setResult({ unconfirmedAt: latestRead.current });
       onUnconfirmed?.(issueId);
     }
     refresh();
+  }
+
+  function enqueue(decision?: Decision) {
+    if (eventId)
+      void send({
+        action: "enqueue",
+        eventId,
+        ...(instructions && { instructions }),
+        ...(task && { previousTaskId: task.id }),
+        ...(decision && { notifyDjango: decision }),
+      });
   }
 
   return (
@@ -192,6 +214,15 @@ function TaskActions({
             </span>
           </div>
           <TaskDetails task={task} />
+          <TaskDelivery
+            task={task}
+            disabled={disabled}
+            onSending={setSendingMail}
+            {...(api.changeAgentTask &&
+              open &&
+              !editing &&
+              !confirming && { validator })}
+          />
           {active && eventId && eventId !== active.eventId && (
             <div className="agent-meta">
               Viewing a different event <code>{eventId}</code>
@@ -228,6 +259,27 @@ function TaskActions({
               </span>
             </label>
           )}
+          {!active && mail && eventId && (
+            <EnqueueMail
+              key={mail.connection.bindingVersion}
+              owner={mail}
+              disabled={disabled}
+              instructions={instructions}
+              items={[
+                {
+                  issueId,
+                  validator,
+                  task,
+                  target: {
+                    issueId,
+                    eventId,
+                    ...(instructions && { instructions }),
+                  },
+                },
+              ]}
+              onSubmit={(choices) => enqueue(choices?.get(issueId))}
+            />
+          )}
           {confirming && (
             <div role="alert">
               Removing this task prevents further updates. Work already started
@@ -235,20 +287,12 @@ function TaskActions({
             </div>
           )}
           <div className="agent-row">
-            {!active && (
+            {!active && (!mail || !eventId) && (
               <button
                 type="button"
                 className="button button-primary"
                 disabled={disabled || !eventId}
-                onClick={() =>
-                  eventId &&
-                  void send({
-                    action: "enqueue",
-                    eventId,
-                    ...(instructions && { instructions }),
-                    ...(task && { previousTaskId: task.id }),
-                  })
-                }
+                onClick={() => enqueue()}
               >
                 Send to agent
               </button>
@@ -490,6 +534,7 @@ function ScopedQueue({
                   : "Issue no longer retained"}
               </h2>
               <TaskDetails task={item} />
+              <TaskDelivery task={item} />
               <button
                 type="button"
                 className="button sb-quiet"

@@ -542,3 +542,98 @@ it("reports failed grant removal without exposing storage details and retries it
     reason: "grant_lost",
   });
 });
+
+it("allows only exact owner routes on Android and keeps consent browser-only", async () => {
+  f.provision();
+  const native = {
+    host: f.owner.host,
+    authorization:
+      "SentryBox-Mobile " + f.sessions.issueMobile(f.issuer, "owner", f.viewer),
+  };
+  const submit = (route: string, payload: object | string, headers = {}) =>
+    f.web.inject({
+      method: "POST",
+      url: path + "/" + route,
+      payload,
+      headers: { ...native, ...headers },
+    });
+  expect((await f.get(native)).json()).toMatchObject({
+    available: true,
+    canConnect: false,
+  });
+  expect((await submit("connect", f.version())).statusCode).toBe(403);
+  expect((await submit("test", "{}")).statusCode).toBe(415);
+  expect(
+    (await submit("test", f.version(), { origin: INTERNET_ORIGIN })).statusCode,
+  ).toBe(401);
+  expect(
+    (await submit("test", f.version(), { host: "other.invalid" })).statusCode,
+  ).toBe(403);
+  await f.connect();
+  expect((await submit("test", f.version())).json().lastTest.status).toBe(
+    "accepted",
+  );
+  expect(
+    (
+      await submit("mode", {
+        ...f.version(),
+        mode: "active",
+        notifyByDefault: false,
+      })
+    ).statusCode,
+  ).toBe(200);
+  const target = {
+    ...f.version(),
+    issueId: f.facts.webhookId,
+    eventId: f.facts.lastMatchId,
+  };
+  expect((await submit("preview", target)).statusCode).toBe(428);
+  expect(
+    (await submit("preview", target, { "if-match": f.validator() })).statusCode,
+  ).toBe(200);
+  expect((await f.get(native, path + "/tasks/1")).statusCode).toBe(404);
+  expect((await submit("tasks/1/send", {})).statusCode).toBe(428);
+  expect(
+    (await submit("tasks/1/send", {}, { "if-match": f.validator() }))
+      .statusCode,
+  ).toBe(400);
+  expect((await submit("disconnect", f.version())).json().connected).toBe(
+    false,
+  );
+  expect(f.provider.sent).toHaveLength(1);
+});
+
+it("checks browser Origin and JSON for every mail mutation, including existing tasks", async () => {
+  f.provision();
+  const session = await f.get(f.owner, "/auth/session");
+  const headers = { ...f.owner, "x-csrf-token": String(session.json().csrf) };
+  for (const name of [
+    "mode",
+    "connect",
+    "test",
+    "preview",
+    "disconnect",
+    "tasks/1/send",
+  ]) {
+    const url = path + "/" + name;
+    expect(
+      (await f.web.inject({ method: "POST", url, headers, payload: {} }))
+        .statusCode,
+    ).toBe(403);
+    expect(
+      (
+        await f.web.inject({
+          method: "POST",
+          url,
+          headers: {
+            ...headers,
+            origin: INTERNET_ORIGIN,
+            "content-type": "text/plain",
+          },
+          payload: "{}",
+        })
+      ).statusCode,
+    ).toBe(415);
+  }
+  expect(f.provider.sent).toHaveLength(0);
+});

@@ -3,6 +3,7 @@ import type { BatchAction, BatchOutcome } from "../batch-issues.js";
 
 export interface IssueBatchFeedbackState {
   readonly action: BatchAction;
+  readonly notifications?: boolean;
   readonly outcomes: readonly BatchOutcome[];
 }
 
@@ -81,6 +82,12 @@ export function IssueBatchFeedback({
           ? ""
           : `${ACTION_LABEL[feedback.action]}: ${summary}.`}
       </div>
+      {feedback?.notifications && count("confirmed") > 0 && (
+        <p>
+          Confirmed tasks include a notification request. Check delivery in the
+          agent queue.
+        </p>
+      )}
       {progress ? <p aria-live="off">{progress}</p> : null}
       {count("stale") > 0 ? (
         <p>
@@ -99,11 +106,15 @@ export function IssueBatchFeedback({
               <li key={target.id}>
                 {target.title} #{target.id}:{" "}
                 {result === "confirmed"
-                  ? "Queued"
+                  ? feedback?.notifications
+                    ? "Queued with notification requested"
+                    : "Queued"
                   : result === "skipped"
                     ? target.status === "resolved"
                       ? "Already resolved"
-                      : "Review the existing task in issue details"
+                      : target.evidence
+                        ? "Email preview unavailable. Task not queued."
+                        : "Review the existing task in issue details"
                     : DETAILS[result]}
               </li>
             ))}

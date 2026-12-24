@@ -60,3 +60,42 @@ it("permits only same-origin requests and rejects cross-origin credential header
   expect(request).not.toHaveBeenCalled();
   await expect(transport.fetch("/api/projects")).rejects.toThrow(/redirect/iu);
 });
+
+it("keeps If-Match on mobile mail decisions and refuses to queue offline writes", async () => {
+  const request = vi
+    .fn<MobileBridge["request"]>()
+    .mockResolvedValue({ status: 200, body: "{}", headers: {} });
+  const mobile = createMobileTransport({ request }, vi.fn());
+  mobile.activate("owner", "view");
+  const tag = '"' + "a".repeat(43) + '"';
+  const options = {
+    method: "POST",
+    headers: { "Content-Type": "application/json", "If-Match": tag },
+    body: "{}",
+  };
+  for (const path of [
+    "/api/operator/dotmail/preview",
+    "/api/operator/dotmail/tasks/3/send",
+  ]) {
+    await mobile.fetch(path, options);
+    expect(request).toHaveBeenLastCalledWith({
+      view: "view",
+      path,
+      method: "POST",
+      body: "{}",
+      headers: { "content-type": "application/json", "if-match": tag },
+    });
+  }
+  const offline = vi.spyOn(navigator, "onLine", "get").mockReturnValue(false);
+  try {
+    await expect(
+      mobile.fetch("/api/operator/dotmail/test", options),
+    ).rejects.toThrow();
+    await expect(
+      mobile.fetch("/api/issues/3/agent", options),
+    ).rejects.toThrow();
+    expect(request).toHaveBeenCalledTimes(2);
+  } finally {
+    offline.mockRestore();
+  }
+});

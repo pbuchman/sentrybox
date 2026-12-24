@@ -27,6 +27,8 @@ function consolePath({ pathname, search }: Location): string {
     )
   )
     return "/";
+  if (pathname === "/" && search === "?settings=django")
+    return "/?settings=django";
   // Decode keys for the allowlist, but preserve each original field. For
   // example, a literal slash in a filter is allowed while %2F is rejected.
   const filters = viewParams(new URLSearchParams(search), true);

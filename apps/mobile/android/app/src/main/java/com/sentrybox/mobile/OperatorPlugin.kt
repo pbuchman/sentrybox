@@ -54,6 +54,24 @@ class OperatorPlugin : Plugin() {
     }
 
     @PluginMethod
+    fun openDotmailSettings(call: PluginCall) {
+        // OAuth runs only in the public web console. No URL or token comes from the WebView.
+        val epoch = lifecycle.get()
+        activity.runOnUiThread {
+            if (!foreground || lifecycle.get() != epoch || verified?.first != epoch || origin.isEmpty()) {
+                call.reject("Session no longer available", "SUSPENDED")
+                return@runOnUiThread
+            }
+            try {
+                val uri = Uri.Builder().scheme("https").authority("sentrybox.intexuraos.cloud")
+                    .path("/").appendQueryParameter("settings", "django").build()
+                activity.startActivity(Intent(Intent.ACTION_VIEW, uri).addCategory(Intent.CATEGORY_BROWSABLE))
+                call.resolve()
+            } catch (_: Exception) { call.reject("Could not open the console", "UNREACHABLE") }
+        }
+    }
+
+    @PluginMethod
     fun openWeb(call: PluginCall) {
         val project = call.getString("project") ?: ""
         val issueId = call.getInt("issueId")?.toLong() ?: call.getLong("issueId") ?: 0L
@@ -251,7 +269,13 @@ class OperatorPlugin : Plugin() {
         }
         val headers = call.getObject("headers")
         val match = headers?.optString("if-match")?.takeIf { it.isNotEmpty() }
-        val result = exchange(path, method, session.token, call.getString("body"), match)
+        val body = call.getString("body")
+        if (method == "GET" && body != null) throw BridgeError("INVALID_REQUEST")
+        if (route.startsWith(DOTMAIL) && method == "POST" &&
+            (body == null || ((route == "$DOTMAIL/preview" || route.endsWith("/send")) && match == null))) {
+            throw BridgeError("INVALID_REQUEST")
+        }
+        val result = exchange(path, method, session.token, body, match)
         if (result.status == 401) clearSession()
         if (route == "/auth/mobile/activity" && result.status == 204) refreshExpiry(session)
         if (!foreground || lifecycle.get() != epoch) throw BridgeError("SUSPENDED")
@@ -312,7 +336,7 @@ class OperatorPlugin : Plugin() {
         try {
             connection.instanceFollowRedirects = false
             connection.connectTimeout = 5_000
-            connection.readTimeout = 6_000
+            connection.readTimeout = if (path == "$DOTMAIL/test") 20_000 else 6_000
             connection.useCaches = false
             connection.requestMethod = method
             connection.setRequestProperty("Accept", "application/json")
@@ -386,6 +410,9 @@ class OperatorPlugin : Plugin() {
     }
 }
 
+private const val DOTMAIL = "/api/operator/dotmail"
+private val mailTask = Regex("$DOTMAIL/tasks/([1-9][0-9]*)(/send)?")
+private val mailCommands = setOf("$DOTMAIL/preview", "$DOTMAIL/test", "$DOTMAIL/disconnect", "$DOTMAIL/mode")
 private val readRoutes = setOf("/auth/library", "/api/mobile/subscriptions", "/api/projects", "/api/operator/issues", "/api/operator/dashboard", "/api/operator/project-counts", "/api/operator/agent-queue", "/api/facets", "/api/system/status")
 private val readRoute = Regex("/api/(?:mobile/alerts/[0-9a-fA-F-]{36}|issues/[1-9][0-9]*(?:/events(?:/by-id)?)?|events/[1-9][0-9]*|operator/(?:projects/[1-9][0-9]*/ingest-state|issues/[1-9][0-9]*/history))")
 private val writeRoute = Regex("/api/issues/[1-9][0-9]*/(?:resolve|reopen|agent)")
@@ -394,6 +421,14 @@ internal fun validApiRoute(path: String, method: String): String? {
     val uri = runCatching { URI.create(path) }.getOrNull() ?: return null
     if (uri.rawAuthority != null || uri.rawFragment != null || uri.isAbsolute) return null
     val route = uri.rawPath
+    if (route.startsWith(DOTMAIL)) {
+        if (uri.rawQuery != null) return null
+        if (route == DOTMAIL && method == "GET" || route in mailCommands && method == "POST") return route
+        val task = mailTask.matchEntire(route) ?: return null
+        val id = task.groupValues[1].toLongOrNull() ?: return null
+        val required = if (task.groups[2] == null) "GET" else "POST"
+        return route.takeIf { id <= 9007199254740991L && method == required }
+    }
     return when {
         method == "GET" && (route in readRoutes || readRoute.matches(route)) -> route
         method == "PUT" && route in setOf("/auth/library","/api/mobile/subscriptions") && uri.rawQuery == null -> route

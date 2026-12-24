@@ -583,6 +583,13 @@ export function IssuesScreen({
                   open
                   canChange={online && !result.failed && !result.busy}
                   readToken={row}
+                  onNotification={(id) =>
+                    setMessage(
+                      "Notification requested for issue #" +
+                        String(id) +
+                        ". Check delivery in the agent queue.",
+                    )
+                  }
                   onUnconfirmed={onUnconfirmed}
                   refresh={result.refreshAfterChange}
                 />

@@ -1,3 +1,5 @@
+import { DotmailProvider, useDotmail } from "../components/dotmail-context.js";
+import { DotmailSettings } from "../components/dotmail-settings.js";
 import { RefreshSlot } from "./refresh.js";
 import { Glyph } from "./glyph.js";
 import {
@@ -61,12 +63,31 @@ export interface ScreenContext extends OperatorContext {
     views: Parameters<ReturnType<typeof useOperatorLibrary>["edit"]>[0],
   ): boolean;
 }
-export function MobileShell(
-  props: OperatorContext & {
-    renderScreen?: (context: ScreenContext) => ReactNode;
-    renderSettings?: (context: OperatorContext) => ReactNode;
-  },
-) {
+type ShellProps = OperatorContext & {
+  renderScreen?: (context: ScreenContext) => ReactNode;
+  renderSettings?: (context: OperatorContext) => ReactNode;
+};
+export function MobileShell(props: ShellProps) {
+  return (
+    <DotmailProvider
+      key={props.profile.accountKey}
+      api={props.api.dotmail}
+      online={props.online}
+      openSettings={
+        props.openDotmailSettings ??
+        (async () => {
+          if (!props.native.openDotmailSettings)
+            throw new Error("Settings unavailable.");
+          await props.native.openDotmailSettings();
+        })
+      }
+    >
+      <Shell {...props} />
+    </DotmailProvider>
+  );
+}
+
+function Shell(props: ShellProps) {
   const { profile, online } = props;
   // A mutation may finish after Back has already loaded the old queue.
   // Refresh that view on completion, including uncertain responses.
@@ -104,7 +125,9 @@ export function MobileShell(
   const [theme, setTheme] = useState(() => themeFor(themeKey));
   const [device, setDevice] = useState(() => readScope(account));
   const [panel, setPanel] = useState<Panel>(null);
-  const [route, setRoute] = useState<MobileRoute>(home);
+  const [route, setRoute] = useState<MobileRoute>(
+    props.resumeDjango ? { kind: "settings" } : home,
+  );
   const [message, setMessage] = useState("");
   const [confirmAll, setConfirmAll] = useState(false);
   const listPosition = useRef<{
@@ -415,6 +438,7 @@ export function MobileShell(
           <section className="sb-settings">
             <h1>Settings</h1>
             <div className="sb-settings-list">
+              <MobileDjangoSettings expanded={!!props.resumeDjango} />
               <Notifications
                 native={props.native}
                 fetch={props.request}
@@ -739,5 +763,26 @@ export function MobileShell(
         />
       )}
     </div>
+  );
+}
+
+function MobileDjangoSettings({ expanded }: { expanded: boolean }) {
+  const state = useDotmail();
+  if (!state?.owner) return null;
+  return (
+    <details open={expanded}>
+      <summary>
+        <SettingTitle
+          icon="mail"
+          title="Django"
+          description={
+            state.owner.connection.connected
+              ? "Gmail connected"
+              : "Gmail disconnected"
+          }
+        />
+      </summary>
+      <DotmailSettings native />
+    </details>
   );
 }

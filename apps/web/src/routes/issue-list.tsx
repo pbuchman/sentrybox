@@ -1,3 +1,6 @@
+import { BatchMailDialog } from "../components/dotmail-batch.js";
+import { useActiveMail } from "../components/dotmail-context.js";
+import type { Approvals } from "../components/dotmail-review.js";
 import { validValidator, type OperatorRow } from "../api/operator-contract.js";
 import { useQueueRefresh } from "../use-queue-refresh.js";
 import {
@@ -162,6 +165,12 @@ export function IssueList({
   const [confirmation, setConfirmation] = useState<
     readonly OperatorRow[] | null
   >(null);
+  const mail = useActiveMail();
+  const [review, setReview] = useState<{
+    rows: readonly OperatorRow[];
+    single: boolean;
+    version: number;
+  } | null>(null);
   const [reopened, setReopened] = useState<ReadonlySet<number>>(
     () => new Set(),
   );
@@ -369,6 +378,25 @@ export function IssueList({
     (item) => item.status === "unresolved",
   ).length;
   const sendable = api.changeAgentTask ? targets.filter(canEnqueue).length : 0;
+  const reviewSingle = review?.single
+    ? eligible.find((row) => sameSelection(review.rows[0], row))
+    : undefined;
+  const currentReview =
+    review &&
+    mail &&
+    review.version === mail.connection.bindingVersion &&
+    (review.single
+      ? !!reviewSingle
+      : review.rows.length === targets.length &&
+        targets.every((row, i) => sameSelection(review.rows[i], row)));
+  useLayoutEffect(() => {
+    if (review && !currentReview) {
+      setReview(null);
+      setNotice(
+        "Selection or Gmail settings changed. Review the current issues and request a new preview.",
+      );
+    }
+  }, [review, currentReview]);
   const confirmed =
     confirmation !== null &&
     confirmation.length === targets.length &&
@@ -431,6 +459,7 @@ export function IssueList({
   const startBatch = async (
     action: BatchAction,
     single?: OperatorRow,
+    choices?: { approvals?: Approvals | undefined },
   ): Promise<void> => {
     if (readOnly || interactionDisabled) return;
     if (single && (action !== "enqueue" || !eligible.includes(single))) return;
@@ -454,6 +483,14 @@ export function IssueList({
       submitted.some((row) => !canAct(context, row.project, !editing, preview))
     )
       return;
+    if (action === "enqueue" && mail && !choices) {
+      setReview({
+        rows: submitted,
+        single: !!single,
+        version: mail.connection.bindingVersion,
+      });
+      return;
+    }
     const snapshot = submitted.map((row) =>
       action === "enqueue" ? agentTarget(row) : issueTarget(row, row.validator),
     );
@@ -477,6 +514,7 @@ export function IssueList({
           if (lease.isCurrent())
             setProgress({ action, completed, total: submitted.length });
         },
+        choices?.approvals,
       );
       if (!lease.isCurrent()) return;
       const committed = outcomes
@@ -531,7 +569,7 @@ export function IssueList({
       const expired = submitted.filter((row) => removed.has(row.id));
       if (expired.length && !expireArchive(expired))
         setArchiveFailure("storage");
-      setFeedback({ action, outcomes });
+      setFeedback({ action, outcomes, notifications: !!choices?.approvals });
       focusRequest.current =
         outcomes.find(
           (o) =>
@@ -647,6 +685,7 @@ export function IssueList({
     editing ||
     selected.size > 0 ||
     !!confirmation ||
+    !!review ||
     progress !== null ||
     batchGate.busy ||
     abandonedDrain ||
@@ -1063,6 +1102,18 @@ export function IssueList({
                 {notice}
               </p>
             ) : null}
+            {currentReview && mail && review && (
+              <BatchMailDialog
+                owner={mail}
+                rows={review.rows}
+                disabled={interactionDisabled}
+                close={() => setReview(null)}
+                submit={(approvals) => {
+                  setReview(null);
+                  void startBatch("enqueue", reviewSingle, { approvals });
+                }}
+              />
+            )}
             <IssueBatchFeedback
               summaryRef={summaryRef}
               feedback={feedback}

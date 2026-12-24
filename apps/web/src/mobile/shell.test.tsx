@@ -693,3 +693,185 @@ it("returns from a notification to the alert project, then the original dashboar
     screen.getByRole("button", { name: "IntexuraOS Backend" }),
   ).toBeTruthy();
 });
+
+it("opens Django settings through the native browser without passing a URL or account data", async () => {
+  const open = vi.fn(async () => {});
+  const get = vi.fn<typeof fetch>(async () =>
+    Response.json({
+      v: 1,
+      available: true,
+      sender: "operator@test.invalid",
+      recipient: "receiver@dotmail.com",
+      connected: false,
+      canConnect: false,
+      setupUrl: "https://sentrybox.intexuraos.cloud/?settings=django",
+      bindingVersion: 3,
+      mode: "off",
+      notifyByDefault: false,
+      reason: null,
+      lastTest: null,
+    }),
+  );
+  showShell("S3", ({ api, native }) => {
+    native.openDotmailSettings = open;
+    api.dotmail = createApiClient(get, "google").dotmail!;
+  });
+  openMenuScreen("Account and settings");
+  fireEvent.click(await screen.findByText("Django"));
+  fireEvent.click(await screen.findByRole("button", { name: "Connect Gmail" }));
+  expect(open).toHaveBeenCalledExactlyOnceWith();
+  expect(get).toHaveBeenCalledTimes(1);
+});
+
+it("shows owner delivery independently of queue status, checking it again on demand", async () => {
+  let reads = 0;
+  showShell("S3", ({ api }) => {
+    api.agentQueue = async () => ({
+      v: 1,
+      items: [{ ...task, project: "C" }],
+      nextAfter: null,
+    });
+    api.dotmail = createApiClient(async (input) => {
+      if (input === "/api/operator/dotmail")
+        return Response.json({
+          v: 1,
+          available: true,
+          sender: "operator@test.invalid",
+          recipient: "receiver@dotmail.com",
+          connected: false,
+          canConnect: false,
+          setupUrl: "https://sentrybox.intexuraos.cloud/?settings=django",
+          bindingVersion: 3,
+          mode: "off",
+          notifyByDefault: false,
+          reason: null,
+          lastTest: null,
+        });
+      if (input !== "/api/operator/dotmail/tasks/8") throw new Error();
+      const pending = reads++ === 0;
+      return Response.json({
+        v: 1,
+        delivery: {
+          deliveryId: "12345678-1234-4234-8123-123456789012",
+          attempt: 1,
+          bindingVersion: 1,
+          taskId: 8,
+          revision: 1,
+          status: pending ? "pending" : "accepted",
+          sentAt: pending ? null : task.requestedAt,
+          reason: null,
+          nextAttemptAt: null,
+          gmailId: pending ? null : "synthetic",
+        },
+      });
+    }, "google").dotmail!;
+  });
+  openMenuScreen("Agent queue");
+  await screen.findByText("Pending");
+  fireEvent.click(screen.getByRole("button", { name: "Check delivery" }));
+  await screen.findByText("Gmail accepted");
+  expect(screen.getByText("Agent · Queued")).toBeTruthy();
+  expect(screen.queryByRole("button", { name: "Preview email" })).toBeNull();
+});
+
+it("reports an approved Android issue after the list row is replaced, using the preview validator", async () => {
+  const root = "/api/operator/dotmail";
+  let saved = false;
+  const previewId = "x".repeat(43);
+  const request = vi.fn<MobileBridge["request"]>(async ({ path }) => {
+    const response = (value: object) => ({
+      status: 200,
+      body: JSON.stringify(value),
+      headers: { "content-type": "application/json" },
+    });
+    if (path === root)
+      return response({
+        v: 1,
+        available: true,
+        sender: "operator@test.invalid",
+        recipient: "receiver@dotmail.com",
+        connected: true,
+        canConnect: false,
+        setupUrl: "https://sentrybox.intexuraos.cloud/?settings=django",
+        bindingVersion: 3,
+        mode: "active",
+        notifyByDefault: false,
+        reason: null,
+        lastTest: null,
+      });
+    if (path === root + "/preview")
+      return response({
+        v: 1,
+        previewId,
+        expiresAt: new Date(Date.now() + 300000).toISOString(),
+        notice: {
+          issueId: 41,
+          generation: 2,
+          project: "A",
+          projectName: "Store",
+          environment: "prod",
+          eventId: "e41",
+          occurredAt: task.requestedAt,
+          previewedAt: task.updatedAt,
+          occurrenceCount: 3,
+          release: null,
+          description: "Android test",
+          instructions: null,
+          exceptionType: null,
+        },
+      });
+    if (path !== "/api/issues/41/agent") throw new Error();
+    saved = true;
+    return response({ v: 1, task: { ...task, eventId: "e41" } });
+  });
+  const transport = createMobileTransport({ request }, vi.fn());
+  transport.activate("test", "current-view");
+  const client = createApiClient(transport.fetch, "google");
+  showShell("S3", ({ api, profile }) => {
+    writeScope(profile.accountKey, {
+      active: { kind: "single", slug: "A" },
+      lastSingle: "A",
+      lastSet: [],
+    });
+    api.dotmail = client.dotmail!;
+    api.changeAgentTask = client.changeAgentTask!;
+    const read = api.operatorIssues;
+    api.operatorIssues = async (...args) => {
+      const page = await read(...args);
+      return {
+        ...page,
+        items: page.items.map((row) => ({
+          ...row,
+          agentStatus: saved ? task.status : null,
+        })),
+      };
+    };
+  });
+  const environments = await screen.findByRole("region", {
+    name: "Environments",
+  });
+  fireEvent.click(within(environments).getByText("Environments"));
+  fireEvent.click(
+    within(environments).getByRole("button", { name: /^A prod Reopened /u }),
+  );
+  fireEvent.click(await screen.findByLabelText("Notify Django"));
+  fireEvent.click(screen.getByRole("button", { name: "Preview email" }));
+  fireEvent.click(
+    await screen.findByRole("button", { name: "Send to agent and notify" }),
+  );
+  await screen.findByText("Agent · Queued");
+  await screen.findByText(/Notification requested for issue #41/);
+  const calls = request.mock.calls.map(([r]) => r);
+  expect(calls.map((r) => r.path)).toEqual([
+    root,
+    root + "/preview",
+    "/api/issues/41/agent",
+  ]);
+  expect(calls[1]!.headers["if-match"]).toMatch(/^".{43}"$/);
+  expect(calls[2]!.headers["if-match"]).toBe(calls[1]!.headers["if-match"]);
+  expect(JSON.parse(calls[2]!.body!)).toEqual({
+    action: "enqueue",
+    eventId: "e41",
+    notifyDjango: { bindingVersion: 3, previewId },
+  });
+});

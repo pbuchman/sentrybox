@@ -1,3 +1,4 @@
+import type { Decision } from "./dotmail.js";
 const statuses = [
   "queued",
   "in_progress",
@@ -41,6 +42,7 @@ export type AgentAction =
       eventId: string;
       instructions?: string;
       previousTaskId?: number;
+      notifyDjango?: Decision;
     }
   | {
       action: "edit" | "cancel" | "retry";

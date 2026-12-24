@@ -1,3 +1,4 @@
+import { createDotmailApi, type DotmailApi } from "./dotmail.js";
 import {
   parseAgentChange,
   parseAgentPage,
@@ -244,6 +245,7 @@ export type IssueMutationResult =
 
 export type IngestState = "unknown" | "waiting" | "received";
 export interface OperatorApi extends Partial<AgentApi> {
+  dotmail?: DotmailApi;
   ingestState?(id: string, signal: AbortSignal): Promise<IngestState>;
   getDashboard(
     params: URLSearchParams,
@@ -300,6 +302,7 @@ export function createReadOnlyApi(api: OperatorApi): OperatorApi {
     );
   };
   const preview = { ...api };
+  delete preview.dotmail;
   delete preview.ingestState;
   delete preview.agentQueue;
   delete preview.getAgentTask;
@@ -380,6 +383,7 @@ export function createApiClient(
     return value;
   }
   return {
+    ...(mode === "google" && { dotmail: createDotmailApi(fetcher) }),
     async getAgentTask(id, signal) {
       if (!Number.isSafeInteger(id) || id < 1)
         throw new Error("Invalid task reference.");
@@ -396,6 +400,12 @@ export function createApiClient(
       );
     },
     async changeAgentTask(id, validator, action) {
+      if (
+        action.action === "enqueue" &&
+        action.notifyDjango &&
+        !navigator.onLine
+      )
+        throw new Error("Offline");
       if (!validValidator(validator) || !Number.isSafeInteger(id) || id < 1)
         throw new Error("Invalid issue selection.");
       const response = await fetcher("/api/issues/" + String(id) + "/agent", {
