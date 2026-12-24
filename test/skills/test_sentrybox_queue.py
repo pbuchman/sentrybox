@@ -116,11 +116,71 @@ class QueueTest(unittest.TestCase):
             {"project": ["shop-prod"], "environment": ["beta", "production"], "status": ["queued"]},
             {"project": ["shop-prod"], "environment": ["beta", "production"], "status": ["queued"], "after": ["11"]},
         ])
-        self.assertEqual(len(json.loads(self.plan.read_text())["items"]), 3)
+        self.assertEqual([task["id"] for task in json.loads(self.plan.read_text())["items"]], [13, 11, 12])
         self.assertFalse(self.posts)
         self.assertEqual(stat.S_IMODE(self.out.stat().st_mode), 0o700)
         self.assertEqual(stat.S_IMODE(self.plan.stat().st_mode), 0o600)
         self.assertNotIn("Untrusted", self.output.getvalue())
+
+    def test_all_projects_is_a_read_only_poll_without_a_git_checkout(self):
+        self.cfg.pop("repositories")
+        self.catalog.append(dict(slug="paused", enabled=False))
+        self.rows.extend([dict(TASK, id=12, project="shop-dev"),
+                          dict(TASK, id=13, project="paused"),
+                          dict(TASK, id=14, environment="beta")])
+        with patch.object(events.subprocess, "check_output", side_effect=AssertionError("Git lookup")):
+            self.cli("queue", "--all-projects", repo=None)
+            self.cli("evidence", "--all-projects", repo=None)
+        snapshot = json.loads(self.plan.read_text())
+        self.assertEqual(snapshot["scope"]["projects"], {"shop-prod": None, "shop-dev": None})
+        self.assertFalse(snapshot["scope"]["mapped"])
+        self.assertEqual([task["id"] for task in snapshot["items"]], [11, 12, 14])
+        self.assertEqual([q for path, q in self.gets if path == "operator/agent-queue"], [
+            {"project": ["shop-dev"], "status": ["queued"]},
+            {"project": ["shop-prod"], "status": ["queued"]},
+            {"project": ["shop-prod"], "status": ["queued"], "after": ["11"]},
+        ])
+        self.assertEqual(events.private_json(self.out / "event-11.json"), EVENT)
+        self.assertFalse(self.posts)
+        self.assertNotIn("Untrusted", self.output.getvalue())
+
+    def test_all_project_snapshot_cannot_be_used_for_claims_or_narrower_reads(self):
+        self.cli("queue", "--all-projects", repo=None)
+        with self.assertRaises(ValueError):
+            self.cli("claim")
+        with self.assertRaises(ValueError):
+            self.cli("evidence")
+        self.catalog[0]["enabled"] = False
+        with self.assertRaises(ValueError):
+            self.cli("evidence", "--all-projects", repo=None)
+        self.assertFalse(self.posts)
+        self.assertFalse((self.out / "event-11.json").exists())
+
+    def test_all_projects_flag_rejects_writes_and_ambiguous_scopes_before_reading(self):
+        with patch.object(sys, "stderr", io.StringIO()), patch.object(events, "request") as request:
+            for action in [*events.TRANSITIONS, "read", "projects", "resolve"]:
+                with self.subTest(action=action), self.assertRaises(SystemExit):
+                    self.cli(action, "--all-projects", repo=None)
+            for options in [("--project", "shop-dev"), ("--repo", REPO), ("--env", "prod")]:
+                with self.subTest(options=options), self.assertRaises(SystemExit):
+                    self.cli("queue", "--all-projects", *options, repo=None)
+            request.assert_not_called()
+
+    def test_all_projects_never_publishes_an_incomplete_snapshot(self):
+        self.catalog[0]["enabled"] = False
+        self.catalog[1]["enabled"] = False
+        with self.assertRaises(ValueError):
+            self.cli("queue", "--all-projects", repo=None)
+        self.catalog[0]["enabled"] = True
+        self.catalog[1]["enabled"] = True
+        def partial(origin, route):
+            if "project=shop-prod" in route:
+                raise RuntimeError("HTTP 403")
+            return self.api(origin, route)
+        with patch.object(events, "request", side_effect=partial), self.assertRaises(RuntimeError):
+            self.cli("queue", "--all-projects", repo=None)
+        self.assertFalse(self.plan.exists())
+        self.assertFalse(self.posts)
 
     def test_component_list_exact_label_and_project_selection(self):
         self.cfg["repositories"][REPO] = ["shop-prod", "shop-dev"]

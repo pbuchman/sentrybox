@@ -253,11 +253,21 @@ SNAPSHOT_SECONDS = 600
 
 
 def queue_scope(args, repo, cfg, catalog):
+    if not isinstance(catalog, list) or any(type(p["enabled"]) is not bool for p in catalog):
+        raise ValueError("Invalid project catalog")
+    if args.all_projects:
+        # A global read never identifies a repository or grants write scope.
+        if repo is not None or args.action not in ("queue", "evidence"):
+            raise ValueError("All-project snapshots are read-only")
+        slugs = [p["slug"] for p in catalog if p["enabled"]]
+        if (not slugs or any(not isinstance(s, str) or not s or s.strip() != s for s in slugs)
+                or len(slugs) != len(set(slugs))):
+            raise ValueError("Expected distinct enabled projects")
+        return dict(origin=cfg["origin"], repo=None, allProjects=True,
+                    mapped=False, projects=dict.fromkeys(sorted(slugs)))
     mappings = cfg.get("repositories", {})
     if not isinstance(mappings, dict) or not re.fullmatch(r"[\w.-]+/[\w.-]+", repo):
         raise ValueError("Expected owner/repository and a repository map")
-    if not isinstance(catalog, list) or any(type(p["enabled"]) is not bool for p in catalog):
-        raise ValueError("Invalid project catalog")
     mapped = repo in mappings
     if mapped:
         mapping = mappings[repo]
@@ -468,6 +478,8 @@ def queue_command(args, repo, cfg, catalog):
         status = args.status or "queued"
         started = int(time.time())
         items = list(queue_items(scope, status))
+        if args.all_projects:
+            items.sort(key=lambda task: task["id"])
         snapshot = dict(scope=scope, status=status, fetchedAt=started, items=items)
         save(path, json.dumps(snapshot, indent=2).encode())
         print(status, "tasks", len(items))
@@ -521,12 +533,17 @@ def main():
     selection.add_argument("--all-in-snapshot", action="store_true")
     selection.add_argument("--issue", action="append", type=int)
     queue = parser.add_argument_group("agent queue")
+    queue.add_argument("--all-projects", action="store_true",
+                       help="read the queue or selected evidence across enabled projects without Git")
     queue.add_argument("--project", help="limit the queue to one mapped project")
     queue.add_argument("--status", choices=QUEUE_STATUSES, help="queue filter (default queued)")
     queue.add_argument("--task", type=int, help="one task ID from the private queue snapshot")
     queue.add_argument("--message-stdin", action="store_true", help="read a public status note from stdin")
     queue.add_argument("--prod-verified", action="store_true", help="attest verified production deployment")
     args = parser.parse_args()
+    if args.all_projects and (args.action not in ("queue", "evidence") or
+                              any(v is not None for v in (args.repo, args.env, args.project))):
+        parser.error("--all-projects is for queue and evidence only, without --repo, --env or --project")
     if args.action not in QUEUE_ACTIONS and (args.project is not None or args.status or
             args.task is not None or args.message_stdin or args.prod_verified):
         parser.error("Queue options require a queue action")
@@ -538,7 +555,7 @@ def main():
             print(project["slug"], project["enabled"])
         return
     repo = args.repo
-    if repo is None:
+    if repo is None and not args.all_projects:
         remote = subprocess.check_output(["git", "remote", "get-url", "origin"], text=True).strip()
         match = re.fullmatch(r"(?:https://github.com/|git@github.com:)([\w.-]+/[\w.-]+?)(?:\.git)?", remote)
         if not match:
