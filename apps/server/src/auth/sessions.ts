@@ -443,3 +443,34 @@ function openProtectedSessionDatabase(
     throw new Error("Session database requires a protected directory and file");
   }
 }
+
+// The local provisioning command must use the same verified login evidence
+// and expiry rules as the HTTP guard. Multiple devices may share one subject.
+export function activeGoogleOwner(
+  path: string,
+  email: string,
+  now: number,
+): Human {
+  const database = openProtectedSessionDatabase(path, false);
+  try {
+    const rows = database
+      .prepare<
+        { email: string; absoluteCutoff: number; idleCutoff: number },
+        { issuer: string; sub: string }
+      >(
+        `SELECT DISTINCT issuer, sub FROM operator_sessions
+       JOIN operator_session_viewers USING (digest)
+       WHERE issuer='https://accounts.google.com' AND email=@email AND ${ACTIVE_SESSION} LIMIT 2`,
+      )
+      .all({
+        email,
+        absoluteCutoff: now - ABSOLUTE_MS,
+        idleCutoff: now - IDLE_MS,
+      });
+    if (rows.length !== 1 || !rows[0]?.sub.trim())
+      throw new Error("One active verified Google identity required");
+    return { kind: "human", ...rows[0] };
+  } finally {
+    database.close();
+  }
+}

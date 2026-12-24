@@ -133,3 +133,22 @@ function credentialFile(contents: string): string {
   expect(readFileSync(path, "utf8")).toBe(contents);
   return path;
 }
+
+it("does not expose Google credentials through inspection of optional mail services", async () => {
+  const { createGmail } = await import("./dotmail/gmail.js");
+  const { createGrantStore } = await import("./dotmail/grants.js");
+  const config = {
+    mode: "google" as const,
+    domain: "workspace.invalid",
+    clientId: "test.apps.googleusercontent.com",
+    clientSecret: "fictional-test-client",
+    sessionPath: "/nonexistent/sessions.sqlite",
+    registryPath: "/nonexistent/registry",
+  };
+  const inspected = JSON.stringify([
+    createGmail(config),
+    createGrantStore(config),
+  ]);
+  expect(inspected).not.toContain(config.clientSecret);
+  expect(inspected).not.toContain(config.clientId);
+});

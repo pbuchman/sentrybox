@@ -1213,3 +1213,40 @@ it("shares an explicit request across browser, Android and the scoped skill with
     isolated.close();
   }
 });
+
+it("retains only the supported Django settings selector on login", async () => {
+  for (const [query, target] of [
+    ["settings=django&code=secret", "/?settings=django"],
+    ["settings=other", "/"],
+  ] as const) {
+    const redirect = await get("/?" + query, {
+      ...validHost,
+      accept: "text/html",
+    });
+    expect(redirect.statusCode).toBe(303);
+    expect(
+      new URL(String(redirect.headers.location), origin).searchParams.get(
+        "next",
+      ) ?? "/",
+    ).toBe(target);
+  }
+});
+
+it("never delivers a mail authorization to the login handler even when mail is unavailable", async () => {
+  const finish = vi.spyOn(google, "finish");
+  try {
+    for (const state of ["dotmail.fake", "ordinary&state=dotmail.fake"]) {
+      const response = await get(
+        "/auth/google/callback?code=secret&state=" + state,
+        { ...validHost, cookie: "__Host-sentrybox-login=" + binding },
+      );
+      expect(response.headers.location).toBe("/?settings=django");
+      expect(response.cookies.some((c) => c.name === "__Host-sentrybox")).toBe(
+        false,
+      );
+    }
+    expect(finish).not.toHaveBeenCalled();
+  } finally {
+    finish.mockRestore();
+  }
+});

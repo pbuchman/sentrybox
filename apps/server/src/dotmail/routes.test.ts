@@ -1,0 +1,488 @@
+import { randomBytes } from "node:crypto";
+import { afterEach, beforeEach, expect, it, vi } from "vitest";
+import { mailFixture } from "../../test/dotmail.fixture.js";
+import {
+  seedClock,
+  seedOperatorDatabase,
+} from "../../test/operator-seed.fixture.js";
+import { issueValidator, withIssueMatch } from "../api/issue-validator.js";
+import { taskById } from "../api/agent-queue-read.js";
+import { createOperationsContext } from "../operations.js";
+import { createPrivateApp, INTERNET_ORIGIN } from "../private-app.js";
+import { openDatabase } from "../storage/database.js";
+import { createDotmail } from "./routes.js";
+
+const path = "/api/operator/dotmail";
+const machines = {
+  dev: randomBytes(32).toString("base64url"),
+  skill: randomBytes(32).toString("base64url"),
+};
+function fixture() {
+  const f = mailFixture();
+  const database = openDatabase(":memory:");
+  const facts = seedOperatorDatabase(database, seedClock, "queue");
+  const now = () => new Date(seedClock.getTime() + time);
+  const dotmail = createDotmail(database, f.config, {
+    request: f.request,
+    now,
+  });
+  const auth = {
+    mode: "google" as const,
+    sessions: f.sessions,
+    google: {
+      begin: async () => {
+        throw new Error();
+      },
+      finish: async () => {
+        throw new Error();
+      },
+    },
+    registry: {
+      reload() {},
+      verify(token: string) {
+        const client = (["dev", "skill"] as const).find(
+          (k) => machines[k] === token,
+        );
+        return client ? { kind: "machine" as const, id: client, client } : null;
+      },
+    },
+  };
+  const host = new URL(INTERNET_ORIGIN).host;
+  const options = {
+    auth,
+    database,
+    dotmail,
+    now,
+    organizationSlug: "demo",
+    operations: createOperationsContext(),
+    privateOrigin: new URL("https://private.invalid"),
+    allowedHosts: ["private.invalid"],
+    allowedOrigins: ["https://private.invalid"],
+    publicIngestHosts: ["ingest.invalid"],
+  };
+  const web = createPrivateApp({
+    ...options,
+    privateOrigin: new URL(INTERNET_ORIGIN),
+    internetOperator: true,
+  });
+  const internal = createPrivateApp(options);
+  const local = createPrivateApp({ ...options, auth: { mode: "local" } });
+  const owner = { host, cookie: "__Host-sentrybox=" + f.id };
+  const get = (headers: Record<string, string> = owner, url = path) =>
+    web.inject({ url, headers });
+  const post = async (
+    command: string,
+    payload: object,
+    headers: Record<string, string> = owner,
+    server = web,
+    extra: Record<string, string> = {},
+  ) => {
+    const session = await server.inject({ url: "/auth/session", headers });
+    const origin = server === web ? INTERNET_ORIGIN : "https://private.invalid";
+    return server.inject({
+      url: path + "/" + command,
+      method: "POST",
+      headers: {
+        ...headers,
+        origin,
+        "x-csrf-token": String(session.json().csrf),
+        ...extra,
+      },
+      payload,
+    });
+  };
+  const version = () => ({ bindingVersion: f.store.current()!.bindingVersion });
+  const consent = async () => {
+    const response = await post("connect", version());
+    expect(response.statusCode).toBe(200);
+    expect(response.body).not.toContain(f.config.clientSecret);
+    const auth = new URL(response.json().url);
+    f.provider.authorization = auth.searchParams;
+    const transaction = response.cookies.find(
+      (c) => c.name === "__Host-sentrybox-dotmail",
+    )!;
+    expect(transaction).toMatchObject({
+      httpOnly: true,
+      secure: true,
+      sameSite: "Lax",
+    });
+    const url =
+      "/auth/google/callback?state=" +
+      auth.searchParams.get("state") +
+      "&code=fictional-code";
+    return (id = f.id, otherUrl = url) =>
+      get(
+        {
+          host,
+          cookie:
+            "__Host-sentrybox=" +
+            id +
+            "; " +
+            transaction.name +
+            "=" +
+            transaction.value,
+        },
+        otherUrl,
+      );
+  };
+  const connect = async () => {
+    const callback = await consent();
+    const response = await callback();
+    expect(response.headers.location).toBe("/?settings=django");
+    return callback;
+  };
+  const active = async () => {
+    await connect();
+    expect(
+      (
+        await post("mode", {
+          ...version(),
+          mode: "active",
+          notifyByDefault: true,
+        })
+      ).statusCode,
+    ).toBe(200);
+  };
+  const validator = () => issueValidator(database, facts.webhookId)!;
+  const preview = (
+    data: object = {
+      issueId: facts.webhookId,
+      eventId: facts.lastMatchId,
+      instructions: "Żółć",
+    },
+  ) =>
+    post("preview", { ...version(), ...data }, owner, web, {
+      "if-match": validator(),
+    });
+  return {
+    ...f,
+    database,
+    dotmail,
+    web,
+    internal,
+    local,
+    get,
+    post,
+    owner,
+    consent,
+    connect,
+    active,
+    version,
+    facts,
+    preview,
+    validator,
+    async close() {
+      await Promise.all([web.close(), internal.close(), local.close()]);
+      database.close();
+      f.close();
+    },
+  };
+}
+let f: ReturnType<typeof fixture>,
+  time = 0;
+beforeEach(() => {
+  time = 0;
+  f = fixture();
+});
+afterEach(async () => f.close());
+
+it("is available immediately after local provisioning and allows only one valid callback", async () => {
+  expect((await f.get()).json()).toEqual({ v: 1, available: false });
+  f.provision();
+  const first = (await f.get()).json();
+  expect(first).toMatchObject({
+    available: true,
+    mode: "off",
+    connected: false,
+    canConnect: true,
+    notifyByDefault: false,
+    sender: f.sender,
+    recipient: f.recipient,
+    setupUrl: INTERNET_ORIGIN + "/?settings=django",
+  });
+  const callback = await f.connect();
+  const status = await f.get();
+  expect(status.json()).toMatchObject({
+    connected: true,
+    mode: "test",
+    notifyByDefault: false,
+    bindingVersion: first.bindingVersion + 1,
+  });
+  expect(status.body).not.toMatch(/fictional|ownerKey|issuer|\bsub\b/);
+  const repeated = await callback();
+  expect(repeated.headers.location).toBe("/?settings=django");
+  expect(JSON.stringify(repeated.headers) + repeated.body).not.toMatch(
+    /fictional/,
+  );
+  expect(f.provider.exchanges).toBe(1);
+  expect(f.provider.sent).toHaveLength(0);
+  expect((await f.post("disconnect", f.version())).json()).toMatchObject({
+    connected: false,
+    mode: "off",
+  });
+  expect(f.store.current()!.grant).toBeNull();
+  expect((await f.get(f.owner, "/auth/session")).statusCode).toBe(200);
+});
+
+it("consumes consent only in its original live session and rejects expired or wrong identities", async () => {
+  f.provision();
+  const second = f.sessions.issue(f.issuer, "owner", f.viewer);
+  const callback = await f.consent();
+  await callback(second);
+  expect(f.provider.exchanges).toBe(0);
+  expect(f.store.current()!.grant).toBeNull();
+  const expired = await f.consent();
+  time += 601000;
+  await expired();
+  expect(f.provider.exchanges).toBe(0);
+  f.provider.claims = { sub: "another" };
+  await f.connect();
+  expect((await f.get()).json()).toMatchObject({
+    connected: false,
+    mode: "off",
+    reason: "authorization_denied",
+  });
+  const refresh = await f.consent();
+  f.sessions.revoke(f.id);
+  await refresh();
+  expect(f.store.current()!.grant).toBeNull();
+});
+
+it("only the bound owner can send", async () => {
+  f.provision();
+  await f.active();
+  const send = vi.spyOn(f.provider, "submit");
+  const headers = { host: "private.invalid" };
+  for (const client of ["skill", "dev"] as const) {
+    const machine = { ...headers, authorization: "Bearer " + machines[client] };
+    expect(
+      (await f.internal.inject({ url: path, headers: machine })).statusCode,
+    ).toBe(403);
+    expect(
+      (await f.post("test", f.version(), machine, f.internal)).statusCode,
+    ).toBe(403);
+  }
+  expect(
+    (await f.post("test", f.version(), headers, f.local)).statusCode,
+  ).toBeGreaterThanOrEqual(400);
+  const sameEmail = f.sessions.issue(f.issuer, "different", f.viewer);
+  const sameSub = f.sessions.issue("untrusted", "owner", f.viewer);
+  const otherEmail = f.sessions.issue(f.issuer, "owner", {
+    ...f.viewer,
+    email: "changed@workspace.invalid",
+  });
+  for (const id of [sameEmail, sameSub, otherEmail]) {
+    const other = { ...f.owner, cookie: "__Host-sentrybox=" + id };
+    expect((await f.get(other)).json()).toEqual({ v: 1, available: false });
+    expect((await f.post("test", f.version(), other)).statusCode).toBe(403);
+  }
+  for (const field of [
+    "to",
+    "cc",
+    "bcc",
+    "message",
+    "code",
+    "subject",
+    "headers",
+  ]) {
+    expect(
+      (await f.post("test", { ...f.version(), [field]: "injected" }))
+        .statusCode,
+    ).toBe(400);
+  }
+  for (const extra of [
+    { origin: "https://other.invalid" },
+    { "x-csrf-token": "bad" },
+    { "x-session-view": "wrong" },
+  ]) {
+    expect(
+      (await f.post("test", f.version(), f.owner, f.web, extra)).statusCode,
+    ).toBe(403);
+  }
+  expect(
+    (
+      await f.post(
+        "connect",
+        f.version(),
+        { ...f.owner, ...headers },
+        f.internal,
+      )
+    ).statusCode,
+  ).toBe(403);
+  expect(send).toHaveBeenCalledTimes(0);
+});
+
+it("test mail is synthetic, rate limited and recoverable without a second send", async () => {
+  f.provision();
+  await f.connect();
+  const count = () =>
+    f.database.prepare("SELECT COUNT(*) FROM agent_tasks").pluck().get();
+  const taskCountBefore = count();
+  const first = await f.post("test", f.version());
+  expect(first.json().lastTest).toMatchObject({
+    status: "accepted",
+    at: seedClock.toISOString(),
+  });
+  const code = first.json().lastTest.code;
+  expect(code).toMatch(/^SB-TEST-[A-Z0-9]{8}$/);
+  expect(first.body).not.toMatch(/fictional/);
+  expect(first.json().lastTest.gmailId).toBe("test1234");
+  expect(f.store.current()!.lastTest?.gmailId).toBe("test1234");
+  const other = f.sessions.issue(f.issuer, "other", f.viewer);
+  const hidden = await f.get({
+    ...f.owner,
+    cookie: "__Host-sentrybox=" + other,
+  });
+  expect(hidden.json()).toEqual({ v: 1, available: false });
+  const raw = f.provider.sent[0]!;
+  const text = Buffer.from(
+    raw
+      .split("Content-Transfer-Encoding: base64\r\n\r\n")[1]!
+      .split("\r\n--")[0]!,
+    "base64",
+  ).toString("utf8");
+  expect(text).toContain(code);
+  expect(text).toContain(INTERNET_ORIGIN + "/");
+  expect(text).not.toMatch(/agentTask|shop-api/);
+  const taskCountAfter = count();
+  expect(taskCountAfter).toBe(taskCountBefore);
+  expect((await f.post("test", f.version())).statusCode).toBe(429);
+  expect((await f.get()).json().lastTest.code).toBe(code);
+  expect(f.provider.sent).toHaveLength(1);
+  time += 61000;
+  f.provider.submit = async () => {
+    throw new Error("fictional private detail");
+  };
+  const lost = await f.post("test", f.version());
+  expect(lost.json().lastTest.status).toBe("unknown");
+  expect(lost.json().lastTest).not.toHaveProperty("gmailId");
+  expect(lost.body).not.toContain("fictional");
+  expect((await f.post("test", f.version())).statusCode).toBe(429);
+});
+
+it("blocks a synthetic send after logout during token refresh", async () => {
+  f.provision();
+  await f.connect();
+  const refresh = f.provider.refresh;
+  f.provider.refresh = async () => {
+    f.sessions.revoke(f.id);
+    return refresh();
+  };
+  const response = await f.post("test", f.version());
+  expect(response.statusCode).toBe(403);
+  expect(response.body).not.toContain(f.sender);
+  expect(f.provider.sent).toHaveLength(0);
+});
+
+it("permits queue-only work disconnected and validates the original task behind each preview", async () => {
+  f.provision();
+  const { webhookId: issueId, lastMatchId: eventId } = f.facts;
+  const headers = { "if-match": f.validator() };
+  const csrf = (await f.get(f.owner, "/auth/session")).json().csrf;
+  const response = await f.web.inject({
+    method: "POST",
+    url: "/api/issues/" + issueId + "/agent",
+    headers: {
+      ...f.owner,
+      ...headers,
+      origin: INTERNET_ORIGIN,
+      "x-csrf-token": csrf,
+    },
+    payload: { action: "enqueue", eventId, instructions: "Stored" },
+  });
+  expect(response.statusCode).toBe(200);
+  const target = { taskId: response.json().task.id, revision: 1 };
+  expect((await f.preview(target)).statusCode).toBe(409);
+  await f.active();
+  expect(
+    (await f.post("preview", { ...f.version(), ...target })).statusCode,
+  ).toBe(428);
+  expect(
+    (await f.preview({ ...target, instructions: "Override" })).statusCode,
+  ).toBe(400);
+  const preview = await f.preview(target);
+  expect(preview.json()).toMatchObject({
+    v: 1,
+    notice: { ...target, instructions: "Stored", eventId, issueId },
+  });
+  expect(preview.body).not.toMatch(/eventRowId|ownerKey|<html|grant/);
+  expect(f.provider.sent).toHaveLength(0);
+});
+
+it("binds a one-time approval to the exact session, task, validator, content, lifetime and active mode", async () => {
+  f.provision();
+  const { webhookId: issueId, lastMatchId: eventId } = f.facts;
+  const db = f.database;
+  const validator = f.validator();
+  const session = f.sessions.issue(f.issuer, "owner", f.viewer);
+  f.web.post("/verify", async (request) =>
+    withIssueMatch(db, issueId, request.headers["if-match"], () => {
+      const { previewId, bindingVersion, note } = request.body as {
+        previewId: string;
+        bindingVersion: number;
+        note: string;
+      };
+      db.prepare(
+        `INSERT INTO agent_tasks(id,project_id,environment,issue_id,generation,event_row_id,event_id,
+      requested_by,requested_at,updated_at,instructions)
+      SELECT 42,project_id,environment,issue_id,1,id,event_id,'Synthetic',received_at,received_at,?
+      FROM events WHERE issue_id=? AND event_id=?`,
+      ).run(note, issueId, eventId);
+      return f.dotmail.verifyPreview(
+        request,
+        taskById(db, 42, seedClock),
+        { previewId, bindingVersion },
+        "enqueue",
+      ).notice.instructions;
+    }),
+  );
+  await f.active();
+  async function check(id = f.id, note = "Żółć", before?: () => Promise<void>) {
+    const payload = {
+      ...f.version(),
+      previewId: (await f.preview()).json().previewId,
+      note,
+    };
+    expect(payload.previewId).toMatch(/^[a-zA-Z0-9_-]{43}$/);
+    await before?.();
+    const browser = { ...f.owner, cookie: "__Host-sentrybox=" + id };
+    const csrf = (await f.get(browser, "/auth/session")).json().csrf;
+    return f.web.inject({
+      url: "/verify",
+      method: "POST",
+      headers: {
+        ...browser,
+        origin: INTERNET_ORIGIN,
+        "x-csrf-token": csrf,
+        "if-match": validator,
+      },
+      payload,
+    });
+  }
+  expect((await check(session)).statusCode).toBe(409);
+  expect((await check(f.id, "Changed")).statusCode).toBe(409);
+  expect(
+    (
+      await check(f.id, "Żółć", async () => {
+        time += 601000;
+      })
+    ).statusCode,
+  ).toBe(409);
+  expect(
+    (
+      await check(f.id, "Żółć", async () => {
+        for (const mode of ["off", "active"])
+          expect(
+            (
+              await f.post("mode", {
+                ...f.version(),
+                mode,
+                notifyByDefault: false,
+              })
+            ).statusCode,
+          ).toBe(200);
+      })
+    ).statusCode,
+  ).toBe(409);
+  expect((await check()).body).toBe("Żółć");
+});

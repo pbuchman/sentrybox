@@ -35,6 +35,11 @@ export type AuthServices =
       readonly sessions: Sessions;
     };
 export type AuthRuntime = AuthServices & {
+  readonly dotmailCallback?: (
+    request: FastifyRequest,
+    url: URL,
+    binding: string,
+  ) => Promise<void>;
   readonly internetOperator?: boolean;
   readonly listener: "operator" | "worker";
   readonly origin: string;
@@ -53,6 +58,31 @@ export const mobileSessionId = (request: FastifyRequest) =>
   mobileSessions.get(request);
 
 const SESSION = "__Host-sentrybox";
+const MAIL_COOKIE = "__Host-sentrybox-dotmail";
+export function dotmailCookie(value: string | null): string {
+  return (
+    MAIL_COOKIE +
+    "=" +
+    (value ?? "") +
+    "; Path=/; Secure; HttpOnly; SameSite=Lax; Max-Age=" +
+    (value === null ? "0" : "600")
+  );
+}
+
+interface OperatorSession {
+  human: Human;
+  email: string;
+  view: string;
+  publicWeb: boolean;
+}
+// Expose only live, verified session evidence. Never pass a browser cookie,
+// mobile token or session identifier to the mail service.
+const operators = new WeakMap<FastifyRequest, () => OperatorSession | null>();
+export function operatorSession(
+  request: FastifyRequest,
+): OperatorSession | null {
+  return operators.get(request)?.() ?? null;
+}
 
 const ANONYMOUS = new Set([
   "/login",
@@ -195,7 +225,10 @@ function loginDestination(value: string): string {
     .split("&")
     .filter((field) => {
       const key = new URLSearchParams(field).keys().next().value;
-      return key !== undefined && NAVIGATION_PARAMS.has(key);
+      return (
+        field === "settings=django" ||
+        (key !== undefined && NAVIGATION_PARAMS.has(key))
+      );
     });
   return consoleDestination(
     fields.length ? path + "?" + fields.join("&") : path,
@@ -270,12 +303,30 @@ export function installAuth(app: FastifyInstance, auth: AuthRuntime): void {
     createHmac("sha256", key).update(id).digest("base64url");
   const ids = new WeakMap<FastifyRequest, string>();
   app.decorateRequest("mobileAuthenticated", false);
+  function trackSession(
+    request: FastifyRequest,
+    id: string,
+    type: "browser" | "mobile",
+  ) {
+    operators.set(request, () => {
+      const human = sessions.read(id, type);
+      const email = human && sessions.viewer(id, type)?.email;
+      if (!human || !email) return null;
+      return {
+        human,
+        email,
+        view: sessionView(id),
+        publicWeb: type === "browser" && auth.internetOperator === true,
+      };
+    });
+  }
   // Persist only the operator's display name, never a session or account identifier.
   function setRequester(
     request: FastifyRequest,
     id: string,
     type: "mobile" | "browser",
   ) {
+    trackSession(request, id, type);
     if (request.routeOptions.url !== "/api/issues/:id/agent") return;
     const name = sessions.viewer(id, type)?.name?.trim();
     if (name && !name.includes("@")) request.operatorName = name.slice(0, 100);
@@ -442,6 +493,28 @@ export function installAuth(app: FastifyInstance, auth: AuthRuntime): void {
   });
   app.get("/auth/google/callback", async (request, reply) => {
     const callback = new URL(request.url, origin);
+    if (
+      callback.searchParams
+        .getAll("state")
+        .some((s) => s.startsWith("dotmail."))
+    ) {
+      const id = cookie(request, SESSION);
+      if (auth.internetOperator && id && auth.dotmailCallback) {
+        trackSession(request, id, "browser");
+        try {
+          await auth.dotmailCallback(
+            request,
+            callback,
+            cookie(request, MAIL_COOKIE) ?? "",
+          );
+        } catch {
+          /* Leave the grant disabled. Never log the callback or provider errors. */
+        }
+      }
+      return reply
+        .header("set-cookie", dotmailCookie(null))
+        .redirect("/?settings=django", 303);
+    }
     if (
       await mobile.complete(
         callback,

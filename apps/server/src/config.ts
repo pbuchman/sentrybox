@@ -1,3 +1,5 @@
+export const INTERNET_ORIGIN = "https://sentrybox.intexuraos.cloud";
+
 export interface PublicServerConfig {
   readonly envFile: string;
   readonly requestTimeoutMs: number;
