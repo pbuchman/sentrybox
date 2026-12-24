@@ -651,15 +651,14 @@ async function acceptedNotice() {
     b.bindingVersion++;
   });
   const { webhookId: issueId, lastMatchId: eventId } = f.facts;
-  const csrf = (await f.get(f.owner, "/auth/session")).json().csrf;
-  const change = (payload: object) =>
+  const change = async (payload: object, browser = f.owner) =>
     f.web.inject({
       method: "POST",
       url: "/api/issues/" + issueId + "/agent",
       headers: {
-        ...f.owner,
+        ...browser,
         origin: INTERNET_ORIGIN,
-        "x-csrf-token": csrf,
+        "x-csrf-token": (await f.get(browser, "/auth/session")).json().csrf,
         "if-match": f.validator(),
       },
       payload,
@@ -765,22 +764,29 @@ it("requires a canonical delivery UUID and two exact positive safe integers", as
     expect((await readNotice(invalid)).statusCode, invalid).toBe(400);
 });
 
-it("never releases changed instructions under a prior delivery or follows reassignment", async () => {
+it("never releases another operator's edits under a prior delivery or follows reassignment", async () => {
   const { change, taskId, eventId, base, url } = await acceptedNotice();
-  expect(
-    (
-      await change({
-        action: "edit",
-        taskId,
-        revision: 1,
-        instructions: "Different",
-      })
-    ).statusCode,
-  ).toBe(200);
+  const editorId = f.sessions.issue(f.issuer, "other-operator", {
+    ...f.viewer,
+    email: "editor@workspace.invalid",
+  });
+  const editor = { host: f.owner.host, cookie: "__Host-sentrybox=" + editorId };
+  expect((await f.get(editor)).json()).toEqual({ v: 1, available: false });
+  const edit = await change(
+    { action: "edit", taskId, revision: 1, instructions: "Different" },
+    editor,
+  );
+  expect(edit.statusCode).toBe(200);
+  expect(edit.json().task).toMatchObject({
+    id: taskId,
+    revision: 2,
+    instructions: "Different",
+  });
   const altered = await readNotice(base + "?taskId=" + taskId + "&revision=2");
   expect(altered.statusCode).toBe(404);
   expect(altered.body).not.toContain("Different");
   const stale = await readNotice(url);
+  expect(stale.statusCode).toBe(409);
   expect(stale.json().error.code).toBe("task_changed");
   expect(stale.body).not.toContain("Different");
   expect(
