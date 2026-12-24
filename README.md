@@ -2,7 +2,7 @@
 
 SentryBox is a self-hosted error tracker. It accepts error events from Sentry
 SDKs, redacts them and groups repeated failures by project and environment
-in SQLite. In the private console you can inspect stack frames, compare
+in SQLite. In the operator console you can inspect stack frames, compare
 releases and resolve an issue. A later occurrence reopens it.
 
 SentryBox does not collect traces, replays or attachments, process source maps
@@ -32,13 +32,13 @@ ingest, a persistent volume and a `checkout` project. Configure the sample
 Node client with the generated DSN and `environment: "staging"`. Send the
 example exception and keep the event ID printed by the SDK.
 
-Keep the console, API and downloads private. Back up SQLite before upgrades.
+Keep the standalone console, API and downloads private. Back up SQLite before upgrades.
 [Schema 11 deletes issues spanning multiple environments](docs/specification.md#6-grouping-and-issue-lifecycle).
 Review the migration and retention limits before using live data.
 
 ## Find an event by ID
 
-1. Open **Issues** in the private console. Select the sending project and
+1. Open **Issues** in the operator console. Select the sending project and
    environment, then narrow the list by the error message.
 2. Open the issue and check **History** for the full SDK event ID. The issue
    number identifies the group. Each occurrence has its own ID.
@@ -64,20 +64,24 @@ separate steps. See [queue behavior and retention](docs/specification.md#agent-q
 
 ## Development
 
+Start with the [contributor guide](CONTRIBUTING.md) and [project map](docs/README.md).
 After installing dependencies, run the local checks. The application tests use
 native SQLite and local listeners. They need no Docker or browser installation.
 
 ```bash
+pnpm docs:check
+pnpm test:docs
 pnpm format:check
 pnpm lint
 pnpm typecheck
 pnpm build
 pnpm test
+node --test scripts/updates/*.test.mjs
 python3 -B -m unittest discover -s test/skills
 ```
 
 ## Documentation
 
 - [Documentation index](docs/README.md) and [product specification](docs/specification.md)
-- [Home Dev deployment and operations](docs/examples/intexuraos-home-dev/README.md)
+- [Release and operations guide](docs/operations.md) · [Android Preview](docs/android.md)
 - [Contributor guide](CONTRIBUTING.md) · [Report a security issue privately](SECURITY.md) · [License](LICENSE)

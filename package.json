@@ -8,6 +8,8 @@
     "node": ">=22.22.2 <23"
   },
   "scripts": {
+    "docs:check": "node scripts/ci/check-docs.mjs",
+    "test:docs": "node --test scripts/ci/check-docs.test.mjs",
     "dev:web": "pnpm --filter @sentrybox/web dev",
     "dev:web:fixtures": "VITE_SENTRYBOX_FIXTURES=1 pnpm --filter @sentrybox/web dev",
     "format": "prettier --write .",

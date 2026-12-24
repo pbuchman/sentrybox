@@ -3,8 +3,10 @@
 Home Dev installs privileged control under
 `/opt/sentrybox-control/releases/<reviewed-commit>/deploy/home-dev`.
 The root-owned `current` symlink selects the installed control release. The
-GitHub workflow advances the application image when the request names the
-current canonical `main` commit. It uses the selected control release for
+GitHub workflow publishes the application image. The configured
+[deployment webhook](credential-rotation.md#install-the-deployment-webhook)
+can request a switch after publication. The deployer requires the current
+canonical `main` commit and uses the selected control release for
 Compose, database helpers, systemd and Caddy. An operator installs a new control
 release explicitly after review.
 
@@ -47,9 +49,10 @@ pins require a source change. Publishing an image does not update the host
 scripts. Stage the reviewed revision below, install it and verify the
 selector before relying on changes to deployment or recovery.
 
-Install the matching control scripts before the first deployment of this
-image. Older host scripts depend on an admin command the image no longer
-ships. Existing databases require no manual changes.
+When upgrading from control that persistently paused project creation,
+install compatible control before switching images. [PR #109](https://github.com/pbuchman/sentrybox/pull/109)
+removed the admin command those older scripts expect. The current procedure
+requires no manual pause clearing or database edit.
 
 ## Stage an exact reviewed release
 

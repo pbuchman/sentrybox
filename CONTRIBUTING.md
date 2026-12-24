@@ -8,20 +8,15 @@ pnpm install --frozen-lockfile
 pnpm build
 ```
 
-Choose a check for the behavior you changed.
+Choose checks from the [testing guide](docs/testing.md). For an operator UI
+session with synthetic records run `pnpm dev:web:fixtures` and open the URL
+displayed by Vite.
 
-| Change                                       | Command                                  |
-| -------------------------------------------- | ---------------------------------------- |
-| Domain logic                                 | `pnpm --filter @sentrybox/domain test`   |
-| Protocol parsing, normalization or redaction | `pnpm --filter @sentrybox/protocol test` |
-| Runtime, API and Envelope fixtures           | `pnpm --filter @sentrybox/server test`   |
-| React operator UI                            | `pnpm --filter @sentrybox/web test`      |
-| Administration scripts                       | `pnpm run test:admin`                    |
-| All application tests                        | `pnpm test`                              |
-
-The runtime tests create temporary SQLite databases and loopback listeners. For an operator UI session with synthetic records use `pnpm dev:web:fixtures` and open the URL displayed by Vite.
-
-For a pull request, describe which observable behavior changed, how to verify it, and any compatibility or migration impact. The [development guide](README.md#development) lists the complete local checks. The [security policy](SECURITY.md) provides a private channel for sensitive reports.
+Follow the [development workflow](docs/development.md) and
+[local checks](README.md#development). Update the affected English guides
+alongside the change. Explain the observable effect, verification,
+compatibility, migration impact and any [documentation exclusions](docs/development.md#documentation-impact)
+in the PR. Report sensitive findings through the [security policy](SECURITY.md).
 
 For read-only development with an authorized private API, keep a dedicated
 `dev` token in a file and the exact approved HTTPS origin on one line in a
@@ -33,7 +28,7 @@ and restart Vite after rotation. Use fixtures for writes.
 ## Pull request checks
 
 [CI / quality](.github/workflows/ci.yml) runs on pull requests. It checks
-formatting, lint, types, the application build, tests, production dependency
+documentation and PR impact, formatting, lint, types, the application build, tests, production dependency
 licenses, pnpm advisories and committed secrets. The dependency audit covers
 the workspace packages. It does not assess the operating system in the image.
 
