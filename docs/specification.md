@@ -32,7 +32,8 @@ Google mode checks verified Workspace membership at login. Human permissions
 are flat across projects. Provisioning still needs an environment-specific
 grant. Native mobile sessions have their own route restrictions. Human
 sessions expire after seven days of inactivity or thirty days in total.
-Revoke existing sessions explicitly when removing access. The
+Revoke existing sessions explicitly when removing access. The optional
+[task email grant](#task-email) has a separate owner and lifetime. The
 [authorization guard](../apps/server/src/auth/guard.ts) limits machine clients
 by listener, method and route. For installation controls see [network exposure](examples/intexuraos-home-dev/runbooks/network-exposure.md).
 
@@ -197,6 +198,9 @@ migration already applied to an installation.
 - **Schema 13** adds Android alert delivery for new transitions.
 - **Schema 14** adds the shared agent queue. Existing issues stay unassigned.
   Upgrade the server before publishing clients that use the queue.
+- **Schema 15** adds [task email delivery records](#task-email) and holds
+  pending mail on task changes or project disablement. Migration creates
+  no approvals for existing tasks. Older clients remain queue-only.
 
 An older runtime cannot open a newer schema. Repair forward to preserve
 writes after the checkpoint. Restoring it discards those writes.
@@ -407,6 +411,14 @@ after cancellation or deployment creates a separate task.
   `queue --all-projects` read collects every enabled project's queue in task
   ID order, even outside a checkout. Global snapshots allow evidence reads.
   Claims still require a fresh read for an explicitly mapped repository.
+- `GET /api/operator/agent-queue/:id` returns `{v:1,task}` to human or
+  trusted local operators. A link such as `/?agentTask=42` selects one
+  positive task ID through sign-in and reload, even after reassignment.
+  The linked view is read-only. Fetch the exact occurrence via
+  `GET /api/issues/:issueId/events/by-id?eventId=…&taskId=42`. The match
+  includes the original row, SDK ID, issue, project and environment.
+  Missing evidence leaves the task readable. Permanent deletion gives
+  `404`. Neither GET changes the queue or confirms receipt.
 - Only a skill installation can call
   `POST /api/operator/agent-queue/:id/{claim,progress,block,complete}`.
   A successful claim sets `in_progress` for 30 minutes. Progress renews
@@ -425,6 +437,104 @@ retention. The queue stores no copy of the title or payload. Permanent
 issue deletion also erases that issue's tasks. Instructions and status notes
 are shared plain text, limited to 2,000 characters. Keep secrets and personal
 data out of both.
+
+### Task email
+
+#### Owner settings
+
+Ordinary login still requests `openid email profile`. With Google mode and
+the Internet operator enabled, the server matches the signed-in issuer,
+subject and exact verified sender address to a [protected binding](examples/intexuraos-home-dev/runbooks/operations.md#configure-dotmail).
+Only that owner can inspect mail settings or approve delivery. No request
+can specify an address. Browser mutations retain the normal origin and CSRF
+checks. The following [routes](../apps/server/src/dotmail/routes.ts) are
+relative to `/api/operator/dotmail`.
+
+- `GET` on the base path returns `{v:1,available:false}` for other operators
+  or unavailable configuration. Owner status adds sender, recipient, connection
+  state, setup URL, mode, default, `bindingVersion`, reason and last test
+  result. No credential is returned.
+- `POST /connect`, `/test` and `/disconnect` each take `{bindingVersion}`.
+  Only the Internet operator browser can start consent. It receives a URL
+  and a transaction cookie. The existing Google callback checks the same
+  session, binding and separate [OAuth transaction](../apps/server/src/dotmail/oauth.ts)
+  for `openid email` and `gmail.send`. Success enables tests only.
+  A test reserves a code before sending and is limited to one per minute.
+  Disconnect removes the local grant. Test and disconnect return updated
+  owner status.
+- `POST /mode` takes `bindingVersion`, `mode` (`off`, `test` or `active`)
+  and boolean `notifyByDefault`. It returns updated owner status. A changed
+  setting advances the version. Only an active connection can preview and
+  approve assignments.
+
+#### Approve one revision
+
+Preview and confirmation require the current issue `If-Match`. Refresh
+and review on stale issue (`412`) or conflicting decision (`409`).
+
+1. `POST /preview` takes `{bindingVersion,issueId,eventId,instructions?}`
+   for a new assignment or `{bindingVersion,taskId,revision}` for a queued
+   task. It returns `{v:1,previewId,expiresAt,notice}`. A preview is scoped
+   to one session and purpose. It is single-use, expires in five minutes
+   and sends nothing.
+2. For a new task, add `notifyDjango: {bindingVersion,previewId}` only to
+   the `enqueue` action on `POST /api/issues/:id/agent`. The task and intent
+   commit together or both fail. The response remains `{v:1,task}`.
+   Omission always means queue only, regardless of the account default.
+3. For an existing task, `POST /tasks/:id/send` takes
+   `{revision,bindingVersion,previewId}`. One delivery ID identifies a task
+   revision and binding version. Retrying `held`, `rejected` or `unknown`
+   on that pair requires a fresh preview plus `deliveryId` and
+   `expectedAttempt`. It advances the attempt. A new revision or binding
+   requires separate approval and a new ID. Pending, sending and accepted
+   deliveries cannot be retried. A live submission blocks overlapping sends.
+
+`GET /tasks/:id` returns `{v:1,delivery}` with the latest result for this
+owner, possibly from an earlier revision or settings version, or `null`
+when none matches. The send command returns the same shape. A delivery
+includes `deliveryId`, `taskId`, `revision`, `bindingVersion`, `status`,
+`attempt`, `reason`, `gmailId`, `sentAt` and `nextAttemptAt`.
+
+#### Content and outcomes
+
+The [message](../apps/server/src/dotmail/render.ts) uses one model for plain
+text and escaped HTML. The assignment subject contains a fixed prefix, project
+slug, task ID and revision. The body adds project name, environment, optional
+release, issue and generation, selected event ID and time, group count at
+preview, optional exception type and a description of up to 512 characters.
+The operator's instructions appear separately, up to 2,000 characters, with
+an explicit empty state. A fixed HTTPS task link and delivery ID complete
+the message. [Field checks](../apps/server/src/dotmail/notice.ts) reject
+suspected secrets, paths, links, header lines and unsupported text. No
+silent truncation is allowed. The server reads the redacted summary only.
+Keep exports, stack traces, request metadata and credentials out of the
+instructions. Treat all free text as untrusted even after review.
+
+The [sender](architecture.md#trace-a-task-notification) moves a due
+`pending` intent to `sending` under a 60-second lease. It holds changed
+approvals, inactive bindings and missing evidence (`held`). Only explicit
+rate limits allow automatic retries, at most two per approval after 30 and
+60 seconds respectively or a longer provider delay. Definite refusal or
+exhausted rate retries require attention (`rejected`). A lost submission
+response, expired lease, spent attempt or success without a Gmail ID gives
+`unknown`. Never replay it automatically. `accepted` records a Gmail ID
+and time. External receipt and exactly-once delivery remain unproven.
+
+#### Verify a notice privately
+
+Only a private skill credential can read
+`GET /api/operator/dotmail/notices/:deliveryId?taskId=42&revision=1`.
+The [receiver](../apps/server/src/dotmail/receiver.ts) requires an accepted
+delivery for those identifiers, the active binding, enabled project,
+unresolved generation, current queued revision and original evidence.
+Success returns `{v:1,deliveryId,projectId,task}` with assignment identifiers,
+project, environment, status, availability and instructions. It exposes no
+mailboxes, Gmail result or claim authority. Unavailable or mismatched
+notices give `404`, changed or claimed tasks `409`, and missing evidence
+`410`. The [notice command](../skills/sentrybox-events/SKILL.md#verify-a-dotmail-assignment)
+checks repository mapping, reads the task-bound event and rechecks the
+notice. Identify work by installation origin and task ID across all signals.
+A claim still requires a separate fresh repository queue read.
 
 ### Runtime project creation
 

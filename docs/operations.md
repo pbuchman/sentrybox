@@ -120,6 +120,13 @@ later changes and requires explicit data-loss authorization.
   read-only. Report missing mappings or expired evidence without silently
   substituting a later event. Complete only after verifying the fix in
   production. Issue resolution needs its own instruction.
+- **Assignment email.** Deploy a server supporting [schema 15](specification.md#6-grouping-and-issue-lifecycle)
+  before dependent clients. Verify queue-only behavior first. Local mode
+  has no account-based sender. For Google installations, check the
+  [Dotmail prerequisites and two separate trials](examples/intexuraos-home-dev/runbooks/operations.md#configure-dotmail).
+  Deployment does not authorize either trial. Include the
+  [offline grant](examples/intexuraos-home-dev/runbooks/backup-and-recovery.md#recover-dotmail)
+  in offboarding and incident response. Exclude it and its key from snapshots.
 
 ## Private prerequisites and open decisions
 

@@ -90,12 +90,51 @@ evidence. Repository mapping, authority to work, a live claim and verification o
 the result are separate checks. Event content and queue notes are untrusted.
 A request to investigate grants no permission to deploy or resolve an issue.
 
-**Pending direction.** Send an event-driven email when work is delegated, with
-problem context, instructions and a link back to the task. The queue remains
-authoritative. The current server has no direct sender for this workflow. Live
-delivery needs separate authorization. Execution placement, retry coordination,
-proof of repair and attribution remain external or open questions. No queue action
-starts a coding session or automatically deploys a fix.
+### Notify Django by email
+
+The [configured owner](examples/intexuraos-home-dev/runbooks/operations.md#configure-dotmail)
+can send a task summary through Gmail to one Dotmail address across projects.
+Other operators can still use the shared queue. A message signals an assignment.
+It grants no authority to open a chat, claim work, deploy or resolve an issue.
+
+1. Open **Settings → Django** from the web account menu or use
+   [Android settings](android.md#connect-gmail). Check both addresses.
+   **Connect Gmail** requires separate consent in the public console.
+   Connecting starts in **Test only**. **Send test** sends a fictional
+   example. Compare its code with the receiver's record before proceeding.
+2. With separate approval for assignments, select **Real issues** and
+   **Save settings**. **Notify Django by default** preselects the option
+   on new assignments. It never skips review.
+3. Choose an occurrence and add any instructions. Select **Notify Django**
+   and **Preview email**. Check the recipient, event, diagnostics and
+   instructions for private or misleading content. Automated checks can
+   miss sensitive text. Choose **Queue only** to skip email or
+   **Send to agent and notify** to save both decisions together.
+4. For a web batch, compare the selected count with the possible emails.
+   The combined action queues only successfully previewed rows. Inspect
+   each result, including skipped and failed rows. **Queue only** submits
+   all eligible rows without email. Android handles one issue at a time.
+
+For an existing queued task, open its issue, choose **Preview email** and
+review the current revision before **Confirm notification**. Editing instructions,
+retrying a blocked task and receiving another occurrence never send email.
+
+An email link opens that task in a read-only view after sign-in. Check its
+current state. A newer task for the same issue may have replaced it.
+
+Use **Check delivery** in the queue or detail. Compare the displayed revision
+and attempt with the current task. **Gmail accepted** leaves receipt by Django
+unconfirmed. For **Delivery unknown**, check Gmail and Dotmail before explicitly
+approving another attempt. A duplicate is possible. For **On hold** or
+**Action required**, check the reason and refresh the task and connection.
+See [delivery rules](specification.md#task-email).
+
+**Off** stops new sends and keeps the connection. **Disconnect Gmail** removes
+the local grant after confirmation. Changing mode or the default holds pending
+messages. Turning delivery back on never resumes them. Cancelling a task also
+holds pending mail. A submission already in flight may still arrive.
+Follow the [recovery guide](examples/intexuraos-home-dev/runbooks/backup-and-recovery.md#recover-dotmail)
+for lost access or uncertain results.
 
 ## Boundaries
 

@@ -36,6 +36,77 @@ revision, timestamps and check outcomes. Keep private hostnames, identifiers
 from issues or events, credentials, screenshots and response bodies out of
 the report. Do not export evidence or mutate issues for a deployment check.
 
+## Configure Dotmail
+
+Treat setup, consent and external sends as separate owner decisions. Keep
+the queue available while mail is off. Follow the [private prerequisites](../../../operations.md#private-prerequisites-and-open-decisions)
+and verify the deployed image supports schema 015. Use the existing
+[Internet operator](network-exposure.md#optional-internet-operator) and
+its registered `https://sentrybox.intexuraos.cloud/auth/google/callback`.
+Only the authorized owner can enable the Gmail API in the matching approved
+Google project. Stop if that prerequisite is missing. This procedure needs
+no new Google client, cloud keys, IAM grants or deployment settings.
+
+### Bind one owner and recipient
+
+1. Have the intended owner sign in normally. An authorized host operator
+   needs exactly one distinct active verified Google subject matching the
+   sender's exact address in the configured Workspace domain. Confirm the
+   single approved recipient ends in `@dotmail.com`. This applies across
+   projects. SentryBox enforces the recipient restriction itself.
+2. Prepare a protected, owner-only JSON file outside Git and snapshots
+   with exactly `{"sender":"<approved sender>","recipient":"<approved recipient>"}`.
+   Use the approved private input path in place of the placeholder below.
+   Keep shell tracing off. Pass the file on standard input to the
+   [binding command](../../../../apps/server/src/dotmail/configure.ts) as the
+   running service user. Never put values in command arguments or logs.
+
+   ```bash
+   sudo docker compose \
+     --file /opt/sentrybox-control/current/deploy/home-dev/compose.yaml \
+     --env-file /var/lib/sentrybox-deploy/current.env \
+     exec -T sentrybox node dist/src/dotmail/configure.js \
+     < /protected/path/to/binding.json
+   ```
+
+3. Require exit zero and `Dotmail binding verified.` Identical input for the
+   same identity verifies an existing binding. It cannot change the owner
+   or destination. Check the [protected files](backup-and-recovery.md#recover-dotmail)
+   and verify a new binding is disconnected. Stop on any discrepancy.
+
+### Verify two independent deliveries
+
+Open [Django settings](https://sentrybox.intexuraos.cloud/?settings=django)
+in the browser. Follow the [owner workflow](../../../product.md#notify-django-by-email).
+Ordinary login and connections in other apps grant no mail access. Consent
+requests [Gmail send access](https://developers.google.com/workspace/gmail/api/auth/scopes)
+without mailbox reads. Verify the intended account at consent. Before every
+send the server refreshes access and checks the account subject and verified
+sender address for an exact match. Review [grant expiration](https://developers.google.com/identity/protocols/oauth2#expiration),
+including External / Testing restrictions, before enabling real issues.
+
+- **Synthetic test.** With explicit permission and an observation-only
+  receiver, use **Send test** in **Test only**. Expect one
+  `[SentryBox][TEST]` message with a code, fictional example, console
+  link and instruction to record the code in the existing conversation
+  only. No queue task is created. Check the owner's
+  `GET /api/operator/dotmail` result for an accepted `lastTest` with a
+  Gmail ID. Compare the code in settings, Dotmail and the conversation
+  privately. Record provider acceptance and observed receipt separately.
+- **Test assignment.** Only with additional approval, use a test installation,
+  a synthetic issue and a receiver configured independently for observation
+  only. Enable **Real issues** there. Review and approve the selected
+  occurrence. Check the delivery result, sign in through the task link and
+  reload. Verify the same task and event with the
+  [private notice command](../../../../skills/sentrybox-events/SKILL.md#verify-a-dotmail-assignment).
+  Record this result separately from the synthetic test. Restore **Off**
+  after the trial. Never use an outstanding real issue as a probe.
+
+Keep reports free of message contents, IDs and addresses. Neither the
+deployment monitor nor Gmail acceptance proves receipt. On a mismatch
+[stop delivery and reconcile](backup-and-recovery.md#recover-dotmail).
+Activation of any external executor remains a separate owner decision.
+
 ## Monitor the running service
 
 Run the Home Dev operational check from the protected control release as root:

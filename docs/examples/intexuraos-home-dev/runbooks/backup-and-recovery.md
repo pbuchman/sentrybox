@@ -42,6 +42,9 @@ Keep SDK intake separate. Complete Workspace offboarding. Under isolation
 let outstanding login transactions and mobile exchange codes expire (allow
 ten minutes) or clear them with a controlled runtime restart.
 
+For a departing owner or suspected compromise, also [isolate Dotmail](#recover-dotmail).
+Revoking operator sessions leaves the separate offline grant in place.
+
 Invalidate **all** browser and native sessions from an authorized host shell.
 Use the reviewed checkout on stdin and the running container's runtime UID.
 This command consumes no token or cookie argument.
@@ -67,6 +70,59 @@ reviewed recovery procedure. Provision a fresh empty runtime-owned `0700`
 sessions directory, recover current protected configuration separately and
 require fresh login. Never restore a session store or a revoked credential.
 A host snapshot does not imply these new files are enrolled.
+
+## Recover Dotmail
+
+The runtime owns `/sessions` (mode `0700`), including `dotmail.sqlite` and
+`dotmail.key` (mode `0600` each). The encrypted binding, offline grant and
+spent attempts persist across restarts independently of sign-out and
+`scripts/admin/revoke-sessions.mjs`. Exclude the entire session area,
+authorization material and key files from event backups and configuration
+snapshots. The event checkpoint can contain delivery intents and outcomes.
+
+### Stop sending and reconcile
+
+1. As the authorized owner, select **Off**, save and verify the mode.
+   For offboarding or compromise, also choose **Disconnect Gmail** and
+   confirm local disconnection. If owner access or storage fails, have
+   the authorized operator isolate outbound delivery before any restart.
+   Keep intake and queue-only operation available.
+   Do not assume a failed write cleared access. A pending invalidation may
+   exist only in the running process.
+2. Preserve delivery and attempt records. Check the task, revision, attempt
+   and visible result against Gmail and Dotmail privately. A submitted
+   message may still arrive. Treat absent or conflicting evidence as unknown.
+   Never resubmit automatically. Verify queue-only behavior on synthetic data.
+3. For a lost grant, denied access or partial storage, check protected file
+   ownership, modes, completeness and binding identity before reconnecting.
+   Do not print contents, request credentials or reconstruct a missing file.
+   For a changed owner or recipient, require separate approval to retire
+   both files together offline after disconnecting and reconciling attempts.
+   Recheck [setup and consent](operations.md#configure-dotmail) and require
+   fresh review before any further notification.
+
+Local disconnect leaves Google permissions in place. For a security incident
+or offboarding, have the owner assess [provider revocation](https://developers.google.com/identity/protocols/oauth2/web-server#tokenrevoke)
+across the shared Google project, including sign-in grants. Require explicit
+approval for that action and verify the effects on all affected clients.
+
+### Restore event data with a fresh session directory
+
+Before a separately approved [checkpoint restore](#pre-deployment-snapshot),
+isolate outbound delivery. Use the empty session directory and fresh login
+[procedure above](#login-outages-and-revocation). Never pair an older event
+snapshot with a recovered or existing mail grant. Reconcile submissions
+since capture, including those missing from the restored history.
+Provision a fresh binding, obtain new consent and review each proposed
+send. Preserve uncertain results for the owner. A schema 015 database
+needs a compatible image. Never downgrade the image to undo the migration.
+
+A fresh binding may reuse a historical numeric version. Approval for the
+same task and revision then conflicts even though the new owner cannot
+see the earlier result. Keep the unique constraint and history intact.
+After reconciliation and explicit approval, change mode and re-enable to
+advance the version, or deliberately create a new task revision. Review
+and confirm a fresh preview only if another send is authorized.
 
 ## Isolated intake recovery
 

@@ -99,6 +99,29 @@ the [client contract](../apps/web/src/api/agent-queue.ts), [shared UI](../apps/w
 mobile screens and [events skill](../skills/sentrybox-events/SKILL.md#agent-queue).
 Keep task state separate from issue state and from creation or regression webhooks.
 
+### Trace a task notification
+
+The [owner's preview](../apps/server/src/dotmail/previews.ts) binds the
+session, issue validator, settings version and selected evidence. Confirming
+a new assignment commits the task and [delivery record](../apps/server/src/storage/migrations/015_agent_mail_deliveries.sql)
+in one transaction. The event database stores references, a digest, preview
+count and time, template version and delivery state. It holds no second
+message body, mailbox configuration or Gmail credential.
+
+The [sender](../apps/server/src/dotmail/sender.ts) wakes on startup, after
+commit and to reconcile deadlines. It leases one due attempt and rebuilds
+the approved content from the exact event row. A separate [protected store](../apps/server/src/dotmail/grants.ts)
+holds the encrypted binding and offline grant alongside a record of spent
+attempts. The [transport](../apps/server/src/dotmail/gmail.ts) reserves the
+attempt there before provider access, verifies the sender and rechecks the
+approval immediately before submission. No database transaction spans
+network I/O. Only the matching lease can record the result.
+
+The [human link and private notice read](specification.md#task-email) lead
+back to the queue. Neither path bypasses the repository and claim checks
+above. The sender runs only with Google authentication and the Internet
+operator enabled. Failure of mail access leaves queue-only assignment available.
+
 ## Deployment boundaries
 
 [Standalone](examples/standalone/README.md) and [Home Dev](examples/intexuraos-home-dev/README.md)
