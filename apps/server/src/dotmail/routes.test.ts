@@ -1,4 +1,5 @@
 import { randomBytes } from "node:crypto";
+import { format } from "node:util";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { mailFixture } from "../../test/dotmail.fixture.js";
 import {
@@ -358,6 +359,47 @@ it("test mail is synthetic, rate limited and recoverable without a second send",
   expect(lost.json().lastTest).not.toHaveProperty("gmailId");
   expect(lost.body).not.toContain("fictional");
   expect((await f.post("test", f.version())).statusCode).toBe(429);
+});
+
+it("keeps the OAuth callback, credentials and provider errors out of logs", async () => {
+  f.provision();
+  const output: string[] = [];
+  const capture = (...args: unknown[]) => {
+    output.push(format(...args));
+  };
+  const spies = [
+    ...(["debug", "info", "warn", "error", "log"] as const).map((level) =>
+      vi.spyOn(console, level).mockImplementation(capture),
+    ),
+    ...(["trace", "debug", "info", "warn", "error", "fatal"] as const).map(
+      (level) => vi.spyOn(f.web.log, level).mockImplementation(capture),
+    ),
+    ...[process.stdout, process.stderr].map((stream) =>
+      vi.spyOn(stream, "write").mockImplementation((chunk) => {
+        output.push(String(chunk));
+        return true;
+      }),
+    ),
+  ];
+  try {
+    await f.connect();
+    f.provider.submit = async () => {
+      throw new Error("fictional-provider-error");
+    };
+    const response = await f.post("test", f.version());
+    expect(response.json().lastTest.status).toBe("unknown");
+    expect(f.provider.sent).toHaveLength(1);
+    expect(response.body).not.toContain("fictional");
+    const logs = output.join("");
+    expect(logs).not.toContain("fictional");
+    expect(logs).not.toContain(f.config.clientId);
+    expect(logs).not.toContain(f.config.clientSecret);
+    expect(logs).not.toContain(f.provider.refreshToken);
+    expect(logs).not.toContain(f.provider.authorization.get("state")!);
+    expect(logs).not.toContain(f.id);
+  } finally {
+    for (const spy of spies) spy.mockRestore();
+  }
 });
 
 it("blocks a synthetic send after logout during token refresh", async () => {
@@ -807,21 +849,63 @@ it("never releases another operator's edits under a prior delivery or follows re
   expect((await readNotice(url)).statusCode).toBe(409);
 });
 
-it("refers an already claimed task to its existing worker and rejects the expired revision", async () => {
+it("allows only a newly approved revision after lease expiry and rejects it on reclaim", async () => {
   const { taskId, url } = await acceptedNotice();
-  const claim = await f.internal.inject({
-    method: "POST",
-    headers: { ...skill, origin: "https://private.invalid" },
-    url: "/api/operator/agent-queue/" + taskId + "/claim",
-    payload: { project: "shop-api", environment: "staging", revision: 1 },
-  });
-  expect(claim.statusCode).toBe(200);
+  const claim = (revision: number) =>
+    f.internal.inject({
+      method: "POST",
+      headers: { ...skill, origin: "https://private.invalid" },
+      url: "/api/operator/agent-queue/" + taskId + "/claim",
+      payload: { project: "shop-api", environment: "staging", revision },
+    });
+  expect((await claim(1)).statusCode).toBe(200);
   const response = await readNotice(url);
   expect(response.statusCode).toBe(409);
   expect(response.json().error.code).toBe("task_claimed");
   expect(response.body).not.toMatch(/claimId|Żółć/);
   time += 31 * 60000;
   expect((await readNotice(url)).json().error.code).toBe("task_changed");
+  const preview = await f.preview({ taskId, revision: 2 });
+  expect(preview.json().notice).toMatchObject({ taskId, revision: 2 });
+  expect(f.provider.sent).toHaveLength(0);
+  const decision = await f.post(
+    "tasks/" + taskId + "/send",
+    { ...f.version(), revision: 2, previewId: preview.json().previewId },
+    f.owner,
+    f.web,
+    { "if-match": f.validator() },
+  );
+  expect(decision.statusCode).toBe(200);
+  const { deliveryId } = decision.json().delivery;
+  f.dotmail.start();
+  try {
+    await vi.waitFor(async () => {
+      const current = await f.get(f.owner, path + "/tasks/" + taskId);
+      expect(current.json().delivery).toMatchObject({
+        deliveryId,
+        status: "accepted",
+      });
+    });
+  } finally {
+    await f.dotmail.stop();
+  }
+  expect(f.provider.sent).toHaveLength(1);
+  expect((await readNotice(url)).json().error.code).toBe("task_changed");
+  const fresh =
+    path + "/notices/" + deliveryId + "?taskId=" + taskId + "&revision=2";
+  const accepted = await readNotice(fresh);
+  expect(accepted.statusCode).toBe(200);
+  expect(accepted.json().task).toMatchObject({
+    id: taskId,
+    revision: 2,
+    status: "queued",
+    instructions: "Żółć",
+  });
+  expect((await claim(2)).statusCode).toBe(200);
+  const reclaimed = await readNotice(fresh);
+  expect(reclaimed.statusCode).toBe(409);
+  expect(reclaimed.json().error.code).toBe("task_claimed");
+  expect(reclaimed.body).not.toMatch(/claimId|Żółć/);
 });
 
 it.each([

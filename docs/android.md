@@ -74,6 +74,9 @@ Mark untested cases explicitly. Check the following behavior where relevant.
   data verify that 0.1.9 only queues, even with the owner's notification
   default enabled. After updating, check the selected occurrence in a
   single-issue preview, **Queue only**, and separate task and mail status.
+  Edit instructions after acceptance and check the revision warning in
+  the queue and issue. Open an issue from a full queue while delivery
+  checks are slow. Verify that navigation can proceed before all checks finish.
   On a test installation with a fake provider, cancel consent, return as the
   same account, then switch accounts. Check that the previous addresses and
   approval cannot carry over. Verify sign-in and reload of a task link in the

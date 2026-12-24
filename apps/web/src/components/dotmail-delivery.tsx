@@ -38,6 +38,7 @@ const reasons: Record<string, string> = {
 };
 interface Props {
   task: AgentTask;
+  background?: boolean;
   validator?: string;
   disabled?: boolean;
   onSending?: (sending: boolean) => void;
@@ -83,6 +84,7 @@ export function TaskDelivery(props: Props) {
 function DeliveryView({
   owner,
   task,
+  background,
   validator,
   disabled,
   onSending,
@@ -96,7 +98,8 @@ function DeliveryView({
   const { api, connection } = owner;
   useEffect(() => {
     const request = new AbortController();
-    void api.delivery(task.id, request.signal).then(
+    const priority = background && refresh === 0 ? "background" : "interactive";
+    void api.delivery(task.id, request.signal, priority).then(
       (result) => {
         if (!request.signal.aborted) setDelivery(result);
       },
@@ -108,7 +111,7 @@ function DeliveryView({
       },
     );
     return () => request.abort();
-  }, [api, task.id, refresh]);
+  }, [api, task.id, refresh, background]);
   const same =
     delivery?.revision === task.revision &&
     delivery.bindingVersion === connection.bindingVersion;
@@ -174,6 +177,11 @@ function DeliveryView({
           </div>
           {delivery && (
             <div className="agent-meta">
+              {delivery.revision !== task.revision && (
+                <strong>
+                  This delivery covers a different task revision.{" "}
+                </strong>
+              )}
               {delivery.bindingVersion !== connection.bindingVersion &&
                 "Earlier Gmail settings. "}
               {delivery.reason && reasons[delivery.reason]}{" "}

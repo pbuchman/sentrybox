@@ -122,6 +122,12 @@ back to the queue. Neither path bypasses the repository and claim checks
 above. The sender runs only with Google authentication and the Internet
 operator enabled. Failure of mail access leaves queue-only assignment available.
 
+Each [Dotmail API client](../apps/web/src/api/dotmail.ts) runs at most two
+background delivery checks at a time for the queue. Leaving the page drops
+waiting checks. The Android bridge processes requests one at a time, so
+each dispatched check counts toward the limit until it finishes. Opening
+an issue and choosing **Check delivery** bypass the background queue.
+
 ## Deployment boundaries
 
 [Standalone](examples/standalone/README.md) and [Home Dev](examples/intexuraos-home-dev/README.md)

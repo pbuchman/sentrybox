@@ -69,7 +69,7 @@ function preview(n: object, id = previewId) {
   return Response.json({
     v: 1,
     previewId: id,
-    expiresAt: new Date(Date.now() + 300000).toISOString(),
+    expiresAt: new Date(Date.parse(at) + 300000).toISOString(),
     notice: {
       project: "intexuraos",
       projectName: "IntexuraOS",
@@ -351,6 +351,64 @@ it("previews each eligible issue, omits unsafe and resolved rows and never silen
     });
 });
 
+it("distinguishes edited instructions from an earlier acceptance in detail and the queue without sending", async () => {
+  history.replaceState(null, "", "/?project=intexuraos&issue=41");
+  const base = createFixtureApi();
+  const { groupValidator } = await base.getOperatorIssue(41);
+  const task = await base.changeAgentTask!(41, groupValidator, {
+    action: "enqueue",
+    eventId: "fixture-41-1",
+    instructions: "Review logs",
+  });
+  const writes: string[] = [];
+  const client = createApiClient(async (input, init) => {
+    if (init?.method !== "GET") writes.push(String(input));
+    if (input === path) return Response.json(owner);
+    return Response.json({
+      v: 1,
+      delivery: {
+        ...delivery,
+        taskId: task.id,
+        status: "accepted",
+        reason: null,
+        gmailId: "example",
+        sentAt: at,
+      },
+    });
+  }, "google");
+  const user = userEvent.setup();
+  render(
+    <App api={{ ...base, dotmail: client.dotmail! }} logout={async () => {}} />,
+  );
+  await screen.findByText("Gmail accepted");
+  expect(screen.queryByText(/different task revision/i)).toBeNull();
+  expect(screen.queryByRole("button", { name: "Preview email" })).toBeNull();
+  await user.click(button("Edit instructions"));
+  await user.type(
+    screen.getByLabelText(/Instructions for the agent/),
+    " again",
+  );
+  await user.click(button("Save instructions"));
+  async function checkEditedTask() {
+    await waitFor(() => {
+      expect(screen.getByText("Review logs again")).toBeTruthy();
+      expect(screen.getByText(/Current revision 2/)).toBeTruthy();
+      const status = screen
+        .getByText("Gmail accepted")
+        .closest('[role="status"]');
+      expect(status?.textContent).toContain("Revision 1 · Attempt 2");
+      expect(status?.textContent).toMatch(/different task revision/i);
+    });
+    expect(writes).toEqual([]);
+  }
+  await checkEditedTask();
+  await waitFor(() => expect(button("Preview email").disabled).toBe(false));
+  await user.click(button("Issues"));
+  await user.click(await screen.findByRole("button", { name: "Agent queue" }));
+  await screen.findByRole("list", { name: "Agent tasks" });
+  await checkEditedTask();
+});
+
 it.each(["unknown", "accepted"] as const)(
   "checks and explicitly acknowledges an earlier %s attempt before sending again",
   async (status) => {
@@ -410,6 +468,8 @@ it.each(["unknown", "accepted"] as const)(
       />,
     );
     const user = userEvent.setup();
+    if (status === "accepted")
+      await screen.findByText(/Earlier Gmail settings/);
     await screen.findByText(
       status === "unknown" ? "Delivery unknown" : "Gmail accepted",
     );

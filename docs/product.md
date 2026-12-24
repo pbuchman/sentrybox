@@ -122,9 +122,11 @@ retrying a blocked task and receiving another occurrence never send email.
 An email link opens that task in a read-only view after sign-in. Check its
 current state. A newer task for the same issue may have replaced it.
 
-Use **Check delivery** in the queue or detail. Compare the displayed revision
-and attempt with the current task. **Gmail accepted** leaves receipt by Django
-unconfirmed. For **Delivery unknown**, check Gmail and Dotmail before explicitly
+In the queue or issue detail, compare **Current revision** with the revision
+and attempt next to the email status. A warning flags a different task
+revision. **Gmail accepted** applies only to the listed email revision and
+leaves receipt by Django unconfirmed. Use **Check delivery** to refresh the
+result. For **Delivery unknown**, check Gmail and Dotmail before explicitly
 approving another attempt. A duplicate is possible. For **On hold** or
 **Action required**, check the reason and refresh the task and connection.
 See [delivery rules](specification.md#task-email).

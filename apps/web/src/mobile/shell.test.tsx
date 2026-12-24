@@ -694,24 +694,24 @@ it("returns from a notification to the alert project, then the original dashboar
   ).toBeTruthy();
 });
 
+const disconnected = {
+  v: 1,
+  available: true,
+  sender: "operator@test.invalid",
+  recipient: "receiver@dotmail.com",
+  connected: false,
+  canConnect: false,
+  setupUrl: "https://sentrybox.intexuraos.cloud/?settings=django",
+  bindingVersion: 3,
+  mode: "off",
+  notifyByDefault: false,
+  reason: null,
+  lastTest: null,
+};
+
 it("opens Django settings through the native browser without passing a URL or account data", async () => {
   const open = vi.fn(async () => {});
-  const get = vi.fn<typeof fetch>(async () =>
-    Response.json({
-      v: 1,
-      available: true,
-      sender: "operator@test.invalid",
-      recipient: "receiver@dotmail.com",
-      connected: false,
-      canConnect: false,
-      setupUrl: "https://sentrybox.intexuraos.cloud/?settings=django",
-      bindingVersion: 3,
-      mode: "off",
-      notifyByDefault: false,
-      reason: null,
-      lastTest: null,
-    }),
-  );
+  const get = vi.fn<typeof fetch>(async () => Response.json(disconnected));
   showShell("S3", ({ api, native }) => {
     native.openDotmailSettings = open;
     api.dotmail = createApiClient(get, "google").dotmail!;
@@ -732,21 +732,7 @@ it("shows owner delivery independently of queue status, checking it again on dem
       nextAfter: null,
     });
     api.dotmail = createApiClient(async (input) => {
-      if (input === "/api/operator/dotmail")
-        return Response.json({
-          v: 1,
-          available: true,
-          sender: "operator@test.invalid",
-          recipient: "receiver@dotmail.com",
-          connected: false,
-          canConnect: false,
-          setupUrl: "https://sentrybox.intexuraos.cloud/?settings=django",
-          bindingVersion: 3,
-          mode: "off",
-          notifyByDefault: false,
-          reason: null,
-          lastTest: null,
-        });
+      if (input === "/api/operator/dotmail") return Response.json(disconnected);
       if (input !== "/api/operator/dotmail/tasks/8") throw new Error();
       const pending = reads++ === 0;
       return Response.json({
@@ -774,17 +760,71 @@ it("shows owner delivery independently of queue status, checking it again on dem
   expect(screen.queryByRole("button", { name: "Preview email" })).toBeNull();
 });
 
+function response(value: object) {
+  return {
+    status: 200,
+    body: JSON.stringify(value),
+    headers: { "content-type": "application/json" },
+  };
+}
+
+it("opens an issue without dispatching a full page of delivery reads to the native bridge", async () => {
+  const root = "/api/operator/dotmail";
+  const detail = "/api/issues/41?view=operator";
+  const calls: string[] = [];
+  const release = Promise.withResolvers<void>();
+  const items = Array.from({ length: 100 }, (_, i) => ({
+    ...task,
+    id: task.id + i,
+    issueId: task.issueId + i,
+  }));
+  showShell("S3", ({ api, profile }) => {
+    writeScope(profile.accountKey, {
+      active: { kind: "single", slug: "A" },
+      lastSingle: "A",
+      lastSet: [],
+    });
+    const read = api.getOperatorIssue;
+    const transport = createMobileTransport(
+      {
+        async request({ path }) {
+          if (path === root) return response(disconnected);
+          if (path.startsWith("/api/operator/agent-queue?"))
+            return response({ v: 1, items, nextAfter: null });
+          calls.push(path);
+          await release.promise;
+          if (path === detail) return response(await read(41));
+          if (path.startsWith(root + "/tasks/"))
+            return response({ v: 1, delivery: null });
+          throw new Error("Unexpected request");
+        },
+      },
+      vi.fn(),
+    );
+    transport.activate(profile.accountKey);
+    const client = createApiClient(transport.fetch, "google");
+    api.agentQueue = client.agentQueue!;
+    api.getOperatorIssue = client.getOperatorIssue;
+    api.dotmail = client.dotmail!;
+  });
+  openMenuScreen("Agent queue");
+  await screen.findByText("Open occurrence for issue #140");
+  expect(calls[0]).toBe(root + "/tasks/8");
+  fireEvent.click(screen.getByText("Open occurrence for issue #41"));
+  await vi.waitFor(() => expect(calls).toContain(detail));
+  const ahead = calls.indexOf(detail);
+  expect(ahead).toBeLessThanOrEqual(3);
+  await act(async () => release.resolve());
+  await screen.findByRole("button", { name: /Event ID: e41-1/u });
+  expect(calls).toHaveLength(ahead + 1);
+});
+
 it.each([200, 409])("Android issue notification %i", async (status) => {
   const root = "/api/operator/dotmail";
   let saved = false;
   let version = 3;
   const previewId = "x".repeat(43);
   const request = vi.fn<MobileBridge["request"]>(async ({ path }) => {
-    const response = (value: object) => ({
-      status: 200,
-      body: JSON.stringify(value),
-      headers: { "content-type": "application/json" },
-    });
     if (path === root)
       return response({
         v: 1,
@@ -804,7 +844,7 @@ it.each([200, 409])("Android issue notification %i", async (status) => {
       return response({
         v: 1,
         previewId,
-        expiresAt: new Date(Date.now() + 300000).toISOString(),
+        expiresAt: new Date(Date.parse(task.updatedAt) + 300000).toISOString(),
         notice: {
           issueId: 41,
           generation: 2,

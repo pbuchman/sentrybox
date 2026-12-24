@@ -53,8 +53,8 @@ function TaskDetails({ task }: { task: AgentTask }) {
   return (
     <>
       <div className="agent-meta">
-        Sent by <bdi>{task.requestedBy}</bdi> ·{" "}
-        <Timestamp value={task.requestedAt} />
+        Current revision {task.revision} · Sent by <bdi>{task.requestedBy}</bdi>{" "}
+        · <Timestamp value={task.requestedAt} />
         {task.updatedAt.slice(0, 19) !== task.requestedAt.slice(0, 19) && (
           <>
             {" "}
@@ -552,7 +552,7 @@ function ScopedQueue({
                   : "Issue no longer retained"}
               </h2>
               <TaskDetails task={item} />
-              <TaskDelivery task={item} />
+              <TaskDelivery task={item} background />
               <button
                 type="button"
                 className="button sb-quiet"

@@ -1,6 +1,10 @@
 import type { FastifyInstance } from "fastify";
 import { z } from "zod";
-import { forbidden, readAgentTaskById } from "../api/agent-queue-read.js";
+import {
+  forbidden,
+  readAgentTaskById,
+  taskStatusSql,
+} from "../api/agent-queue-read.js";
 import { badRequest, positiveId, PrivateApiError } from "../api/query.js";
 import type { ErrorHubDatabase } from "../storage/database.js";
 import type { BindingRef } from "./grants.js";
@@ -35,17 +39,17 @@ export function registerNoticeRead(app: FastifyInstance, source?: Source) {
       return database.transaction(() => {
         // Check the original decision and current scope before reading any
         // instructions. A claim advances the revision even after it expires.
+        const date = now();
         const target = database
           .prepare<
-            [string, number, number, string, number],
+            [string, string, number, number, string, number],
             {
               projectId: number;
               status: string;
-              leaseUntil: string | null;
               revision: number;
             }
           >(
-            `SELECT t.project_id AS projectId,t.status,t.lease_until AS leaseUntil,t.revision
+            `SELECT t.project_id AS projectId,${taskStatusSql} AS status,t.revision
            FROM agent_mail_deliveries d JOIN agent_tasks t ON t.id=d.task_id
            JOIN projects p ON p.id=t.project_id AND p.enabled=1
            JOIN issues i ON i.id=t.issue_id AND i.project_id=t.project_id
@@ -54,6 +58,7 @@ export function registerNoticeRead(app: FastifyInstance, source?: Source) {
              AND d.owner_key=? AND d.binding_version=? AND d.status='accepted'`,
           )
           .get(
+            date.toISOString(),
             deliveryId,
             taskId,
             revision,
@@ -61,12 +66,7 @@ export function registerNoticeRead(app: FastifyInstance, source?: Source) {
             binding.bindingVersion,
           );
         if (!target) throw unavailable();
-        const date = now();
-        if (
-          target.status === "in_progress" &&
-          target.leaseUntil &&
-          target.leaseUntil > date.toISOString()
-        )
+        if (target.status === "in_progress")
           throw new PrivateApiError(
             409,
             "task_claimed",

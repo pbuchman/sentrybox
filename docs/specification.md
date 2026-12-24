@@ -527,6 +527,10 @@ Only a private skill credential can read
 The [receiver](../apps/server/src/dotmail/receiver.ts) requires an accepted
 delivery for those identifiers, the active binding, enabled project,
 unresolved generation, current queued revision and original evidence.
+A claim advances the revision. When the claim expires, the queue and
+receiver both treat the task as queued again. The old notice stays invalid.
+The owner must preview and approve the current revision separately, and
+Gmail must accept that delivery before the receiver can read it.
 Success returns `{v:1,deliveryId,projectId,task}` with assignment identifiers,
 project, environment, status, availability and instructions. It exposes no
 mailboxes, Gmail result or claim authority. Unavailable or mismatched

@@ -1,9 +1,53 @@
 import { expect, it, vi } from "vitest";
+import { createDotmailApi } from "../api/dotmail.js";
 import {
   createMobileTransport,
   type MobileBridge,
   type MobileReply,
 } from "./transport.js";
+
+it("drops waiting delivery reads on abort and releases native slots even on failure", async () => {
+  const pending = Promise.withResolvers<MobileReply>();
+  const paths: string[] = [];
+  const mobile = createMobileTransport(
+    {
+      async request({ path }) {
+        paths.push(path);
+        if (path.endsWith("/1") || path.endsWith("/2")) return pending.promise;
+        return {
+          status: 200,
+          body: JSON.stringify({ v: 1, delivery: null }),
+          headers: { "content-type": "application/json" },
+        };
+      },
+    },
+    vi.fn(),
+  );
+  mobile.activate("owner");
+  const api = createDotmailApi(mobile.fetch);
+  const { signal } = new AbortController();
+  const leaving = new AbortController();
+  const waiting = new AbortController();
+  const active = api.delivery(1, leaving.signal, "background");
+  const failed = api.delivery(2, signal, "background");
+  const cancelled = api.delivery(3, waiting.signal, "background");
+  const next = api.delivery(4, signal, "background");
+  leaving.abort();
+  waiting.abort();
+  await expect(cancelled).rejects.toMatchObject({ name: "AbortError" });
+  // An explicit check and a separate client never wait behind this queue.
+  await expect(api.delivery(5, signal)).resolves.toBeNull();
+  await expect(
+    createDotmailApi(mobile.fetch).delivery(6, signal, "background"),
+  ).resolves.toBeNull();
+  const prefix = "/api/operator/dotmail/tasks/";
+  expect(paths).toEqual([1, 2, 5, 6].map((id) => prefix + id));
+  pending.reject(new Error("Native failure"));
+  await expect(active).rejects.toMatchObject({ name: "AbortError" });
+  await expect(failed).rejects.toThrow("Native failure");
+  await expect(next).resolves.toBeNull();
+  expect(paths).toEqual([1, 2, 5, 6, 4].map((id) => prefix + id));
+});
 
 it("late_response_after_account_switch", async () => {
   let finishA!: (reply: MobileReply) => void;

@@ -80,7 +80,9 @@ and keys synthetic. Run the server, web, native and skill checks above.
    Exercise [owner consent and routes](../apps/server/src/dotmail/routes.test.ts).
    Try a second account with the same display name, denial, revoked access
    and partial [protected storage](../apps/server/src/dotmail/grants.test.ts).
-   Confirm queue-only assignment still works.
+   Confirm queue-only assignment still works. Capture logs during the
+   callback and a simulated provider failure. Check that synthetic codes,
+   tokens and raw error details stay private.
 2. Ingest two occurrences with different releases. Preview the older one.
    Check the [message](../apps/server/src/dotmail/render.test.ts), including
    Polish paragraphs, empty instructions and refusal of unsafe
@@ -99,6 +101,14 @@ and keys synthetic. Run the server, web, native and skill checks above.
    a definite rate limit. Change settings or cancel while pending.
    Re-enabling must send nothing.
    Check the [retry and lease guards](../apps/server/src/dotmail/deliveries.test.ts).
+5. After acceptance, edit the instructions. Check the revision warning
+   in detail and the queue and verify that no email was sent. In a separate
+   case, claim the task and let the claim expire. Check that the old notice
+   stays invalid. Verify a [newly approved notice](specification.md#verify-a-notice-privately)
+   and confirm that the next claim blocks it.
+6. Delay [native replies](../apps/web/src/mobile/shell.test.tsx) on a
+   100-task queue. Open a detail view. Check the [background read limit](architecture.md#trace-a-task-notification)
+   and verify that departing the queue cancels waiting checks.
 
 Record [authorized provider trials](examples/intexuraos-home-dev/runbooks/operations.md#configure-dotmail)
 separately. Local tests establish neither live consent nor receipt.

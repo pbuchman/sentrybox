@@ -183,6 +183,26 @@ export type SettingsChange =
   "test" | "disconnect" | { mode: Mode; notifyByDefault: boolean };
 export type DotmailApi = ReturnType<typeof createDotmailApi>;
 export function createDotmailApi(fetcher: typeof fetch) {
+  // Android serializes operator requests. Keep queued rows out of the
+  // native bridge until a previous read actually settles, even on abort.
+  let backgroundReads = 0;
+  const waiting = new Set<() => void>();
+  function waitForRead(signal: AbortSignal) {
+    return new Promise<void>((resolve, reject) => {
+      function cancel() {
+        waiting.delete(start);
+        reject(signal.reason);
+      }
+      function start() {
+        waiting.delete(start);
+        signal.removeEventListener("abort", cancel);
+        resolve();
+      }
+      waiting.add(start);
+      signal.addEventListener("abort", cancel, { once: true });
+    });
+  }
+
   async function request(
     path: string,
     body?: object,
@@ -274,8 +294,25 @@ export function createDotmailApi(fetcher: typeof fetch) {
         target,
       );
     },
-    async delivery(id: number, signal: AbortSignal) {
-      return readDelivery(await request(taskPath(id), undefined, signal), id);
+    async delivery(
+      id: number,
+      signal: AbortSignal,
+      priority: "interactive" | "background" = "interactive",
+    ) {
+      signal.throwIfAborted();
+      if (priority === "background") {
+        if (backgroundReads < 2) backgroundReads++;
+        else await waitForRead(signal);
+      }
+      try {
+        return readDelivery(await request(taskPath(id), undefined, signal), id);
+      } finally {
+        if (priority === "background") {
+          const next = waiting.values().next().value;
+          if (next) next();
+          else backgroundReads--;
+        }
+      }
     },
     async send(
       id: number,
