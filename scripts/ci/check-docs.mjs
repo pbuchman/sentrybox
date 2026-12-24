@@ -218,6 +218,19 @@ function affected(file) {
     : [area];
 }
 
+// Filter boilerplate only. Reviewers assess whether the remaining detail
+// explains the effect of this particular change.
+const boilerplate = new Set(
+  `the are there will for this only our any all has is it required needed
+   necessary no not does because therefore none update updates updated current
+   doc docs documentation change changes impact affect affects unchanged
+   behavior existing modified remain remains still accurately reflect reflects
+   implementation valid correct applicable up-to-date nothing document here
+   absolutely to new and with was were been have be as in of on an by that`.split(
+    /\s+/,
+  ),
+);
+
 function explanations(body) {
   const section =
     prose(body)
@@ -230,12 +243,7 @@ function explanations(body) {
     const text = reason.trim();
     if (/^(?:todo|tbd|placeholder|n\/a|not applicable)\b/i.test(text)) continue;
     const detail = text.toLowerCase().match(/[a-z][a-z-]+/g) ?? [];
-    const specific = detail.filter(
-      (word) =>
-        !/^(?:the|are|there|will|for|this|only|our|any|all|has|is|it|required|needed|necessary|no|not|does|because|therefore|none|update[sd]?|current|docs?|documentation|changes?|impact|affects?|unchanged|behavior|existing|modified|remains?|still|accurately|reflects?|implementation|valid|correct|applicable|up-to-date)$/.test(
-          word,
-        ),
-    );
+    const specific = detail.filter((word) => !boilerplate.has(word));
     if (new Set(specific).size >= 3) covered.add(area);
   }
   return covered;

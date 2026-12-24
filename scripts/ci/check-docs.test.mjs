@@ -124,6 +124,7 @@ test("each area needs relevant docs or a scoped explanation", () => {
     "This change does not affect the documentation.",
     "N/A",
     "The documentation still accurately reflects the implementation.",
+    "There is absolutely nothing to document here.",
   ]) {
     assert.equal(
       impact(
