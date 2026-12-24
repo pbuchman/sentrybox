@@ -50,6 +50,7 @@ export type AgentAction =
     };
 
 export interface AgentApi {
+  getAgentTask(id: number, signal: AbortSignal): Promise<AgentTask>;
   agentQueue(
     params: URLSearchParams,
     signal: AbortSignal,
@@ -126,6 +127,13 @@ export function parseAgentPage(
   )
     throw new Error("Incompatible agent queue. Refresh to try again.");
   return page;
+}
+
+export function parseAgentTask(value: unknown, id: number): AgentTask {
+  const result = value as { v?: unknown; task?: unknown } | null;
+  if (result?.v === 1 && validAgentTask(result.task) && result.task.id === id)
+    return result.task;
+  throw new Error("Could not verify the requested agent task.");
 }
 
 export function parseAgentChange(

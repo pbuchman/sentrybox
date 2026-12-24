@@ -37,7 +37,8 @@ function consolePath({ pathname, search }: Location): string {
       const key = new URLSearchParams(field).keys().next().value;
       return (
         key !== undefined &&
-        (filters.has(key) || ["issue", "event", "asOf"].includes(key))
+        (filters.has(key) ||
+          ["issue", "event", "asOf", "agentTask"].includes(key))
       );
     });
   const next = fields.length ? pathname + "?" + fields.join("&") : pathname;

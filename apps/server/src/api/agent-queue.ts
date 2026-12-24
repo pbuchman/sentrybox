@@ -8,6 +8,7 @@ import {
   forbidden,
   readAgentQueue,
   readAgentTask,
+  readAgentTaskById,
   taskById,
   type AgentTask,
 } from "./agent-queue-read.js";
@@ -75,6 +76,22 @@ export function registerAgentQueueRoutes(
       readAgentQueue(db, request.query, identity.kind === "machine", now()),
     )();
   });
+  app.get<{ Params: { id: string } }>(
+    "/api/operator/agent-queue/:id",
+    async (request) => {
+      if (
+        request.identity?.kind !== "local" &&
+        request.identity?.kind !== "human"
+      )
+        throw forbidden();
+      const id = positiveId(request.params.id, "task id");
+      if (Object.keys(request.query as object).length)
+        throw badRequest("Unexpected agent task filters");
+      const task = readAgentTaskById(db, id, now());
+      if (!task) throw notFound("Agent task not found");
+      return { v: 1, task };
+    },
+  );
   app.post<{ Params: { id: string } }>(
     "/api/issues/:id/agent",
     { bodyLimit },

@@ -179,6 +179,7 @@ const NAVIGATION_PARAMS = new Set([
   "release",
   "level",
   "issue",
+  "agentTask",
   "event",
   "asOf",
 ]);

@@ -234,6 +234,31 @@ it("denies ambiguous and invalid authentication without falling back to cookies"
     ).statusCode,
   ).toBe(401);
 });
+it("restores the original assignment after sign-in", async () => {
+  const redirect = await get("/?agentTask=42&code=discard", {
+    ...validHost,
+    accept: "text/html",
+  });
+  expect(redirect.statusCode).toBe(303);
+  const login = new URL(String(redirect.headers.location), origin);
+  const next = login.searchParams.get("next");
+  expect(next).toBe("/?agentTask=42");
+  expect((await get(login.pathname + login.search)).body).toContain(
+    'href="/auth/google/start?next=%2F%3FagentTask%3D42"',
+  );
+  const finish = vi.spyOn(google, "finish").mockResolvedValueOnce({
+    human: { kind: "human", issuer: "issuer", sub: "subject" },
+    next: "/?agentTask=42",
+  });
+  try {
+    expect((await get("/auth/google/callback?code=ok")).headers.location).toBe(
+      "/?agentTask=42",
+    );
+  } finally {
+    finish.mockRestore();
+  }
+});
+
 it("redirects HTML navigation only and retains a validated deep link", async () => {
   const html = { ...validHost, accept: "text/html" };
   const redirect = await get(next, html);
@@ -1103,6 +1128,14 @@ it("shares an explicit request across browser, Android and the scoped skill with
     expect((await read(detail, machine("dev"))).json()).not.toHaveProperty(
       "agentTask",
     );
+    const linked = queue + "/" + String(task.id);
+    expect((await read(linked, web)).json()).toEqual({ v: 1, task });
+    for (const headers of [phone, skill, machine("dev")]) {
+      expect((await read(linked, headers)).statusCode).toBe(403);
+    }
+    const revoked = sessions.issue("issuer", "subject", viewer);
+    sessions.revoke(revoked);
+    expect((await read(linked, browser(revoked))).statusCode).toBe(401);
     expect((await read(queue + scope, phone)).json().items).toHaveLength(1);
     const pending = await read(queue + scope + "&status=queued", skill);
     expect(pending.json().items).toMatchObject([task]);

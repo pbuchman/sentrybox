@@ -96,16 +96,25 @@ export function readAgentTask(
   return row ? taskFromRow(row) : null;
 }
 
+export function readAgentTaskById(
+  db: ErrorHubDatabase,
+  id: number,
+  now: Date,
+): AgentTask | null {
+  const row = db
+    .prepare<[string, number], TaskRow>(`${taskSql} WHERE t.id=?`)
+    .get(now.toISOString(), id);
+  return row ? taskFromRow(row) : null;
+}
+
 export function taskById(
   db: ErrorHubDatabase,
   id: number,
   now: Date,
 ): AgentTask {
-  const row = db
-    .prepare<[string, number], TaskRow>(`${taskSql} WHERE t.id=?`)
-    .get(now.toISOString(), id);
-  if (!row) throw new Error("Missing agent task after update");
-  return taskFromRow(row);
+  const task = readAgentTaskById(db, id, now);
+  if (!task) throw new Error("Missing agent task after update");
+  return task;
 }
 
 export function readAgentStatuses(

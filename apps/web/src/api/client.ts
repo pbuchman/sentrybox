@@ -1,6 +1,7 @@
 import {
   parseAgentChange,
   parseAgentPage,
+  parseAgentTask,
   type AgentApi,
 } from "./agent-queue.js";
 import { parseDashboard, type Dashboard } from "./dashboard.js";
@@ -301,6 +302,7 @@ export function createReadOnlyApi(api: OperatorApi): OperatorApi {
   const preview = { ...api };
   delete preview.ingestState;
   delete preview.agentQueue;
+  delete preview.getAgentTask;
   delete preview.changeAgentTask;
   return {
     ...preview,
@@ -378,6 +380,14 @@ export function createApiClient(
     return value;
   }
   return {
+    async getAgentTask(id, signal) {
+      if (!Number.isSafeInteger(id) || id < 1)
+        throw new Error("Invalid task reference.");
+      return parseAgentTask(
+        await readOperator("agent-queue/" + String(id), signal),
+        id,
+      );
+    },
     async agentQueue(params, signal) {
       const query = new URLSearchParams(params);
       return parseAgentPage(

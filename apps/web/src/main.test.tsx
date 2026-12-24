@@ -27,48 +27,55 @@ it("identifies a missing SentryBox root element", async () => {
   );
 });
 
-it("T01 · Ekran logowania i rozruch exposes the verification deadline and keeps the deep link on retry", async () => {
-  vi.resetModules();
-  vi.stubGlobal("__SENTRYBOX_READ_ONLY_PROXY__", false);
-  const timeout = new AbortController();
-  const deadline = vi
-    .spyOn(AbortSignal, "timeout")
-    .mockReturnValueOnce(timeout.signal);
-  const send = vi.fn<typeof fetch>().mockImplementationOnce(
-    async (_url, init) =>
-      new Promise((_, reject) => {
-        init!.signal!.addEventListener("abort", () =>
-          reject(new Error("timeout")),
-        );
-      }),
-  );
-  vi.stubGlobal("fetch", send);
-  const destination = "/?project=shop&issue=41&event=e1";
-  history.replaceState(null, "", destination);
-  document.body.innerHTML = '<div id="root"></div>';
-  try {
-    await import("./main.js");
-    expect((await screen.findByRole("status")).textContent).toBe(
-      "Checking your session…",
-    );
-    expect(deadline).toHaveBeenCalledWith(15_000);
-    expect(send).toHaveBeenCalledOnce();
-    timeout.abort();
-    expect((await screen.findByRole("alert")).textContent).toContain(
-      "Cannot verify your session",
-    );
-    expect(screen.queryByRole("status")).toBeNull();
-    expect(
-      screen.getByRole("link", { name: "Try again" }).getAttribute("href"),
-    ).toBe(destination);
-    expect(send).toHaveBeenCalledOnce();
-  } finally {
-    timeout.abort();
-    history.replaceState(null, "", "/");
-    document.body.replaceChildren();
+it.each([
+  "/?project=shop&issue=41&event=e1",
+  "/?agentTask=42",
+  "/?agentTask=42&issue=41",
+  "/?agentTask=42&agentTask=43",
+])(
+  "T01 · Ekran logowania i rozruch exposes the verification deadline and keeps the deep link on retry at %s",
+  async (destination) => {
     vi.resetModules();
-  }
-});
+    vi.stubGlobal("__SENTRYBOX_READ_ONLY_PROXY__", false);
+    const timeout = new AbortController();
+    const deadline = vi
+      .spyOn(AbortSignal, "timeout")
+      .mockReturnValueOnce(timeout.signal);
+    const send = vi.fn<typeof fetch>().mockImplementationOnce(
+      async (_url, init) =>
+        new Promise((_, reject) => {
+          init!.signal!.addEventListener("abort", () =>
+            reject(new Error("timeout")),
+          );
+        }),
+    );
+    vi.stubGlobal("fetch", send);
+    history.replaceState(null, "", destination);
+    document.body.innerHTML = '<div id="root"></div>';
+    try {
+      await import("./main.js");
+      expect((await screen.findByRole("status")).textContent).toBe(
+        "Checking your session…",
+      );
+      expect(deadline).toHaveBeenCalledWith(15_000);
+      expect(send).toHaveBeenCalledOnce();
+      timeout.abort();
+      expect((await screen.findByRole("alert")).textContent).toContain(
+        "Cannot verify your session",
+      );
+      expect(screen.queryByRole("status")).toBeNull();
+      expect(
+        screen.getByRole("link", { name: "Try again" }).getAttribute("href"),
+      ).toBe(destination);
+      expect(send).toHaveBeenCalledOnce();
+    } finally {
+      timeout.abort();
+      history.replaceState(null, "", "/");
+      document.body.replaceChildren();
+      vi.resetModules();
+    }
+  },
+);
 
 it("keeps the versioned demo and live appearance keys separate", async () => {
   const { preferenceKey } = await import("./preferences.js");

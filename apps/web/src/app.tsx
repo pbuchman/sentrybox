@@ -20,7 +20,7 @@ import {
   useProjectCounts,
   type ProjectNavigation,
 } from "./use-project-catalogue.js";
-import { IssueDetail } from "./routes/issue-detail.js";
+import { AgentTaskDetail, IssueDetail } from "./routes/issue-detail.js";
 import { IssueList } from "./routes/issue-list.js";
 import "./styles/tokens.css";
 import "./styles/app.css";
@@ -40,6 +40,10 @@ const SENTRY_ISSUE_PATH =
 interface LocationState {
   readonly pathname: string;
   readonly search: string;
+}
+
+interface AgentTaskRoute {
+  readonly agentTaskId: number | null;
 }
 
 interface IssueRoute {
@@ -296,6 +300,17 @@ function Application({
           }
           onAgentQueue={openAgentQueue}
         />
+      ) : "agentTaskId" in route ? (
+        <AgentTaskDetail
+          key={navigationId}
+          api={api}
+          taskId={route.agentTaskId}
+          batchGate={batchGate}
+          projectNavigation={projectNavigation}
+          headingRef={headingRef}
+          readOnly={readOnly}
+          onNavigate={navigate}
+        />
       ) : (
         <IssueDetail
           batchGate={batchGate}
@@ -331,7 +346,20 @@ function readLocation(): LocationState {
   };
 }
 
-function issueRoute(location: LocationState): IssueRoute | null {
+function issueRoute(
+  location: LocationState,
+): IssueRoute | AgentTaskRoute | null {
+  const query = new URLSearchParams(location.search);
+  const task = query.get("agentTask");
+  if (task !== null) {
+    // A broken task link must never fall through to an issue or a saved view.
+    const valid =
+      location.pathname === "/" &&
+      query.size === 1 &&
+      /^[1-9]\d*$/u.test(task) &&
+      Number.isSafeInteger(Number(task));
+    return { agentTaskId: valid ? Number(task) : null };
+  }
   const sentryMatch = location.pathname.match(SENTRY_ISSUE_PATH);
   if (sentryMatch?.[1] !== undefined) {
     return {
@@ -341,7 +369,6 @@ function issueRoute(location: LocationState): IssueRoute | null {
     };
   }
   if (location.pathname !== "/") return null;
-  const query = new URLSearchParams(location.search);
   const issueId = query.get("issue");
   if (issueId === null || !/^[1-9]\d*$/u.test(issueId)) return null;
   const eventId = query.get("event") ?? undefined;

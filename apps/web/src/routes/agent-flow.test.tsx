@@ -8,7 +8,12 @@ import {
 } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { ApiRequestError, type OperatorApi } from "../api/client.js";
+import { readPreferences, savePreferences } from "../preferences.js";
+import {
+  ApiRequestError,
+  createApiClient,
+  type OperatorApi,
+} from "../api/client.js";
 import { createFixtureApi } from "../api/fixture-api.js";
 import { App } from "../app.js";
 import { facetToken } from "../issue-query.js";
@@ -28,6 +33,245 @@ describe("agent queue in the web console", () => {
     localStorage.clear();
     vi.restoreAllMocks();
   });
+
+  it("restores the original assignment after sign-in", async () => {
+    const base = createFixtureApi();
+    const original = "fixture-42-1";
+    const { issue, groupValidator } = await base.getOperatorIssue(42);
+    const assigned = await base.changeAgentTask!(42, groupValidator, {
+      action: "enqueue",
+      eventId: original,
+      instructions: "Review original",
+    });
+    const task = { ...assigned, id: 42, issueId: 1042, status: "cancelled" };
+    const fetcher = vi.fn<typeof fetch>(async () =>
+      Response.json({ v: 1, task }),
+    );
+    const readEvent = vi.fn<OperatorApi["getIssueEvent"]>(
+      async (id, eventId, signal) => {
+        const event = await base.getIssueEvent(42, eventId, signal);
+        return event && { ...event, issueId: id };
+      },
+    );
+    const operatorHistory = vi.fn<OperatorApi["operatorHistory"]>(
+      async (id, params, signal) => {
+        const page = await base.operatorHistory(42, params, signal);
+        return {
+          ...page,
+          items: page.items.map((row) => ({ ...row, issueId: id })),
+        };
+      },
+    );
+    const client = createApiClient(fetcher);
+    const api: OperatorApi = {
+      ...base,
+      getAgentTask: client.getAgentTask!,
+      issueDownload: client.issueDownload,
+      async getOperatorIssue(id) {
+        return {
+          issue: { ...issue, id },
+          groupValidator,
+          agentTask: {
+            ...assigned,
+            id: 43,
+            issueId: id,
+            eventId: "fixture-42-0",
+            instructions: "New request",
+          },
+        };
+      },
+      operatorHistory,
+      getIssueEvent: readEvent,
+    };
+    savePreferences("live", {
+      ...readPreferences("live"),
+      lastScope: "project=website",
+    });
+    for (let attempt = 0; attempt < 2; attempt++) {
+      if (attempt) cleanup();
+      history.replaceState(null, "", "/?agentTask=42");
+      render(<App api={api} />);
+      expect(
+        (await screen.findByLabelText("Selected occurrence metadata"))
+          .textContent,
+      ).toContain(original);
+      expect(location.search).toBe("?agentTask=42");
+      expect(fetcher).toHaveBeenLastCalledWith(
+        "/api/operator/agent-queue/42",
+        expect.objectContaining({
+          cache: "no-store",
+          signal: expect.any(AbortSignal),
+        }),
+      );
+      expect(readEvent).toHaveBeenCalledWith(
+        1042,
+        original,
+        expect.any(AbortSignal),
+        42,
+      );
+      expect(readEvent).toHaveBeenCalledTimes(attempt + 1);
+      expect(operatorHistory.mock.calls[attempt]![1].has("agentTask")).toBe(
+        false,
+      );
+      expect(screen.getByText("Review original")).toBeTruthy();
+      expect(screen.queryByText("New request")).toBeNull();
+      expect(
+        screen.queryByRole("button", { name: "Remove from queue" }),
+      ).toBeNull();
+    }
+    await userEvent.click(screen.getByRole("button", { name: "Older" }));
+    expect(
+      (await screen.findByLabelText("Selected occurrence metadata"))
+        .textContent,
+    ).toContain("fixture-42-2");
+    expect(readEvent).toHaveBeenLastCalledWith(
+      1042,
+      "fixture-42-2",
+      expect.any(AbortSignal),
+    );
+    expect(location.search).not.toContain("agentTask");
+    expect(screen.queryByText("Review original")).toBeNull();
+    await act(async () => {
+      const back = new Promise((resolve) =>
+        window.addEventListener("popstate", resolve, { once: true }),
+      );
+      history.back();
+      await back;
+    });
+    await screen.findByLabelText("Selected occurrence metadata");
+    expect(location.search).toBe("?agentTask=42");
+    expect(readEvent).toHaveBeenLastCalledWith(
+      1042,
+      original,
+      expect.any(AbortSignal),
+      42,
+    );
+    expect(screen.getByText("Review original")).toBeTruthy();
+  });
+
+  it.each([
+    "",
+    "0",
+    "01",
+    "-1",
+    "1.5",
+    "9007199254740992",
+    "42&agentTask=42",
+    "42&issue=41",
+    "42&event=fixture-41-1",
+    "42&project=website",
+  ])(
+    "rejects an invalid or ambiguous assignment link (%s) before reading any issue",
+    async (query) => {
+      const base = createFixtureApi();
+      const getAgentTask = vi.fn();
+      const getOperatorIssue = vi.fn(base.getOperatorIssue);
+      const operatorIssues = vi.fn(base.operatorIssues);
+      open(
+        { ...base, getAgentTask, getOperatorIssue, operatorIssues },
+        "agentTask=" + query,
+      );
+      expect(screen.getByRole("alert").textContent).toMatch(
+        /invalid agent task link/i,
+      );
+      expect(getAgentTask).not.toHaveBeenCalled();
+      expect(getOperatorIssue).not.toHaveBeenCalled();
+      expect(operatorIssues).not.toHaveBeenCalled();
+    },
+  );
+
+  it.each([403, 404, 200])(
+    "refuses an unavailable or mismatched task (HTTP %i)",
+    async (status) => {
+      const base = createFixtureApi();
+      const { groupValidator } = await base.getOperatorIssue(41);
+      const task = await base.changeAgentTask!(41, groupValidator, {
+        action: "enqueue",
+        eventId: "fixture-41-1",
+      });
+      const getOperatorIssue = vi.fn(base.getOperatorIssue);
+      const client = createApiClient(async () =>
+        Response.json({ v: 1, task }, { status }),
+      );
+      open(
+        { ...base, getAgentTask: client.getAgentTask!, getOperatorIssue },
+        "agentTask=42",
+      );
+      expect((await screen.findByRole("alert")).textContent).toMatch(
+        /agent task/i,
+      );
+      expect(getOperatorIssue).not.toHaveBeenCalled();
+      expect(
+        screen.queryByLabelText("Selected occurrence metadata"),
+      ).toBeNull();
+    },
+  );
+
+  it.each(["issue expired", "event expired", "expired after lookup"])(
+    "requires deliberate navigation to leave expired evidence (%s)",
+    async (scenario) => {
+      const base = createFixtureApi();
+      const { groupValidator } = await base.getOperatorIssue(41);
+      const task = await base.changeAgentTask!(41, groupValidator, {
+        action: "enqueue",
+        eventId: "fixture-41-1",
+        instructions: "Original instructions",
+      });
+      const getIssueEvent = vi.fn<OperatorApi["getIssueEvent"]>(
+        async (id, eventId, signal, taskId) =>
+          taskId === task.id ? null : base.getIssueEvent(id, eventId, signal),
+      );
+      const getOperatorIssue = vi.fn(base.getOperatorIssue);
+      open(
+        {
+          ...base,
+          getOperatorIssue,
+          getIssueEvent,
+          async getAgentTask() {
+            return {
+              ...task,
+              issueAvailable: scenario !== "issue expired",
+              evidenceAvailable: scenario === "expired after lookup",
+            };
+          },
+        },
+        "agentTask=" + task.id,
+      );
+      await screen.findByText("Original instructions");
+      await screen.findByText(/Occurrence no longer retained/);
+      if (scenario === "issue expired")
+        expect(getOperatorIssue).not.toHaveBeenCalled();
+      if (scenario === "expired after lookup")
+        expect(getIssueEvent).toHaveBeenCalledExactlyOnceWith(
+          41,
+          task.eventId,
+          expect.any(AbortSignal),
+          task.id,
+        );
+      else expect(getIssueEvent).not.toHaveBeenCalled();
+      expect(
+        screen.queryByLabelText("Selected occurrence metadata"),
+      ).toBeNull();
+      expect(
+        screen.queryByRole("link", { name: /Download occurrence/ }),
+      ).toBeNull();
+      expect(location.search).toBe("?agentTask=" + task.id);
+      if (scenario !== "issue expired") {
+        await userEvent.click(
+          screen.getByRole("button", {
+            name: "Open latest retained occurrence",
+          }),
+        );
+        await screen.findByLabelText("Selected occurrence metadata");
+        expect(getIssueEvent).toHaveBeenLastCalledWith(
+          41,
+          "fixture-41-0",
+          expect.any(AbortSignal),
+        );
+        expect(location.search).not.toContain("agentTask");
+      }
+    },
+  );
 
   it("sends the matching row, opens its exact evidence and restores both sets of filters", async () => {
     const base = createFixtureApi();
