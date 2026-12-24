@@ -180,6 +180,15 @@ export function createDotmail(
       const owner = session(request);
       return !!owner && matches(owner.b, b) && owner.b.lastTest?.code === code;
     });
+    if (
+      outcome.kind === "rejected" &&
+      outcome.reason === "grant_store_unavailable"
+    )
+      throw new PrivateApiError(
+        503,
+        "grant_store_unavailable",
+        "Gmail access could not be cleared. Check protected storage.",
+      );
     const owner = requireOwner(request);
     if (owner.b.lastTest?.code === code) {
       store.change(owner.b, (next) => {

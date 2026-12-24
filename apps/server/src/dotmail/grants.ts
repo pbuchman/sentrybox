@@ -3,6 +3,7 @@ import {
   createDecipheriv,
   randomBytes,
   randomInt,
+  randomUUID,
 } from "node:crypto";
 import {
   closeSync,
@@ -35,6 +36,7 @@ const binding = addresses
     bindingVersion: z.int().positive(),
     mode: modes,
     notifyByDefault: z.boolean(),
+    grantId: z.uuid().nullable(),
     grant: z.string().min(1).max(8192).nullable(),
     reason: z
       .enum([
@@ -55,6 +57,7 @@ const binding = addresses
       .refine((t) => t.gmailId === undefined || t.status === "accepted")
       .nullable(),
   })
+  .refine((b) => (b.grant === null) === (b.grantId === null))
   .refine((b) => b.grant !== null || b.mode === "off");
 
 export type Binding = z.infer<typeof binding>;
@@ -123,6 +126,23 @@ function unseal(data: Buffer, key: Buffer, aad: Buffer) {
   return binding.parse(JSON.parse(clear.toString("utf8")));
 }
 
+type Revocation = "grant_lost" | "access_denied" | "api_disabled";
+type GrantRef = Pick<Binding, "ownerKey" | "grantId">;
+function clearGrant(b: Binding, reason: Revocation) {
+  b.grant = null;
+  b.grantId = null;
+  b.mode = "off";
+  b.notifyByDefault = false;
+  b.reason = reason;
+  b.bindingVersion++;
+}
+
+// A failed write cannot certify revocation. Hold the affected grant in
+// this process until the next successful protected transaction reconciles
+// it. Only opaque identities are retained, never a token or message.
+const pending = new Map<string, Map<string, Revocation>>();
+const grantKey = (ref: GrantRef) => ref.ownerKey + ":" + ref.grantId;
+
 // Open on demand. A separately authorized local command can provision after
 // startup. Missing, broken or replaced files must never reuse cached access.
 function access<T>(
@@ -181,7 +201,7 @@ function access<T>(
         seal(value, key, aad),
       );
     };
-    return db
+    const result = db
       .transaction(() => {
         if (!hasDb && initial) {
           db.exec(`CREATE TABLE binding(id INTEGER PRIMARY KEY CHECK(id=1), data BLOB NOT NULL) STRICT;
@@ -193,9 +213,17 @@ function access<T>(
           .prepare<[], { data: Buffer }>("SELECT data FROM binding WHERE id=1")
           .get()?.data;
         if (!data) throw new Error("Missing binding");
-        return action(db, unseal(data, key, aad), save);
+        const current = unseal(data, key, aad);
+        const reason = pending.get(path)?.get(grantKey(current));
+        if (reason) {
+          clearGrant(current, reason);
+          save(current);
+        }
+        return action(db, current, save);
       })
       .immediate();
+    pending.delete(path);
+    return result;
   } finally {
     db.close();
     key.fill(0);
@@ -215,6 +243,7 @@ export function provision(
     bindingVersion: randomInt(1, 2 ** 47),
     mode: "off",
     notifyByDefault: false,
+    grantId: null,
     grant: null,
     reason: null,
     lastTest: null,
@@ -249,12 +278,41 @@ export function createGrantStore(config: GoogleConfig) {
       try {
         return access(config, (_db, b, save) => {
           if (!matches(b, ref)) return null;
+          const previous = b.grant;
           mutate(b);
+          if (b.grant !== previous)
+            b.grantId = b.grant === null ? null : randomUUID();
           save(b);
           return b;
         });
       } catch {
         return null;
+      }
+    },
+    invalidate(
+      ref: GrantRef,
+      reason: Revocation,
+    ): "invalidated" | "replaced" | "unavailable" {
+      // A settings change advances bindingVersion but keeps this exact grant.
+      // A later authorization has its own identity even if Google reuses a token.
+      try {
+        return access(config, (_db, b, save) => {
+          if (
+            !ref.grantId ||
+            b.ownerKey !== ref.ownerKey ||
+            b.grantId !== ref.grantId
+          )
+            return "replaced";
+          clearGrant(b, reason);
+          save(b);
+          return "invalidated";
+        });
+      } catch {
+        const path = join(dirname(config.sessionPath), "dotmail.sqlite");
+        const failures = pending.get(path) ?? new Map<string, Revocation>();
+        failures.set(grantKey(ref), reason);
+        pending.set(path, failures);
+        return "unavailable";
       }
     },
     spend(ref: BindingRef, attempt: Attempt): "ok" | "changed" | "spent" {

@@ -10,7 +10,7 @@ import {
   type GoogleConfig,
   type Attempt,
 } from "./grants.js";
-import { createConsent, TOKEN, validScopes } from "./oauth.js";
+import { createConsent, refreshSender } from "./oauth.js";
 import { renderTest, type RenderedMail } from "./render.js";
 
 const SEND_URL = "https://gmail.googleapis.com/gmail/v1/users/me/messages/send";
@@ -24,6 +24,7 @@ export type SendOutcome =
       kind: "rejected";
       reason:
         | "grant_lost"
+        | "grant_store_unavailable"
         | "api_disabled"
         | "access_denied"
         | "unavailable"
@@ -104,63 +105,14 @@ export function createGmail(
 ) {
   const store = createGrantStore(config);
   function invalidate(
-    ref: BindingRef,
+    ref: Binding,
     reason: "grant_lost" | "api_disabled" | "access_denied",
   ): SendOutcome {
-    store.change(ref, (b) => {
-      b.grant = null;
-      b.mode = "off";
-      b.notifyByDefault = false;
-      b.reason = reason;
-      b.bindingVersion++;
-    });
-    return { kind: "rejected", reason };
-  }
-
-  async function refresh(
-    b: Binding,
-    signal: AbortSignal,
-  ): Promise<string | SendOutcome> {
-    const unavailable = { kind: "rejected", reason: "unavailable" } as const;
-    try {
-      const response = await request(TOKEN, {
-        method: "POST",
-        redirect: "error",
-        signal,
-        body: new URLSearchParams({
-          client_id: config.clientId,
-          client_secret: config.clientSecret,
-          grant_type: "refresh_token",
-          refresh_token: b.grant!,
-        }),
-      });
-      const data = (await response.json().catch(() => null)) as {
-        error?: unknown;
-        access_token?: unknown;
-        scope?: unknown;
-        token_type?: unknown;
-      } | null;
-      if (response.status === 429) return limited(response);
-      if (
-        data?.error === "invalid_grant" ||
-        [401, 403].includes(response.status)
-      )
-        return invalidate(b, "grant_lost");
-      if (
-        !response.ok ||
-        typeof data?.access_token !== "string" ||
-        !data.access_token ||
-        typeof data.token_type !== "string" ||
-        data.token_type.toLowerCase() !== "bearer"
-      )
-        return unavailable;
-      // OAuth permits omission when the scope is unchanged.
-      if (data.scope !== undefined && !validScopes(data.scope))
-        return invalidate(b, "grant_lost");
-      return data.access_token;
-    } catch {
-      return unavailable;
-    }
+    const result = store.invalidate(ref, reason);
+    return {
+      kind: "rejected",
+      reason: result === "unavailable" ? "grant_store_unavailable" : reason,
+    };
   }
 
   async function submit(
@@ -244,8 +196,11 @@ export function createGmail(
         return { kind: "unknown", reason: "attempt_spent" };
       if (guard !== "ok") return held;
     }
-    const token = await refresh(b, deadline);
-    if (typeof token !== "string") return token;
+    const identity = await refreshSender(config, request, b, deadline);
+    if (identity.kind === "grant_lost") return invalidate(b, "grant_lost");
+    if (identity.kind === "limited") return limited(identity.response);
+    if (identity.kind !== "verified")
+      return { kind: "rejected", reason: "unavailable" };
     try {
       if (
         deadline.aborted ||
@@ -257,7 +212,7 @@ export function createGmail(
     } catch {
       return held;
     }
-    return submit(body, token, deadline, b);
+    return submit(body, identity.token, deadline, b);
   }
 
   return {

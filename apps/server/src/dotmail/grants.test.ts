@@ -159,3 +159,34 @@ it("fails closed on broken protections, tampering and missing files without rein
   expect(store.current()).toBeNull();
   expect(() => configure()).toThrow();
 });
+
+it("retains a single grant identity across preferences and creates a fresh one on reconnect", () => {
+  sessions.issue(issuer, "owner", viewer);
+  configure();
+  const store = createGrantStore(config());
+  const connect = () =>
+    store.change(store.current()!, (b) => {
+      b.grant = "same-provider-token";
+      b.mode = "test";
+      b.bindingVersion++;
+    })!;
+  const first = connect();
+  expect(first.grantId).toMatch(/^[a-z0-9-]{36}$/);
+  const updated = store.change(first, (b) => {
+    b.mode = "active";
+    b.bindingVersion++;
+  })!;
+  expect(updated.grantId).toBe(first.grantId);
+  expect(store.invalidate(first, "grant_lost")).toBe("invalidated");
+  expect(createGrantStore(config()).current()).toMatchObject({
+    grant: null,
+    grantId: null,
+    mode: "off",
+    reason: "grant_lost",
+    bindingVersion: updated.bindingVersion + 1,
+  });
+  const replacement = connect();
+  expect(replacement.grantId).not.toBe(first.grantId);
+  expect(store.invalidate(first, "access_denied")).toBe("replaced");
+  expect(store.current()).toEqual(replacement);
+});

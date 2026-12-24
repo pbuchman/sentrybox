@@ -486,3 +486,59 @@ it("binds a one-time approval to the exact session, task, validator, content, li
   ).toBe(409);
   expect((await check()).body).toBe("Żółć");
 });
+
+it("applies delayed Gmail refusal to the same grant across mode switches, never to a replacement", async () => {
+  f.provision();
+  await f.active();
+  f.provider.submit = async () => {
+    await f.post("mode", {
+      ...f.version(),
+      mode: "test",
+      notifyByDefault: false,
+    });
+    return Response.json({}, { status: 401 });
+  };
+  const lost = await f.post("test", f.version());
+  expect(lost.json()).toMatchObject({
+    connected: false,
+    mode: "off",
+    reason: "grant_lost",
+  });
+  await f.connect();
+  time += 61000;
+  f.provider.submit = async () => {
+    await f.post("disconnect", f.version());
+    await f.connect();
+    return Response.json({}, { status: 403 });
+  };
+  const replaced = await f.post("test", f.version());
+  expect(replaced.json()).toMatchObject({
+    connected: true,
+    mode: "test",
+    reason: null,
+  });
+  expect(replaced.body).not.toMatch(/grantId|fictional-refresh/);
+});
+
+it("reports failed grant removal without exposing storage details and retries it on recovery", async () => {
+  const { chmodSync } = await import("node:fs");
+  const { join, dirname } = await import("node:path");
+  const key = join(dirname(f.config.sessionPath), "dotmail.key");
+  f.provision();
+  await f.connect();
+  f.provider.refresh = async () => {
+    chmodSync(key, 0o644);
+    return Response.json({ error: "invalid_grant" }, { status: 400 });
+  };
+  const outage = await f.post("test", f.version());
+  expect(outage.statusCode).toBe(503);
+  expect(outage.json().error.code).toBe("grant_store_unavailable");
+  expect(outage.body).not.toMatch(/dotmail.key|fictional|invalid_grant/);
+  expect(f.provider.sent).toHaveLength(0);
+  chmodSync(key, 0o600);
+  expect((await f.get()).json()).toMatchObject({
+    connected: false,
+    mode: "off",
+    reason: "grant_lost",
+  });
+});

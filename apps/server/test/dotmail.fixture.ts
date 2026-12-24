@@ -48,10 +48,33 @@ export function mailFixture() {
         access_token: "fictional-access",
         scope: provider.scope,
       }),
+    userinfo: async (): Promise<Response> =>
+      Response.json({ sub: "owner", email: sender, email_verified: true }),
+    signed,
     submit: async (): Promise<Response> => Response.json({ id: "test1234" }),
     exchanges: 0,
     sent: [] as string[],
   };
+  function signed(override: object) {
+    const now = Math.floor(Date.now() / 1000);
+    const claims = {
+      iss: issuer,
+      aud: config.clientId,
+      iat: now,
+      exp: now + 60,
+      sub: "owner",
+      email: sender,
+      email_verified: true,
+      hd: config.domain,
+      ...override,
+    };
+    const payload =
+      encode({ alg: "RS256", kid: "fixture" }) + "." + encode(claims);
+    const signature = provider.invalidSignature
+      ? Buffer.alloc(256)
+      : sign("sha256", Buffer.from(payload), privateKey);
+    return payload + "." + signature.toString("base64url");
+  }
   // Exercise the real signature, nonce, redirect, PKCE and scope checks without network.
   const request: typeof fetch = async (input, init = {}) => {
     if (!["error", "manual"].includes(init.redirect ?? "") || !init.signal)
@@ -66,6 +89,16 @@ export function mailFixture() {
           },
         ],
       });
+    if (String(input) === "https://openidconnect.googleapis.com/v1/userinfo") {
+      if (
+        init.method !== "GET" ||
+        new Headers(init.headers).get("authorization") !==
+          "Bearer fictional-access" ||
+        init.redirect !== "error"
+      )
+        throw new Error("Missing identity checks");
+      return provider.userinfo();
+    }
     if (init.method !== "POST") throw new Error("Expected POST");
     if (String(input) === SEND_URL) {
       if (
@@ -104,30 +137,15 @@ export function mailFixture() {
       params.get("redirect_uri") !== INTERNET_ORIGIN + "/auth/google/callback"
     )
       throw new Error("Wrong code exchange");
-    const now = Math.floor(Date.now() / 1000);
-    const claims = {
-      iss: issuer,
-      aud: config.clientId,
-      iat: now,
-      exp: now + 60,
-      sub: "owner",
-      email: sender,
-      email_verified: true,
-      hd: config.domain,
-      nonce: provider.authorization.get("nonce"),
-      ...provider.claims,
-    };
-    const payload =
-      encode({ alg: "RS256", kid: "fixture" }) + "." + encode(claims);
-    const signature = provider.invalidSignature
-      ? Buffer.alloc(256)
-      : sign("sha256", Buffer.from(payload), privateKey);
     return Response.json({
       access_token: "fictional-first-token",
       token_type: "Bearer",
       scope: provider.scope,
       refresh_token: provider.refreshToken,
-      id_token: payload + "." + signature.toString("base64url"),
+      id_token: signed({
+        nonce: provider.authorization.get("nonce"),
+        ...provider.claims,
+      }),
     });
   };
   return {

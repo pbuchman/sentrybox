@@ -247,3 +247,67 @@ it("holds an attempt if preflight cannot verify its claim or cancels the send", 
   ).toMatchObject({ kind: "held" });
   expect(f.provider.sent).toHaveLength(0);
 });
+
+it("invalidates the same grant even if preferences change during refresh", async () => {
+  const { send, b } = active();
+  f.provider.refresh = async () => {
+    f.store.change(b, (next) => {
+      next.notifyByDefault = true;
+      next.bindingVersion++;
+    });
+    return Response.json({ error: "invalid_grant" }, { status: 400 });
+  };
+  expect(await send()).toEqual({ kind: "rejected", reason: "grant_lost" });
+  expect(f.store.current()).toMatchObject({
+    bindingVersion: b.bindingVersion + 2,
+    grant: null,
+    mode: "off",
+    notifyByDefault: false,
+  });
+  expect(f.provider.sent).toHaveLength(0);
+});
+
+it.each([
+  { email: "renamed@workspace.invalid" },
+  { sub: "other" },
+  { email_verified: false },
+  { hd: "other.invalid" },
+])("checks fresh sender evidence before Gmail for %o", async (changes) => {
+  const { send } = active();
+  f.provider.userinfo = async () =>
+    Response.json({
+      sub: "owner",
+      email: f.sender,
+      email_verified: true,
+      ...changes,
+    });
+  expect(await send()).toEqual({ kind: "rejected", reason: "grant_lost" });
+  expect(f.store.current()).toMatchObject({ grant: null, mode: "off" });
+  expect(f.provider.sent).toHaveLength(0);
+});
+
+it("fails closed on unavailable sender evidence and rechecks the claim after the last await", async () => {
+  const { send, b, gmail } = active();
+  f.provider.userinfo = async () =>
+    Response.json({ message: "fictional sensitive error" }, { status: 503 });
+  expect(await send()).toEqual({ kind: "rejected", reason: "unavailable" });
+  let changed = false;
+  f.provider.userinfo = async () => {
+    changed = true;
+    return Response.json({
+      sub: "owner",
+      email: f.sender,
+      email_verified: true,
+      hd: f.config.domain,
+    });
+  };
+  expect(
+    await gmail.sendNotice(
+      mail,
+      signal,
+      { ...b, ...attempt, attempt: 2 },
+      () => !changed,
+    ),
+  ).toMatchObject({ kind: "held" });
+  expect(f.provider.sent).toHaveLength(0);
+});
