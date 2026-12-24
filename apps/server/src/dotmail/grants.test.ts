@@ -190,3 +190,27 @@ it("retains a single grant identity across preferences and creates a fresh one o
   expect(store.invalidate(first, "access_denied")).toBe("replaced");
   expect(store.current()).toEqual(replacement);
 });
+
+it("reads only the active reference for a notice without reconciling a pending revocation", () => {
+  sessions.issue(issuer, "owner", viewer);
+  configure();
+  const store = createGrantStore(config());
+  expect(store.noticeBinding()).toBeNull();
+  const connected = store.change(store.current()!, (b) => {
+    b.grant = "fictional-refresh";
+    b.mode = "active";
+    b.bindingVersion++;
+  })!;
+  expect(store.noticeBinding()).toEqual({
+    ownerKey: connected.ownerKey,
+    bindingVersion: connected.bindingVersion,
+  });
+  const file = join(root, "dotmail.sqlite");
+  const before = readFileSync(file);
+  chmodSync(file, 0o644);
+  expect(store.invalidate(connected, "grant_lost")).toBe("unavailable");
+  chmodSync(file, 0o600);
+  expect(store.noticeBinding()).toBeNull();
+  expect(readFileSync(file).equals(before)).toBe(true);
+  expect(store.current()).toMatchObject({ grant: null, reason: "grant_lost" });
+});

@@ -152,7 +152,7 @@ function access<T>(
     current: Binding,
     save: (next: Binding) => void,
   ) => T,
-  initial?: Binding,
+  { initial, readonly = false }: { initial?: Binding; readonly?: boolean } = {},
 ): T {
   const dir = dirname(config.sessionPath);
   const parent = lstatSync(dir);
@@ -177,7 +177,7 @@ function access<T>(
   if (protectedFile(path + "-wal", true) || protectedFile(path + "-shm", true))
     throw new Error("Unexpected journal mode");
   if (!hasDb || !hasKey) {
-    if (!initial || hasDb || hasKey || journal)
+    if (readonly || !initial || hasDb || hasKey || journal)
       throw new Error("Missing grant store");
     writeFileSync(keyPath, randomBytes(32), {
       flag: "wx",
@@ -191,7 +191,11 @@ function access<T>(
   const aad = Buffer.from(
     JSON.stringify(["sentrybox-dotmail-v1", config.clientId, config.domain]),
   );
-  const db = new Database(path, { fileMustExist: true, timeout: 250 });
+  const db = new Database(path, {
+    fileMustExist: true,
+    timeout: 250,
+    readonly,
+  });
   try {
     db.pragma("trusted_schema = OFF");
     db.pragma("synchronous = FULL");
@@ -201,27 +205,28 @@ function access<T>(
         seal(value, key, aad),
       );
     };
-    const result = db
-      .transaction(() => {
-        if (!hasDb && initial) {
-          db.exec(`CREATE TABLE binding(id INTEGER PRIMARY KEY CHECK(id=1), data BLOB NOT NULL) STRICT;
+    const transaction = db.transaction(() => {
+      if (!hasDb && initial) {
+        db.exec(`CREATE TABLE binding(id INTEGER PRIMARY KEY CHECK(id=1), data BLOB NOT NULL) STRICT;
           CREATE TABLE spent(version INTEGER NOT NULL,delivery TEXT NOT NULL,attempt INTEGER NOT NULL,
             PRIMARY KEY(version,delivery,attempt)) WITHOUT ROWID, STRICT;`);
-          save(initial);
-        }
-        const data = db
-          .prepare<[], { data: Buffer }>("SELECT data FROM binding WHERE id=1")
-          .get()?.data;
-        if (!data) throw new Error("Missing binding");
-        const current = unseal(data, key, aad);
-        const reason = pending.get(path)?.get(grantKey(current));
-        if (reason) {
-          clearGrant(current, reason);
-          save(current);
-        }
-        return action(db, current, save);
-      })
-      .immediate();
+        save(initial);
+      }
+      const data = db
+        .prepare<[], { data: Buffer }>("SELECT data FROM binding WHERE id=1")
+        .get()?.data;
+      if (!data) throw new Error("Missing binding");
+      const current = unseal(data, key, aad);
+      const reason = pending.get(path)?.get(grantKey(current));
+      if (reason) {
+        if (readonly) throw new Error("Pending grant revocation");
+        clearGrant(current, reason);
+        save(current);
+      }
+      return action(db, current, save);
+    });
+    if (readonly) return transaction();
+    const result = transaction.immediate();
     pending.delete(path);
     return result;
   } finally {
@@ -261,12 +266,24 @@ export function provision(
           "Changing the configured owner or mailbox requires offline rotation",
         );
     },
-    initial,
+    { initial },
   );
 }
 
 export function createGrantStore(config: GoogleConfig) {
   return {
+    noticeBinding(): BindingRef | null {
+      try {
+        return access(
+          config,
+          (_db, { mode, grant, ownerKey, bindingVersion }) =>
+            mode === "active" && grant ? { ownerKey, bindingVersion } : null,
+          { readonly: true },
+        );
+      } catch {
+        return null;
+      }
+    },
     current(): Binding | null {
       try {
         return access(config, (_db, b) => b);

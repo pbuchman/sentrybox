@@ -150,7 +150,9 @@ function allowed(
     case "skill":
       return (
         (read &&
-          (SKILL_READS.has(route) || route === "/api/operator/agent-queue")) ||
+          (SKILL_READS.has(route) ||
+            route === "/api/operator/agent-queue" ||
+            route === "/api/operator/dotmail/notices/:deliveryId")) ||
         (request.method === "POST" &&
           (route === "/api/issues/:id/resolve" ||
             route === "/api/operator/agent-queue/:id/:action"))

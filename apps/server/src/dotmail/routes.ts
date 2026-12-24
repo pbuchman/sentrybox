@@ -30,6 +30,7 @@ import {
 } from "./grants.js";
 import type { Consent } from "./oauth.js";
 import { createPreviews } from "./previews.js";
+import { registerNoticeRead } from "./receiver.js";
 import { createSender } from "./sender.js";
 
 const path = "/api/operator/dotmail";
@@ -229,6 +230,7 @@ export function createDotmail(
   }
 
   function register(app: FastifyInstance) {
+    registerNoticeRead(app, { database, now, binding: store.noticeBinding });
     const taskPath = path + "/tasks/:id";
     app.get<{ Params: { id: string } }>(taskPath, async (request) => {
       const { b } = requireOwner(request);
@@ -370,5 +372,6 @@ export function registerDotmailRoutes(app: FastifyInstance, dotmail?: Dotmail) {
     if (Object.keys(request.query as object).length) throw invalid();
     return dotmail?.status(request) ?? unavailable;
   });
-  dotmail?.register(app);
+  if (dotmail) dotmail.register(app);
+  else registerNoticeRead(app);
 }

@@ -637,3 +637,217 @@ it("checks browser Origin and JSON for every mail mutation, including existing t
   }
   expect(f.provider.sent).toHaveLength(0);
 });
+
+const skill = {
+  host: "private.invalid",
+  authorization: "Bearer " + machines.skill,
+};
+const readNotice = (url: string) => f.internal.inject({ url, headers: skill });
+async function acceptedNotice() {
+  f.provision();
+  f.store.change(f.store.current()!, (b) => {
+    b.mode = "active";
+    b.grant = f.provider.refreshToken;
+    b.bindingVersion++;
+  });
+  const { webhookId: issueId, lastMatchId: eventId } = f.facts;
+  const csrf = (await f.get(f.owner, "/auth/session")).json().csrf;
+  const change = (payload: object) =>
+    f.web.inject({
+      method: "POST",
+      url: "/api/issues/" + issueId + "/agent",
+      headers: {
+        ...f.owner,
+        origin: INTERNET_ORIGIN,
+        "x-csrf-token": csrf,
+        "if-match": f.validator(),
+      },
+      payload,
+    });
+  const preview = await f.preview();
+  const response = await change({
+    action: "enqueue",
+    eventId,
+    instructions: "Żółć",
+    notifyDjango: { ...f.version(), previewId: preview.json().previewId },
+  });
+  expect(response.statusCode).toBe(200);
+  const taskId = response.json().task.id as number;
+  // Seed acceptance without starting the sender or invoking the transport.
+  const deliveryId = f.database
+    .prepare(
+      "UPDATE agent_mail_deliveries SET status='accepted',gmail_id='private',sent_at=?,next_attempt_at=NULL WHERE task_id=? RETURNING delivery_id",
+    )
+    .pluck()
+    .get(seedClock.toISOString(), taskId) as string;
+  const base = path + "/notices/" + deliveryId;
+  return {
+    change,
+    taskId,
+    issueId,
+    eventId,
+    deliveryId,
+    base,
+    url: base + "?taskId=" + taskId + "&revision=1",
+  };
+}
+
+it("returns only a live queued assignment on repeated private skill reads", async () => {
+  const { taskId, issueId, eventId, deliveryId, url } = await acceptedNotice();
+  f.database.pragma("query_only = ON");
+  for (let i = 0; i < 2; i++) {
+    const response = await readNotice(url);
+    expect(response.statusCode).toBe(200);
+    expect(response.headers["cache-control"]).toBe("no-store");
+    expect(response.json()).toEqual({
+      v: 1,
+      deliveryId,
+      projectId: 1,
+      task: {
+        id: taskId,
+        revision: 1,
+        issueId,
+        generation: 1,
+        project: "shop-api",
+        environment: "staging",
+        eventId,
+        status: "queued",
+        evidenceAvailable: true,
+        issueAvailable: true,
+        instructions: "Żółć",
+      },
+    });
+  }
+  expect(f.provider.sent).toHaveLength(0);
+  expect((await f.get(f.owner, url)).statusCode).toBe(403);
+  expect((await f.get({ ...skill, host: f.owner.host }, url)).statusCode).toBe(
+    401,
+  );
+  for (const headers of [
+    { cookie: f.owner.cookie },
+    { authorization: "Bearer " + machines.dev },
+    {
+      authorization:
+        "SentryBox-Mobile " +
+        f.sessions.issueMobile(f.issuer, "owner", f.viewer),
+    },
+  ])
+    expect(
+      (
+        await f.internal.inject({
+          url,
+          headers: { host: skill.host, ...headers },
+        })
+      ).statusCode,
+    ).toBe(403);
+  expect(
+    (await f.local.inject({ url, headers: { host: skill.host } })).statusCode,
+  ).toBe(403);
+});
+
+it("requires a canonical delivery UUID and two exact positive safe integers", async () => {
+  const { base, url, deliveryId } = await acceptedNotice();
+  for (const invalid of [
+    base,
+    base + "?taskId=1",
+    base + "?revision=1",
+    url + "&extra=1",
+    url + "&taskId=1",
+    url + "&revision=1",
+    url.replace(deliveryId, "SB-TEST-00000001"),
+    url.replace(deliveryId, "9824A6BC-A8DC-4D06-B0A2-BC7695D5303F"),
+    base + "?taskId=0&revision=1",
+    base + "?taskId=01&revision=1",
+    base + "?taskId=1&revision=1.5",
+    base + "?taskId=9007199254740992&revision=1",
+    base + "?taskId=1&revision=9007199254740992",
+  ])
+    expect((await readNotice(invalid)).statusCode, invalid).toBe(400);
+});
+
+it("never releases changed instructions under a prior delivery or follows reassignment", async () => {
+  const { change, taskId, eventId, base, url } = await acceptedNotice();
+  expect(
+    (
+      await change({
+        action: "edit",
+        taskId,
+        revision: 1,
+        instructions: "Different",
+      })
+    ).statusCode,
+  ).toBe(200);
+  const altered = await readNotice(base + "?taskId=" + taskId + "&revision=2");
+  expect(altered.statusCode).toBe(404);
+  expect(altered.body).not.toContain("Different");
+  const stale = await readNotice(url);
+  expect(stale.json().error.code).toBe("task_changed");
+  expect(stale.body).not.toContain("Different");
+  expect(
+    (await change({ action: "cancel", taskId, revision: 2 })).statusCode,
+  ).toBe(200);
+  const fresh = await change({
+    action: "enqueue",
+    previousTaskId: taskId,
+    eventId,
+    instructions: "Replacement",
+  });
+  expect(fresh.statusCode).toBe(200);
+  const replacement = await readNotice(
+    base + "?taskId=" + fresh.json().task.id + "&revision=1",
+  );
+  expect(replacement.statusCode).toBe(404);
+  expect(replacement.body).not.toContain("Replacement");
+  expect((await readNotice(url)).statusCode).toBe(409);
+});
+
+it("refers an already claimed task to its existing worker and rejects the expired revision", async () => {
+  const { taskId, url } = await acceptedNotice();
+  const claim = await f.internal.inject({
+    method: "POST",
+    headers: { ...skill, origin: "https://private.invalid" },
+    url: "/api/operator/agent-queue/" + taskId + "/claim",
+    payload: { project: "shop-api", environment: "staging", revision: 1 },
+  });
+  expect(claim.statusCode).toBe(200);
+  const response = await readNotice(url);
+  expect(response.statusCode).toBe(409);
+  expect(response.json().error.code).toBe("task_claimed");
+  expect(response.body).not.toMatch(/claimId|Żółć/);
+  time += 31 * 60000;
+  expect((await readNotice(url)).json().error.code).toBe("task_changed");
+});
+
+it.each([
+  "UPDATE agent_mail_deliveries SET status='unknown',gmail_id=NULL,sent_at=NULL",
+  "UPDATE agent_mail_deliveries SET owner_key=replace(hex(zeroblob(43)),'00','A')",
+  "UPDATE agent_mail_deliveries SET binding_version=binding_version+1",
+  "UPDATE projects SET enabled=0 WHERE id=1",
+  "UPDATE issues SET generation=generation+1",
+  "DELETE FROM agent_tasks",
+])(
+  "withholds instructions when the assignment becomes unavailable: %s",
+  async (sql) => {
+    const { url } = await acceptedNotice();
+    f.database.exec(sql);
+    const response = await readNotice(url);
+    expect(response.statusCode).toBe(404);
+    expect(response.json().error.code).toBe("notice_unavailable");
+    expect(response.body).not.toMatch(/Żółć|gmail|owner|binding/i);
+  },
+);
+
+it("requires an active binding and the retained physical occurrence, even when the SDK ID is reused", async () => {
+  const { url, eventId } = await acceptedNotice();
+  f.database
+    .prepare("UPDATE events SET id=id+10000 WHERE event_id=?")
+    .run(eventId);
+  const missing = await readNotice(url);
+  expect(missing.statusCode).toBe(410);
+  expect(missing.json().error.code).toBe("evidence_missing");
+  expect(missing.body).not.toContain("Żółć");
+  f.store.change(f.store.current()!, (b) => {
+    b.mode = "off";
+  });
+  expect((await readNotice(url)).statusCode).toBe(404);
+});

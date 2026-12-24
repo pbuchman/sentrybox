@@ -698,6 +698,22 @@ it("limits skill access by registered route and method, strips catalogue data an
       .statusCode,
   ).toBe(200);
 });
+it("reserves private notice GETs for the skill even on an unconfigured operator", async () => {
+  const url =
+    "/api/operator/dotmail/notices/9824a6bc-a8dc-4d06-b0a2-bc7695d5303f?taskId=42&revision=1";
+  expect((await get(url)).statusCode).toBe(401);
+  expect((await get(url, browser())).statusCode).toBe(403);
+  for (const id of clients) {
+    const response = await get(url, machine(id));
+    expect(response.statusCode, id).toBe(id === "skill" ? 404 : 403);
+    expect((await get(url, machine(id), worker)).statusCode, id).toBe(403);
+  }
+  for (const method of ["HEAD", "POST"] as const)
+    expect(
+      (await app.inject({ method, url, headers: machine("skill") })).statusCode,
+    ).toBe(403);
+});
+
 it("isolates worker, probe, monitoring and development credentials", async () => {
   const project = "/api/0/projects/demo/shop-api/";
   const scoped = machine("worker");
