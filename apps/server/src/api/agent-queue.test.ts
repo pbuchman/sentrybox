@@ -160,6 +160,44 @@ function repeat(eventId: string) {
   });
 }
 
+it("keeps local and machine clients out of mail decisions and legacy queue changes mail-free", async () => {
+  const notifyDjango = { bindingVersion: 1, previewId: "x".repeat(43) };
+  expect((await change({ ...enqueue, notifyDjango })).statusCode).toBe(403);
+  for (const token of [first, dev]) {
+    const response = await machine.inject({
+      method: "POST",
+      url: "/api/issues/" + issue + "/agent",
+      headers: {
+        ...headers,
+        ...bearer(token),
+        "if-match": issueValidator(db, issue)!,
+      },
+      payload: { ...enqueue, notifyDjango },
+    });
+    expect(response.statusCode).toBe(403);
+  }
+  expect(readAgentTask(db, issue, 1, now)).toBeNull();
+  const task = await requestTask();
+  const target = { taskId: task.id, revision: 1 };
+  for (const action of ["edit", "retry", "cancel"]) {
+    expect((await change({ ...target, action, notifyDjango })).statusCode).toBe(
+      400,
+    );
+  }
+  expect((await change({ ...target, action: "edit" })).statusCode).toBe(200);
+  const claim = await update(task.id, "claim", 2);
+  const blocked = await update(task.id, "block", 3, {
+    claimId: claim.json().claimId,
+    message: "Blocked",
+  });
+  expect(blocked.statusCode).toBe(200);
+  expect(
+    (await change({ ...target, revision: 4, action: "retry" })).statusCode,
+  ).toBe(200);
+  repeat("later");
+  expect(db.prepare("SELECT * FROM agent_mail_deliveries").all()).toEqual([]);
+});
+
 it("binds one decision to a current group and the exact selected occurrence, with a second revision guard", async () => {
   const validator = issueValidator(db, issue)!;
   const [a, b] = await Promise.all([change(), change()]);
@@ -489,7 +527,41 @@ it("cancels work on resolve, preserves manual reopen history and requires a fres
   });
 });
 
-it("retains history after expiry without ever substituting a re-ingested event with the same ID", async () => {
+it("reads the exact historical task until permanent deletion", async () => {
+  const { id } = await requestTask();
+  const url = queue + "/" + id;
+  const cancelled = (
+    await change({ action: "cancel", taskId: id, revision: 1 })
+  ).json().task;
+  const newTask = (
+    await change({
+      ...enqueue,
+      previousTaskId: id,
+      instructions: "New request",
+    })
+  ).json().task;
+  expect(newTask.id).toBeGreaterThan(id);
+  const original = await app.inject({ url, headers });
+  expect(original.statusCode).toBe(200);
+  expect(original.headers["cache-control"]).toBe("no-store");
+  expect(original.json()).toEqual({ v: 1, task: cancelled });
+  expect(readAgentTask(db, issue, 1, now)).toEqual(newTask);
+  for (const invalid of [
+    "0",
+    "01",
+    "1.5",
+    "9007199254740992",
+    id + "?issue=1",
+  ]) {
+    expect(
+      (await app.inject({ url: queue + "/" + invalid, headers })).statusCode,
+    ).toBe(400);
+  }
+  expect(issues.delete(issue)).toBe(true);
+  expect((await app.inject({ url, headers })).statusCode).toBe(404);
+});
+
+it("expired evidence never selects its replacement", async () => {
   const { id } = await requestTask();
   const sweeper = new RetentionSweeper({
     database: db,
@@ -515,11 +587,31 @@ it("retains history after expiry without ever substituting a re-ingested event w
     status: "queued",
   });
   expect(repeat(enqueue.eventId).duplicate).toBe(false);
-  expect(readAgentTask(db, issue, 1, now)?.evidenceAvailable).toBe(false);
+  const url = queue + "/" + id;
+  const task = (await app.inject({ url, headers })).json().task;
+  expect(task).toMatchObject({ id, issueId: issue, eventId: enqueue.eventId });
+  expect(task.evidenceAvailable).toBe(false);
+  const eventUrl =
+    "/api/issues/" +
+    issue +
+    "/events/by-id?eventId=" +
+    encodeURIComponent(enqueue.eventId);
+  expect((await app.inject({ url: eventUrl, headers })).statusCode).toBe(200);
+  const boundRead = await app.inject({
+    url: eventUrl + "&taskId=" + id,
+    headers,
+  });
+  expect(boundRead.statusCode).toBe(404);
   const claimId = (await update(id, "claim", 1)).json().claimId;
   now = new Date("2027-01-01T00:00:00.000Z");
   expect((await sweeper.run()).success).toBe(true);
   expect(issues.getById(issue)).toBeNull();
+  expect((await app.inject({ url, headers })).json().task).toMatchObject({
+    id,
+    issueAvailable: false,
+    evidenceAvailable: false,
+    status: "cancelled",
+  });
   expect((await list()).json().items).toMatchObject([
     {
       title: null,

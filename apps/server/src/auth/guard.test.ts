@@ -234,6 +234,31 @@ it("denies ambiguous and invalid authentication without falling back to cookies"
     ).statusCode,
   ).toBe(401);
 });
+it("restores the original assignment after sign-in", async () => {
+  const redirect = await get("/?agentTask=42&code=discard", {
+    ...validHost,
+    accept: "text/html",
+  });
+  expect(redirect.statusCode).toBe(303);
+  const login = new URL(String(redirect.headers.location), origin);
+  const next = login.searchParams.get("next");
+  expect(next).toBe("/?agentTask=42");
+  expect((await get(login.pathname + login.search)).body).toContain(
+    'href="/auth/google/start?next=%2F%3FagentTask%3D42"',
+  );
+  const finish = vi.spyOn(google, "finish").mockResolvedValueOnce({
+    human: { kind: "human", issuer: "issuer", sub: "subject" },
+    next: "/?agentTask=42",
+  });
+  try {
+    expect((await get("/auth/google/callback?code=ok")).headers.location).toBe(
+      "/?agentTask=42",
+    );
+  } finally {
+    finish.mockRestore();
+  }
+});
+
 it("redirects HTML navigation only and retains a validated deep link", async () => {
   const html = { ...validHost, accept: "text/html" };
   const redirect = await get(next, html);
@@ -673,6 +698,22 @@ it("limits skill access by registered route and method, strips catalogue data an
       .statusCode,
   ).toBe(200);
 });
+it("reserves private notice GETs for the skill even on an unconfigured operator", async () => {
+  const url =
+    "/api/operator/dotmail/notices/9824a6bc-a8dc-4d06-b0a2-bc7695d5303f?taskId=42&revision=1";
+  expect((await get(url)).statusCode).toBe(401);
+  expect((await get(url, browser())).statusCode).toBe(403);
+  for (const id of clients) {
+    const response = await get(url, machine(id));
+    expect(response.statusCode, id).toBe(id === "skill" ? 404 : 403);
+    expect((await get(url, machine(id), worker)).statusCode, id).toBe(403);
+  }
+  for (const method of ["HEAD", "POST"] as const)
+    expect(
+      (await app.inject({ method, url, headers: machine("skill") })).statusCode,
+    ).toBe(403);
+});
+
 it("isolates worker, probe, monitoring and development credentials", async () => {
   const project = "/api/0/projects/demo/shop-api/";
   const scoped = machine("worker");
@@ -1103,6 +1144,14 @@ it("shares an explicit request across browser, Android and the scoped skill with
     expect((await read(detail, machine("dev"))).json()).not.toHaveProperty(
       "agentTask",
     );
+    const linked = queue + "/" + String(task.id);
+    expect((await read(linked, web)).json()).toEqual({ v: 1, task });
+    for (const headers of [phone, skill, machine("dev")]) {
+      expect((await read(linked, headers)).statusCode).toBe(403);
+    }
+    const revoked = sessions.issue("issuer", "subject", viewer);
+    sessions.revoke(revoked);
+    expect((await read(linked, browser(revoked))).statusCode).toBe(401);
     expect((await read(queue + scope, phone)).json().items).toHaveLength(1);
     const pending = await read(queue + scope + "&status=queued", skill);
     expect(pending.json().items).toMatchObject([task]);
@@ -1178,5 +1227,75 @@ it("shares an explicit request across browser, Android and the scoped skill with
     await api.close();
     sessions.close();
     isolated.close();
+  }
+});
+
+it("retains only the supported Django settings selector on login", async () => {
+  for (const [query, target] of [
+    ["settings=django&code=secret", "/?settings=django"],
+    ["settings=other", "/"],
+  ] as const) {
+    const redirect = await get("/?" + query, {
+      ...validHost,
+      accept: "text/html",
+    });
+    expect(redirect.statusCode).toBe(303);
+    expect(
+      new URL(String(redirect.headers.location), origin).searchParams.get(
+        "next",
+      ) ?? "/",
+    ).toBe(target);
+  }
+});
+
+it("never delivers a mail authorization to the login handler even when mail is unavailable", async () => {
+  const finish = vi.spyOn(google, "finish");
+  try {
+    for (const state of ["dotmail.fake", "ordinary&state=dotmail.fake"]) {
+      const response = await get(
+        "/auth/google/callback?code=secret&state=" + state,
+        { ...validHost, cookie: "__Host-sentrybox-login=" + binding },
+      );
+      expect(response.headers.location).toBe("/?settings=django");
+      expect(response.cookies.some((c) => c.name === "__Host-sentrybox")).toBe(
+        false,
+      );
+    }
+    expect(finish).not.toHaveBeenCalled();
+  } finally {
+    finish.mockRestore();
+  }
+});
+
+it("returns to the fixed Django settings destination after interactive sign-in", async () => {
+  const target = "/?settings=django";
+  const redirect = await get(target, { ...validHost, accept: "text/html" });
+  expect(redirect.statusCode).toBe(303);
+  const login = await get(String(redirect.headers.location));
+  expect(login.body).toContain(
+    'href="/auth/google/start?next=%2F%3Fsettings%3Ddjango"',
+  );
+  const begin = vi.spyOn(google, "begin").mockResolvedValueOnce({
+    binding,
+    url: new URL("https://accounts.example.test/"),
+  });
+  const finish = vi.spyOn(google, "finish").mockResolvedValueOnce({
+    human: { kind: "human", issuer: "test", sub: "settings" },
+    viewer: { name: null, picture: null, email: "settings@example.test" },
+    next: target,
+  });
+  try {
+    const start = await get(
+      "/auth/google/start?next=" + encodeURIComponent(target),
+    );
+    expect(begin).toHaveBeenCalledWith(target);
+    const callback = await get("/auth/google/callback?code=fake", {
+      ...validHost,
+      cookie: "__Host-sentrybox-login=" + start.cookies[0]!.value,
+    });
+    expect(callback.headers.location).toBe(target);
+  } finally {
+    begin.mockRestore();
+    finish.mockRestore();
   }
 });

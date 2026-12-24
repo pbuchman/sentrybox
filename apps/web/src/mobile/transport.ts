@@ -37,6 +37,7 @@ export interface MobileBridge {
   notificationSettings(): Promise<void>;
   pendingAlert(): Promise<{ id: string | null }>;
   finishAlert(input: { id: string }): Promise<void>;
+  openDotmailSettings?(): Promise<void>;
   openWeb(target: import("./targets.js").EventTarget): Promise<void>;
   exitToBackground?(): Promise<void>;
   signIn(): Promise<void>;
@@ -111,7 +112,8 @@ export function createMobileTransport(
         throw new TypeError("Unsupported mobile request headers");
       req.signal.throwIfAborted();
       const body = req.body ? await req.text() : null;
-      if (current !== epoch) throw abort();
+      if (current !== epoch || (req.method !== "GET" && !navigator.onLine))
+        throw abort();
       let reply: MobileReply;
       try {
         reply = await bridge.request({

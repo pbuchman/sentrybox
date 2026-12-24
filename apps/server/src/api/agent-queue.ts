@@ -1,6 +1,8 @@
 import { createHash, randomBytes } from "node:crypto";
 import type { FastifyInstance } from "fastify";
 import { z } from "zod";
+import { mailDecision, queueDelivery } from "../dotmail/deliveries.js";
+import type { Dotmail } from "../dotmail/routes.js";
 import type { ErrorHubDatabase } from "../storage/database.js";
 import { withIssueMatch } from "./issue-validator.js";
 import { badRequest, conflict, notFound, positiveId } from "./query.js";
@@ -8,6 +10,7 @@ import {
   forbidden,
   readAgentQueue,
   readAgentTask,
+  readAgentTaskById,
   taskById,
   type AgentTask,
 } from "./agent-queue-read.js";
@@ -39,6 +42,7 @@ const operatorAction = z.union([
     eventId: label,
     instructions: note,
     previousTaskId: idSchema.optional(),
+    notifyDjango: mailDecision.optional(),
   }),
   z.strictObject({
     action: z.enum(["edit", "cancel", "retry"]),
@@ -63,6 +67,7 @@ export function registerAgentQueueRoutes(
   app: FastifyInstance,
   db: ErrorHubDatabase,
   now: () => Date,
+  dotmail?: Dotmail,
 ): void {
   app.get("/api/operator/agent-queue", async (request) => {
     const identity = request.identity;
@@ -75,6 +80,22 @@ export function registerAgentQueueRoutes(
       readAgentQueue(db, request.query, identity.kind === "machine", now()),
     )();
   });
+  app.get<{ Params: { id: string } }>(
+    "/api/operator/agent-queue/:id",
+    async (request) => {
+      if (
+        request.identity?.kind !== "local" &&
+        request.identity?.kind !== "human"
+      )
+        throw forbidden();
+      const id = positiveId(request.params.id, "task id");
+      if (Object.keys(request.query as object).length)
+        throw badRequest("Unexpected agent task filters");
+      const task = readAgentTaskById(db, id, now());
+      if (!task) throw notFound("Agent task not found");
+      return { v: 1, task };
+    },
+  );
   app.post<{ Params: { id: string } }>(
     "/api/issues/:id/agent",
     { bodyLimit },
@@ -90,16 +111,29 @@ export function registerAgentQueueRoutes(
       const body = operatorAction.safeParse(request.body);
       if (!body.success || Object.keys(request.query as object).length)
         throw badRequest("Invalid agent task request");
-      return withIssueMatch(db, id, validator, () => ({
-        v: 1,
-        task: changeTask(
+      const decision =
+        body.data.action === "enqueue" ? body.data.notifyDjango : undefined;
+      const task = withIssueMatch(db, id, validator, () => {
+        if (decision && !dotmail?.owner(request)) throw forbidden();
+        const date = now();
+        const task = changeTask(
           db,
           id,
           body.data,
           request.operatorName?.trim() || "Operator",
-          now(),
-        ),
-      }));
+          date,
+        );
+        if (decision && dotmail) {
+          queueDelivery(
+            db,
+            dotmail.verifyPreview(request, task, decision, "enqueue"),
+            date,
+          );
+        }
+        return task;
+      });
+      if (decision) dotmail?.wake();
+      return { v: 1, task };
     },
   );
   app.post<{ Params: { id: string; action: string } }>(

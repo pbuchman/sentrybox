@@ -1,3 +1,8 @@
+import { ApiRequestError } from "../api/client.js";
+import { TaskDelivery } from "./dotmail-delivery.js";
+import { useActiveMail, useDotmail } from "./dotmail-context.js";
+import { EnqueueMail, staleApproval } from "./dotmail-review.js";
+import type { Decision } from "../api/dotmail.js";
 import {
   useEffect,
   useEffectEvent,
@@ -48,8 +53,8 @@ function TaskDetails({ task }: { task: AgentTask }) {
   return (
     <>
       <div className="agent-meta">
-        Sent by <bdi>{task.requestedBy}</bdi> ·{" "}
-        <Timestamp value={task.requestedAt} />
+        Current revision {task.revision} · Sent by <bdi>{task.requestedBy}</bdi>{" "}
+        · <Timestamp value={task.requestedAt} />
         {task.updatedAt.slice(0, 19) !== task.requestedAt.slice(0, 19) && (
           <>
             {" "}
@@ -83,6 +88,15 @@ function TaskDetails({ task }: { task: AgentTask }) {
   );
 }
 
+export function staleNotification(action: AgentAction, error: unknown) {
+  return (
+    action.action === "enqueue" &&
+    !!action.notifyDjango &&
+    error instanceof ApiRequestError &&
+    (error.status === 409 || error.status === 412)
+  );
+}
+
 interface ControlsProps {
   api: Partial<AgentApi>;
   issueId: number;
@@ -94,7 +108,8 @@ interface ControlsProps {
   /** Pass the verified issue or row so a fresh read can unlock an uncertain write. */
   readToken?: object;
   /** Lists can replace a row entirely when a conflicting edit is refreshed. */
-  onUnconfirmed?: ((issueId: number) => void) | undefined;
+  onNotification?: (issueId: number) => void;
+  onQueueError?: ((issueId: number, stale: boolean) => void) | undefined;
   refresh(): void;
 }
 
@@ -122,13 +137,20 @@ function TaskActions({
   open,
   canChange,
   readToken,
-  onUnconfirmed,
+  onNotification,
+  onQueueError,
   refresh,
 }: ControlsProps) {
+  const mail = useActiveMail();
+  const settings = useDotmail();
+  const [sendingMail, setSendingMail] = useState(false);
   const [editing, setEditing] = useState(false);
   const [confirming, setConfirming] = useState(false);
   const [result, setResult] = useState<
-    "idle" | "saving" | "saved" | { unconfirmedAt: object | undefined }
+    | "idle"
+    | "saving"
+    | "saved"
+    | { failedAt: object | undefined; stale: boolean }
   >("idle");
   // A read completed while the write was in flight cannot verify its outcome.
   const latestRead = useRef(readToken);
@@ -143,11 +165,12 @@ function TaskActions({
   const instructions = draft.trim();
   const disabled =
     !canChange ||
+    sendingMail ||
     (task !== null && (!task.issueAvailable || task.issueId !== issueId)) ||
     !validValidator(validator) ||
     result === "saving" ||
     result === "saved" ||
-    (typeof result === "object" && readToken === result.unconfirmedAt);
+    (typeof result === "object" && readToken === result.failedAt);
   const target = active && { taskId: active.id, revision: active.revision };
 
   async function send(action: AgentAction) {
@@ -158,11 +181,26 @@ function TaskActions({
       await api.changeAgentTask(issueId, validator, action);
       setEditing(false);
       setResult("saved");
-    } catch {
-      setResult({ unconfirmedAt: latestRead.current });
-      onUnconfirmed?.(issueId);
+      if (action.action === "enqueue" && action.notifyDjango)
+        onNotification?.(issueId);
+    } catch (error) {
+      const stale = staleNotification(action, error);
+      setResult({ failedAt: latestRead.current, stale });
+      if (stale) settings?.refresh();
+      onQueueError?.(issueId, stale);
     }
     refresh();
+  }
+
+  function enqueue(decision?: Decision) {
+    if (eventId)
+      void send({
+        action: "enqueue",
+        eventId,
+        ...(instructions && { instructions }),
+        ...(task && { previousTaskId: task.id }),
+        ...(decision && { notifyDjango: decision }),
+      });
   }
 
   return (
@@ -192,6 +230,15 @@ function TaskActions({
             </span>
           </div>
           <TaskDetails task={task} />
+          <TaskDelivery
+            task={task}
+            disabled={disabled}
+            onSending={setSendingMail}
+            {...(api.changeAgentTask &&
+              open &&
+              !editing &&
+              !confirming && { validator })}
+          />
           {active && eventId && eventId !== active.eventId && (
             <div className="agent-meta">
               Viewing a different event <code>{eventId}</code>
@@ -228,6 +275,27 @@ function TaskActions({
               </span>
             </label>
           )}
+          {!active && mail && eventId && (
+            <EnqueueMail
+              key={mail.connection.bindingVersion}
+              owner={mail}
+              disabled={disabled}
+              instructions={instructions}
+              items={[
+                {
+                  issueId,
+                  validator,
+                  task,
+                  target: {
+                    issueId,
+                    eventId,
+                    ...(instructions && { instructions }),
+                  },
+                },
+              ]}
+              onSubmit={(choices) => enqueue(choices?.get(issueId))}
+            />
+          )}
           {confirming && (
             <div role="alert">
               Removing this task prevents further updates. Work already started
@@ -235,20 +303,12 @@ function TaskActions({
             </div>
           )}
           <div className="agent-row">
-            {!active && (
+            {!active && (!mail || !eventId) && (
               <button
                 type="button"
                 className="button button-primary"
                 disabled={disabled || !eventId}
-                onClick={() =>
-                  eventId &&
-                  void send({
-                    action: "enqueue",
-                    eventId,
-                    ...(instructions && { instructions }),
-                    ...(task && { previousTaskId: task.id }),
-                  })
-                }
+                onClick={() => enqueue()}
               >
                 Send to agent
               </button>
@@ -322,9 +382,11 @@ function TaskActions({
       )}
       {result === "saving" && <div role="status">Saving…</div>}
       {result === "saved" && <div role="status">Queue change confirmed.</div>}
-      {typeof result === "object" && !onUnconfirmed && (
+      {typeof result === "object" && !onQueueError && (
         <div role="alert">
-          Queue change unconfirmed. Check the current task before trying again.
+          {result.stale
+            ? staleApproval
+            : "Queue change unconfirmed. Check the current task before trying again."}
         </div>
       )}
     </section>
@@ -490,6 +552,7 @@ function ScopedQueue({
                   : "Issue no longer retained"}
               </h2>
               <TaskDetails task={item} />
+              <TaskDelivery task={item} background />
               <button
                 type="button"
                 className="button sb-quiet"

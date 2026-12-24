@@ -1,5 +1,9 @@
 import { describe, expect, it, vi } from "vitest";
 import { openSessions } from "./auth/sessions.js";
+import { mailFixture } from "../test/dotmail.fixture.js";
+import { createDotmail } from "./dotmail/routes.js";
+import { openDatabase } from "./storage/database.js";
+import { migrateDatabase } from "./storage/migrate.js";
 import {
   createIdempotentClose,
   runBoundedShutdown,
@@ -8,6 +12,33 @@ import {
 } from "./runtime.js";
 
 describe("bounded runtime shutdown", () => {
+  it("disarms pending mail wake-ups on the runtime abort signal before closing storage", async () => {
+    vi.useFakeTimers();
+    const f = mailFixture();
+    const db = openDatabase(":memory:");
+    migrateDatabase(db);
+    const mail = createDotmail(db, f.config, { request: f.request });
+    const abort = new AbortController();
+    try {
+      const idle = vi.getTimerCount();
+      mail.start(abort.signal);
+      mail.start(abort.signal);
+      expect(vi.getTimerCount()).toBe(idle + 1);
+      abort.abort();
+      expect(vi.getTimerCount()).toBe(idle);
+      await mail.stop();
+      db.close();
+      mail.wake();
+      await vi.advanceTimersByTimeAsync(120000);
+      expect(vi.getTimerCount()).toBe(idle);
+      expect(f.provider.sent).toHaveLength(0);
+    } finally {
+      if (db.open) db.close();
+      f.close();
+      vi.useRealTimers();
+    }
+  });
+
   it("attempts every cleanup after failures and reports them after closing sessions and the database", async () => {
     const calls: string[] = [];
     const failure = (name: string) => async (): Promise<void> => {

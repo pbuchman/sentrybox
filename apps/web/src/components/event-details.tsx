@@ -24,6 +24,7 @@ interface EventDetailsProps {
   readonly onRetryDelivery: (delivery: WebhookDelivery) => Promise<void>;
   readonly retryingDelivery: number | null;
   readonly readOnly?: boolean;
+  readonly linkedTaskId?: number | undefined;
 }
 
 const BREADCRUMB_PREVIEW = 6;
@@ -37,6 +38,7 @@ export function EventDetails({
   onRetryDelivery,
   retryingDelivery,
   readOnly = false,
+  linkedTaskId,
 }: EventDetailsProps) {
   const { page, event, problem } = state;
   const [open, setOpen] = useState(false);
@@ -49,6 +51,7 @@ export function EventDetails({
     if (open) requestAnimationFrame(onChoose);
     else onChoose();
   };
+  const copyLabel = linkedTaskId ? "Copy agent task link" : "Copy event link";
   const copy = async () => {
     if (!event) return;
     const params = new URLSearchParams({
@@ -58,11 +61,21 @@ export function EventDetails({
     });
     try {
       await navigator.clipboard.writeText(
-        location.origin + "/?" + consoleQuery(params),
+        location.origin +
+          "/?" +
+          (linkedTaskId
+            ? "agentTask=" + String(linkedTaskId)
+            : consoleQuery(params)),
       );
-      setCopied("Event link copied.");
+      setCopied(
+        linkedTaskId ? "Agent task link copied." : "Event link copied.",
+      );
     } catch {
-      setCopied("Could not copy the event link.");
+      setCopied(
+        linkedTaskId
+          ? "Could not copy the agent task link."
+          : "Could not copy the event link.",
+      );
     }
   };
   const empty = page?.membership === "empty";
@@ -225,8 +238,8 @@ export function EventDetails({
                 <button
                   type="button"
                   className="icon-button"
-                  aria-label="Copy event link"
-                  title="Copy event link"
+                  aria-label={copyLabel}
+                  title={copyLabel}
                   onClick={() => void copy()}
                 >
                   <Icon name="copy" size={16} />

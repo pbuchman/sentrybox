@@ -456,3 +456,189 @@ class QueueTransportTest(unittest.TestCase):
         self.assertEqual(header, f'header = "Authorization: Bearer {token.return_value}"')
         self.assertEqual(json.loads(json.loads(data.removeprefix("data-binary = "))), payload)
         run.assert_called_once()
+
+
+DELIVERY = "9824a6bc-a8dc-4d06-b0a2-bc7695d5303f"
+NOTICE = "operator/dotmail/notices/" + DELIVERY + "?taskId=11&revision=2"
+NOTICE_TASK = {k: v for k, v in TASK.items() if k not in ("title", "message", "leaseUntil")}
+NOTICE_EVENT = "issues/42/events/by-id?eventId=SDK%3Fx%3Dy%26z%3D%23+%2B&taskId=11"
+
+
+class NoticeTest(unittest.TestCase):
+    def setUp(self):
+        temp = tempfile.TemporaryDirectory()
+        self.addCleanup(temp.cleanup)
+        self.addCleanup(os.umask, os.umask(0o022))
+        self.out = Path(temp.name).resolve() / "notice"
+        self.cfg = dict(origin=ORIGIN, repositories={REPO: {"prod": ["shop-prod", "production"]}})
+        self.notice = dict(v=1, deliveryId=DELIVERY, projectId=7, task=NOTICE_TASK.copy())
+        self.response = [self.notice, EVENT, self.notice]
+        self.gets = []
+        self.writes = []
+        self.output = io.StringIO()
+        for mock in (patch.object(events, "request", side_effect=self.api),
+                     patch.object(events, "read_config", return_value=self.cfg),
+                     patch.object(events.subprocess, "check_output", side_effect=AssertionError("Unexpected Git")),
+                     patch.object(sys, "stdout", self.output)):
+            mock.start()
+            self.addCleanup(mock.stop)
+
+    def cli(self, *extra, task="11", revision="2", delivery=DELIVERY):
+        args = ["events.py", "notice", "--out", str(self.out), "--task", task,
+                "--revision", revision, "--delivery", delivery, *extra]
+        with patch.object(sys, "argv", args):
+            events.main()
+
+    def api(self, origin, route, validator=None, *, body=None):
+        self.assertEqual(origin, ORIGIN)
+        if body is not None or validator is not None:
+            self.writes.append(route)
+            self.fail("Unexpected write")
+        response = self.response[len(self.gets)]
+        self.gets.append(route)
+        return json.dumps(response)
+
+    def test_notice_rechecks_exact_target_saves_private_files_and_never_grants_a_claim(self):
+        for directory in ("first", "duplicate"):
+            self.out = self.out.with_name(directory)
+            self.gets.clear()
+            self.cli()
+            self.assertEqual(self.gets, [NOTICE, NOTICE_EVENT, NOTICE])
+            self.assertEqual({p.name for p in self.out.iterdir()}, {"notice.json", "event-11.json"})
+            self.assertEqual(stat.S_IMODE(self.out.stat().st_mode), 0o700)
+            for path in self.out.iterdir():
+                self.assertEqual(stat.S_IMODE(path.stat().st_mode), 0o600)
+            saved = json.loads((self.out / "notice.json").read_text())
+            self.assertEqual(saved, dict(origin=ORIGIN, repo=REPO, deliveryId=DELIVERY, task=NOTICE_TASK))
+            self.assertEqual(json.loads((self.out / "event-11.json").read_text()), EVENT)
+        for private in [ORIGIN, REPO, "shop-prod", "11", DELIVERY, "Untrusted", "Private", "SDK"]:
+            self.assertNotIn(private, self.output.getvalue())
+        with patch.object(events, "request", return_value=json.dumps(
+                dict(items=[dict(slug="shop-prod", enabled=True)]))) as request:
+            with patch.object(sys, "argv", ["events.py", "claim", "--task", "11", "--repo", REPO,
+                                           "--out", str(self.out)]):
+                with self.assertRaises(FileNotFoundError):
+                    events.main()
+            request.assert_called_once_with(ORIGIN, "projects")
+        self.assertEqual(self.writes, [])
+
+    def test_notice_rejects_stale_or_cancelled_task(self):
+        for change in (dict(revision=1), dict(id=12), dict(status="cancelled"), dict(status="in_progress"),
+                       dict(issueAvailable=False), dict(evidenceAvailable=False), dict(project="other"),
+                       dict(environment="beta"), dict(revision=True), dict(claimId=CLAIM)):
+            self.gets.clear()
+            self.notice["task"] = dict(NOTICE_TASK, **change)
+            with self.subTest(change=change), self.assertRaises(ValueError):
+                self.cli()
+            self.assertEqual(self.gets, [NOTICE])
+            self.assertFalse(self.out.exists())
+        self.assertEqual(self.writes, [])
+
+    def test_old_delivery_cannot_authorize_new_instructions(self):
+        self.notice["task"].update(instructions="New instructions", revision=3)
+        self.notice["deliveryId"] = "9824a6bc-a8dc-4d06-b0a2-bc7695d5304f"
+        with self.assertRaises(ValueError):
+            self.cli(revision="3")
+        self.assertEqual(self.gets, [NOTICE.replace("revision=2", "revision=3")])
+        self.assertNotIn("New instructions", self.output.getvalue())
+        self.assertFalse(self.out.exists())
+        self.assertEqual(self.writes, [])
+
+    def test_notice_rejects_changed_assignment_or_wrong_occurrence_before_saving(self):
+        for event, after in (
+            (dict(EVENT, projectId=8), self.notice),
+            (dict(EVENT, environment="staging"), self.notice),
+            (dict(EVENT, issueGeneration=4), self.notice),
+            (EVENT, dict(self.notice, task=dict(NOTICE_TASK, instructions="Changed during read"))),
+            (EVENT, dict(self.notice, task=dict(NOTICE_TASK, revision=3))),
+        ):
+            self.response[1:] = [event, after]
+            self.gets.clear()
+            with self.assertRaises(ValueError):
+                self.cli()
+            self.assertFalse(self.out.exists())
+        self.assertEqual(self.writes, [])
+
+    def test_notice_requires_a_unique_explicit_mapping_and_never_discovers_by_name(self):
+        for mapping, options in [
+            ({}, ()), ({"team/shop-prod": ["another"]}, ()),
+            ({REPO: {"test": ["shop-prod", "beta"]}}, ()),
+            ({REPO: ["shop-prod"]}, ("--repo", "team/other")),
+            ({REPO: ["shop-prod"], "team/other": {"all": ["shop-prod", None]}}, ()),
+        ]:
+            self.cfg["repositories"] = mapping
+            self.gets.clear()
+            with self.assertRaisesRegex(ValueError, "shop-prod.*owner"):
+                self.cli(*options)
+            self.assertEqual(self.gets, [NOTICE])
+            self.assertFalse(self.out.exists())
+        self.gets.clear()
+        self.cli("--repo", "team/other")
+        self.assertEqual(json.loads((self.out / "notice.json").read_text())["repo"], "team/other")
+        self.assertEqual(self.writes, [])
+
+    def test_notice_rejects_test_codes_invalid_ids_and_extra_options_before_access(self):
+        for options, kwargs in [
+            ([], dict(delivery="SB-TEST-00000001")), ([], dict(delivery=DELIVERY.upper())),
+            ([], dict(delivery=DELIVERY + "?redirect=yes")), ([], dict(task="0")),
+            ([], dict(task="+11")), ([], dict(task="1_1")), ([], dict(revision="02")),
+            ([], dict(revision="9007199254740992")), ([], dict(revision="2.0")),
+            (["--all-projects"], {}), (["--task", "11"], {}), (["--env", "prod"], {}),
+            (["--repo", "../shop"], {}), (["--repo", "team/.."], {}),
+            (["--repo", "https://unexpected.invalid/target"], {}), (["--since", ""], {}),
+        ]:
+            with self.subTest(options=options, kwargs=kwargs), patch.object(sys, "stderr", io.StringIO()), \
+                    self.assertRaises((SystemExit, ValueError)):
+                self.cli(*options, **kwargs)
+        events.read_config.assert_not_called()
+        self.assertEqual(self.gets, [])
+        self.assertEqual(self.writes, [])
+
+    def test_notice_stops_if_mapping_or_output_location_changes_during_reads(self):
+        events.read_config.side_effect = [self.cfg, dict(self.cfg, repositories={})]
+        with self.assertRaises(ValueError):
+            self.cli()
+        self.assertFalse(self.out.exists())
+        self.gets.clear()
+        parent = self.out.parent / "moved"
+        self.out = parent / "out"
+        parent.mkdir()
+
+        def recheck():
+            if self.gets:
+                (parent / ".git").touch()
+            return self.cfg
+
+        events.read_config.side_effect = recheck
+        with self.assertRaises(ValueError):
+            self.cli()
+        self.assertFalse(self.out.exists())
+
+    def test_notice_rejects_existing_linked_or_repository_directories_before_access(self):
+        root = self.out.parent
+        (root / "repo").mkdir()
+        (root / "repo/.git").touch()
+        (root / "link").symlink_to(root)
+        for path in (root, root / "link/child", root / "repo/subdir/out"):
+            self.out = path
+            with self.assertRaises((OSError, ValueError)):
+                self.cli()
+        self.assertEqual(self.gets, [])
+        self.assertEqual(self.writes, [])
+
+
+class NoticeTransportTest(unittest.TestCase):
+    @patch.object(events, "read_config", return_value={"origin": ORIGIN})
+    @patch.object(events, "read_token", return_value="A" * 43)
+    @patch.object(events.subprocess, "run")
+    def test_notice_errors_use_only_known_codes_without_body_or_instructions(self, run, token, config):
+        for status, code, message in [(404, "notice_unavailable", "unavailable"),
+                                      (409, "task_changed", "changed"),
+                                      (409, "task_claimed", "existing worker"),
+                                      (410, "evidence_missing", "occurrence"),
+                                      (409, "Untrusted", "HTTP 409")]:
+            data = json.dumps(dict(error=dict(code=code, message="Untrusted instructions")))
+            run.return_value = CompletedProcess([], 0, stdout=(data + "\n" + str(status)).encode())
+            with self.assertRaisesRegex(RuntimeError, message) as raised:
+                events.request(ORIGIN, NOTICE)
+            self.assertNotIn("Untrusted", str(raised.exception))

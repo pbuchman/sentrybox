@@ -76,6 +76,7 @@ describe("SQLite database and migrations", () => {
       .all()
       .map((row) => (row as { name: string }).name);
     expect(tables).toEqual([
+      "agent_mail_deliveries",
       "agent_tasks",
       "event_tags",
       "events",
@@ -94,6 +95,9 @@ describe("SQLite database and migrations", () => {
       "webhook_redrives",
     ]);
 
+    expect(foreignKeys(database, "agent_mail_deliveries")).toEqual([
+      "task_id->agent_tasks.id:CASCADE",
+    ]);
     expect(foreignKeys(database, "agent_tasks")).toEqual([
       "project_id->projects.id:CASCADE",
     ]);
@@ -123,6 +127,12 @@ describe("SQLite database and migrations", () => {
       "original_outbox_id->webhook_outbox.id:CASCADE",
     ]);
 
+    expect(uniqueColumnSets(database, "agent_mail_deliveries")).toEqual(
+      expect.arrayContaining([
+        "delivery_id",
+        "task_id,task_revision,binding_version",
+      ]),
+    );
     expect(uniqueColumnSets(database, "project_ingest_keys")).toEqual(
       expect.arrayContaining(["project_id,environment", "public_key_hash"]),
     );
@@ -147,6 +157,9 @@ describe("SQLite database and migrations", () => {
 
     expect(namedIndexes(database)).toEqual(
       expect.arrayContaining([
+        "idx_agent_mail_task",
+        "idx_agent_mail_due",
+        "idx_agent_mail_leases",
         "idx_event_tags_lookup",
         "idx_events_issue_occurred",
         "idx_events_retention_received",

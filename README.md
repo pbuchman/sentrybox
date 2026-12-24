@@ -62,6 +62,11 @@ can fetch these decisions with `queue` for one repository or read all enabled
 projects with `queue --all-projects`. Scheduling, fixing and deploying are
 separate steps. See [queue behavior and retention](docs/specification.md#agent-queue).
 
+On a [configured installation](docs/operations.md#companion-components-and-automation),
+the owner can [notify Django by email](docs/product.md#notify-django-by-email)
+about a specific assignment. This requires separate Gmail consent, a preview
+and confirmation. The standalone trial and older clients use the queue alone.
+
 ## Development
 
 Start with the [contributor guide](CONTRIBUTING.md) and [project map](docs/README.md).

@@ -30,10 +30,13 @@ import {
 } from "./sentry-api/model.js";
 import { HealthStatusService } from "./health/status.js";
 import type { OperationsContext } from "./operations.js";
+import { INTERNET_ORIGIN } from "./config.js";
+import { registerDotmailRoutes, type Dotmail } from "./dotmail/routes.js";
 
-export const INTERNET_ORIGIN = "https://sentrybox.intexuraos.cloud";
+export { INTERNET_ORIGIN };
 
 export interface PrivateAppOptions {
+  readonly dotmail?: Dotmail;
   readonly internetOperator?: boolean;
   readonly auth: AuthServices;
   readonly pushEnabled?: boolean;
@@ -84,6 +87,9 @@ export function createPrivateApp(options: PrivateAppOptions): FastifyInstance {
   );
   installAuth(app, {
     ...options.auth,
+    ...(options.dotmail === undefined
+      ? {}
+      : { dotmailCallback: options.dotmail.complete }),
     internetOperator: options.internetOperator === true,
     listener: options.workerScope === undefined ? "operator" : "worker",
     origin: options.privateOrigin.origin,
@@ -172,8 +178,10 @@ export function createPrivateApp(options: PrivateAppOptions): FastifyInstance {
       options.pushEnabled === true,
       now,
     );
+  const dotmail = options.auth.mode === "google" ? options.dotmail : undefined;
+  registerDotmailRoutes(app, dotmail);
   registerOperatorRoutes(app, options.database, now);
-  registerAgentQueueRoutes(app, options.database, now);
+  registerAgentQueueRoutes(app, options.database, now, dotmail);
   registerIssueRoutes(app, { database: options.database, now });
   registerEventRoutes(app, options.database, options.grafanaExploreUrl ?? null);
   registerFacetRoutes(app, options.database);

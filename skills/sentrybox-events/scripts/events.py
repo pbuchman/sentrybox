@@ -19,6 +19,13 @@ CONFIG = Path.home() / ".config/sentrybox-events/config.json"
 # Match the server's canonical unpadded base64url encoding of 32 bytes.
 SECRET_PATTERN = r"[A-Za-z0-9_-]{42}[AEIMQUYcgkosw048]"
 TOKEN_PATTERN = SECRET_PATTERN.encode("ascii") + rb"\n?"
+NOTICE_PATH = "operator/dotmail/notices/"
+NOTICE_ERRORS = {
+    (b"404", "notice_unavailable"): "Notice or target unavailable. Check the assignment with the owner.",
+    (b"409", "task_changed"): "Assignment changed. Discard this notice.",
+    (b"409", "task_claimed"): "Task already claimed. Check with the existing worker.",
+    (b"410", "evidence_missing"): "Selected occurrence unavailable. Do not substitute another event.",
+}
 
 
 @contextmanager
@@ -106,6 +113,15 @@ def request(origin, route, validator=None, *, body=None):
     if code.startswith(b"3"):
         raise RuntimeError("SentryBox redirect refused")
     if code != b"200":
+        if route.startswith(NOTICE_PATH):
+            # Never repeat a server message or a diagnostic from a failed read.
+            try:
+                reason = json.loads(data)["error"]["code"]
+                message = NOTICE_ERRORS.get((code, reason))
+            except (ValueError, KeyError, TypeError, RecursionError):
+                message = None
+            if message:
+                raise RuntimeError(message)
         if body is not None:
             raise RuntimeError(f"HTTP {code.decode('ascii')}. Stop work and refresh the queue.")
         raise RuntimeError(f"HTTP {code.decode('ascii')}. Check current issue state before retrying.")
@@ -252,6 +268,17 @@ QUEUE_ACTIONS = ("queue", "evidence", *TRANSITIONS)
 SNAPSHOT_SECONDS = 600
 
 
+def check_mapping(mapping):
+    if not mapping or not (
+        isinstance(mapping, list) and all(isinstance(s, str) and s for s in mapping)
+        or isinstance(mapping, dict) and all(
+            isinstance(pair, list) and len(pair) == 2 and isinstance(pair[0], str) and pair[0]
+            and (pair[1] is None or isinstance(pair[1], str) and pair[1])
+            for pair in mapping.values())
+    ):
+        raise ValueError("Invalid repository mapping")
+
+
 def queue_scope(args, repo, cfg, catalog):
     if not isinstance(catalog, list) or any(type(p["enabled"]) is not bool for p in catalog):
         raise ValueError("Invalid project catalog")
@@ -270,16 +297,8 @@ def queue_scope(args, repo, cfg, catalog):
         raise ValueError("Expected owner/repository and a repository map")
     mapped = repo in mappings
     if mapped:
-        mapping = mappings[repo]
         # An empty/malformed explicit mapping must never fall back to discovery.
-        if not mapping or not (
-            isinstance(mapping, list) and all(isinstance(s, str) and s for s in mapping)
-            or isinstance(mapping, dict) and all(
-                isinstance(pair, list) and len(pair) == 2 and isinstance(pair[0], str) and pair[0]
-                and (pair[1] is None or isinstance(pair[1], str) and pair[1])
-                for pair in mapping.values())
-        ):
-            raise ValueError("Invalid repository mapping")
+        check_mapping(mappings[repo])
     elif args.action in TRANSITIONS:
         raise ValueError("Register an explicit repository mapping before changing a task")
     if args.env == "" or args.project == "":
@@ -371,17 +390,23 @@ def evidence(origin, task, folder):
     detail = json.loads(request(origin, f"issues/{issue}"))
     if detail["id"] != issue or detail["project"]["slug"] != task["project"]:
         raise ValueError("Unexpected issue scope")
+    event = selected_event(origin, task, detail["project"]["id"])
+    save(folder / f"event-{task['id']}.json", json.dumps(event).encode())
+    print("saved occurrence for task", task["id"])
+
+
+def selected_event(origin, task, project_id):
+    issue = task["issueId"]
     route = f"issues/{issue}/events/by-id?" + urlencode(dict(eventId=task["eventId"], taskId=task["id"]))
     event = json.loads(request(origin, route))
     # A user can select an earlier retained occurrence from this issue.
-    if (event["issueId"] != issue or str(event["projectId"]) != str(detail["project"]["id"])
+    if (event["issueId"] != issue or str(event["projectId"]) != str(project_id)
             or event["eventId"] != task["eventId"] or event["environment"] != task["environment"]
             or not positive(event["issueGeneration"]) or event["issueGeneration"] > task["generation"]
             or event["normalized"]["id"] != task["eventId"]
             or event["normalized"]["environment"] != task["environment"]):
         raise ValueError("Unexpected occurrence. No evidence saved.")
-    save(folder / f"event-{task['id']}.json", json.dumps(event).encode())
-    print("saved occurrence for task", task["id"])
+    return event
 
 
 def check_lease(task, claim):
@@ -520,9 +545,98 @@ def queue_command(args, repo, cfg, catalog):
         change_task(args, scope, task, state_path, state, note)
 
 
+def repo_name(value):
+    return (re.fullmatch(r"[a-zA-Z0-9_.-]+/[a-zA-Z0-9_.-]+", value)
+            and all(part not in (".", "..") for part in value.split("/")))
+
+
+def notice_repo(mappings, project, environment, requested):
+    if not isinstance(mappings, dict):
+        raise ValueError("Invalid repository map")
+    matches = []
+    for repo, mapping in mappings.items():
+        if requested is not None and requested != repo:
+            continue
+        check_mapping(mapping)
+        if any(slug == project and label in (None, environment)
+               for slug, label in mapped_pairs(mapping, None)):
+            matches.append(repo)
+    if len(matches) != 1:
+        raise ValueError(f"Project {project} has no unique repository mapping. Ask the owner to decide.")
+    if not repo_name(matches[0]):
+        raise ValueError("Invalid configured repository")
+    return matches[0]
+
+
+def read_notice(origin, delivery, task_id, revision):
+    route = NOTICE_PATH + delivery + "?" + urlencode(dict(taskId=task_id, revision=revision))
+    data = json.loads(request(origin, route))
+    if (not isinstance(data, dict) or set(data) != {"v", "deliveryId", "projectId", "task"}
+            or not positive(data["v"]) or data["v"] != 1 or data["deliveryId"] != delivery
+            or not positive(data["projectId"])):
+        raise ValueError("Unexpected notice")
+    task = data["task"]
+    fields = {"id", "revision", "issueId", "generation", "project", "environment",
+              "eventId", "status", "issueAvailable", "evidenceAvailable", "instructions"}
+    if (not isinstance(task, dict) or set(task) != fields
+            or task["id"] != task_id or task["revision"] != revision
+            or task["issueAvailable"] is not True or task["evidenceAvailable"] is not True
+            or not isinstance(task["project"], str)
+            or not re.fullmatch(r"[a-z0-9][a-z0-9-]{0,62}", task["project"])
+            or task["instructions"] is not None and not isinstance(task["instructions"], str)):
+        raise ValueError("Notice does not match an available assignment")
+    check_task(task, task["project"], None, "queued")
+    return data
+
+
+def check_notice_folder(folder):
+    if folder.resolve() != folder or folder.exists() or any((p / ".git").exists() for p in folder.parents):
+        raise ValueError("Choose a new private directory outside repositories without symlinks")
+
+
+def notice_command():
+    parser = argparse.ArgumentParser(prog="events.py notice", allow_abbrev=False,
+                                     description="Verify a Dotmail assignment without claiming work.")
+    for name in ("task", "revision", "delivery", "out", "repo"):
+        parser.add_argument("--" + name, action="append", required=name != "repo")
+    options = vars(parser.parse_args(sys.argv[2:]))
+    if any(values is not None and len(values) != 1 for values in options.values()):
+        parser.error("Provide each option only once")
+    args = argparse.Namespace(**{k: v[0] if v else None for k, v in options.items()})
+    for number in (args.task, args.revision):
+        if not re.fullmatch(r"[1-9][0-9]{0,15}", number) or not positive(int(number)):
+            parser.error("Expected positive task and revision numbers")
+    if not re.fullmatch(r"[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}", args.delivery):
+        parser.error("Expected a lowercase UUIDv4 delivery ID")
+    if args.repo is not None and not repo_name(args.repo):
+        parser.error("Expected owner/repository")
+    folder = Path(args.out).absolute()
+    check_notice_folder(folder)
+
+    cfg = read_config()
+    origin = cfg["origin"]
+    target = (origin, args.delivery, int(args.task), int(args.revision))
+    notice = read_notice(*target)
+    task = notice["task"]
+    repo = notice_repo(cfg.get("repositories", {}), task["project"], task["environment"], args.repo)
+    event = selected_event(origin, task, notice["projectId"])
+    # A claim, edit, withdrawal or retention may race the evidence read.
+    if read_notice(*target) != notice or read_config() != cfg:
+        raise ValueError("Assignment or mapping changed. Discard this notice.")
+    check_notice_folder(folder)
+    folder.mkdir(mode=0o700, parents=True, exist_ok=False)
+    save(folder / f"event-{task['id']}.json", json.dumps(event).encode())
+    result = dict(origin=origin, repo=repo, deliveryId=args.delivery, task=task)
+    save(folder / "notice.json", json.dumps(result, indent=2).encode())
+    print("Notice verified. No task claimed.")
+
+
 def main():
     os.umask(0o077)
-    parser = argparse.ArgumentParser(description=__doc__, allow_abbrev=False)
+    if sys.argv[1:2] == ["notice"]:
+        return notice_command()
+    parser = argparse.ArgumentParser(description=__doc__, allow_abbrev=False,
+                                     epilog="For a Dotmail assignment, use notice --help.")
     parser.add_argument("action", choices=["projects", "read", "resolve", *QUEUE_ACTIONS])
     parser.add_argument("--env")
     parser.add_argument("--repo", help="owner/repository")

@@ -1,3 +1,5 @@
+import { DotmailSettings } from "./dotmail-settings.js";
+import { useDotmail } from "./dotmail-context.js";
 import { useContext, useLayoutEffect, useRef, useState } from "react";
 import { usePreferences } from "../preferences.js";
 import { AccountContext } from "./account-menu.js";
@@ -8,6 +10,7 @@ const sections = {
   account: "Account",
   preferences: "Preferences",
   sessions: "Sessions",
+  django: "Django",
 };
 export type SettingsSection = keyof typeof sections;
 
@@ -19,6 +22,7 @@ export function AccountSettings({
   onClose: () => void;
 }) {
   const account = useContext(AccountContext);
+  const mail = useDotmail();
   const [active, setActive] = useState(section);
   const panel = useRef<HTMLDialogElement>(null);
   useLayoutEffect(() => {
@@ -49,17 +53,19 @@ export function AccountSettings({
       </div>
       {account ? (
         <nav aria-label="Settings sections">
-          {(Object.keys(sections) as SettingsSection[]).map((key) => (
-            <button
-              type="button"
-              className="button"
-              aria-pressed={active === key}
-              key={key}
-              onClick={() => setActive(key)}
-            >
-              {sections[key]}
-            </button>
-          ))}
+          {(Object.keys(sections) as SettingsSection[])
+            .filter((key) => key !== "django" || mail?.owner)
+            .map((key) => (
+              <button
+                type="button"
+                className="button"
+                aria-pressed={active === key}
+                key={key}
+                onClick={() => setActive(key)}
+              >
+                {sections[key]}
+              </button>
+            ))}
         </nav>
       ) : null}
       {active === "account" ? (
@@ -76,6 +82,7 @@ export function AccountSettings({
           </p>
         )
       ) : null}
+      {active === "django" && <DotmailSettings />}
       {active === "preferences" ? <Preferences /> : null}
       {active === "sessions" && account ? (
         <Sessions onConfirm={() => void account.logout(true)} />

@@ -46,11 +46,11 @@ interface TaskRow extends Omit<
 
 // Expiry is a read-time transition. A replacement claim changes the revision
 // and installs a new token even when the same machine resumes the work.
-const statusSql = `CASE WHEN t.status='in_progress' AND t.lease_until<=?
+export const taskStatusSql = `CASE WHEN t.status='in_progress' AND t.lease_until<=?
                    THEN 'queued' ELSE t.status END`;
 const taskSql = `
   SELECT t.id, t.revision, t.issue_id AS issueId, t.generation, p.slug AS project,
-         t.environment, t.event_id AS eventId, ${statusSql} AS status,
+         t.environment, t.event_id AS eventId, ${taskStatusSql} AS status,
          t.requested_by AS requestedBy, t.requested_at AS requestedAt,
          t.updated_at AS updatedAt, t.instructions, t.message, t.lease_until AS leaseUntil,
          e.id IS NOT NULL AS evidenceAvailable, i.id IS NOT NULL AS issueAvailable,
@@ -96,16 +96,25 @@ export function readAgentTask(
   return row ? taskFromRow(row) : null;
 }
 
+export function readAgentTaskById(
+  db: ErrorHubDatabase,
+  id: number,
+  now: Date,
+): AgentTask | null {
+  const row = db
+    .prepare<[string, number], TaskRow>(`${taskSql} WHERE t.id=?`)
+    .get(now.toISOString(), id);
+  return row ? taskFromRow(row) : null;
+}
+
 export function taskById(
   db: ErrorHubDatabase,
   id: number,
   now: Date,
 ): AgentTask {
-  const row = db
-    .prepare<[string, number], TaskRow>(`${taskSql} WHERE t.id=?`)
-    .get(now.toISOString(), id);
-  if (!row) throw new Error("Missing agent task after update");
-  return taskFromRow(row);
+  const task = readAgentTaskById(db, id, now);
+  if (!task) throw new Error("Missing agent task after update");
+  return task;
 }
 
 export function readAgentStatuses(
@@ -116,7 +125,7 @@ export function readAgentStatuses(
   if (!issueIds.length) return new Map();
   const rows = db
     .prepare<[string, ...number[]], { id: number; status: AgentStatus }>(
-      `SELECT i.id, ${statusSql} AS status
+      `SELECT i.id, ${taskStatusSql} AS status
        FROM issues i JOIN agent_tasks t ON t.id=(
          SELECT MAX(id) FROM agent_tasks WHERE issue_id=i.id AND generation=i.generation
        )
@@ -188,7 +197,7 @@ export function readAgentQueue(
     args.push(...environment);
   }
   if (status !== undefined) {
-    filters.push(`${statusSql}=?`);
+    filters.push(`${taskStatusSql}=?`);
     args.push(time, status);
   }
   const rows = db

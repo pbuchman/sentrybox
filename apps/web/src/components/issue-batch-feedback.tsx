@@ -3,6 +3,7 @@ import type { BatchAction, BatchOutcome } from "../batch-issues.js";
 
 export interface IssueBatchFeedbackState {
   readonly action: BatchAction;
+  readonly notifications?: boolean;
   readonly outcomes: readonly BatchOutcome[];
 }
 
@@ -81,11 +82,18 @@ export function IssueBatchFeedback({
           ? ""
           : `${ACTION_LABEL[feedback.action]}: ${summary}.`}
       </div>
+      {feedback?.notifications && count("confirmed") > 0 && (
+        <p>
+          Confirmed tasks include a notification request. Check delivery in the
+          agent queue.
+        </p>
+      )}
       {progress ? <p aria-live="off">{progress}</p> : null}
       {count("stale") > 0 ? (
         <p>
-          Some issues changed. Review the refreshed issues before selecting them
-          again.
+          {feedback?.notifications
+            ? "Some approvals are out of date. Review the Gmail connection, select only stale items and request a new preview."
+            : "Some issues changed. Review the refreshed issues before selecting them again."}
         </p>
       ) : null}
       {attention.length === 0 ? null : (
@@ -99,12 +107,18 @@ export function IssueBatchFeedback({
               <li key={target.id}>
                 {target.title} #{target.id}:{" "}
                 {result === "confirmed"
-                  ? "Queued"
+                  ? feedback?.notifications
+                    ? "Queued with notification requested"
+                    : "Queued"
                   : result === "skipped"
                     ? target.status === "resolved"
                       ? "Already resolved"
-                      : "Review the existing task in issue details"
-                    : DETAILS[result]}
+                      : target.evidence
+                        ? "Email preview unavailable. Task not queued."
+                        : "Review the existing task in issue details"
+                    : result === "stale" && feedback?.notifications
+                      ? "Review the issue and notification approval"
+                      : DETAILS[result]}
               </li>
             ))}
           </ul>

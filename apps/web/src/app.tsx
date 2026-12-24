@@ -1,3 +1,5 @@
+import { DotmailProvider } from "./components/dotmail-context.js";
+import { AccountSettings } from "./components/account-settings.js";
 import { readReturnPoint } from "./return-point.js";
 import { consoleQuery } from "./issue-query.js";
 import { scopeParams, scopeSlugs, type Scope } from "./project-scope.js";
@@ -20,7 +22,7 @@ import {
   useProjectCounts,
   type ProjectNavigation,
 } from "./use-project-catalogue.js";
-import { IssueDetail } from "./routes/issue-detail.js";
+import { AgentTaskDetail, IssueDetail } from "./routes/issue-detail.js";
 import { IssueList } from "./routes/issue-list.js";
 import "./styles/tokens.css";
 import "./styles/app.css";
@@ -40,6 +42,10 @@ const SENTRY_ISSUE_PATH =
 interface LocationState {
   readonly pathname: string;
   readonly search: string;
+}
+
+interface AgentTaskRoute {
+  readonly agentTaskId: number | null;
 }
 
 interface IssueRoute {
@@ -96,7 +102,17 @@ export function App(props: AppProps) {
       value={props.logout ? { viewer: props.viewer ?? null, logout } : null}
     >
       <ProjectScroll value={projectScroll}>
-        <Application key={props.source ?? "live"} {...props} />
+        <DotmailProvider
+          key={
+            props.accountPreferences?.accountKey ??
+            props.viewer?.email ??
+            props.source ??
+            "live"
+          }
+          api={props.logout && !props.readOnly ? props.api?.dotmail : undefined}
+        >
+          <Application key={props.source ?? "live"} {...props} />
+        </DotmailProvider>
       </ProjectScroll>
     </AccountContext>
   );
@@ -104,6 +120,7 @@ export function App(props: AppProps) {
 
 function Application({
   api: suppliedApi,
+  logout,
   accountPreferences,
   readOnly = false,
   source = "live",
@@ -114,6 +131,14 @@ function Application({
   const api = useMemo(() => suppliedApi ?? createApiClient(), [suppliedApi]);
   const [listMessage, setListMessage] = useState<string | null>(null);
   const [location, setLocation] = useState(readLocation);
+  const [settings, setSettings] = useState(
+    () => !!logout && isSettings(location),
+  );
+  function closeSettings() {
+    setSettings(false);
+    if (isSettings(readLocation()))
+      window.history.replaceState(window.history.state, "", "/");
+  }
   // Route transitions invalidate timers even when navigating back to a URL
   // equal to the initial URL of this mounted list. Applying a filter stays local.
   const [navigationId, setNavigationId] = useState(0);
@@ -168,6 +193,7 @@ function Application({
       setProjectTrigger(null);
       invalidate();
       focusOnRoute.current = true;
+      setSettings(!!logout && isSettings(readLocation()));
       setLocation(readLocation());
       setNavigationId((id) => id + 1);
     };
@@ -184,7 +210,7 @@ function Application({
       window.removeEventListener("popstate", navigate);
       window.removeEventListener("pagehide", clearBeforePageCache);
     };
-  }, [invalidate]);
+  }, [invalidate, logout]);
 
   const navigate = (
     next: string,
@@ -244,6 +270,7 @@ function Application({
   }
 
   function showRoute() {
+    setSettings(false);
     focusOnRoute.current = true;
     setLocation(readLocation());
     setNavigationId((id) => id + 1);
@@ -254,6 +281,7 @@ function Application({
   const route = issueRoute(location);
   return (
     <PreferencesContext value={preferences}>
+      {settings && <AccountSettings section="django" onClose={closeSettings} />}
       {preferences.library.enabled && preferences.library.problem && (
         <p role="status" className="standalone-state">
           {preferences.library.problem}{" "}
@@ -296,6 +324,17 @@ function Application({
           }
           onAgentQueue={openAgentQueue}
         />
+      ) : "agentTaskId" in route ? (
+        <AgentTaskDetail
+          key={navigationId}
+          api={api}
+          taskId={route.agentTaskId}
+          batchGate={batchGate}
+          projectNavigation={projectNavigation}
+          headingRef={headingRef}
+          readOnly={readOnly}
+          onNavigate={navigate}
+        />
       ) : (
         <IssueDetail
           batchGate={batchGate}
@@ -324,6 +363,10 @@ function Application({
   );
 }
 
+function isSettings({ pathname, search }: LocationState) {
+  return pathname === "/" && search === "?settings=django";
+}
+
 function readLocation(): LocationState {
   return {
     pathname: window.location.pathname,
@@ -331,7 +374,20 @@ function readLocation(): LocationState {
   };
 }
 
-function issueRoute(location: LocationState): IssueRoute | null {
+function issueRoute(
+  location: LocationState,
+): IssueRoute | AgentTaskRoute | null {
+  const query = new URLSearchParams(location.search);
+  const task = query.get("agentTask");
+  if (task !== null) {
+    // A broken task link must never fall through to an issue or a saved view.
+    const valid =
+      location.pathname === "/" &&
+      query.size === 1 &&
+      /^[1-9]\d*$/u.test(task) &&
+      Number.isSafeInteger(Number(task));
+    return { agentTaskId: valid ? Number(task) : null };
+  }
   const sentryMatch = location.pathname.match(SENTRY_ISSUE_PATH);
   if (sentryMatch?.[1] !== undefined) {
     return {
@@ -341,7 +397,6 @@ function issueRoute(location: LocationState): IssueRoute | null {
     };
   }
   if (location.pathname !== "/") return null;
-  const query = new URLSearchParams(location.search);
   const issueId = query.get("issue");
   if (issueId === null || !/^[1-9]\d*$/u.test(issueId)) return null;
   const eventId = query.get("event") ?? undefined;

@@ -70,6 +70,49 @@ normal mask and real credential permissions intact.
   claims, stale revisions and cancellation. Completing a task leaves the
   issue open. Verify the [contract](specification.md#agent-queue) for each transition.
 
+## Check assignment email
+
+Use the [fake Gmail provider](../apps/server/test/dotmail.fixture.ts) and an
+isolated event database and session directory. Keep all identities, messages
+and keys synthetic. Run the server, web, native and skill checks above.
+
+1. Upgrade a populated schema 14 database and expect zero mail intents.
+   Exercise [owner consent and routes](../apps/server/src/dotmail/routes.test.ts).
+   Try a second account with the same display name, denial, revoked access
+   and partial [protected storage](../apps/server/src/dotmail/grants.test.ts).
+   Confirm queue-only assignment still works. Capture logs during the
+   callback and a simulated provider failure. Check that synthetic codes,
+   tokens and raw error details stay private.
+2. Ingest two occurrences with different releases. Preview the older one.
+   Check the [message](../apps/server/src/dotmail/render.test.ts), including
+   Polish paragraphs, empty instructions and refusal of unsafe
+   [diagnostics](../apps/server/src/dotmail/notice.test.ts). Previewing
+   sends nothing. Confirm once, expect one intent and verify the selected
+   release in the fake submission. Compare [web batch outcomes](../apps/web/src/components/dotmail-settings.test.tsx)
+   with [Android single actions](android.md#connect-gmail).
+3. Open the [task link](../apps/web/src/routes/agent-flow.test.tsx) through
+   sign-in and reload after reassignment. Verify the original task and event.
+   In a separate case, expire the selected event of a still-queued task,
+   reuse its SDK ID and check that the link reports missing evidence.
+   Expect a blocked preview and failed [skill verification](../test/skills/test_sentrybox_queue.py).
+4. Race [senders](../apps/server/src/dotmail/sender.test.ts), interrupt a
+   submission after fake acceptance and restart. Expect an unknown result,
+   no automatic duplicate and an intact task. Check bounded retries after
+   a definite rate limit. Change settings or cancel while pending.
+   Re-enabling must send nothing.
+   Check the [retry and lease guards](../apps/server/src/dotmail/deliveries.test.ts).
+5. After acceptance, edit the instructions. Check the revision warning
+   in detail and the queue and verify that no email was sent. In a separate
+   case, claim the task and let the claim expire. Check that the old notice
+   stays invalid. Verify a [newly approved notice](specification.md#verify-a-notice-privately)
+   and confirm that the next claim blocks it.
+6. Delay [native replies](../apps/web/src/mobile/shell.test.tsx) on a
+   100-task queue. Open a detail view. Check the [background read limit](architecture.md#trace-a-task-notification)
+   and verify that departing the queue cancels waiting checks.
+
+Record [authorized provider trials](examples/intexuraos-home-dev/runbooks/operations.md#configure-dotmail)
+separately. Local tests establish neither live consent nor receipt.
+
 ## Verify the user experience
 
 Run `pnpm dev:web:fixtures` for the [synthetic demo](../README.md#try-the-console-locally).

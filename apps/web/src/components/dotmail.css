@@ -1,0 +1,77 @@
+.dotmail {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 0.65rem;
+  overflow-wrap: anywhere;
+  min-width: 0;
+  line-height: 1.45;
+}
+.dotmail > button,
+.dotmail > a {
+  justify-self: start;
+}
+.dotmail p {
+  margin: 0.3rem 0;
+}
+.dotmail label {
+  cursor: pointer;
+  display: flex;
+  align-items: center;
+  gap: 0.45rem;
+  min-height: 2.25rem;
+}
+.dotmail input[type="checkbox"],
+.dotmail input[type="radio"] {
+  flex: none;
+  width: 1rem;
+  height: 1rem;
+  margin: 0;
+  accent-color: var(--sb-accent, var(--blue));
+}
+.dotmail fieldset {
+  display: flex;
+  gap: 0.25rem 0.75rem;
+  flex-wrap: wrap;
+  padding: 0;
+  border: none;
+  min-width: 0;
+  margin: 0;
+}
+.dotmail legend,
+.dotmail strong {
+  font-weight: 650;
+}
+.dotmail [role="alert"] {
+  color: var(--error-deep, light-dark(#963807, #ffbe9f));
+}
+.sb-mobile .dotmail label {
+  min-height: 48px;
+}
+.mail-preview {
+  background: var(--sb-bg, var(--surface));
+  border: 1px solid var(--sb-rule, var(--border));
+  border-radius: var(--radius, 8px);
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 0.25rem;
+  padding: 0.75rem;
+  min-width: 0;
+  font-size: var(--sb-meta, 0.875rem);
+}
+.mail-preview .agent-note {
+  padding-top: 0.45rem;
+  margin-top: 0.25rem;
+  border-top: 1px solid var(--sb-rule, var(--border));
+}
+.mail-preview bdi {
+  unicode-bidi: isolate;
+}
+.dotmail .agent-meta {
+  color: var(--sb-subtle, var(--muted));
+}
+dialog.preference-dialog.mail-dialog {
+  width: min(38rem, calc(100vw - 24px));
+  max-height: calc(100dvh - 2rem);
+  overscroll-behavior: contain;
+  overflow-wrap: anywhere;
+}

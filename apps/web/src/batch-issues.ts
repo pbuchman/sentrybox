@@ -1,3 +1,4 @@
+import type { Decision } from "./api/dotmail.js";
 import { validValidator, type OperatorRow } from "./api/operator-contract.js";
 import { ApiRequestError } from "./api/client.js";
 import type { AgentStatus } from "./api/agent-queue.js";
@@ -118,14 +119,18 @@ type BatchApi = Pick<OperatorApi, "mutateIssue" | "changeAgentTask">;
 async function enqueue(
   api: BatchApi,
   target: BatchTarget,
+  approvals?: ReadonlyMap<number, Decision>,
 ): Promise<BatchOutcome["result"]> {
   const { evidence } = target;
   if (target.status !== "unresolved" || !evidence) return "skipped";
   if (!api.changeAgentTask) return "not-submitted";
+  const notifyDjango = approvals?.get(target.id);
+  if (approvals && !notifyDjango) return "skipped";
   try {
     const receipt = await api.changeAgentTask(target.id, target.validator, {
       action: "enqueue",
       eventId: evidence.eventId,
+      ...(notifyDjango && { notifyDjango }),
     });
     return receipt.issueId === target.id &&
       receipt.project === target.projectSlug &&
@@ -151,6 +156,7 @@ export async function runIssueBatch(
   submittedTargets: readonly BatchTarget[],
   canSubmit: () => boolean,
   onProgress?: (completed: number) => void,
+  approvals?: ReadonlyMap<number, Decision>,
 ): Promise<readonly BatchOutcome[]> {
   const conditions = new Map(
     submittedTargets.map((target) => [target.id, { ...target }]),
@@ -187,7 +193,8 @@ export async function runIssueBatch(
       if (target === undefined) return;
       let result: BatchOutcome["result"];
       if (!canSubmit()) result = "not-submitted";
-      else if (action === "enqueue") result = await enqueue(api, target);
+      else if (action === "enqueue")
+        result = await enqueue(api, target, approvals);
       else if (
         (action === "resolve" && target.status === "resolved") ||
         (action === "reopen" && target.status === "unresolved")

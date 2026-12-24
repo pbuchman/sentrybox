@@ -15,6 +15,8 @@ export interface OperatorContext {
   request: typeof fetch;
   profile: MobileProfile;
   online: boolean;
+  resumeDjango?: boolean;
+  openDotmailSettings?(): Promise<void>;
   lastReadAt: number | null;
   signOut(all: boolean): Promise<void>;
 }
@@ -23,7 +25,7 @@ type State =
   | { kind: "checking" }
   | { kind: "offline"; reason?: string }
   | { kind: "signed-out"; pending: boolean; message?: string }
-  | { kind: "signed-in"; profile: MobileProfile };
+  | { kind: "signed-in"; profile: MobileProfile; resumeDjango: boolean };
 
 export function AccountGate({
   bridge,
@@ -39,6 +41,9 @@ export function AccountGate({
   const generation = useRef(0);
   const lastActivity = useRef(0);
   const mounted = useRef(false);
+  // The handoff carries no URL, preview, or credentials. Resume only once,
+  // after revalidating the native account on return from the browser.
+  const resumeOwner = useRef<string | null>(null);
   const previousAccount = useRef<string | null>(null);
   const transport = useMemo(
     () =>
@@ -46,6 +51,7 @@ export function AccountGate({
         bridge,
         () => {
           generation.current++;
+          resumeOwner.current = null;
           previousAccount.current = null;
           setLastReadAt(null);
           setState({
@@ -90,6 +96,7 @@ export function AccountGate({
         !view ||
         !Number.isFinite(Date.parse(profile.expiresAt))
       ) {
+        resumeOwner.current = null;
         previousAccount.current = null;
         setLastReadAt(null);
         setState({ kind: "signed-out", pending });
@@ -102,7 +109,9 @@ export function AccountGate({
       previousAccount.current = profile.accountKey;
       transport.activate(profile.accountKey, view);
       setOnline(true);
-      setState({ kind: "signed-in", profile });
+      const resumeDjango = resumeOwner.current === profile.accountKey;
+      resumeOwner.current = null;
+      setState({ kind: "signed-in", profile, resumeDjango });
     } catch (error) {
       if (!mounted.current || request !== generation.current) return;
       const code =
@@ -167,7 +176,24 @@ export function AccountGate({
       setState({ kind: "offline" });
     }
   }
+  async function openDotmailSettings() {
+    if (
+      !online ||
+      state.kind !== "signed-in" ||
+      !bridge.openDotmailSettings ||
+      !navigator.onLine
+    )
+      throw new Error("Cannot open settings.");
+    resumeOwner.current = state.profile.accountKey;
+    try {
+      await bridge.openDotmailSettings();
+    } catch (error) {
+      resumeOwner.current = null;
+      throw error;
+    }
+  }
   async function signOut(all: boolean) {
+    resumeOwner.current = null;
     suspend();
     previousAccount.current = null;
     setLastReadAt(null);
@@ -221,6 +247,8 @@ export function AccountGate({
           native: bridge,
           request: transport.fetch,
           profile: state.profile,
+          openDotmailSettings,
+          resumeDjango: state.resumeDjango,
           online,
           lastReadAt,
           signOut,

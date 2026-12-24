@@ -30,7 +30,7 @@ export function DetailScreen({
   native,
   actions,
   canChangeAgent,
-  onUnconfirmed,
+  onQueueError,
   singleProject,
 }: {
   api: Pick<
@@ -42,7 +42,7 @@ export function DetailScreen({
   native: Pick<MobileBridge, "openWeb">;
   singleProject?: string | undefined;
   canChangeAgent?(project: { id: string; slug: string }): boolean;
-  onUnconfirmed?(issueId: number): void;
+  onQueueError?(issueId: number, stale: boolean): void;
   actions?(data: Occurrence, refresh: () => void): ReactNode;
 }) {
   const [showActions, setShowActions] = useState(false);
@@ -239,7 +239,7 @@ export function DetailScreen({
             verifiedOccurrence(data)
           }
           readToken={data.group}
-          onUnconfirmed={onUnconfirmed}
+          onQueueError={onQueueError}
           refresh={resource.refreshAfterChange}
         />
       )}

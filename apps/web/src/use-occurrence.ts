@@ -80,8 +80,10 @@ export function useOccurrence(
   groupValidator: string,
   query: URLSearchParams,
   anchor: string | null,
+  linked?: { taskId: number; onSelect(id: string | null): void },
 ) {
   const [selection, setSelection] = useState<Selection>(() => {
+    if (linked) return { anchor, mode: "all" };
     const asOf: unknown = query.get("asOf") ?? history.state?.asOf;
     return {
       anchor,
@@ -93,12 +95,13 @@ export function useOccurrence(
   // verify that a task still points to this particular occurrence.
   const evidence = history.state?.agentEvidence;
   const taskId: number | null =
-    evidence?.issueId === issue.id &&
+    linked?.taskId ??
+    (evidence?.issueId === issue.id &&
     evidence.eventId === selection.anchor &&
     Number.isSafeInteger(evidence.taskId) &&
     evidence.taskId > 0
       ? evidence.taskId
-      : null;
+      : null);
   const [snapshot, publish] = useState<Snapshot | null>(null);
   const paging = useRef<AbortController | null>(null);
   const current = snapshot?.for === selection ? snapshot : null;
@@ -179,6 +182,11 @@ export function useOccurrence(
 
   function select(id: string | null, mode: Mode) {
     if (!page) return;
+    if (linked) {
+      // Only a deliberate change leaves the bound link. Back restores the task.
+      if (id !== selection.anchor) linked.onSelect(id);
+      return;
+    }
     remember(issue, id, mode, page.asOf);
     setSelection({ anchor: id, mode, asOf: page.asOf });
   }

@@ -160,14 +160,16 @@ bound to a fresh read and an approved mapping. Report missing mappings
 without claiming work. External orchestration owns scheduling, target
 selection and authorization.
 
-**Accepted direction, pending implementation at this revision.** Notify
-an external orchestrator by email when a human assigns work. The queue stays
-authoritative. The signal should convey a bounded problem summary, the
-operator's instructions and a link to the task. This avoids dependence on
-periodic polling. The sender, recipient setup, handling of sensitive content,
-coordination with existing webhooks and permission for live delivery require
-separate verification. Google sign-in grants no mail-sending authority.
-No automatic remediation or deployment follows from this direction.
+An owner can [signal an assignment](product.md#notify-django-by-email)
+without requiring the receiver to poll. Keep the queue authoritative because
+email can arrive late, twice or after cancellation. Require separate Gmail
+consent and owner review of the selected evidence and instructions before
+sending to the configured recipient. Store the intent with the assignment
+and [track delivery separately](specification.md#task-email). Uncertain
+submissions require reconciliation. Existing webhook consumers coordinate
+their own work. Neither email nor a successful [notice check](../apps/server/src/dotmail/receiver.ts)
+authorizes execution. See the [sender tests](../apps/server/src/dotmail/sender.test.ts)
+and [skill checks](../test/skills/test_sentrybox_queue.py).
 
 ## Engineering and delivery
 

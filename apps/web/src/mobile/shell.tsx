@@ -1,3 +1,6 @@
+import { staleApproval } from "../components/dotmail-review.js";
+import { DotmailProvider, useDotmail } from "../components/dotmail-context.js";
+import { DotmailSettings } from "../components/dotmail-settings.js";
 import { RefreshSlot } from "./refresh.js";
 import { Glyph } from "./glyph.js";
 import {
@@ -61,24 +64,46 @@ export interface ScreenContext extends OperatorContext {
     views: Parameters<ReturnType<typeof useOperatorLibrary>["edit"]>[0],
   ): boolean;
 }
-export function MobileShell(
-  props: OperatorContext & {
-    renderScreen?: (context: ScreenContext) => ReactNode;
-    renderSettings?: (context: OperatorContext) => ReactNode;
-  },
-) {
+type ShellProps = OperatorContext & {
+  renderScreen?: (context: ScreenContext) => ReactNode;
+  renderSettings?: (context: OperatorContext) => ReactNode;
+};
+export function MobileShell(props: ShellProps) {
+  return (
+    <DotmailProvider
+      key={props.profile.accountKey}
+      api={props.api.dotmail}
+      online={props.online}
+      openSettings={
+        props.openDotmailSettings ??
+        (async () => {
+          if (!props.native.openDotmailSettings)
+            throw new Error("Settings unavailable.");
+          await props.native.openDotmailSettings();
+        })
+      }
+    >
+      <Shell {...props} />
+    </DotmailProvider>
+  );
+}
+
+function Shell(props: ShellProps) {
   const { profile, online } = props;
   // A mutation may finish after Back has already loaded the old queue.
   // Refresh that view on completion, including uncertain responses.
   const [queueRevision, setQueueRevision] = useState(0);
-  const [unconfirmed, setUnconfirmed] = useState<number[]>([]);
-  function reportUnconfirmed(id: number) {
-    setUnconfirmed((ids) => (ids.includes(id) ? ids : [...ids, id]));
+  const [queueErrors, setQueueErrors] = useState<
+    { id: number; stale: boolean }[]
+  >([]);
+  function reportQueueError(id: number, stale: boolean) {
+    setQueueErrors((errors) => [
+      ...errors.filter((entry) => entry.id !== id),
+      { id, stale },
+    ]);
   }
-  function clearUnconfirmed(id: number) {
-    setUnconfirmed((ids) =>
-      ids.includes(id) ? ids.filter((value) => value !== id) : ids,
-    );
+  function clearQueueError(id: number) {
+    setQueueErrors((errors) => errors.filter((entry) => entry.id !== id));
   }
   const api = useMemo<OperatorContext["api"]>(() => {
     const { changeAgentTask, mutateIssue } = props.api;
@@ -89,7 +114,7 @@ export function MobileShell(
         changeAgentTask: (...args: Parameters<typeof changeAgentTask>) =>
           changeAgentTask(...args)
             .then((receipt) => {
-              clearUnconfirmed(args[0]);
+              clearQueueError(args[0]);
               return receipt;
             })
             .finally(invalidate),
@@ -104,7 +129,9 @@ export function MobileShell(
   const [theme, setTheme] = useState(() => themeFor(themeKey));
   const [device, setDevice] = useState(() => readScope(account));
   const [panel, setPanel] = useState<Panel>(null);
-  const [route, setRoute] = useState<MobileRoute>(home);
+  const [route, setRoute] = useState<MobileRoute>(
+    props.resumeDjango ? { kind: "settings" } : home,
+  );
   const [message, setMessage] = useState("");
   const [confirmAll, setConfirmAll] = useState(false);
   const listPosition = useRef<{
@@ -366,16 +393,24 @@ export function MobileShell(
       <main className="sb-screen">
         {route.kind !== "settings" && updates.banner}
         {message && <p role="status">{message}</p>}
-        {unconfirmed.map((id) => (
+        {queueErrors.map(({ id, stale }) => (
           <div className="sb-card" role="alert" key={id}>
             <p>
-              Queue change unconfirmed for issue #{id}. Check the current task
-              before trying again.
+              {stale ? (
+                <>
+                  Issue #{id}. {staleApproval}
+                </>
+              ) : (
+                <>
+                  Queue change unconfirmed for issue #{id}. Check the current
+                  task before trying again.
+                </>
+              )}
             </p>
             <button
               type="button"
               className="sb-quiet"
-              onClick={() => clearUnconfirmed(id)}
+              onClick={() => clearQueueError(id)}
             >
               Dismiss
             </button>
@@ -415,6 +450,7 @@ export function MobileShell(
           <section className="sb-settings">
             <h1>Settings</h1>
             <div className="sb-settings-list">
+              <MobileDjangoSettings expanded={!!props.resumeDjango} />
               <Notifications
                 native={props.native}
                 fetch={props.request}
@@ -660,7 +696,7 @@ export function MobileShell(
               activateViews={library.edit}
               views={library.library.views}
               onLoaded={onListLoaded}
-              onUnconfirmed={reportUnconfirmed}
+              onQueueError={reportQueueError}
               depth={route.depth ?? 0}
               archive={archive}
             />
@@ -687,7 +723,7 @@ export function MobileShell(
               target={route}
               singleProject={route.project}
               canChangeAgent={(project) => online && canChange(project)}
-              onUnconfirmed={reportUnconfirmed}
+              onQueueError={reportQueueError}
               filters={route.filters ?? ""}
               native={props.native}
               actions={(data, refresh) => (
@@ -739,5 +775,26 @@ export function MobileShell(
         />
       )}
     </div>
+  );
+}
+
+function MobileDjangoSettings({ expanded }: { expanded: boolean }) {
+  const state = useDotmail();
+  if (!state?.owner) return null;
+  return (
+    <details open={expanded}>
+      <summary>
+        <SettingTitle
+          icon="mail"
+          title="Django"
+          description={
+            state.owner.connection.connected
+              ? "Gmail connected"
+              : "Gmail disconnected"
+          }
+        />
+      </summary>
+      <DotmailSettings native />
+    </details>
   );
 }

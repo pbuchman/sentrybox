@@ -4,6 +4,7 @@ import { lookup } from "node:dns/promises";
 import type { AddressInfo } from "node:net";
 import type { FastifyInstance } from "fastify";
 import type { ProjectProvisionAuthority } from "./api/projects.js";
+import { createDotmail } from "./dotmail/routes.js";
 import { createGoogle } from "./auth/google.js";
 import { openRegistry } from "./auth/machines.js";
 import { openSessions, type Sessions } from "./auth/sessions.js";
@@ -237,7 +238,12 @@ export async function startRuntime(
         options.mobilePushSender !== undefined && auth.mode === "google",
       secrets: options.secrets,
     };
+    const dotmail =
+      internetListener && options.auth.mode === "google"
+        ? createDotmail(database, options.auth)
+        : undefined;
     const operatorOptions = {
+      ...(dotmail ? { dotmail } : {}),
       ...privateOptions,
       ...(options.previewDirectory === undefined
         ? {}
@@ -301,6 +307,11 @@ export async function startRuntime(
         abortController.signal,
       ),
     );
+
+    if (dotmail) {
+      dotmail.start(abortController.signal);
+      loops.push({ close: dotmail.stop });
+    }
 
     if (auth.mode === "google" && options.mobilePushSender) {
       const sender = options.mobilePushSender;

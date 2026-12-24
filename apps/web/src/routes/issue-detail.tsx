@@ -23,8 +23,9 @@ import {
   validValidator,
   type OperatorIssue,
 } from "../api/operator-contract.js";
-import type { AgentAction } from "../api/agent-queue.js";
-import { AgentControls } from "../components/agent-queue.js";
+import type { AgentAction, AgentTask } from "../api/agent-queue.js";
+import { staleApproval } from "../components/dotmail-review.js";
+import { AgentControls, staleNotification } from "../components/agent-queue.js";
 import type { BatchGate } from "../use-batch-gate.js";
 import { returnToIssueList } from "../return-point.js";
 import {
@@ -64,13 +65,10 @@ interface DetailNotice {
   message: string;
   focusMore: boolean;
 }
-interface IssueDetailProps {
+interface DetailProps {
   readonly batchGate: BatchGate;
   readonly api: OperatorApi;
   readonly projectNavigation: ProjectNavigation;
-  readonly issueId: number;
-  readonly requestedEventId: string | undefined;
-  readonly returnPath: string | undefined;
   readonly headingRef: (heading: HTMLHeadingElement | null) => void;
   readonly onNavigate: (
     path: string,
@@ -78,6 +76,117 @@ interface IssueDetailProps {
     message?: string,
   ) => void;
   readonly readOnly?: boolean;
+}
+
+interface IssueDetailProps extends DetailProps {
+  readonly issueId: number;
+  readonly requestedEventId: string | undefined;
+  readonly returnPath: string | undefined;
+  readonly linkedTask?: AgentTask;
+}
+
+function occurrencePath(task: AgentTask, eventId: string | null) {
+  const params = new URLSearchParams({
+    project: task.project,
+    issue: String(task.issueId),
+  });
+  if (eventId !== null) params.set("event", eventId);
+  return "/?" + consoleQuery(params);
+}
+
+export function AgentTaskDetail({
+  taskId,
+  ...props
+}: DetailProps & { readonly taskId: number | null }) {
+  const { api, headingRef, onNavigate } = props;
+  const [task, setTask] = useState<AgentTask | null>(null);
+  const [error, setError] = useState<string | null>(null);
+  useEffect(() => {
+    if (taskId === null || !api.getAgentTask) return;
+    const controller = new AbortController();
+    const { signal } = controller;
+    void api.getAgentTask(taskId, signal).then(
+      (result) => {
+        if (!signal.aborted) setTask(result);
+      },
+      (reason: unknown) => {
+        if (!signal.aborted)
+          setError(
+            reason instanceof ApiRequestError && reason.status === 404
+              ? "Agent task no longer available"
+              : "Could not verify this agent task",
+          );
+      },
+    );
+    return () => controller.abort();
+  }, [api, taskId]);
+  const problem =
+    taskId === null
+      ? "Invalid agent task link"
+      : !api.getAgentTask
+        ? "Agent tasks unavailable"
+        : error;
+  if (problem)
+    return (
+      <main id="main-content" className="standalone-state" role="alert">
+        <h1 ref={headingRef} tabIndex={-1}>
+          {problem}
+        </h1>
+        <button
+          className="button"
+          type="button"
+          onClick={() => onNavigate("/")}
+        >
+          Back to issues
+        </button>
+      </main>
+    );
+  if (!task) return <StandaloneState label="Loading agent task…" />;
+  if (!task.evidenceAvailable)
+    return (
+      <main id="main-content" className="standalone-state">
+        <h1 ref={headingRef} tabIndex={-1}>
+          Agent task for issue #{task.issueId}
+        </h1>
+        <AgentControls
+          api={{}}
+          issueId={task.issueId}
+          eventId={null}
+          validator=""
+          task={task}
+          open={false}
+          canChange={false}
+          refresh={() => {}}
+        />
+        {task.issueAvailable ? (
+          <button
+            className="button"
+            type="button"
+            onClick={() => onNavigate(occurrencePath(task, null))}
+          >
+            Open latest retained occurrence
+          </button>
+        ) : (
+          <p>Issue no longer available</p>
+        )}
+        <button
+          className="button"
+          type="button"
+          onClick={() => onNavigate(issueListPath(task.project, undefined))}
+        >
+          Back to issues
+        </button>
+      </main>
+    );
+  return (
+    <IssueDetail
+      {...props}
+      issueId={task.issueId}
+      requestedEventId={task.eventId}
+      linkedTask={task}
+      returnPath={undefined}
+    />
+  );
 }
 
 interface DetailState extends OperatorIssue {
@@ -104,6 +213,10 @@ export function IssueDetail(props: IssueDetailProps) {
   const params = new URLSearchParams(
     window.location.pathname === "/" ? window.location.search : "",
   );
+  if (props.linkedTask) {
+    params.delete("agentTask");
+    params.set("project", props.linkedTask.project);
+  }
   const predicates = params.getAll("issueId");
   const linkProblem =
     !Number.isSafeInteger(issueId) ||
@@ -289,6 +402,7 @@ function VerifiedIssue({
   projectNavigation,
   issueId,
   requestedEventId,
+  linkedTask,
   returnPath,
   headingRef,
   onNavigate,
@@ -307,6 +421,10 @@ function VerifiedIssue({
     state.groupValidator,
     original.current,
     requestedEventId ?? null,
+    linkedTask && {
+      taskId: linkedTask.id,
+      onSelect: (id) => onNavigate(occurrencePath(linkedTask, id)),
+    },
   );
   useLayoutEffect(() => {
     if (occurrence.problem === "changed" && !attempted) reload(true);
@@ -315,7 +433,8 @@ function VerifiedIssue({
     (p) =>
       p.id === state.issue.project.id && p.slug === state.issue.project.slug,
   );
-  const readOnly = !canAct(scope, state.issue.project, true, preview);
+  const readOnly =
+    !!linkedTask || !canAct(scope, state.issue.project, true, preview);
   const validator = occurrence.page?.validator;
   const outsideCount = occurrence.page
     ? occurrence.page.retainedCount - occurrence.page.matchingCount
@@ -647,6 +766,9 @@ function VerifiedIssue({
         throw new Error("Unverified receipt.");
       message = "Queue change confirmed.";
       return task;
+    } catch (error) {
+      if (staleNotification(action, error)) message = staleApproval;
+      throw error;
     } finally {
       if (lease.isCurrent()) notify({ message, focusMore: false });
       lease.release();
@@ -656,7 +778,11 @@ function VerifiedIssue({
   return (
     <>
       <main id="main-content" className="detail-page">
-        {readOnly && !preview ? (
+        {linkedTask ? (
+          <p className="scope-note" role="status">
+            Linked agent task · Read only
+          </p>
+        ) : readOnly && !preview ? (
           <div role="status" className="scope-note">
             {scope.reason ?? "Read only"}
             {selected?.enabled && !projectNavigation.unavailable
@@ -873,12 +999,13 @@ function VerifiedIssue({
           issueId={issue.id}
           eventId={occurrence.event?.eventId ?? null}
           validator={state.groupValidator}
-          task={state.agentTask ?? null}
+          task={linkedTask ?? state.agentTask ?? null}
           open={issue.status === "unresolved"}
           canChange={!blocked}
           refresh={() => reload()}
         />
         <EventDetails
+          linkedTaskId={linkedTask?.id}
           api={api}
           issue={state.issue}
           state={occurrence}
