@@ -1,6 +1,13 @@
 # SentryBox Android Preview
 
-The Android app embeds the shared React build in an APK. It uses the device browser for Workspace sign-in at `https://sentrybox.intexuraos.cloud`. Users on Wi-Fi and mobile data can sign in without Tailscale. Only the installer and its Preview catalog are public. Access to monitored projects still requires an authorized Workspace session. The app does not expose issue deletion, bulk actions, provisioning or machine credentials.
+The Android app embeds the shared React build in an APK. It uses the device
+browser for Workspace sign-in. On a deployment with the
+[Internet operator listener](examples/intexuraos-home-dev/runbooks/network-exposure.md#optional-internet-operator)
+enabled, users on Wi-Fi and mobile data can sign in without Tailscale. The
+installer and Preview catalog are publicly downloadable. Project access
+requires an authorized session. The app omits issue deletion, bulk actions,
+provisioning and machine credentials. Screenshots and screen recording are
+allowed. Use synthetic data for shareable captures.
 
 Open **Agent queue** from the menu to see the shared queue. Within one enabled project, choose **Send to agent** from the issue list or select an exact occurrence in the issue first. The issue shows the saved instructions and the latest response. You can edit queued or blocked requests, retry a blocked task, or cancel an active one. Writes require a connection. After an uncertain response, check the current task before trying again. See [agent queue](specification.md#agent-queue).
 
@@ -24,12 +31,39 @@ The updater reads the pinned Pages URL directly and accepts only exact release U
 
 ## Sign and publish Preview
 
+Track Android versions independently of server releases. Both use repository
+tags, so verify that the proposed `vX.Y.Z` tag is unused. Resolve collisions
+with the release owner before publishing. Never move an existing tag.
+Verify the [running server](operations.md#release-and-deployment) supports the
+client first. The [Android workflow](../.github/workflows/android.yml) verifies
+a debug build. Keep release signing, public distribution, catalog promotion
+and device installation within the authorized scope for each action.
+
 1. Use a reviewed revision merged to main after successful CI and Android verification. Build privately from that exact revision. Keep the approved SentryBox keystore and build inputs outside the worktree and pass them through the owner-approved protected environment. Keep signing local. Preserve `com.sentrybox.mobile`, the installed signing identity and the approved operator origin. Never publish draft binaries, credentials, signing files or local configuration.
-2. Increase both `SENTRYBOX_ANDROID_VERSION_NAME` and `SENTRYBOX_ANDROID_VERSION_CODE` (for example 0.1.5 and 6). Set `SENTRYBOX_ANDROID_PREVIEW_CATALOG` to `https://pbuchman.github.io/sentrybox/preview/index.json` and `SENTRYBOX_ANDROID_CERT_SHA256` to the approved public certificate fingerprint. For FCM set `SENTRYBOX_ANDROID_FIREBASE_PROJECT_ID`, then temporarily stage the matching Firebase Android client configuration in the ignored app input with owner-only permissions. Remove the staged copy when verification finishes.
+2. Increase both `SENTRYBOX_ANDROID_VERSION_NAME` and `SENTRYBOX_ANDROID_VERSION_CODE` beyond the previously distributed versions, including withdrawn builds. Use three numeric components for the name and a positive integer for the code (see [UpdatePolicy](../apps/mobile/android/app/src/main/java/com/sentrybox/mobile/UpdatePolicy.kt)). Set `SENTRYBOX_ANDROID_PREVIEW_CATALOG` to `https://pbuchman.github.io/sentrybox/preview/index.json` and `SENTRYBOX_ANDROID_CERT_SHA256` to the approved public certificate fingerprint. For FCM set `SENTRYBOX_ANDROID_FIREBASE_PROJECT_ID`, then temporarily stage the matching Firebase Android client configuration in the ignored app input with owner-only permissions. Remove the staged copy when verification finishes.
 3. Run `node apps/mobile/scripts/release-guards.mjs check-config`, the build checks above and `node --test scripts/updates/*.test.mjs`. Build with `./gradlew --no-daemon assembleRelease` from `apps/mobile/android`. Run `node apps/mobile/scripts/release-guards.mjs verify-apk <apk> <metadata-output>` from the root. Independently verify the signature, version, SHA-256, embedded assets and absence of private material before publication.
 4. After release approval, create a public **prerelease** at tag `vX.Y.Z` targeting the verified main commit, with exactly one uploaded asset named `SentryBox-X.Y.Z-android.apk`. Publishing a release alone leaves the catalog unchanged. Stable releases remain separate.
-5. Configure this repository's GitHub Pages source as GitHub Actions. Run [Publish Android Preview](../.github/workflows/update-feed.yml) on main with the release `tag`, verified APK `sha256` and public signing certificate `certificate` (both lowercase SHA-256 hex). The workflow checks the tag, main ancestry and successful main release run, anonymously downloads the APK and repeats package verification. Only the generated catalog and a Pages marker are deployed.
+5. Verify the repository uses GitHub Actions for Pages. A settings change requires separate authority. Run [Publish Android Preview](../.github/workflows/update-feed.yml) on main with the release `tag`, verified APK `sha256` and public signing certificate `certificate` (both lowercase SHA-256 hex). The workflow checks the tag, main ancestry and successful main release run, anonymously downloads the APK and repeats package verification. Only the generated catalog and a Pages marker are deployed.
 6. Confirm the live catalog matches the local metadata and independently verify the public download. On the physical phone, update from a version that already supports Pages to a newer authorized release through the banner, without ADB. Test both Wi-Fi and mobile data with Tailscale off. Verify cancellation, signature and integrity failures, retained session and project preferences, and receipt of both new and regressed error notifications. Report the first manual install separately from channel acceptance.
+
+## Device acceptance
+
+Keep separate results for the build, emulator, physical installation,
+device behavior, public update channel and phone notification receipt.
+Mark untested cases explicitly. Check the following behavior where relevant.
+
+- Real Workspace login, unauthorized account rejection, restart, session
+  revocation and reconnection after an offline failure.
+- Correct project, issue and selected occurrence. Check cross-client changes
+  against the [shared and local actions](specification.md#local-and-shared-actions).
+- On an opted-in phone with an authorized synthetic project and environment,
+  observe one alert on creation, none for a repeat, none for manual reopen
+  and one for a regression after resolution. Include a closed-app check
+  and open the notification to verify its destination. Provider acceptance
+  alone does not establish receipt.
+
+Agree the extent of repeat device testing for the release. Claim channel
+acceptance only after observing the banner upgrade above.
 
 ## Compatibility and recovery
 

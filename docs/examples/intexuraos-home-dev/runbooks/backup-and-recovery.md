@@ -2,12 +2,16 @@
 
 ## Current Home Dev state
 
-Home Dev has no configured external backup target, external backup mount, or
-backup transport. The daily job re-applies the 23-day retention profile to
+The Home Dev scripts provide no external backup target, external backup mount
+or backup transport. Check any separately managed service independently.
+The daily job re-applies the 23-day retention profile to
 `predeploy.sqlite` under the deployment lock. It exits zero when the local
 scrub succeeds and records the external backup posture as `disabled_degraded`.
 
-Inspect the explicit degraded state:
+The scrub does not capture newer live writes. Report the original capture
+time separately from the latest scrub and restore validation.
+
+When authorized, run the scrub and inspect the degraded state:
 
 ```bash
 sudo systemctl start sentrybox-backup.service

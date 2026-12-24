@@ -12,7 +12,10 @@
    ingest. It restores normal Caddy routing and checks public HTTPS ingest.
    Each ingest check uses a temporary key on the first enabled project with
    forwarding and webhook delivery disabled. It verifies one stored event
-   and a suppressed notification, then removes the synthetic issue and key.
+   and a suppressed webhook transition, then removes the synthetic issue and key.
+   Keep the probe's `deployment-health` environment out of mobile subscriptions.
+   [Mobile alerts](../../../../apps/server/src/storage/issue-repository.ts)
+   are recorded independently of webhook suppression.
    A project's receipt indicator can therefore change even without a client
    submission. Do not send an extra error to a customer project.
 3. Only after these checks and checkpoint finalization does the deployer
