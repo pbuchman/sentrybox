@@ -8,7 +8,7 @@ import {
 import { cancelInactiveTasks } from "../storage/agent-task-lifecycle.js";
 import { openDatabase, type ErrorHubDatabase } from "../storage/database.js";
 import { IssueRepository } from "../storage/issue-repository.js";
-import { latestDelivery, queueDelivery } from "./deliveries.js";
+import { claimDelivery, latestDelivery, queueDelivery } from "./deliveries.js";
 import { loadNotice } from "./notice.js";
 import { createDotmail, type Dotmail } from "./routes.js";
 
@@ -268,6 +268,59 @@ it("keeps live claims exclusive and the outcome of an in-flight call after cance
     revision: 1,
   });
 });
+
+it.each(["idle", "waiting on a distant retry"])(
+  "recovers a later crashed claim when already %s, without another wake or submission",
+  async (initial) => {
+    const peer = f.open();
+    const refresh = vi.spyOn(f.provider, "refresh");
+    const send = vi.spyOn(f.provider, "submit");
+    if (initial === "idle") f.db.exec("DELETE FROM agent_mail_deliveries");
+    else
+      f.db.exec(
+        "UPDATE agent_mail_deliveries SET next_attempt_at='2099-01-01T00:00:00.000Z'",
+      );
+    const transactions = vi.spyOn(peer, "transaction");
+    await f.start(f.worker(peer));
+    await vi.advanceTimersByTimeAsync(65000);
+    const beforeWork = transactions.mock.calls.length;
+
+    // A different process queues or advances work and dies after claiming it.
+    // The existing peer never sees an explicit wake-up from that process.
+    if (initial === "idle") {
+      const notice = loadNotice(f.db, 42, 1, new Date());
+      if ("reason" in notice) throw new Error(notice.message);
+      f.db
+        .transaction(() =>
+          queueDelivery(
+            f.db,
+            { notice, context: f.service.active()! },
+            new Date(),
+          ),
+        )
+        .immediate();
+    } else {
+      f.db
+        .prepare("UPDATE agent_mail_deliveries SET next_attempt_at=?")
+        .run(new Date().toISOString());
+    }
+    const claim = claimDelivery(f.db, "crashed", new Date())!;
+    f.db.close();
+    await vi.advanceTimersByTimeAsync(
+      Date.parse(claim.leaseUntil) - Date.now() - 1,
+    );
+    expect(f.read(peer)?.status).toBe("sending");
+    await vi.advanceTimersByTimeAsync(2);
+    expect(f.read(peer)).toMatchObject({
+      status: "unknown",
+      attempt: 1,
+      reason: "interrupted",
+    });
+    expect(beforeWork).toBe(0);
+    expect(refresh).not.toHaveBeenCalled();
+    expect(send).not.toHaveBeenCalled();
+  },
+);
 
 it("only an expired claim becomes unknown and a late outcome cannot overwrite a newer attempt", async () => {
   const peer = f.open();

@@ -16,6 +16,8 @@ import {
 } from "./notice.js";
 import { renderNotice } from "./render.js";
 
+const reconciliationMs = 30_000;
+
 export function createSender(
   db: ErrorHubDatabase,
   active: () => NoticeContext | null,
@@ -131,18 +133,29 @@ export function createSender(
     }
   }
 
+  // Another process can claim work and disappear without waking this one.
+  // Read only the indexed deadlines while idle. Enter a write transaction
+  // only when there is a due approval or a lease to recover.
+  async function reconcile() {
+    const next = nextWake(db);
+    if (!next) return reconciliationMs;
+    const delay = Date.parse(next) - now().getTime();
+    if (!Number.isFinite(delay)) return reconciliationMs;
+    if (delay > 0) return delay;
+    await dispatch();
+    return 0;
+  }
+
   function schedule(delay: number) {
     if (!started || signal.aborted || running) return;
     clearTimeout(timer);
     timer = setTimeout(
       () => {
         timer = undefined;
-        running = dispatch()
-          .then(() => {
+        running = reconcile()
+          .then((delay) => {
             running = undefined;
-            if (signal.aborted) return;
-            const next = nextWake(db);
-            if (next) schedule(Date.parse(next) - now().getTime());
+            schedule(delay);
           })
           .catch(() => {
             // A storage fault must neither busy-loop nor retry an uncertain call.
@@ -151,7 +164,7 @@ export function createSender(
             schedule(5000);
           });
       },
-      Math.max(0, Math.min(delay, 2147483647)),
+      Math.min(delay, reconciliationMs),
     );
     timer.unref();
   }
