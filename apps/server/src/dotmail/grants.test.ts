@@ -16,7 +16,7 @@ import { join } from "node:path";
 import { afterEach, beforeEach, expect, it } from "vitest";
 import { openSessions, type Sessions } from "../auth/sessions.js";
 import { configureDotmail } from "./configure.js";
-import { createGrantStore } from "./grants.js";
+import { createDotStore, createGrantStore } from "./grants.js";
 
 const sender = "owner@workspace.invalid",
   recipient = "synthetic@dotmail.com";
@@ -214,3 +214,54 @@ it("reads only the active reference for a notice without reconciling a pending r
   expect(readFileSync(file).equals(before)).toBe(true);
   expect(store.current()).toMatchObject({ grant: null, reason: "grant_lost" });
 });
+
+it("allows only the verified sender to initialize without a recipient", () => {
+  const raw = JSON.stringify({ sender });
+  expect(() => configure(raw)).toThrow();
+  sessions.issue(issuer, "owner", viewer);
+  expect(() =>
+    configure(`{"sender":"another@workspace.invalid","sender":"${sender}"}`),
+  ).toThrow();
+  expect(() => configure(raw)).not.toThrow();
+  configure(raw);
+});
+
+it.each(["test", "active"] as const)(
+  "migrates %s once, preserving the grant but always starting off",
+  (mode) => {
+    sessions.issue(issuer, "owner", viewer);
+    configure();
+    const old = createGrantStore(config());
+    const original = old.change(old.current()!, (b) => {
+      b.mode = mode;
+      b.grant = "fictional-refresh";
+      b.notifyByDefault = true;
+      b.lastTest = {
+        code: "SB-TEST-11223344",
+        at: new Date(now).toISOString(),
+        status: "accepted",
+      };
+    })!;
+    expect(old.current()).toEqual(original);
+
+    const migrated = createDotStore(config()).current()!;
+    expect(migrated).toMatchObject({
+      sender,
+      recipient,
+      issuer,
+      sub: "owner",
+      ownerKey: original.ownerKey,
+      grant: "fictional-refresh",
+      grantId: original.grantId,
+      enabled: false,
+      bindingVersion: original.bindingVersion + 1,
+    });
+    for (const key of ["mode", "notifyByDefault", "lastTest"])
+      expect(migrated).not.toHaveProperty(key);
+    expect(old.current()).toBeNull();
+    expect(createDotStore(config()).current()).toEqual(migrated);
+    const bytes = readFileSync(join(root, "dotmail.sqlite"));
+    for (const text of ["fictional-refresh", sender, recipient])
+      expect(bytes.includes(text)).toBe(false);
+  },
+);

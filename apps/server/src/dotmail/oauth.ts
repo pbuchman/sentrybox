@@ -1,6 +1,8 @@
 import * as oidc from "openid-client";
 import { INTERNET_ORIGIN } from "../config.js";
-import type { Binding, GoogleConfig } from "./grants.js";
+import type { DotBinding, GoogleConfig } from "./grants.js";
+
+type Sender = Pick<DotBinding, "issuer" | "sub" | "sender">;
 
 const redirect = INTERNET_ORIGIN + "/auth/google/callback";
 const issuer = "https://accounts.google.com";
@@ -80,7 +82,7 @@ export function createConsent(config: GoogleConfig, request: typeof fetch) {
     async exchange(
       callback: URL,
       transaction: Consent,
-      b: Binding,
+      b: Sender,
     ): Promise<string | null> {
       if (
         callback.origin + callback.pathname !== redirect ||
@@ -132,7 +134,7 @@ const USERINFO = "https://openidconnect.googleapis.com/v1/userinfo";
 export async function refreshSender(
   config: GoogleConfig,
   request: typeof fetch,
-  b: Binding,
+  b: Sender & Pick<DotBinding, "grant">,
   signal: AbortSignal,
 ): Promise<RefreshResult> {
   const lost = { kind: "grant_lost" } as const;
