@@ -178,12 +178,10 @@ export function createPrivateApp(options: PrivateAppOptions): FastifyInstance {
       options.pushEnabled === true,
       now,
     );
-  registerDotmailRoutes(
-    app,
-    options.auth.mode === "google" ? options.dotmail : undefined,
-  );
+  const dotmail = options.auth.mode === "google" ? options.dotmail : undefined;
+  registerDotmailRoutes(app, dotmail);
   registerOperatorRoutes(app, options.database, now);
-  registerAgentQueueRoutes(app, options.database, now);
+  registerAgentQueueRoutes(app, options.database, now, dotmail);
   registerIssueRoutes(app, { database: options.database, now });
   registerEventRoutes(app, options.database, options.grafanaExploreUrl ?? null);
   registerFacetRoutes(app, options.database);

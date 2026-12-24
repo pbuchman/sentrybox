@@ -160,6 +160,44 @@ function repeat(eventId: string) {
   });
 }
 
+it("keeps local and machine clients out of mail decisions and legacy queue changes mail-free", async () => {
+  const notifyDjango = { bindingVersion: 1, previewId: "x".repeat(43) };
+  expect((await change({ ...enqueue, notifyDjango })).statusCode).toBe(403);
+  for (const token of [first, dev]) {
+    const response = await machine.inject({
+      method: "POST",
+      url: "/api/issues/" + issue + "/agent",
+      headers: {
+        ...headers,
+        ...bearer(token),
+        "if-match": issueValidator(db, issue)!,
+      },
+      payload: { ...enqueue, notifyDjango },
+    });
+    expect(response.statusCode).toBe(403);
+  }
+  expect(readAgentTask(db, issue, 1, now)).toBeNull();
+  const task = await requestTask();
+  const target = { taskId: task.id, revision: 1 };
+  for (const action of ["edit", "retry", "cancel"]) {
+    expect((await change({ ...target, action, notifyDjango })).statusCode).toBe(
+      400,
+    );
+  }
+  expect((await change({ ...target, action: "edit" })).statusCode).toBe(200);
+  const claim = await update(task.id, "claim", 2);
+  const blocked = await update(task.id, "block", 3, {
+    claimId: claim.json().claimId,
+    message: "Blocked",
+  });
+  expect(blocked.statusCode).toBe(200);
+  expect(
+    (await change({ ...target, revision: 4, action: "retry" })).statusCode,
+  ).toBe(200);
+  repeat("later");
+  expect(db.prepare("SELECT * FROM agent_mail_deliveries").all()).toEqual([]);
+});
+
 it("binds one decision to a current group and the exact selected occurrence, with a second revision guard", async () => {
   const validator = issueValidator(db, issue)!;
   const [a, b] = await Promise.all([change(), change()]);

@@ -5,6 +5,7 @@ import { type AgentTask, readAgentTaskById } from "../api/agent-queue-read.js";
 import { issueValidator, withIssueMatch } from "../api/issue-validator.js";
 import { badRequest, conflict, PrivateApiError } from "../api/query.js";
 import type { ErrorHubDatabase } from "../storage/database.js";
+import { latestDelivery } from "./deliveries.js";
 import {
   loadNotice,
   previewDigest,
@@ -30,6 +31,7 @@ interface Approval {
   digest: string;
   snapshot: NoticeSnapshot;
   taskState: string;
+  deliveryState: string | null;
   purpose: "enqueue" | "existing";
 }
 export interface Decision {
@@ -45,6 +47,13 @@ export function createPreviews(
   ) => { context: NoticeContext; view: string },
 ) {
   const pending = new Map<string, Approval>();
+  // An old preview must not authorize a retry after an intervening attempt.
+  function deliveryState(taskId: number, ownerKey: string) {
+    const current = latestDelivery(db, taskId, ownerKey);
+    return current
+      ? [current.deliveryId, current.attempt, current.status].join(":")
+      : null;
+  }
   function taskState(issueId: number, generation: number, before?: number) {
     const row = db
       .prepare<
@@ -108,6 +117,9 @@ export function createPreviews(
           previewedAt: draft.previewedAt,
         },
         taskState: taskState(issueId, draft.generation),
+        deliveryState: target
+          ? deliveryState(target.taskId, context.ownerKey)
+          : null,
       });
       const {
         issueId: issue,
@@ -168,6 +180,8 @@ export function createPreviews(
       !approval ||
       approval.session !== view ||
       approval.purpose !== purpose ||
+      (purpose === "existing" &&
+        approval.deliveryState !== deliveryState(task.id, context.ownerKey)) ||
       approval.expires <= date.getTime() ||
       approval.validator !== request.headers["if-match"] ||
       approval.validator !== issueValidator(db, task.issueId) ||

@@ -308,6 +308,11 @@ export async function startRuntime(
       ),
     );
 
+    if (dotmail) {
+      dotmail.start(abortController.signal);
+      loops.push({ close: dotmail.stop });
+    }
+
     if (auth.mode === "google" && options.mobilePushSender) {
       const sender = options.mobilePushSender;
       loops.push(

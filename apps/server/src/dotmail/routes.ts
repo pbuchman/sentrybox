@@ -1,11 +1,24 @@
 import { randomBytes } from "node:crypto";
 import type { FastifyInstance, FastifyRequest } from "fastify";
 import { z } from "zod";
-import { forbidden } from "../api/agent-queue-read.js";
-import { badRequest, conflict, PrivateApiError } from "../api/query.js";
+import { forbidden, readAgentTaskById } from "../api/agent-queue-read.js";
+import { withIssueMatch } from "../api/issue-validator.js";
+import {
+  badRequest,
+  conflict,
+  notFound,
+  positiveId,
+  PrivateApiError,
+} from "../api/query.js";
 import { dotmailCookie, operatorSession } from "../auth/guard.js";
 import { INTERNET_ORIGIN } from "../config.js";
 import type { ErrorHubDatabase } from "../storage/database.js";
+import {
+  holdBinding,
+  latestDelivery,
+  queueDelivery,
+  sendDecision,
+} from "./deliveries.js";
 import { createGmail } from "./gmail.js";
 import {
   createGrantStore,
@@ -17,6 +30,7 @@ import {
 } from "./grants.js";
 import type { Consent } from "./oauth.js";
 import { createPreviews } from "./previews.js";
+import { createSender } from "./sender.js";
 
 const path = "/api/operator/dotmail";
 const unavailable = { v: 1, available: false };
@@ -45,6 +59,11 @@ export function createDotmail(
   const store = createGrantStore(config);
   const gmail = createGmail(config, options.request);
   const pending = new Map<string, PendingConsent>();
+  function active() {
+    const b = store.current();
+    return b?.mode === "active" && b.grant ? context(b) : null;
+  }
+  const sender = createSender(database, active, gmail.sendNotice, now);
 
   function session(request: FastifyRequest) {
     const session = operatorSession(request);
@@ -210,6 +229,64 @@ export function createDotmail(
   }
 
   function register(app: FastifyInstance) {
+    const taskPath = path + "/tasks/:id";
+    app.get<{ Params: { id: string } }>(taskPath, async (request) => {
+      const { b } = requireOwner(request);
+      if (Object.keys(request.query as object).length) throw invalid();
+      const id = positiveId(request.params.id, "task id");
+      return database.transaction(() => {
+        if (!readAgentTaskById(database, id, now()))
+          throw notFound("Agent task not found");
+        return { v: 1, delivery: latestDelivery(database, id, b.ownerKey) };
+      })();
+    });
+    app.post<{ Params: { id: string } }>(
+      taskPath + "/send",
+      { bodyLimit: 1024 },
+      async (request) => {
+        requireOwner(request);
+        const id = positiveId(request.params.id, "task id");
+        const validator = request.headers["if-match"];
+        if (!validator)
+          throw new PrivateApiError(
+            428,
+            "issue_validator_required",
+            "If-Match is required",
+          );
+        const input = sendDecision.safeParse(request.body);
+        if (!input.success || Object.keys(request.query as object).length)
+          throw invalid();
+        const action = input.data;
+        const issueId = readAgentTaskById(database, id, now())?.issueId;
+        if (!issueId) throw notFound("Agent task not found");
+        const delivery = withIssueMatch(database, issueId, validator, () => {
+          const date = now();
+          const task = readAgentTaskById(database, id, date);
+          if (
+            !task ||
+            task.issueId !== issueId ||
+            task.revision !== action.revision ||
+            task.status !== "queued"
+          )
+            throw conflict("Review the current queued task before sending");
+          const verified = previews.verifyPreview(
+            request,
+            task,
+            action,
+            "existing",
+          );
+          return queueDelivery(
+            database,
+            verified,
+            date,
+            "deliveryId" in action ? action : undefined,
+          );
+        });
+        sender.wake();
+        return { v: 1, delivery };
+      },
+    );
+
     for (const command of [
       "connect",
       "test",
@@ -265,7 +342,8 @@ export function createDotmail(
             )
               throw stale();
           }
-          requireOwner(request);
+          const current = requireOwner(request);
+          if (!matches(current.b, b)) holdBinding(database, b);
           return status(request);
         },
       );
@@ -274,6 +352,7 @@ export function createDotmail(
 
   return {
     register,
+    ...sender,
     status,
     complete,
     verifyPreview: previews.verifyPreview,
@@ -282,10 +361,7 @@ export function createDotmail(
       const owner = session(request);
       return owner ? context(owner.b) : null;
     },
-    active() {
-      const b = store.current();
-      return b?.mode === "active" && b.grant ? context(b) : null;
-    },
+    active,
   };
 }
 

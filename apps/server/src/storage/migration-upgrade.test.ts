@@ -187,6 +187,7 @@ describe("ordered database migration upgrade", () => {
       { version: 12, name: "012_project_ingest_state" },
       { version: 13, name: "013_mobile_alerts" },
       { version: 14, name: "014_agent_tasks" },
+      { version: 15, name: "015_agent_mail_deliveries" },
     ]);
     expectUpgradedHistory(database, before);
     const outbox = new OutboxRepository(database);
@@ -306,6 +307,7 @@ describe("ordered database migration upgrade", () => {
       { version: 12, name: "012_project_ingest_state" },
       { version: 13, name: "013_mobile_alerts" },
       { version: 14, name: "014_agent_tasks" },
+      { version: 15, name: "015_agent_mail_deliveries" },
     ]);
     expect(
       database.prepare("SELECT * FROM webhook_outbox ORDER BY id").all(),
@@ -381,6 +383,7 @@ describe("ordered database migration upgrade", () => {
       { version: 12, name: "012_project_ingest_state" },
       { version: 13, name: "013_mobile_alerts" },
       { version: 14, name: "014_agent_tasks" },
+      { version: 15, name: "015_agent_mail_deliveries" },
     ]);
     expectPrivateApiPlans(database);
     expectRetentionPlans(database);
@@ -615,26 +618,8 @@ describe("ordered database migration upgrade", () => {
   });
 
   it("upgrades a populated v13 database without enqueuing any existing issues", () => {
-    const db = populatedVersionTen();
-    db.function("environment_fingerprint_v2", environmentFingerprintV2);
-    for (const name of [
-      "011_environment_grouping",
-      "012_project_ingest_state",
-      "013_mobile_alerts",
-    ]) {
-      const file = name + ".sql";
-      db.exec(migrationSql(file));
-      db.prepare("INSERT INTO schema_migrations VALUES(?,?,?,?)").run(
-        Number(name.slice(0, 3)),
-        name,
-        migrationChecksum(file),
-        APPLIED_AT,
-      );
-    }
+    const db = populatedBeforeMail(13);
     db.exec(`
-      DROP TABLE temp.issue_scopes_011;
-      PRAGMA user_version=13;
-      UPDATE issues SET status='unresolved', resolved_at=NULL;
       INSERT INTO mobile_alerts(id,project_id,issue_id,event_id,generation,environment,cause,received_at)
         SELECT 'alert',project_id,issue_id,event_id,issue_generation,environment,'regressed',received_at
         FROM events WHERE issue_generation=2;
@@ -653,6 +638,25 @@ describe("ordered database migration upgrade", () => {
     );
     expect(history()).toEqual(before);
     expect(db.prepare("SELECT * FROM agent_tasks").all()).toEqual([]);
+    expect(db.pragma("foreign_key_check")).toEqual([]);
+  });
+
+  it("upgrades v14 without approving mail for existing queued tasks", () => {
+    const db = populatedBeforeMail(14);
+    db.exec(`
+      INSERT INTO agent_tasks(project_id,environment,issue_id,generation,event_row_id,event_id,
+        requested_by,requested_at,updated_at)
+      SELECT project_id,environment,issue_id,issue_generation,id,event_id,'Operator',received_at,received_at
+      FROM events WHERE issue_generation=2;
+    `);
+    const tasks = () => db.prepare("SELECT * FROM agent_tasks").all();
+    const before = tasks();
+    expect(before).toHaveLength(1);
+    migrateDatabase(db);
+    migrateDatabase(db);
+    expect(db.pragma("user_version", { simple: true })).toBe(15);
+    expect(tasks()).toEqual(before);
+    expect(db.prepare("SELECT * FROM agent_mail_deliveries").all()).toEqual([]);
     expect(db.pragma("foreign_key_check")).toEqual([]);
   });
 
@@ -676,6 +680,33 @@ describe("ordered database migration upgrade", () => {
     );
   });
 });
+
+function populatedBeforeMail(version: 13 | 14): ErrorHubDatabase {
+  const db = populatedVersionTen();
+  db.function("environment_fingerprint_v2", environmentFingerprintV2);
+  const files = [
+    "011_environment_grouping",
+    "012_project_ingest_state",
+    "013_mobile_alerts",
+    ...(version === 14 ? ["014_agent_tasks"] : []),
+  ];
+  for (const name of files) {
+    const file = name + ".sql";
+    db.exec(migrationSql(file));
+    db.prepare("INSERT INTO schema_migrations VALUES(?,?,?,?)").run(
+      Number(name.slice(0, 3)),
+      name,
+      migrationChecksum(file),
+      APPLIED_AT,
+    );
+  }
+  db.exec(`
+      DROP TABLE temp.issue_scopes_011;
+      PRAGMA user_version=${version};
+      UPDATE issues SET status='unresolved', resolved_at=NULL;
+    `);
+  return db;
+}
 
 function populatedVersionTen(): ErrorHubDatabase {
   const database = openDatabase(":memory:");

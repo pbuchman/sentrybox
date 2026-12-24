@@ -21,4 +21,17 @@ export function cancelInactiveTasks(
       : "Issue expired under retention.",
     ...issueIds,
   );
+
+  // The task can remain queued when just its selected event has expired.
+  // Stop pending mail without disturbing an in-flight provider response.
+  if (reason === "expired") {
+    db.prepare(
+      `UPDATE agent_mail_deliveries SET status='held',reason='evidence_missing',next_attempt_at=NULL
+      WHERE status='pending' AND task_id IN (
+        SELECT t.id FROM agent_tasks t
+        WHERE t.issue_id IN (${issueIds.map(() => "?").join(",")})
+          AND NOT EXISTS(SELECT 1 FROM events e WHERE e.id=t.event_row_id)
+      )`,
+    ).run(...issueIds);
+  }
 }
