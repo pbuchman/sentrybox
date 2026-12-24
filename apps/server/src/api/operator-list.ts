@@ -2,6 +2,7 @@ import {
   readOperatorAggregates,
   type OperatorAggregates,
 } from "./operator-aggregates.js";
+import { readAgentStatuses, type AgentStatus } from "./agent-queue.js";
 import { createHash } from "node:crypto";
 import type { ErrorHubDatabase } from "../storage/database.js";
 import { validatorFromFacts } from "./issue-validator.js";
@@ -24,6 +25,7 @@ import {
 } from "./read-model.js";
 
 export interface OperatorRowBase extends IssueListItem {
+  readonly agentStatus?: AgentStatus | null;
   readonly matchingEventId: string;
   readonly firstMatchingAt: string;
   readonly lastMatchingAt: string;
@@ -210,7 +212,15 @@ export function readOperatorPage(
     const rows = pageRows(db, q, order);
     const page = rows.slice(0, q.limit);
     const last = page.at(-1);
-    const items = page.map(mapRow);
+    const statuses = readAgentStatuses(
+      db,
+      page.map((row) => row.id),
+      new Date(q.serverTime),
+    );
+    const items = page.map((row) => ({
+      ...mapRow(row),
+      agentStatus: statuses.get(row.id) ?? null,
+    }));
     const revision = createHash("sha256")
       .update(JSON.stringify(items))
       .digest("base64url");

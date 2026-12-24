@@ -4,12 +4,14 @@ import {
   useCallback,
   useEffect,
   useLayoutEffect,
+  useMemo,
   useRef,
   useState,
   type ReactNode,
 } from "react";
 import { useProjectCatalogue } from "../use-project-catalogue.js";
 import { useOperatorLibrary } from "../api/use-library.js";
+import { AgentQueueView } from "../components/agent-queue.js";
 import { ScopeButton } from "./project-name.js";
 import { scopeParams, type Scope } from "../project-scope.js";
 import type { OperatorContext } from "./account.js";
@@ -65,7 +67,36 @@ export function MobileShell(
     renderSettings?: (context: OperatorContext) => ReactNode;
   },
 ) {
-  const { profile, api, online } = props;
+  const { profile, online } = props;
+  // A mutation may finish after Back has already loaded the old queue.
+  // Refresh that view on completion, including uncertain responses.
+  const [queueRevision, setQueueRevision] = useState(0);
+  const [unconfirmed, setUnconfirmed] = useState<number[]>([]);
+  function reportUnconfirmed(id: number) {
+    setUnconfirmed((ids) => (ids.includes(id) ? ids : [...ids, id]));
+  }
+  function clearUnconfirmed(id: number) {
+    setUnconfirmed((ids) =>
+      ids.includes(id) ? ids.filter((value) => value !== id) : ids,
+    );
+  }
+  const api = useMemo<OperatorContext["api"]>(() => {
+    const { changeAgentTask, mutateIssue } = props.api;
+    const invalidate = () => setQueueRevision((value) => value + 1);
+    return {
+      ...props.api,
+      ...(changeAgentTask && {
+        changeAgentTask: (...args: Parameters<typeof changeAgentTask>) =>
+          changeAgentTask(...args)
+            .then((receipt) => {
+              clearUnconfirmed(args[0]);
+              return receipt;
+            })
+            .finally(invalidate),
+      }),
+      mutateIssue: (...args) => mutateIssue(...args).finally(invalidate),
+    };
+  }, [props.api]);
   const account = profile.accountKey;
   const updates = usePreviewUpdates(props.native);
   const themeKey = "sentrybox.android-theme.v1." + account;
@@ -91,7 +122,8 @@ export function MobileShell(
   const items = catalogue.items ?? [];
   const ownScope = device.active;
   const explicit =
-    route.kind === "issues" && route.params !== undefined
+    (route.kind === "issues" || route.kind === "queue") &&
+    route.params !== undefined
       ? new URLSearchParams(route.params)
       : null;
   const scope: Scope | null =
@@ -114,6 +146,13 @@ export function MobileShell(
     scope !== null &&
     catalogue.items !== null &&
     missingProjects(scope, items).length === 0;
+  const owner =
+    scope?.kind === "single" && !catalogue.unavailable
+      ? (items.find((item) => item.slug === scope.slug && item.enabled) ?? null)
+      : null;
+  function canChange(project: { id: string; slug: string }) {
+    return owner?.id === project.id && owner.slug === project.slug;
+  }
   function select(scope: Scope) {
     if (catalogue.items === null || missingProjects(scope, items).length)
       return;
@@ -125,23 +164,25 @@ export function MobileShell(
     closeDrawer();
     trail.current = [];
     restore.current = 0;
-    setRoute({ ...home });
+    setRoute(route.kind === "queue" ? { kind: "queue" } : { ...home });
   }
   function navigate(next: MobileRoute, returnOverride?: MobileRoute) {
     trail.current.push({
-      route: returnOverride ?? route,
+      route: returnOverride ?? pinnedRoute(),
       scroll: window.scrollY,
     });
     restore.current = 0;
     closeDrawer();
     setRoute(next);
   }
+  function pinnedRoute() {
+    return listPosition.current?.source === route
+      ? listPosition.current.pinned
+      : route;
+  }
   function openNotification(next: MobileRoute) {
     if (next.kind !== "detail") return;
-    const previous =
-      listPosition.current?.source === route
-        ? listPosition.current.pinned
-        : route;
+    const previous = pinnedRoute();
     // Keep an existing list (including its filters) when it already targets
     // this project. For a cold start, add the project list under the alert.
     if (
@@ -299,18 +340,20 @@ export function MobileShell(
             <Glyph name="back" />
           </button>
         )}
-        {route.kind !== "detail" && route.kind !== "issues" && (
-          <button
-            className="sb-quiet sb-menu"
-            ref={menu}
-            type="button"
-            aria-label="Open menu"
-            aria-haspopup="dialog"
-            onClick={(event) => openPanel("menu", event.currentTarget)}
-          >
-            <Glyph name="menu" />
-          </button>
-        )}
+        {route.kind !== "detail" &&
+          route.kind !== "issues" &&
+          route.kind !== "queue" && (
+            <button
+              className="sb-quiet sb-menu"
+              ref={menu}
+              type="button"
+              aria-label="Open menu"
+              aria-haspopup="dialog"
+              onClick={(event) => openPanel("menu", event.currentTarget)}
+            >
+              <Glyph name="menu" />
+            </button>
+          )}
         {route.kind !== "settings" && route.kind !== "views" && (
           <ScopeButton
             scope={available ? scope : null}
@@ -323,6 +366,21 @@ export function MobileShell(
       <main className="sb-screen">
         {route.kind !== "settings" && updates.banner}
         {message && <p role="status">{message}</p>}
+        {unconfirmed.map((id) => (
+          <div className="sb-card" role="alert" key={id}>
+            <p>
+              Queue change unconfirmed for issue #{id}. Check the current task
+              before trying again.
+            </p>
+            <button
+              type="button"
+              className="sb-quiet"
+              onClick={() => clearUnconfirmed(id)}
+            >
+              Dismiss
+            </button>
+          </div>
+        ))}
         {alerts.message && (
           <p role="status">
             {alerts.message}{" "}
@@ -559,6 +617,32 @@ export function MobileShell(
               archive={archive}
             />
           </RefreshSlot>
+        ) : route.kind === "queue" ? (
+          <AgentQueueView
+            refreshKey={queueRevision}
+            api={api}
+            scope={explicit ?? scopeParams(scope)}
+            online={online}
+            {...route.page}
+            onLoaded={onLoaded}
+            onPageChange={(initialStatus, initialAfter) => {
+              listPosition.current = {
+                source: route,
+                pinned: { ...route, page: { initialStatus, initialAfter } },
+              };
+            }}
+            onOpen={(item) => {
+              if (!item.issueAvailable) return;
+              navigate({
+                kind: "detail",
+                project: item.project,
+                issueId: item.issueId,
+                ...(item.evidenceAvailable
+                  ? { eventId: item.eventId, taskId: item.id }
+                  : {}),
+              });
+            }}
+          />
         ) : route.kind === "issues" ? (
           <RefreshSlot value={refreshSlot}>
             <IssuesScreen
@@ -570,11 +654,13 @@ export function MobileShell(
                 )
               }
               online={online}
+              owner={owner}
               navigate={navigate}
               replace={replace}
               activateViews={library.edit}
               views={library.library.views}
               onLoaded={onListLoaded}
+              onUnconfirmed={reportUnconfirmed}
               depth={route.depth ?? 0}
               archive={archive}
             />
@@ -591,10 +677,17 @@ export function MobileShell(
         ) : route.kind === "detail" ? (
           <RefreshSlot value={refreshSlot}>
             <DetailScreen
-              key={`${route.project}/${route.issueId}/${route.eventId ?? ""}`}
+              key={JSON.stringify([
+                route.project,
+                route.issueId,
+                route.eventId,
+                route.taskId,
+              ])}
               api={api}
               target={route}
               singleProject={route.project}
+              canChangeAgent={(project) => online && canChange(project)}
+              onUnconfirmed={reportUnconfirmed}
               filters={route.filters ?? ""}
               native={props.native}
               actions={(data, refresh) => (
@@ -602,15 +695,7 @@ export function MobileShell(
                   api={api}
                   data={data}
                   online={online}
-                  canChange={
-                    !catalogue.unavailable &&
-                    items.some(
-                      (item) =>
-                        item.slug === data.group.issue.project.slug &&
-                        item.id === data.group.issue.project.id &&
-                        item.enabled,
-                    )
-                  }
+                  canChange={canChange(data.group.issue.project)}
                   hidden={archive.includes(archiveKey(data.group.issue))}
                   archive={(hidden) => setHidden(data.group.issue, hidden)}
                   refresh={refresh}
@@ -627,6 +712,7 @@ export function MobileShell(
           openProjects={() => setPanel("menu-projects")}
           back={backPanel}
           currentRoute={route.kind}
+          hasQueue={!!api.agentQueue}
           device={device}
           projects={items}
           email={profile.email}

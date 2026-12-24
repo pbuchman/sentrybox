@@ -171,6 +171,7 @@ it("serves a versioned operator detail without changing the legacy detail", asyn
   expect(operator.headers.etag).toBeUndefined();
   expect(operator.json()).toEqual({
     issue: legacy.json(),
+    agentTask: null,
     groupValidator: sameHistory.json().validator,
   });
   expect((await get(path + "?view=operator", worker)).statusCode).toBe(404);

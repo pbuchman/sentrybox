@@ -44,6 +44,7 @@ declare module "fastify" {
   interface FastifyRequest {
     identity?: Human | Machine | { readonly kind: "local" } | null;
     mobileAuthenticated?: boolean;
+    operatorName?: string;
   }
 }
 
@@ -63,6 +64,7 @@ const SKILL_READS = new Set([
   "/api/projects",
   "/api/operator/issues",
   "/api/export",
+  "/api/issues/:id/events/by-id",
   "/api/issues/:id",
 ]);
 const WORKER_READS = new Set([
@@ -78,7 +80,6 @@ const DEV_READS = new Set([
   ...WORKER_READS,
   "/api/issues",
   "/api/issues/:id/events",
-  "/api/issues/:id/events/by-id",
   "/api/events/:id",
   "/api/events/:id/download",
   "/api/issues/:id/download",
@@ -118,8 +119,11 @@ function allowed(
       return (read || request.method === "HEAD") && DEV_READS.has(route);
     case "skill":
       return (
-        (read && SKILL_READS.has(route)) ||
-        (request.method === "POST" && route === "/api/issues/:id/resolve")
+        (read &&
+          (SKILL_READS.has(route) || route === "/api/operator/agent-queue")) ||
+        (request.method === "POST" &&
+          (route === "/api/issues/:id/resolve" ||
+            route === "/api/operator/agent-queue/:id/:action"))
       );
     case "worker":
       return false;
@@ -265,6 +269,16 @@ export function installAuth(app: FastifyInstance, auth: AuthRuntime): void {
     createHmac("sha256", key).update(id).digest("base64url");
   const ids = new WeakMap<FastifyRequest, string>();
   app.decorateRequest("mobileAuthenticated", false);
+  // Persist only the operator's display name, never a session or account identifier.
+  function setRequester(
+    request: FastifyRequest,
+    id: string,
+    type: "mobile" | "browser",
+  ) {
+    if (request.routeOptions.url !== "/api/issues/:id/agent") return;
+    const name = sessions.viewer(id, type)?.name?.trim();
+    if (name && !name.includes("@")) request.operatorName = name.slice(0, 100);
+  }
   app.addHook("onRequest", async (request, reply) => {
     const authorization = request.headers.authorization;
     const id = cookie(request, SESSION);
@@ -293,6 +307,7 @@ export function installAuth(app: FastifyInstance, auth: AuthRuntime): void {
         mobileSessions.set(request, nativeToken);
         request.identity = human;
         request.mobileAuthenticated = true;
+        setRequester(request, nativeToken, "mobile");
         delete request.headers.authorization;
         return;
       }
@@ -384,6 +399,7 @@ export function installAuth(app: FastifyInstance, auth: AuthRuntime): void {
       return deny(reply, 403);
     request.identity = human;
     ids.set(request, id);
+    setRequester(request, id, "browser");
     delete request.headers.cookie;
     delete request.headers["x-csrf-token"];
     delete request.headers["x-session-view"];

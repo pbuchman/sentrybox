@@ -1,3 +1,4 @@
+import { readAgentStatuses, type AgentStatus } from "./agent-queue.js";
 import type { ErrorHubDatabase } from "../storage/database.js";
 import {
   readOperatorPage,
@@ -17,6 +18,7 @@ export interface Bucket {
 }
 
 export interface DashboardIssue {
+  agentStatus?: AgentStatus | null;
   id: number;
   project: string;
   generation: number;
@@ -169,7 +171,13 @@ export function readDashboard(
     const priority: (DashboardIssue & { cause: "created" | "regressed" })[] =
       [];
     const frequent: DashboardIssue[] = [];
+    const statuses = readAgentStatuses(
+      db,
+      ranked.map((row) => row.id),
+      new Date(query.serverTime),
+    );
     for (const { section, cause, ...item } of ranked) {
+      item.agentStatus = statuses.get(item.id) ?? null;
       if (section === "frequent") frequent.push(item);
       else if (cause) priority.push({ ...item, cause });
     }

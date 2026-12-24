@@ -87,9 +87,10 @@ export function ConfirmDeleteDialog({
               , facets and delivery history.
             </>
           )}{" "}
-          {outsideFilterNotice(outsideCount)} Deletion cancels pending
-          deliveries. Requests already in flight may still arrive. This
-          operation has no undo.
+          {outsideFilterNotice(outsideCount)} This also erases agent task
+          history. Work already started outside SentryBox may continue. Deletion
+          cancels pending deliveries. Requests already in flight may still
+          arrive. This operation has no undo.
         </p>
         <div className="dialog-actions">
           <button

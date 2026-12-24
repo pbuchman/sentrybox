@@ -11,6 +11,7 @@ import { ProjectPicker } from "./project-picker.js";
 export type DrawerProps = {
   panel: Exclude<Panel, null>;
   currentRoute?: MobileRoute["kind"];
+  hasQueue?: boolean;
   activeScope: Scope | null;
   device: DeviceScope;
   projects: readonly ProjectEntry[];
@@ -32,6 +33,7 @@ export type DrawerProps = {
 export function Drawer({
   panel,
   currentRoute,
+  hasQueue,
   email,
   navigate,
   openProjects,
@@ -155,6 +157,12 @@ export function Drawer({
               <Glyph name="issues" />
               Issues
             </button>
+            {hasQueue && (
+              <button type="button" onClick={() => navigate({ kind: "queue" })}>
+                <Glyph name="queue" />
+                Agent queue
+              </button>
+            )}
             <button
               type="button"
               aria-current={currentRoute === "views" ? "page" : undefined}

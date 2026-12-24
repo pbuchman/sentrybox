@@ -1,0 +1,129 @@
+.agent-controls,
+.agent-queue {
+  --agent-panel: var(--sb-panel, var(--surface));
+  --agent-line: var(--sb-rule, var(--border));
+  --agent-muted: var(--sb-subtle, var(--muted));
+  --agent-focus: var(--sb-accent, var(--blue));
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 0.65rem;
+  min-width: 0;
+  margin-block: 0.7rem;
+  overflow-wrap: anywhere;
+}
+
+.agent-badge {
+  display: inline-block;
+  flex: none;
+  padding: 1px 5px;
+  border-radius: 4px;
+  font-size: var(--sb-meta, 0.75rem);
+  line-height: 1.4;
+  font-weight: 600;
+  color: var(--sb-accent, var(--blue-deep));
+  background: color-mix(in srgb, currentColor 9%, transparent);
+}
+.agent-badge[data-status="blocked"] {
+  color: var(--warn, light-dark(#914600, #ffd18b));
+}
+.agent-badge[data-status="deployed"] {
+  color: var(--resolved, light-dark(#116d53, #6de0bb));
+}
+.agent-badge[data-status="cancelled"] {
+  color: var(--sb-subtle, var(--muted));
+}
+
+.agent-row {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 0.5rem;
+}
+.agent-row:empty {
+  display: none;
+}
+.agent-row > *,
+.agent-list button {
+  min-width: 0;
+  max-width: 100%;
+  overflow-wrap: anywhere;
+}
+.agent-queue select {
+  max-width: 100%;
+}
+.agent-row h1 {
+  margin: 0 auto 0 0;
+}
+.agent-meta {
+  color: var(--agent-muted);
+  font-size: var(--sb-meta, 0.8125rem);
+  font-variant-numeric: tabular-nums;
+}
+.agent-note {
+  white-space: pre-wrap;
+}
+.agent-controls,
+.agent-list {
+  border: 1px solid var(--agent-line);
+  border-radius: var(--radius-large, 12px);
+  background: var(--agent-panel);
+}
+.agent-controls,
+.agent-list li {
+  padding: 0.75rem 1rem;
+}
+.agent-controls textarea,
+.agent-queue select {
+  box-sizing: border-box;
+  border: 1px solid var(--sb-control-border, var(--border-strong));
+  border-radius: var(--radius, 8px);
+  background: var(--agent-panel);
+  color: inherit;
+  font: inherit;
+  padding: 0.45rem;
+}
+.agent-controls textarea {
+  display: block;
+  width: 100%;
+  margin-top: 0.35rem;
+  resize: vertical;
+}
+.agent-controls textarea:focus-visible {
+  outline: 2px solid var(--agent-focus);
+  outline-offset: 2px;
+}
+.agent-list {
+  padding: 0;
+  margin: 0;
+  list-style: none;
+  container-type: inline-size;
+}
+.agent-list li {
+  display: grid;
+  gap: 0.35rem 1rem;
+  grid-template-columns: minmax(0, 1fr);
+}
+.agent-list li + li {
+  border-top: 1px solid var(--agent-line);
+}
+.agent-list h2 {
+  margin: 0;
+  font-size: 1rem;
+  line-height: 1.4;
+}
+.agent-list button {
+  justify-self: start;
+}
+@container (min-width: 44rem) {
+  .agent-list li {
+    grid-template-columns: minmax(0, 1fr) auto;
+  }
+  .agent-list li > :not(button) {
+    grid-column: 1;
+  }
+  .agent-list button {
+    grid-column: 2;
+    grid-row: 1 / span 2;
+    align-self: center;
+  }
+}

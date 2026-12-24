@@ -190,6 +190,7 @@ function Application({
     next: string,
     returnTo?: string,
     message?: string,
+    taskId?: number,
   ): void => {
     setListMessage(message ?? null);
     setProjectTrigger(null);
@@ -197,11 +198,22 @@ function Application({
     const point = readReturnPoint();
     const target = new URL(next, window.location.href);
     const issue = target.searchParams.get("issue");
-    if (issue && point && issue === String(point.id) && !returnTo) {
+    const fromAgentQueue = window.history.state?.agentQueue === true;
+    const eventId = target.searchParams.get("event");
+    if (
+      issue &&
+      !returnTo &&
+      (fromAgentQueue || (point && issue === String(point.id)))
+    ) {
       window.history.pushState(
         {
           fromQueue: true,
-          asOf: point.asOf,
+          ...(fromAgentQueue ? { fromAgentQueue } : { asOf: point?.asOf }),
+          ...(fromAgentQueue &&
+            taskId &&
+            eventId && {
+              agentEvidence: { taskId, issueId: Number(issue), eventId },
+            }),
           returnTo: window.location.pathname + window.location.search,
         },
         "",
@@ -219,13 +231,25 @@ function Application({
         next,
       );
     } else window.history.pushState(returnTo ? { returnTo } : {}, "", next);
+    showRoute();
+  };
+
+  function openAgentQueue() {
+    // Keep filters in the list URL. Only project and environment scope
+    // belong to the agent API, and task state stays in this history entry.
+    window.history.pushState({ agentQueue: true }, "");
+    invalidate();
+    setListMessage(null);
+    showRoute();
+  }
+
+  function showRoute() {
     focusOnRoute.current = true;
     setLocation(readLocation());
     setNavigationId((id) => id + 1);
-    if (!navigator.userAgent.includes("jsdom")) {
+    if (!navigator.userAgent.includes("jsdom"))
       window.scrollTo({ top: 0, behavior: "instant" });
-    }
-  };
+  }
 
   const route = issueRoute(location);
   return (
@@ -267,7 +291,10 @@ function Application({
           batchGate={batchGate}
           readOnly={readOnly}
           headingRef={headingRef}
-          onNavigate={navigate}
+          onNavigate={(path, taskId) =>
+            navigate(path, undefined, undefined, taskId)
+          }
+          onAgentQueue={openAgentQueue}
         />
       ) : (
         <IssueDetail

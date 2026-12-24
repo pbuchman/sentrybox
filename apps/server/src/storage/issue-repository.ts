@@ -10,6 +10,7 @@ import {
 } from "@sentrybox/domain";
 import type { NormalizedEvent } from "@sentrybox/protocol";
 import type { ErrorHubDatabase } from "./database.js";
+import { cancelInactiveTasks } from "./agent-task-lifecycle.js";
 import { EventRepository } from "./event-repository.js";
 import {
   OutboxRepository,
@@ -201,6 +202,12 @@ export class IssueRepository {
             canonicalResolvedAt,
             issueId,
           );
+        cancelInactiveTasks(
+          this.database,
+          [issueId],
+          canonicalResolvedAt,
+          "resolved",
+        );
         return this.getById(issueId);
       })
       .immediate();
@@ -240,6 +247,11 @@ export class IssueRepository {
         const result = this.database
           .prepare("DELETE FROM issues WHERE id = ?")
           .run(issueId);
+        if (result.changes === 1) {
+          this.database
+            .prepare("DELETE FROM agent_tasks WHERE issue_id=?")
+            .run(issueId);
+        }
         return result.changes === 1;
       })
       .immediate();

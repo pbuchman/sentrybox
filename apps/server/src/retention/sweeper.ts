@@ -1,3 +1,4 @@
+import { cancelInactiveTasks } from "../storage/agent-task-lifecycle.js";
 import { pruneAlertBatch } from "../push/queue.js";
 import type { ErrorHubDatabase } from "../storage/database.js";
 import type { OperationsContext } from "../operations.js";
@@ -389,6 +390,12 @@ export class RetentionSweeper {
         }
         this.#onBatch?.({ reason, eventIds, affectedIssueIds: issueIds });
         this.recomputeIssues(issueIds, issuePlaceholders);
+        cancelInactiveTasks(
+          this.#database,
+          issueIds,
+          this.#clock().toISOString(),
+          "expired",
+        );
       })
       .immediate();
   }

@@ -124,7 +124,7 @@ directory under `/var/lib/sentrybox/backups/`. When a previous release and live 
 exist, deployment requires a nonempty `predeploy.sqlite` that is not a
 symlink. Migrations run at actual application startup. A write or migration
 failure may first appear during that switch. Review the
-[schema 11 and 12 upgrade warnings](../../../specification.md#6-grouping-and-issue-lifecycle)
+[schema upgrade warnings](../../../specification.md#6-grouping-and-issue-lifecycle)
 before deploying.
 
 The deployment publishes the candidate digest and its rollback generation in

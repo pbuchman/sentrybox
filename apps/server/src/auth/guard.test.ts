@@ -1024,3 +1024,159 @@ it("T07 · pending and confirmed browser cleanup survive reopening and follow th
     reopened.close();
   }
 });
+
+it("shares an explicit request across browser, Android and the scoped skill without mixing roles", async () => {
+  const isolated = openDatabase(":memory:");
+  const { webhookId, lastMatchId, groups } = seedOperatorDatabase(
+    isolated,
+    seedClock,
+    "queue",
+  );
+  const sessions = openSessions(":memory:", () => +seedClock);
+  const api = createPrivateApp({
+    ...options,
+    database: isolated,
+    auth: { ...options.auth, sessions },
+    now: () => new Date(+seedClock + 5000),
+  });
+  const viewer = {
+    email: "operator@example.test",
+    name: "Alex",
+    picture: null,
+  };
+  const web = browser(sessions.issue("issuer", "subject", viewer));
+  const phone = {
+    ...validHost,
+    authorization:
+      "SentryBox-Mobile " + sessions.issueMobile("issuer", "subject", viewer),
+  };
+  const skill = machine("skill");
+  const queue = "/api/operator/agent-queue";
+  const issue = "/api/issues/" + String(webhookId);
+  const agent = issue + "/agent";
+  const detail = issue + "?view=operator";
+  const scope = "?project=shop-api";
+  const read = (url: string, headers: Record<string, string>) =>
+    get(url, headers, api);
+  const send = (
+    url: string,
+    headers: Record<string, string>,
+    payload: Record<string, unknown>,
+  ) => api.inject({ method: "POST", url, headers, payload });
+  try {
+    const csrf = (await read("/auth/session", web)).json().csrf;
+    const human = { ...web, ...json, "x-csrf-token": csrf };
+    const before = (await read(detail, web)).json();
+    const match = { "if-match": before.groupValidator };
+    const instructions = "Investigate the selected occurrence.";
+    const enqueue = { action: "enqueue", eventId: lastMatchId, instructions };
+    for (const id of ["dev", "worker", "probe-operator", "monitor"]) {
+      expect((await read(queue + scope, machine(id))).statusCode).toBe(403);
+      expect(
+        (await send(queue + "/1/claim", { ...machine(id), ...json }, {}))
+          .statusCode,
+      ).toBe(403);
+    }
+    expect((await read(queue + scope, validHost)).statusCode).toBe(401);
+    expect((await read(queue + "?scope=all", skill)).statusCode).toBe(403);
+    expect(
+      (await send(agent, { ...skill, ...json, ...match }, enqueue)).statusCode,
+    ).toBe(403);
+    expect(
+      (await send(agent, { ...web, ...json, ...match }, enqueue)).statusCode,
+    ).toBe(403);
+    expect((await send(agent, phone, enqueue)).statusCode).toBe(428);
+    const sent = await send(agent, { ...phone, ...match }, enqueue);
+    expect(sent.statusCode).toBe(200);
+    const task = sent.json().task;
+    expect(task).toMatchObject({
+      requestedBy: "Alex",
+      status: "queued",
+      eventId: lastMatchId,
+      instructions,
+    });
+    expect((await read(detail, web)).json()).toMatchObject({
+      agentTask: task,
+      issue: before.issue,
+      groupValidator: before.groupValidator,
+    });
+    expect((await read(detail, machine("dev"))).json()).not.toHaveProperty(
+      "agentTask",
+    );
+    expect((await read(queue + scope, phone)).json().items).toHaveLength(1);
+    const pending = await read(queue + scope + "&status=queued", skill);
+    expect(pending.json().items).toMatchObject([task]);
+    expect(pending.body).not.toContain(viewer.email);
+    const evidence =
+      issue + "/events/by-id?taskId=" + String(task.id) + "&eventId=";
+    expect((await read(evidence + lastMatchId, skill)).json().eventId).toBe(
+      lastMatchId,
+    );
+    expect(
+      (await read(evidence + groups[0]!.events[0]!.id, skill)).statusCode,
+    ).toBe(404);
+    expect(
+      (await read(issue + "/events/by-id?eventId=" + lastMatchId, skill))
+        .statusCode,
+    ).toBe(400);
+    for (const operator of [phone, web]) {
+      expect(
+        (await read(evidence + lastMatchId, operator)).json().eventId,
+      ).toBe(lastMatchId);
+      expect(
+        (await read(evidence + groups[0]!.events[0]!.id, operator)).statusCode,
+      ).toBe(404);
+    }
+    const rows = (
+      await read(
+        "/api/operator/issues" + scope + "&issueId=" + String(webhookId),
+        web,
+      )
+    ).json().items;
+    expect(rows).toMatchObject([{ agentStatus: "queued", id: webhookId }]);
+    const dashboard = (
+      await read("/api/operator/dashboard" + scope, phone)
+    ).json();
+    expect(dashboard.frequent).toContainEqual(
+      expect.objectContaining({ id: webhookId, agentStatus: "queued" }),
+    );
+    const claim = queue + "/" + String(task.id) + "/claim";
+    const body = {
+      project: task.project,
+      environment: task.environment,
+      revision: task.revision,
+    };
+    for (const headers of [human, phone, skill])
+      expect((await send(claim, headers, body)).statusCode).toBe(403);
+    const claimed = await send(claim, { ...skill, ...json }, body);
+    expect(claimed.statusCode).toBe(200);
+    const current = (await read(detail, phone)).json().agentTask;
+    expect(current.status).toBe("in_progress");
+    expect(JSON.stringify(current)).not.toContain(claimed.json().claimId);
+    const cancel = await send(
+      agent,
+      { ...human, ...match },
+      { action: "cancel", taskId: task.id, revision: current.revision },
+    );
+    expect(cancel.json().task.status).toBe("cancelled");
+    expect(
+      (await read(queue + scope + "&status=queued", skill)).json().items,
+    ).toEqual([]);
+    // Simulate expiration followed by reuse of the SDK id in the same issue.
+    isolated
+      .prepare("UPDATE events SET id=id+10000 WHERE issue_id=? AND event_id=?")
+      .run(webhookId, lastMatchId);
+    for (const headers of [phone, web, skill])
+      expect((await read(evidence + lastMatchId, headers)).statusCode).toBe(
+        404,
+      );
+    expect(
+      (await read(issue + "/events/by-id?eventId=" + lastMatchId, phone))
+        .statusCode,
+    ).toBe(200);
+  } finally {
+    await api.close();
+    sessions.close();
+    isolated.close();
+  }
+});

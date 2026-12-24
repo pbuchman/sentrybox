@@ -118,6 +118,7 @@ export function rankSections(board: Dashboard): {
       service: row.source.service,
       environment: row.source.environment,
       status: row.status,
+      agentStatus: row.agentStatus ?? null,
       matchingLevel: row.matchingLevel,
       matchingCount: row.matchingCount,
       matchingEventId: row.matchingEventId,

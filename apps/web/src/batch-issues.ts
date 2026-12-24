@@ -1,4 +1,6 @@
-import { validValidator } from "./api/operator-contract.js";
+import { validValidator, type OperatorRow } from "./api/operator-contract.js";
+import { ApiRequestError } from "./api/client.js";
+import type { AgentStatus } from "./api/agent-queue.js";
 import type {
   IssueMutation,
   IssueMutationResult,
@@ -15,6 +17,45 @@ export interface BatchTarget {
   readonly validator: string;
   readonly title: string;
   readonly status: IssueStatus;
+  readonly evidence?: {
+    readonly eventId: string;
+    readonly generation: number;
+    readonly environment: string;
+  };
+}
+
+export type BatchAction = IssueMutation | "enqueue";
+
+export function activeAgentTask(status?: AgentStatus | null) {
+  return (
+    status === "queued" || status === "in_progress" || status === "blocked"
+  );
+}
+
+export const agentResolutionNotice =
+  "Resolving cancels active agent tasks. Work already started outside SentryBox may continue.";
+
+// Terminal tasks require an explicit new decision with the prior task ID
+// from the detail view. A list snapshot alone cannot authorize a resend.
+export function canEnqueue(row: OperatorRow) {
+  return (
+    row.status === "unresolved" &&
+    row.agentStatus == null &&
+    !!row.matchingEventId
+  );
+}
+
+export function agentTarget(row: OperatorRow): BatchTarget {
+  const target = issueTarget(row, row.validator);
+  if (!canEnqueue(row)) return target;
+  return {
+    ...target,
+    evidence: {
+      eventId: row.matchingEventId,
+      generation: row.generation,
+      environment: row.source.environment,
+    },
+  };
 }
 
 export function issueTarget(
@@ -72,29 +113,64 @@ export interface BatchOutcome {
 
 const MAX_IN_FLIGHT = 3;
 
+type BatchApi = Pick<OperatorApi, "mutateIssue" | "changeAgentTask">;
+
+async function enqueue(
+  api: BatchApi,
+  target: BatchTarget,
+): Promise<BatchOutcome["result"]> {
+  const { evidence } = target;
+  if (target.status !== "unresolved" || !evidence) return "skipped";
+  if (!api.changeAgentTask) return "not-submitted";
+  try {
+    const receipt = await api.changeAgentTask(target.id, target.validator, {
+      action: "enqueue",
+      eventId: evidence.eventId,
+    });
+    return receipt.issueId === target.id &&
+      receipt.project === target.projectSlug &&
+      receipt.generation === evidence.generation &&
+      receipt.environment === evidence.environment &&
+      receipt.eventId === evidence.eventId &&
+      receipt.status === "queued"
+      ? "confirmed"
+      : "unknown";
+  } catch (error) {
+    if (error instanceof ApiRequestError) {
+      if (error.status === 404) return "missing";
+      if (error.status === 409 || error.status === 412) return "stale";
+      if (error.status >= 400 && error.status < 500) return "rejected";
+    }
+    return "unknown";
+  }
+}
+
 export async function runIssueBatch(
-  api: Pick<OperatorApi, "mutateIssue">,
-  action: IssueMutation,
+  api: BatchApi,
+  action: BatchAction,
   submittedTargets: readonly BatchTarget[],
   canSubmit: () => boolean,
   onProgress?: (completed: number) => void,
 ): Promise<readonly BatchOutcome[]> {
-  const targets = Array.from(
-    new Map(
-      submittedTargets.map((target) => [target.id, { ...target }]),
-    ).values(),
-  );
   const conditions = new Map(
-    targets.map((target) => [target.id, target.validator]),
+    submittedTargets.map((target) => [target.id, { ...target }]),
   );
+  const targets = Array.from(conditions.values());
   if (
-    submittedTargets.some(
-      (target) =>
+    submittedTargets.some((target) => {
+      const current = conditions.get(target.id);
+      return (
         !target.projectSlug ||
         target.projectSlug !== targets[0]?.projectSlug ||
         !validValidator(target.validator) ||
-        conditions.get(target.id) !== target.validator,
-    )
+        current?.validator !== target.validator ||
+        (action === "enqueue" &&
+          (current.status !== target.status ||
+            current.evidence?.eventId !== target.evidence?.eventId ||
+            current.evidence?.generation !== target.evidence?.generation ||
+            current.evidence?.environment !== target.evidence?.environment))
+      );
+    })
   ) {
     return targets.map((target) => ({
       target,
@@ -111,6 +187,7 @@ export async function runIssueBatch(
       if (target === undefined) return;
       let result: BatchOutcome["result"];
       if (!canSubmit()) result = "not-submitted";
+      else if (action === "enqueue") result = await enqueue(api, target);
       else if (
         (action === "resolve" && target.status === "resolved") ||
         (action === "reopen" && target.status === "unresolved")

@@ -1,5 +1,6 @@
 import { useLayoutEffect, useRef, useState, type ReactNode } from "react";
 import { outsideFilterNotice } from "../issue-query.js";
+import { agentResolutionNotice } from "../batch-issues.js";
 
 interface IssueSelectionToolbarProps {
   readonly mobile: boolean;
@@ -9,6 +10,9 @@ interface IssueSelectionToolbarProps {
   readonly displayed: number;
   readonly selected: number;
   readonly resolvable: number;
+  readonly cancelsTasks: boolean;
+  readonly sendable: number;
+  readonly onSend: () => void;
   readonly reopenOutsideCount: number;
   readonly disabled: boolean;
   readonly onToggleAll: () => void;
@@ -53,6 +57,9 @@ export function IssueSelectionToolbar({
   displayed,
   selected,
   resolvable,
+  cancelsTasks,
+  sendable,
+  onSend,
   reopenOutsideCount,
   disabled,
   onToggleAll,
@@ -88,12 +95,13 @@ export function IssueSelectionToolbar({
   useLayoutEffect(() => {
     const el = header.current;
     if (!el || typeof ResizeObserver === "undefined") return;
-    const measure = () => setNarrow(el.clientWidth > 0 && el.clientWidth < 940);
+    const measure = () =>
+      setNarrow(el.clientWidth > 0 && el.clientWidth < (sendable ? 1060 : 940));
     measure();
     const observer = new ResizeObserver(measure);
     observer.observe(el);
     return () => observer.disconnect();
-  }, []);
+  }, [sendable]);
   const inMenu = !mobile && narrow;
   const masterRef = useRef<HTMLInputElement>(null);
   const returnToMaster = useRef(false);
@@ -108,6 +116,25 @@ export function IssueSelectionToolbar({
 
   const archiveActions = (
     <>
+      {sendable > 0 && (
+        <button
+          type="button"
+          className="button"
+          disabled={disabled}
+          aria-label={"Send " + issueCount(sendable) + " to agent"}
+          title="Send the matching occurrence of each open issue without an existing agent task"
+          onKeyDown={(e) => {
+            if (e.repeat) e.preventDefault();
+          }}
+          onClick={(e) => {
+            if (e.detail > 1) return;
+            if (menu.current) menu.current.open = false;
+            onSend();
+          }}
+        >
+          Send {sendable} to agent
+        </button>
+      )}
       {archivable > 0 ? (
         <button
           type="button"
@@ -238,6 +265,9 @@ export function IssueSelectionToolbar({
               if (e.detail < 2) onResolve();
             }}
             aria-label={"Resolve " + issueCount(resolvable)}
+            aria-describedby={
+              cancelsTasks ? "agent-resolution-impact" : undefined
+            }
           >
             Resolve {String(resolvable)}
             <span className="issue-suffix">
@@ -306,6 +336,11 @@ export function IssueSelectionToolbar({
             </span>
           </button>
           {refreshNotice}
+          {cancelsTasks && (
+            <span id="agent-resolution-impact" role="status">
+              {agentResolutionNotice}
+            </span>
+          )}
         </div>
       ) : null}
     </div>

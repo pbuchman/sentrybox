@@ -1,3 +1,9 @@
+import {
+  validAgentStatus,
+  validAgentTask,
+  type AgentTask,
+  type AgentStatus,
+} from "./agent-queue.js";
 import type {
   ErrorLevel,
   EventSummary,
@@ -7,11 +13,13 @@ import type {
 } from "./client.js";
 
 export interface OperatorIssue {
+  readonly agentTask?: AgentTask | null;
   readonly issue: IssueDetail;
   readonly groupValidator: string;
 }
 
 export interface OperatorRow extends IssueListItem {
+  readonly agentStatus?: AgentStatus | null;
   readonly matchingEventId: string;
   readonly firstMatchingAt: string;
   readonly lastMatchingAt: string;
@@ -172,6 +180,15 @@ export function operatorIssue(value: unknown, id: number): OperatorIssue {
       Array.isArray(issue.deliveries) &&
       issue.deliveries.every(delivery),
   );
+  const task = value.agentTask;
+  check(
+    task == null ||
+      (validAgentTask(task) &&
+        task.issueId === id &&
+        task.generation === issue.generation &&
+        task.project === project.slug &&
+        task.issueAvailable),
+  );
   return value as unknown as OperatorIssue;
 }
 
@@ -197,6 +214,7 @@ export function validRow(row: OperatorRow, params: URLSearchParams) {
     nonempty(project.slug) &&
     (params.get("scope") === "all" ||
       params.getAll("project").includes(project.slug)) &&
+    (row.agentStatus == null || validAgentStatus(row.agentStatus)) &&
     positive(row.id) &&
     (!params.has("issueId") || params.get("issueId") === String(row.id)) &&
     (row.status === "unresolved" || row.status === "resolved") &&

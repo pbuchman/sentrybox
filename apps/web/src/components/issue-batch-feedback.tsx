@@ -1,9 +1,8 @@
 import type { Ref } from "react";
-import type { IssueMutation } from "../api/client.js";
-import type { BatchOutcome } from "../batch-issues.js";
+import type { BatchAction, BatchOutcome } from "../batch-issues.js";
 
 export interface IssueBatchFeedbackState {
-  readonly action: IssueMutation;
+  readonly action: BatchAction;
   readonly outcomes: readonly BatchOutcome[];
 }
 
@@ -14,6 +13,13 @@ const DETAILS = {
   unknown: "Outcome not confirmed",
   "not-submitted": "Not submitted",
 } as const;
+
+const ACTION_LABEL = {
+  resolve: "Resolve",
+  reopen: "Reopen",
+  delete: "Delete",
+  enqueue: "Send to agent",
+};
 
 export function IssueBatchFeedback({
   feedback,
@@ -28,8 +34,11 @@ export function IssueBatchFeedback({
   readonly onRefresh: () => void;
   readonly summaryRef: Ref<HTMLDivElement>;
 }) {
+  const agent = feedback?.action === "enqueue";
   const attention =
-    feedback?.outcomes.filter((outcome) => outcome.result in DETAILS) ?? [];
+    feedback?.outcomes.filter(
+      (outcome) => agent || outcome.result in DETAILS,
+    ) ?? [];
   const count = (result: BatchOutcome["result"]) =>
     feedback?.outcomes.filter((outcome) => outcome.result === result).length ??
     0;
@@ -40,7 +49,9 @@ export function IssueBatchFeedback({
           `${String(count("confirmed"))} confirmed`,
           ...(count("skipped") > 0
             ? [
-                `${String(count("skipped"))} already ${feedback.action === "reopen" ? "open" : "resolved"}`,
+                agent
+                  ? `${String(count("skipped"))} skipped`
+                  : `${String(count("skipped"))} already ${feedback.action === "reopen" ? "open" : "resolved"}`,
               ]
             : []),
           ...(count("missing") > 0
@@ -68,7 +79,7 @@ export function IssueBatchFeedback({
       <div role="status" tabIndex={-1} ref={summaryRef}>
         {feedback === null
           ? ""
-          : `${feedback.action === "resolve" ? "Resolve" : feedback.action === "reopen" ? "Reopen" : "Delete"}: ${summary}.`}
+          : `${ACTION_LABEL[feedback.action]}: ${summary}.`}
       </div>
       {progress ? <p aria-live="off">{progress}</p> : null}
       {count("stale") > 0 ? (
@@ -79,12 +90,21 @@ export function IssueBatchFeedback({
       ) : null}
       {attention.length === 0 ? null : (
         <details>
-          <summary>Issues needing attention ({attention.length})</summary>
+          <summary>
+            {agent ? "Agent queue results" : "Issues needing attention"} (
+            {attention.length})
+          </summary>
           <ul>
             {attention.map(({ target, result }) => (
               <li key={target.id}>
                 {target.title} #{target.id}:{" "}
-                {DETAILS[result as keyof typeof DETAILS]}
+                {result === "confirmed"
+                  ? "Queued"
+                  : result === "skipped"
+                    ? target.status === "resolved"
+                      ? "Already resolved"
+                      : "Review the existing task in issue details"
+                    : DETAILS[result]}
               </li>
             ))}
           </ul>

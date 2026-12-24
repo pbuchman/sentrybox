@@ -48,6 +48,19 @@ Review the migration and retention limits before using live data.
    [standalone example](docs/examples/standalone/README.md#find-the-exact-occurrence-and-download-it)
    shows the commands.
 
+## Send an issue to an agent
+
+Select one enabled project on the web or in Android Preview. Open an
+unresolved issue, pick an occurrence and choose **Send to agent**. Add
+instructions if needed. From the list the action uses the latest matching
+occurrence for each selected group. The web console also supports bulk sends.
+
+Open **Agent queue** on either device to check progress, retry a blocked
+request or remove a task from its issue. Each regression needs a fresh
+decision. The [SentryBox skill](skills/sentrybox-events/SKILL.md#agent-queue)
+can fetch these decisions with `queue`. Scheduling, fixing and deploying are
+separate steps. See [queue behavior and retention](docs/specification.md#agent-queue).
+
 ## Development
 
 After installing dependencies, run the local checks. The application tests use
@@ -59,6 +72,7 @@ pnpm lint
 pnpm typecheck
 pnpm build
 pnpm test
+python3 -B -m unittest discover -s test/skills
 ```
 
 ## Documentation
