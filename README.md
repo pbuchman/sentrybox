@@ -58,7 +58,8 @@ occurrence for each selected group. The web console also supports bulk sends.
 Open **Agent queue** on either device to check progress, retry a blocked
 request or remove a task from its issue. Each regression needs a fresh
 decision. The [SentryBox skill](skills/sentrybox-events/SKILL.md#agent-queue)
-can fetch these decisions with `queue`. Scheduling, fixing and deploying are
+can fetch these decisions with `queue` for one repository or read all enabled
+projects with `queue --all-projects`. Scheduling, fixing and deploying are
 separate steps. See [queue behavior and retention](docs/specification.md#agent-queue).
 
 ## Development

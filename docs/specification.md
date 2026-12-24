@@ -361,7 +361,10 @@ after cancellation or deployment creates a separate task.
   tasks in ascending ID order. Pass `nextAfter` as `after` for the next page.
   A skill must request one enabled project at a time. The
   [skill](../skills/sentrybox-events/SKILL.md#agent-queue) defaults to
-  `queued` tasks for its repository and fetches all pages.
+  `queued` tasks for its repository and fetches all pages. An explicit
+  `queue --all-projects` read collects every enabled project's queue in task
+  ID order, even outside a checkout. Global snapshots allow evidence reads.
+  Claims still require a fresh read for an explicitly mapped repository.
 - Only a skill installation can call
   `POST /api/operator/agent-queue/:id/{claim,progress,block,complete}`.
   A successful claim sets `in_progress` for 30 minutes. Progress renews
