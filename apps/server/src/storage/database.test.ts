@@ -76,6 +76,7 @@ describe("SQLite database and migrations", () => {
       .all()
       .map((row) => (row as { name: string }).name);
     expect(tables).toEqual([
+      "agent_tasks",
       "event_tags",
       "events",
       "issue_facets",
@@ -93,6 +94,9 @@ describe("SQLite database and migrations", () => {
       "webhook_redrives",
     ]);
 
+    expect(foreignKeys(database, "agent_tasks")).toEqual([
+      "project_id->projects.id:CASCADE",
+    ]);
     expect(foreignKeys(database, "project_ingest_keys")).toEqual([
       "project_id->projects.id:CASCADE",
     ]);

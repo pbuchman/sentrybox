@@ -8,7 +8,13 @@ import "./triage.css";
 import { cardTitle, utcText } from "./dashboard-model.js";
 import { archiveKey } from "../local-archive.js";
 import type { OperatorApi } from "../api/client.js";
-import type { IssuePage, OperatorRow } from "../api/operator-contract.js";
+import {
+  validValidator,
+  type IssuePage,
+  type OperatorRow,
+} from "../api/operator-contract.js";
+import type { ProjectEntry } from "../api/project-contract.js";
+import { AgentBadge, AgentControls } from "../components/agent-queue.js";
 import type { LibraryPatch } from "../api/use-library.js";
 import {
   dashboardFilter,
@@ -25,7 +31,8 @@ import type { MobileRoute } from "./navigation.js";
 import { useMobileResource, usePullRefresh } from "./resource.js";
 
 interface Props {
-  api: Pick<OperatorApi, "operatorIssues">;
+  api: Pick<OperatorApi, "operatorIssues" | "agentQueue" | "changeAgentTask">;
+  owner?: ProjectEntry | null;
   params: URLSearchParams;
   online: boolean;
   navigate(route: MobileRoute, returnOverride?: MobileRoute): void;
@@ -33,11 +40,13 @@ interface Props {
   activateViews(patch: LibraryPatch): boolean;
   views: NonNullable<LibraryPatch["views"]>;
   onLoaded?(returnTo: MobileRoute): void;
+  onUnconfirmed?(issueId: number): void;
   depth?: number;
   archive?: readonly string[];
 }
 export function IssuesScreen({
   api,
+  owner,
   params,
   online,
   navigate,
@@ -45,6 +54,7 @@ export function IssuesScreen({
   activateViews,
   views,
   onLoaded,
+  onUnconfirmed,
   depth = 0,
   archive = [],
 }: Props) {
@@ -203,6 +213,14 @@ export function IssuesScreen({
       returnToList(),
     );
   }
+  function openQueue() {
+    const selection = new URLSearchParams();
+    for (const [field, value] of params) {
+      if (field === "project" || field === "scope" || field === "environment")
+        selection.append(field, value);
+    }
+    navigate({ kind: "queue", params: selection.toString() }, returnToList());
+  }
   function locallyHidden(row: OperatorRow) {
     return archive.includes(archiveKey(row));
   }
@@ -280,6 +298,11 @@ export function IssuesScreen({
           {heading}
           {count}
         </h1>
+        {api.agentQueue && (
+          <button type="button" className="sb-quiet" onClick={openQueue}>
+            <Glyph name="queue" size={18} /> Agent queue
+          </button>
+        )}
         <RefreshButton
           busy={result.busy}
           refresh={() => void result.refresh()}
@@ -499,6 +522,7 @@ export function IssuesScreen({
                   {row.matchingLevel}
                 </span>
                 <b>#{row.id}</b>
+                <AgentBadge status={row.agentStatus} />
                 {row.status === "resolved" ? (
                   <span className="sb-state">Resolved</span>
                 ) : metric === "created" || metric === "regressed" ? (
@@ -542,6 +566,27 @@ export function IssuesScreen({
               </small>
               <Glyph name="next" size={16} />
             </button>
+            {api.changeAgentTask &&
+              owner?.enabled &&
+              owner.slug === singleProject &&
+              owner.slug === row.project.slug &&
+              owner.id === row.project.id &&
+              row.status === "unresolved" &&
+              !row.agentStatus &&
+              validValidator(row.validator) && (
+                <AgentControls
+                  api={api}
+                  issueId={row.id}
+                  eventId={row.matchingEventId}
+                  validator={row.validator}
+                  task={null}
+                  open
+                  canChange={online && !result.failed && !result.busy}
+                  readToken={row}
+                  onUnconfirmed={onUnconfirmed}
+                  refresh={result.refreshAfterChange}
+                />
+              )}
           </li>
         ))}
       </ul>

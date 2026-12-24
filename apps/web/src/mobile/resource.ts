@@ -49,7 +49,9 @@ export function useMobileResource<T>(
     },
     [key, load],
   );
+  const activeRun = useRef<typeof run | null>(null);
   useEffect(() => {
+    activeRun.current = run;
     const active = lane.current;
     const read = () => {
       void run();
@@ -64,6 +66,7 @@ export function useMobileResource<T>(
     read();
     const timer = window.setInterval(read, 30_000);
     return () => {
+      activeRun.current = null;
       active.cancel();
       busy.current = false;
       window.clearInterval(timer);
@@ -76,6 +79,13 @@ export function useMobileResource<T>(
     busy: snapshot.key !== key || snapshot.busy,
     lastChecked: snapshot.key === key ? snapshot.checked : null,
     refresh: run,
+    refreshAfterChange() {
+      if (activeRun.current !== run) return;
+      // A periodic read already in flight can predate the mutation.
+      lane.current.cancel();
+      busy.current = false;
+      void run();
+    },
   };
 }
 export function usePullRefresh(refresh: () => void) {

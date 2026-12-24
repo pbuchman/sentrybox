@@ -42,6 +42,8 @@ jobs:
         run: node --test scripts/updates/*.test.mjs
       - name: Run application tests
         run: pnpm test
+      - name: Test SentryBox events skill
+        run: python3 -B -m unittest discover -s test/skills
       - name: Check production dependency licenses
         env:
           LICENSE_REPORT: ${{ runner.temp }}/licenses.json

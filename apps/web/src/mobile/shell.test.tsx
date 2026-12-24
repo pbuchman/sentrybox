@@ -9,6 +9,9 @@ import {
 } from "@testing-library/react";
 import { afterEach, expect, it, vi } from "vitest";
 import type { Library } from "../api/library.js";
+import type { AgentApi, AgentQueueItem } from "../api/agent-queue.js";
+import { createApiClient } from "../api/client.js";
+import { createMobileTransport, type MobileBridge } from "./transport.js";
 import type { ProjectCatalogue } from "../api/project-contract.js";
 import { createScenario } from "../../test/mobile-ux/scenarios.js";
 import { MobileShell } from "./shell.js";
@@ -54,6 +57,391 @@ function showShell(
   render(<MobileShell {...scenario} />);
   return { account, back: () => act(() => goBack?.()) };
 }
+
+const task: AgentQueueItem = {
+  id: 8,
+  revision: 1,
+  issueId: 41,
+  generation: 2,
+  project: "A",
+  environment: "prod",
+  eventId: "e41-1",
+  status: "queued",
+  requestedBy: "Test operator",
+  requestedAt: "2026-12-23T00:00:00.000Z",
+  updatedAt: "2026-12-23T00:00:00.000Z",
+  instructions: null,
+  message: null,
+  leaseUntil: null,
+  evidenceAvailable: true,
+  issueAvailable: true,
+  title: "Connection timed out",
+  occurrenceCount: 3,
+};
+
+function openMenuScreen(name: string) {
+  fireEvent.click(screen.getByRole("button", { name: "Open menu" }));
+  fireEvent.click(screen.getByRole("button", { name }));
+}
+
+it("opens the exact queued occurrence and restores the queue page, filter and project set on Back", async () => {
+  const queue = vi.fn<AgentApi["agentQueue"]>(async (params) => ({
+    v: 1,
+    items: params.has("after") ? [task] : [{ ...task, id: 7 }],
+    nextAfter: params.has("after") ? null : 7,
+  }));
+  const readEvent = vi.fn();
+  const change = vi.fn<AgentApi["changeAgentTask"]>();
+  const { back } = showShell("S3", ({ api, profile }) => {
+    writeScope(profile.accountKey, {
+      active: { kind: "set", slugs: ["A", "B"] },
+      lastSingle: "C",
+      lastSet: ["A", "B"],
+    });
+    api.agentQueue = queue;
+    api.changeAgentTask = change;
+    readEvent.mockImplementation(api.getIssueEvent);
+    api.getIssueEvent = readEvent;
+    const read = api.getOperatorIssue;
+    api.getOperatorIssue = async (...args) => ({
+      ...(await read(...args)),
+      agentTask: task,
+    });
+  });
+  await screen.findByRole("region", { name: "Event trend" });
+  openMenuScreen("Agent queue");
+  await screen.findByRole("button", { name: "Next page" });
+  expect(queue.mock.calls[0]![0].getAll("project")).toEqual(["A", "B"]);
+  fireEvent.change(screen.getByRole("combobox"), {
+    target: { value: "queued" },
+  });
+  fireEvent.click(await screen.findByRole("button", { name: "Next page" }));
+  fireEvent.click(
+    await screen.findByRole("button", { name: /Open occurrence.*#41/u }),
+  );
+  await screen.findByRole("button", { name: "Remove from queue" });
+  expect(readEvent).toHaveBeenCalledWith(
+    41,
+    "e41-1",
+    expect.anything(),
+    task.id,
+  );
+  expect(
+    screen
+      .getByRole("button", { name: /Event ID: e41-1/u })
+      .getAttribute("aria-pressed"),
+  ).toBe("true");
+  back();
+  await screen.findByRole("button", { name: "First page" });
+  const restored = queue.mock.calls.at(-1)![0];
+  expect(restored.getAll("project")).toEqual(["A", "B"]);
+  expect(restored.get("status")).toBe("queued");
+  expect(restored.get("after")).toBe("7");
+  fireEvent.click(screen.getByRole("button", { name: "Back" }));
+  await screen.findByRole("region", { name: "Event trend" });
+  expect(change).not.toHaveBeenCalled();
+});
+
+it("refreshes the Android queue if Back precedes the cancellation response", async () => {
+  const pending = Promise.withResolvers<AgentQueueItem>();
+  const cancelled = {
+    ...task,
+    status: "cancelled" as const,
+    revision: task.revision + 1,
+  };
+  let current = task;
+  const { back } = showShell("S3", ({ api }) => {
+    api.agentQueue = async () => ({ v: 1, items: [current], nextAfter: null });
+    const read = api.getOperatorIssue;
+    api.getOperatorIssue = async (...args) => ({
+      ...(await read(...args)),
+      agentTask: current,
+    });
+    api.changeAgentTask = async () => {
+      current = await pending.promise;
+      return current;
+    };
+  });
+  openMenuScreen("Agent queue");
+  fireEvent.click(
+    await screen.findByRole("button", { name: /Open occurrence.*#41/u }),
+  );
+  await screen.findByRole("button", { name: "Remove from queue" });
+  fireEvent.click(screen.getByRole("button", { name: "Issue actions" }));
+  fireEvent.click(screen.getByRole("button", { name: "Resolve" }));
+  expect(screen.getByRole("alertdialog").textContent).toContain(
+    "cancels any active agent task",
+  );
+  fireEvent.click(screen.getByRole("button", { name: "Cancel" }));
+  fireEvent.click(screen.getByRole("button", { name: "Remove from queue" }));
+  back();
+  await screen.findByText("Agent · Queued");
+  await act(async () => pending.resolve(cancelled));
+  await screen.findByText("Agent · Cancelled");
+});
+
+it.each([task.eventId, "e41"])(
+  "requires an explicit choice to open a reused event ID %s from a stale queue row",
+  async (eventId) => {
+    const readEvent = vi.fn();
+    showShell("S3", ({ api, profile }) => {
+      writeScope(profile.accountKey, {
+        active: { kind: "single", slug: "A" },
+        lastSingle: "A",
+        lastSet: [],
+      });
+      api.agentQueue = async () => ({
+        v: 1,
+        items: [{ ...task, eventId }],
+        nextAfter: null,
+      });
+      const read = api.getIssueEvent;
+      // History has a replacement with the same SDK ID. The task-bound lookup
+      // returns 404 for the expired original, while an unbound lookup finds it.
+      readEvent.mockImplementation(
+        async (
+          id: number,
+          eventId: string,
+          signal: AbortSignal,
+          taskId?: number,
+        ) => (taskId === task.id ? null : read(id, eventId, signal)),
+      );
+      api.getIssueEvent = readEvent;
+    });
+    openMenuScreen("Agent queue");
+    fireEvent.click(
+      await screen.findByRole("button", { name: /Open occurrence.*#41/u }),
+    );
+    await screen.findByRole("heading", {
+      name: "Occurrence no longer retained",
+    });
+    expect(readEvent).toHaveBeenCalledExactlyOnceWith(
+      41,
+      eventId,
+      expect.anything(),
+      task.id,
+    );
+    expect(screen.queryByRole("button", { pressed: true })).toBeNull();
+    fireEvent.click(
+      screen.getByRole("button", { name: "Open latest retained occurrence" }),
+    );
+    await screen.findByRole("button", { name: /Selected.*Event ID: e41$/u });
+    expect(readEvent).toHaveBeenLastCalledWith(41, "e41", expect.anything());
+    fireEvent.click(screen.getByRole("button", { name: /Event ID: e41-1$/u }));
+    await screen.findByRole("button", { name: /Selected.*Event ID: e41-1$/u });
+    expect(readEvent).toHaveBeenLastCalledWith(41, "e41-1", expect.anything());
+    fireEvent.click(screen.getByRole("button", { name: /Event ID: e41$/u }));
+    await screen.findByRole("button", { name: /Selected.*Event ID: e41$/u });
+    expect(readEvent).toHaveBeenLastCalledWith(41, "e41", expect.anything());
+  },
+);
+
+it("opens the retained group for expired evidence and accepts a new decision with an explicitly picked older occurrence", async () => {
+  const expired = {
+    ...task,
+    status: "cancelled" as const,
+    evidenceAvailable: false,
+    eventId: "gone",
+  };
+  const next = { ...task, id: task.id + 1 };
+  const change = vi.fn<AgentApi["changeAgentTask"]>().mockResolvedValue(next);
+  showShell("S3", ({ api, profile }) => {
+    writeScope(profile.accountKey, {
+      active: { kind: "single", slug: "A" },
+      lastSingle: "A",
+      lastSet: [],
+    });
+    api.agentQueue = async () => ({ v: 1, items: [expired], nextAfter: null });
+    api.changeAgentTask = change;
+    const { getOperatorIssue, getIssueEvent, operatorHistory } = api;
+    api.getOperatorIssue = async (...args) => ({
+      ...(await getOperatorIssue(...args)),
+      agentTask: change.mock.calls.length ? next : expired,
+    });
+    api.operatorHistory = async (...args) => {
+      const page = await operatorHistory(...args);
+      return {
+        ...page,
+        items: page.items.map((row) =>
+          row.id === task.eventId ? { ...row, issueGeneration: 1 } : row,
+        ),
+      };
+    };
+    api.getIssueEvent = async (...args) => {
+      const event = await getIssueEvent(...args);
+      return event?.eventId === task.eventId
+        ? { ...event, issueGeneration: 1 }
+        : event;
+    };
+  });
+  openMenuScreen("Agent queue");
+  fireEvent.click(
+    await screen.findByRole("button", { name: /Open issue.*#41/u }),
+  );
+  await screen.findByRole("button", { name: /Selected.*Event ID: e41$/u });
+  expect(screen.getByText(/Occurrence no longer retained/u)).toBeTruthy();
+  fireEvent.click(screen.getByRole("button", { name: /Event ID: e41-1/u }));
+  await screen.findByRole("button", { name: /Selected.*Event ID: e41-1/u });
+  expect(change).not.toHaveBeenCalled();
+  fireEvent.click(screen.getByRole("button", { name: "Send to agent" }));
+  await screen.findByText("Agent · Queued");
+  expect(change).toHaveBeenCalledExactlyOnceWith(41, expect.any(String), {
+    action: "enqueue",
+    eventId: task.eventId,
+    previousTaskId: task.id,
+  });
+});
+
+it("sends a list occurrence, refreshes the badge and takes only the project and environment into the queue", async () => {
+  const request = vi.fn<MobileBridge["request"]>(async ({ method }) => ({
+    status: 200,
+    headers: { "content-type": "application/json" },
+    body: JSON.stringify(
+      method === "POST"
+        ? { v: 1, task: { ...task, eventId: "e41" } }
+        : { v: 1, items: [], nextAfter: null },
+    ),
+  }));
+  const transport = createMobileTransport({ request }, vi.fn());
+  transport.activate("test", "current-view");
+  const client = createApiClient(transport.fetch, "google");
+  const { back } = showShell("S3", ({ api, profile }) => {
+    writeScope(profile.accountKey, {
+      active: { kind: "single", slug: "A" },
+      lastSingle: "A",
+      lastSet: [],
+    });
+    api.agentQueue = client.agentQueue!;
+    api.changeAgentTask = client.changeAgentTask!;
+    const read = api.operatorIssues;
+    api.operatorIssues = async (...args) => {
+      const page = await read(...args);
+      return {
+        ...page,
+        items: page.items.map((row) => ({
+          ...row,
+          agentStatus: request.mock.calls.length ? task.status : null,
+        })),
+      };
+    };
+  });
+  const environments = await screen.findByRole("region", {
+    name: "Environments",
+  });
+  fireEvent.click(within(environments).getByText("Environments"));
+  fireEvent.click(
+    within(environments).getByRole("button", { name: /^A prod Reopened /u }),
+  );
+  fireEvent.click(await screen.findByRole("button", { name: "Send to agent" }));
+  expect(await screen.findByText("Agent · Queued")).toBeTruthy();
+  expect(request).toHaveBeenCalledExactlyOnceWith({
+    view: "current-view",
+    method: "POST",
+    path: "/api/issues/41/agent",
+    headers: {
+      accept: "application/json",
+      "content-type": "application/json",
+      "if-match": expect.stringMatching(/^"[A-Za-z0-9_-]{43}"$/u),
+    },
+    body: JSON.stringify({ action: "enqueue", eventId: "e41" }),
+  });
+  expect(screen.queryByRole("button", { name: "Send to agent" })).toBeNull();
+  fireEvent.click(screen.getByRole("button", { name: "Agent queue" }));
+  await screen.findByText("No agent tasks match this selection.");
+  expect(request.mock.calls[1]![0]).toMatchObject({
+    method: "GET",
+    path: "/api/operator/agent-queue?project=A&environment=prod",
+    view: "current-view",
+  });
+  back();
+  await screen.findByRole("heading", { name: /Reopened issues/u });
+  expect(await screen.findByText("Agent · Queued")).toBeTruthy();
+});
+
+it("keeps a failed Android send visible after a competing request replaces the row", async () => {
+  const change = vi
+    .fn<AgentApi["changeAgentTask"]>()
+    .mockRejectedValue(new Error("Conflict"));
+  showShell("S3", ({ api, profile }) => {
+    writeScope(profile.accountKey, {
+      active: { kind: "single", slug: "A" },
+      lastSingle: "A",
+      lastSet: [],
+    });
+    api.changeAgentTask = change;
+    const read = api.operatorIssues;
+    api.operatorIssues = async (...args) => {
+      const page = await read(...args);
+      return {
+        ...page,
+        items: page.items.map((row) => ({
+          ...row,
+          agentStatus: change.mock.calls.length ? task.status : null,
+        })),
+      };
+    };
+  });
+  const environments = await screen.findByRole("region", {
+    name: "Environments",
+  });
+  fireEvent.click(within(environments).getByText("Environments"));
+  fireEvent.click(
+    within(environments).getByRole("button", { name: /^A prod Reopened /u }),
+  );
+  fireEvent.click(await screen.findByRole("button", { name: "Send to agent" }));
+  await screen.findByText("Agent · Queued");
+  expect(screen.queryByRole("button", { name: "Send to agent" })).toBeNull();
+  expect(screen.getByRole("alert").textContent).toContain(
+    "Queue change unconfirmed for issue #41",
+  );
+  fireEvent.click(screen.getByRole("button", { name: "Dismiss" }));
+  expect(screen.queryByRole("alert")).toBeNull();
+  expect(change).toHaveBeenCalledTimes(1);
+});
+
+it.each(["offline", "disabled", "all"] as const)(
+  "prevents direct sends from the %s list",
+  async (state) => {
+    const change = vi.fn<AgentApi["changeAgentTask"]>();
+    showShell("S3", (context) => {
+      writeScope(context.profile.accountKey, {
+        active:
+          state === "all" ? { kind: "all" } : { kind: "single", slug: "A" },
+        lastSingle: "A",
+        lastSet: [],
+      });
+      context.online = state !== "offline";
+      const { api } = context;
+      api.changeAgentTask = change;
+      const read = api.listProjects;
+      if (state === "disabled")
+        api.listProjects = async (signal) => {
+          const projects = await read(signal);
+          return {
+            ...projects,
+            items: projects.items.map((item) => ({ ...item, enabled: false })),
+          };
+        };
+    });
+    openMenuScreen("Issues");
+    await screen.findByText("Sync failed 43");
+    const sends = screen.queryAllByRole<HTMLButtonElement>("button", {
+      name: "Send to agent",
+    });
+    if (state === "offline") {
+      expect(sends.length).toBeGreaterThan(0);
+      expect(sends.every((button) => button.disabled)).toBe(true);
+    } else expect(sends).toHaveLength(0);
+    if (state !== "all") {
+      fireEvent.click(screen.getByText("Connection timed out"));
+      const send = await screen.findByRole<HTMLButtonElement>("button", {
+        name: "Send to agent",
+      });
+      expect(send.disabled).toBe(true);
+    }
+    expect(change).not.toHaveBeenCalled();
+  },
+);
 
 it("shows the single project name only in the scope control", async () => {
   showShell("S1", ({ profile }) => {

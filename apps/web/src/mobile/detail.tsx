@@ -1,4 +1,6 @@
 import { RefreshButton } from "./refresh.js";
+import { AgentControls } from "../components/agent-queue.js";
+import { verifiedOccurrence } from "./issue-actions.js";
 import { Environment } from "./environment.js";
 import { useCallback, useState, useRef, useId, type ReactNode } from "react";
 import "./issues.css";
@@ -17,7 +19,7 @@ import { useMobileResource } from "./resource.js";
 import {
   matchesHistory,
   openOccurrence,
-  type EventTarget,
+  type OccurrenceTarget,
   type Occurrence,
 } from "./targets.js";
 
@@ -27,16 +29,20 @@ export function DetailScreen({
   filters,
   native,
   actions,
+  canChangeAgent,
+  onUnconfirmed,
   singleProject,
 }: {
   api: Pick<
     OperatorApi,
-    "getOperatorIssue" | "operatorHistory" | "getIssueEvent"
+    "getOperatorIssue" | "operatorHistory" | "getIssueEvent" | "changeAgentTask"
   >;
-  target: EventTarget;
+  target: OccurrenceTarget;
   filters: string;
   native: Pick<MobileBridge, "openWeb">;
   singleProject?: string | undefined;
+  canChangeAgent?(project: { id: string; slug: string }): boolean;
+  onUnconfirmed?(issueId: number): void;
   actions?(data: Occurrence, refresh: () => void): ReactNode;
 }) {
   const [showActions, setShowActions] = useState(false);
@@ -47,9 +53,18 @@ export function DetailScreen({
     region?.focus({ preventScroll: true });
     region?.scrollIntoView({ block: "start" });
   }
-  const [picked, setPicked] = useState(target.eventId);
+  // Only the initial queue link refers to the original event row. A user
+  // choosing retained history can select a newer row with the same SDK ID.
+  const [{ eventId: picked, taskId }, selectOccurrence] =
+    useState<Pick<OccurrenceTarget, "eventId" | "taskId">>(target);
   const [linkProblem, setLinkProblem] = useState(false);
-  const key = JSON.stringify([target.project, target.issueId, picked, filters]);
+  const key = JSON.stringify([
+    target.project,
+    target.issueId,
+    picked,
+    taskId,
+    filters,
+  ]);
   const load = useCallback(
     (signal: AbortSignal) =>
       openOccurrence(
@@ -58,11 +73,12 @@ export function DetailScreen({
           project: target.project,
           issueId: target.issueId,
           ...(picked ? { eventId: picked } : {}),
+          ...(taskId !== undefined ? { taskId } : {}),
         },
         filters,
         signal,
       ),
-    [api, target.project, target.issueId, picked, filters],
+    [api, target.project, target.issueId, picked, taskId, filters],
   );
   const resource = useMobileResource(key, load);
   const data = resource.value;
@@ -205,8 +221,27 @@ export function DetailScreen({
       {linkProblem && <p role="alert">Could not open the web console.</p>}
       {actions && (
         <div id={managementId} hidden={!showActions}>
-          {actions(data, () => void resource.refresh())}
+          {actions(data, resource.refreshAfterChange)}
         </div>
+      )}
+      {api.changeAgentTask && (
+        <AgentControls
+          api={api}
+          issueId={issue.id}
+          eventId={event?.eventId ?? null}
+          validator={data.group.groupValidator}
+          task={data.group.agentTask ?? null}
+          open={issue.status === "unresolved"}
+          canChange={
+            !!canChangeAgent?.(issue.project) &&
+            !resource.failed &&
+            !resource.busy &&
+            verifiedOccurrence(data)
+          }
+          readToken={data.group}
+          onUnconfirmed={onUnconfirmed}
+          refresh={resource.refreshAfterChange}
+        />
       )}
       <div className="sb-detail-links">
         <button
@@ -246,11 +281,15 @@ export function DetailScreen({
             The requested evidence is not displayed. Choose a retained event
             explicitly instead.
           </p>
-          {history.latestId && history.latestId !== picked && (
-            <button type="button" onClick={() => setPicked(history.latestId!)}>
-              Open latest retained occurrence
-            </button>
-          )}
+          {history.latestId &&
+            (history.latestId !== picked || taskId !== undefined) && (
+              <button
+                type="button"
+                onClick={() => selectOccurrence({ eventId: history.latestId! })}
+              >
+                Open latest retained occurrence
+              </button>
+            )}
         </section>
       )}
       {cardTitle(title) !== title && (
@@ -301,7 +340,7 @@ export function DetailScreen({
                 type="button"
                 className="sb-quiet"
                 aria-pressed={event?.eventId === row.id}
-                onClick={() => setPicked(row.id)}
+                onClick={() => selectOccurrence({ eventId: row.id })}
               >
                 {event?.eventId === row.id && <b>✓ Selected</b>}
                 <strong>Occurred {row.occurredAt.replace("T", " ")}</strong>

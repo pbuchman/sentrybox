@@ -1,3 +1,4 @@
+import type { AgentQueueItem, AgentTask } from "./agent-queue.js";
 import { ApiRequestError } from "./client.js";
 import { type DashboardBucket } from "./dashboard.js";
 import { validValidator } from "./operator-contract.js";
@@ -88,6 +89,11 @@ const seedOccurrences = new Map(
 
 export function createFixtureApi(clock = demoClock): OperatorApi {
   let issues = [...seedIssues];
+  let sequence = 0;
+  const tasks = new Map<number, AgentTask>();
+  function latest(id: number) {
+    return [...tasks.values()].findLast((task) => task.issueId === id) ?? null;
+  }
   const catalogue: ProjectEntry[] = [
     ...projects.map((project) => ({ ...project, enabled: true })),
     { id: "4", slug: "empty-fixture", name: "Empty fixture", enabled: true },
@@ -139,7 +145,11 @@ export function createFixtureApi(clock = demoClock): OperatorApi {
 
   const reads = fixtureReads({
     projects: catalogue,
-    issues: () => issues,
+    issues: () =>
+      issues.map((issue) => ({
+        ...issue,
+        agentStatus: latest(issue.id)?.status ?? null,
+      })),
     events: occurrencesFor,
     filter: filterOccurrences,
     facets: facetsFor,
@@ -286,13 +296,106 @@ export function createFixtureApi(clock = demoClock): OperatorApi {
       const issue = detailFor(id);
       const groupValidator = await fixtureValidator(issue, occurrencesFor(id));
       signal?.throwIfAborted();
-      return { issue, groupValidator };
+      return { issue, groupValidator, agentTask: latest(id) };
+    },
+    async agentQueue(params, signal) {
+      signal.throwIfAborted();
+      const items: AgentQueueItem[] = [];
+      for (const task of tasks.values()) {
+        if (
+          params.get("scope") !== "all" &&
+          !params.getAll("project").includes(task.project)
+        )
+          continue;
+        if (
+          params.has("environment") &&
+          !params.getAll("environment").includes(task.environment)
+        )
+          continue;
+        if (params.has("status") && params.get("status") !== task.status)
+          continue;
+        if (task.id <= Number(params.get("after"))) continue;
+        const { title, occurrenceCount } = requiredIssue(issues, task.issueId);
+        items.push({ ...task, title, occurrenceCount });
+      }
+      return {
+        v: 1,
+        items: items.slice(0, 100),
+        nextAfter: items.length > 100 ? items[99]!.id : null,
+      };
+    },
+    async changeAgentTask(id, validator, action) {
+      const original = requiredIssue(issues, id);
+      const expected = await fixtureValidator(original, occurrencesFor(id));
+      if (
+        original !== requiredIssue(issues, id) ||
+        original.status !== "unresolved" ||
+        validator !== expected
+      )
+        throw new ApiRequestError(412, "Issue changed.");
+      const prior = latest(id);
+      const now = clock().toISOString();
+      let task: AgentTask;
+      if (action.action === "enqueue") {
+        const event = occurrencesFor(id).find(
+          (item) => item.id === action.eventId,
+        );
+        if (
+          !event ||
+          action.previousTaskId !== prior?.id ||
+          (prior && prior.status !== "cancelled" && prior.status !== "deployed")
+        )
+          throw new ApiRequestError(409, "Task changed.");
+        task = {
+          id: ++sequence,
+          revision: 1,
+          issueId: id,
+          generation: original.generation,
+          project: original.project.slug,
+          environment: event.environment,
+          eventId: event.id,
+          status: "queued",
+          requestedBy: "Demo operator",
+          requestedAt: now,
+          updatedAt: now,
+          instructions: action.instructions?.trim() || null,
+          message: null,
+          leaseUntil: null,
+          evidenceAvailable: true,
+          issueAvailable: true,
+        };
+      } else {
+        if (
+          !prior ||
+          prior.id !== action.taskId ||
+          prior.revision !== action.revision ||
+          prior.status !== "queued" ||
+          action.action === "retry"
+        )
+          throw new ApiRequestError(409, "Task changed.");
+        task = {
+          ...prior,
+          revision: prior.revision + 1,
+          updatedAt: now,
+          ...(action.action === "cancel"
+            ? { status: "cancelled" as const }
+            : { instructions: action.instructions?.trim() || null }),
+        };
+      }
+      tasks.set(task.id, task);
+      return task;
     },
     async listIssueEvents(id, cursor) {
       requiredIssue(issues, id);
       return paginate(occurrencesFor(id), cursor ?? null, 50);
     },
-    async getIssueEvent(id, eventId) {
+    async getIssueEvent(id, eventId, signal, taskId) {
+      signal?.throwIfAborted();
+      if (taskId !== undefined) {
+        const task = tasks.get(taskId);
+        if (!task || task.issueId !== id || task.eventId !== eventId)
+          return null;
+      }
       const issue = requiredIssue(issues, id);
       const event = occurrencesFor(id).find((item) => item.id === eventId);
       return event === undefined ? null : eventFor(issue, event);
@@ -311,6 +414,18 @@ export function createFixtureApi(clock = demoClock): OperatorApi {
       const current = issues.find((issue) => issue.id === id);
       if (!current) return "missing";
       if (original !== current || expected !== validator) return "stale";
+      for (const task of tasks.values()) {
+        if (task.issueId !== id) continue;
+        if (action === "delete") tasks.delete(task.id);
+        else if (action === "resolve" && task.status === "queued")
+          tasks.set(task.id, {
+            ...task,
+            revision: task.revision + 1,
+            status: "cancelled",
+            updatedAt: clock().toISOString(),
+            message: "Issue resolved.",
+          });
+      }
       issues =
         action === "delete"
           ? issues.filter((issue) => issue.id !== id)

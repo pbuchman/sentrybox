@@ -285,7 +285,7 @@ const ranked: Dashboard = {
   ...board,
   rows: board.rows.map((row) => ({ ...row, previousEvents: 0 })),
   priority: [
-    { ...sample, cause: "regressed" },
+    { ...sample, cause: "regressed", agentStatus: "blocked" },
     {
       ...sample,
       id: 42,
@@ -321,6 +321,7 @@ it("shows both priorities immediately and opens the exact event or the same rank
     "fatal",
     "prod",
     "Reopened",
+    "Agent · Blocked",
     "Sign-in failed",
     "Project A",
     "auth-service",

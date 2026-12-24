@@ -12,12 +12,19 @@ import {
 import { usePreferences } from "../preferences.js";
 import {
   currentOwner,
+  activeAgentTask,
+  agentResolutionNotice,
   issueTarget,
   runIssueBatch,
   sameGroup,
   type BatchOutcome,
 } from "../batch-issues.js";
-import { validValidator } from "../api/operator-contract.js";
+import {
+  validValidator,
+  type OperatorIssue,
+} from "../api/operator-contract.js";
+import type { AgentAction } from "../api/agent-queue.js";
+import { AgentControls } from "../components/agent-queue.js";
 import type { BatchGate } from "../use-batch-gate.js";
 import { returnToIssueList } from "../return-point.js";
 import {
@@ -73,10 +80,8 @@ interface IssueDetailProps {
   readonly readOnly?: boolean;
 }
 
-interface DetailState {
+interface DetailState extends OperatorIssue {
   readonly observeArchive: ObserveArchive;
-  readonly issue: IssueDetailModel;
-  readonly groupValidator: string;
   readonly system: SystemStatus | null;
 }
 
@@ -118,6 +123,9 @@ export function IssueDetail(props: IssueDetailProps) {
     scope.items?.find((p) => p.id === owner.id && p.slug === owner.slug);
   const explicit = params.has("scope") || params.has("project");
   const exit = () => returnToIssueList(() => onNavigate(returnPath ?? "/"));
+  const backLabel = window.history.state?.fromAgentQueue
+    ? "Back to agent queue"
+    : "Back to issues";
   const restoreDetailFocus = useRef(false);
   const detailHeadingRef = useCallback(
     (node: HTMLHeadingElement | null) => {
@@ -184,7 +192,7 @@ export function IssueDetail(props: IssueDetailProps) {
         </h1>
         <p>{linkProblem}</p>
         <button type="button" className="button" onClick={exit}>
-          Back to issues
+          {backLabel}
         </button>
       </main>,
     );
@@ -218,7 +226,7 @@ export function IssueDetail(props: IssueDetailProps) {
           </button>
         ) : null}
         <button type="button" className="button" onClick={exit}>
-          Back to issues
+          {backLabel}
         </button>
       </main>,
     );
@@ -236,7 +244,7 @@ export function IssueDetail(props: IssueDetailProps) {
           Issue outside this project selection
         </h1>
         <button type="button" className="button" onClick={exit}>
-          Back to issues
+          {backLabel}
         </button>
       </main>,
     );
@@ -609,6 +617,42 @@ function VerifiedIssue({
   const navigateList = (): void =>
     returnToIssueList(() => onNavigate(listPath));
 
+  async function changeAgentTask(id: number, tag: string, action: AgentAction) {
+    if (
+      blocked ||
+      !api.changeAgentTask ||
+      id !== issueId ||
+      tag !== validator ||
+      (action.action === "enqueue" &&
+        action.eventId !== occurrence.event?.eventId)
+    )
+      throw new Error("Unverified issue.");
+    const lease = batchGate.acquire();
+    if (!lease) throw new Error("Another action is pending.");
+    const location = window.location.href;
+    let message = "Issue or project changed. No queue change submitted.";
+    try {
+      const permitted = await currentOwner(api, issue.project, lease.signal);
+      if (!lease.isCurrent()) throw new Error("Left issue.");
+      if (!permitted) projectNavigation.onRetry();
+      if (!permitted || location !== window.location.href)
+        throw new Error("Review issue.");
+      message =
+        "Queue change unconfirmed. Check the current task before trying again.";
+      const task = await api.changeAgentTask(id, tag, action);
+      if (
+        task.project !== issue.project.slug ||
+        task.generation !== issue.generation
+      )
+        throw new Error("Unverified receipt.");
+      message = "Queue change confirmed.";
+      return task;
+    } finally {
+      if (lease.isCurrent()) notify({ message, focusMore: false });
+      lease.release();
+    }
+  }
+
   return (
     <>
       <main id="main-content" className="detail-page">
@@ -658,7 +702,8 @@ function VerifiedIssue({
         ) : null}
         <nav className="detail-breadcrumbs" aria-label="Breadcrumb">
           <button type="button" onClick={navigateList}>
-            <Icon name="back" size={18} /> Issues
+            <Icon name="back" size={18} />{" "}
+            {window.history.state?.fromAgentQueue ? "Agent queue" : "Issues"}
           </button>
           <span aria-hidden="true">/</span>
           <span title={state.issue.project.name}>
@@ -802,6 +847,10 @@ function VerifiedIssue({
             in this group.
             {outsideCount > 0 &&
               ` ${String(outsideCount)} ${outsideCount === 1 ? "event does" : "events do"} not match the filters.`}
+            {issue.status === "unresolved" &&
+              activeAgentTask(state.agentTask?.status) && (
+                <strong> {agentResolutionNotice}</strong>
+              )}
           </div>
         ) : null}
         {notice ? (
@@ -819,6 +868,16 @@ function VerifiedIssue({
             {actionError}
           </p>
         )}
+        <AgentControls
+          api={readOnly || !api.changeAgentTask ? {} : { changeAgentTask }}
+          issueId={issue.id}
+          eventId={occurrence.event?.eventId ?? null}
+          validator={state.groupValidator}
+          task={state.agentTask ?? null}
+          open={issue.status === "unresolved"}
+          canChange={!blocked}
+          refresh={() => reload()}
+        />
         <EventDetails
           api={api}
           issue={state.issue}

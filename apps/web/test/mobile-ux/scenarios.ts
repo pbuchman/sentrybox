@@ -611,6 +611,9 @@ export function createScenario(id: string, now: number): OperatorContext {
       };
     },
   };
+  // Mobile UX scenarios use their own groups, separate from the demo API's queue.
+  delete api.agentQueue;
+  delete api.changeAgentTask;
   const key = libraryKey(accountKey);
   return {
     api,

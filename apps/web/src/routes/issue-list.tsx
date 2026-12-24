@@ -42,14 +42,16 @@ import {
   useRef,
   useState,
 } from "react";
-import type {
-  Facets,
-  IssueListItem,
-  IssueMutation,
-  OperatorApi,
-  SystemStatus,
-} from "../api/client.js";
-import { runIssueBatch, issueTarget, currentOwner } from "../batch-issues.js";
+import type { Facets, OperatorApi, SystemStatus } from "../api/client.js";
+import {
+  runIssueBatch,
+  issueTarget,
+  currentOwner,
+  activeAgentTask,
+  canEnqueue,
+  agentTarget,
+  type BatchAction,
+} from "../batch-issues.js";
 import type { BatchGate } from "../use-batch-gate.js";
 import { ConfirmDeleteDialog } from "../components/confirm-delete-dialog.js";
 import {
@@ -58,6 +60,7 @@ import {
 } from "../components/issue-batch-feedback.js";
 import { IssueSelectionToolbar } from "../components/issue-selection-toolbar.js";
 import { AppShell } from "../components/app-shell.js";
+import { AgentQueueView } from "../components/agent-queue.js";
 import { FilterBar } from "../components/filter-bar.js";
 import { useIngestState } from "../components/integration-guide.js";
 import { QueueEmpty } from "../components/queue-empty.js";
@@ -74,7 +77,8 @@ interface IssueListProps {
   readonly batchGate: BatchGate;
   readonly readOnly: boolean;
   readonly headingRef: (heading: HTMLHeadingElement | null) => void;
-  readonly onNavigate: (path: string) => void;
+  readonly onNavigate: (path: string, taskId?: number) => void;
+  readonly onAgentQueue: () => void;
 }
 
 const EMPTY_FACETS: Facets = {
@@ -85,11 +89,33 @@ const EMPTY_FACETS: Facets = {
   level: [],
   status: [],
 };
+const progressLabels: Record<BatchAction, string> = {
+  resolve: "Resolving issues",
+  reopen: "Reopening issues",
+  delete: "Deleting issues",
+  enqueue: "Sending issues to agent",
+};
 
 function outsideCount(rows: readonly OperatorRow[]) {
   return rows.reduce(
     (sum, row) => sum + (row.occurrenceCount - row.matchingCount),
     0,
+  );
+}
+
+// A rejected write may leave its original selection checked. A later
+// snapshot must not transfer that selection to a different group or event.
+function sameSelection(before: OperatorRow | undefined, row: OperatorRow) {
+  return (
+    before?.id === row.id &&
+    before.project.id === row.project.id &&
+    before.project.slug === row.project.slug &&
+    before.createdAt === row.createdAt &&
+    before.generation === row.generation &&
+    before.validator === row.validator &&
+    before.matchingEventId === row.matchingEventId &&
+    before.status === row.status &&
+    before.agentStatus === row.agentStatus
   );
 }
 
@@ -115,6 +141,7 @@ export function IssueList({
   readOnly: preview,
   headingRef,
   onNavigate,
+  onAgentQueue,
 }: IssueListProps) {
   const mobile = useMedia("(max-width: 760px)");
   const [restore, setRestore] = useState(() => readReturnPoint() ?? undefined);
@@ -128,8 +155,8 @@ export function IssueList({
   const [archiveFailure, setArchiveFailure] = useState<ArchiveFailure | null>(
     null,
   );
-  const [selected, setSelected] = useState<ReadonlySet<number>>(
-    () => new Set(),
+  const [selected, setSelected] = useState<ReadonlyMap<number, OperatorRow>>(
+    () => new Map(),
   );
   const [unknown, setUnknown] = useState<ReadonlySet<number>>(() => new Set());
   const [confirmation, setConfirmation] = useState<
@@ -139,7 +166,7 @@ export function IssueList({
     () => new Set(),
   );
   const [progress, setProgress] = useState<{
-    action: IssueMutation;
+    action: BatchAction;
     completed: number;
     total: number;
   } | null>(null);
@@ -172,7 +199,16 @@ export function IssueList({
     context.scope !== null &&
     (context.scope.kind !== "all" ||
       projects.some((project) => project.enabled));
+  const canViewAgentQueue =
+    !preview &&
+    !!api.agentQueue &&
+    hasQueue &&
+    !projectNavigation.unavailable &&
+    (context.scope?.kind !== "single" || !!context.owner);
+  const agentView =
+    canViewAgentQueue && window.history.state?.agentQueue === true;
   const hasActiveProject =
+    !agentView &&
     hasQueue &&
     (filters.has("scope") || filters.has("project")) &&
     queryProblem === null;
@@ -200,7 +236,7 @@ export function IssueList({
   const refreshFailed = queue.failure === "refresh";
   const loadMoreError = queue.failure === "more";
   useLayoutEffect(() => {
-    setSelected(new Set());
+    setSelected(new Map());
     setConfirmation(null);
     setProgress(null);
     setFeedback(null);
@@ -255,7 +291,7 @@ export function IssueList({
       setArchiveFailure(null);
       setNotice(null);
       focusRequest.current = null;
-      setSelected(new Set());
+      setSelected(new Map());
       setUnknown(new Set());
       setReopened(new Set());
       setConfirmation(null);
@@ -326,24 +362,17 @@ export function IssueList({
       validValidator(item.validator) &&
       canAct(context, item.project, !editing, preview),
   );
-  const targets = eligible.filter((item) => selected.has(item.id));
+  const targets = eligible.filter((item) =>
+    sameSelection(selected.get(item.id), item),
+  );
   const resolvable = targets.filter(
     (item) => item.status === "unresolved",
   ).length;
+  const sendable = api.changeAgentTask ? targets.filter(canEnqueue).length : 0;
   const confirmed =
     confirmation !== null &&
     confirmation.length === targets.length &&
-    targets.every((row, index) => {
-      const frozen = confirmation[index];
-      return (
-        frozen?.id === row.id &&
-        frozen.project.slug === row.project.slug &&
-        frozen.createdAt === row.createdAt &&
-        frozen.generation === row.generation &&
-        frozen.validator === row.validator &&
-        frozen.status === row.status
-      );
-    });
+    targets.every((row, index) => sameSelection(confirmation[index], row));
   useLayoutEffect(() => {
     if (confirmation && !confirmed && !progress) setConfirmation(null);
   }, [confirmation, confirmed, progress]);
@@ -376,7 +405,7 @@ export function IssueList({
       return { archive: [...next] };
     });
     setArchiveFailure(saved ? null : "storage");
-    if (saved) setSelected(new Set());
+    if (saved) setSelected(new Map());
   }
 
   const refreshResults = useCallback(
@@ -399,24 +428,40 @@ export function IssueList({
     void refreshResults("after-write");
   }, [batchGate.abandonedDrains, hasActiveProject, refreshResults]);
 
-  const startBatch = async (action: IssueMutation): Promise<void> => {
-    if (readOnly || interactionDisabled || targets.length === 0) return;
-    const owner = context.owner;
-    if (
-      !owner ||
-      targets.some((row) => !canAct(context, row.project, !editing, preview))
-    )
-      return;
+  const startBatch = async (
+    action: BatchAction,
+    single?: OperatorRow,
+  ): Promise<void> => {
+    if (readOnly || interactionDisabled) return;
+    if (single && (action !== "enqueue" || !eligible.includes(single))) return;
     if (action === "delete" && !confirmed) return;
     if (action === "resolve" && !resolvable) return;
     if (action === "reopen" && resolvable === targets.length) return;
-    const submitted = action === "delete" ? confirmation! : targets;
-    const snapshot = submitted.map((row) => issueTarget(row, row.validator));
+    const submitted = single
+      ? [single]
+      : action === "delete"
+        ? confirmation!
+        : targets;
+    if (submitted.length === 0) return;
+    if (
+      action === "enqueue" &&
+      (!api.changeAgentTask || !submitted.some(canEnqueue))
+    )
+      return;
+    const owner = context.owner;
+    if (
+      !owner ||
+      submitted.some((row) => !canAct(context, row.project, !editing, preview))
+    )
+      return;
+    const snapshot = submitted.map((row) =>
+      action === "enqueue" ? agentTarget(row) : issueTarget(row, row.validator),
+    );
     const lease = batchGate.acquire();
     if (lease === null) return;
     cancel();
     setFeedback(null);
-    setProgress({ action, completed: 0, total: targets.length });
+    setProgress({ action, completed: 0, total: submitted.length });
     const checkResolve =
       action === "resolve" ? beginResolve(api, lease.signal) : null;
     try {
@@ -430,7 +475,7 @@ export function IssueList({
         () => permitted && lease.isCurrent(),
         (completed) => {
           if (lease.isCurrent())
-            setProgress({ action, completed, total: targets.length });
+            setProgress({ action, completed, total: submitted.length });
         },
       );
       if (!lease.isCurrent()) return;
@@ -441,13 +486,15 @@ export function IssueList({
         outcomes
           .filter(
             ({ result }) =>
-              result === "missing" ||
+              (result === "missing" && action !== "enqueue") ||
               (result === "confirmed" && action === "delete"),
           )
           .map(({ target }) => target.id),
       );
       const hidden =
-        view === "all" ? removed : new Set([...removed, ...committed]);
+        view === "all" || action === "enqueue"
+          ? removed
+          : new Set([...removed, ...committed]);
       const resolved = new Set(action === "resolve" ? committed : []);
       if (checkResolve && resolved.size) {
         const problem = await checkResolve(
@@ -473,8 +520,10 @@ export function IssueList({
               .map(({ target }) => target.id),
           ]),
       );
-      setSelected(
-        (current) => new Set([...current].filter((id) => rejected.has(id))),
+      setSelected((current) =>
+        action === "enqueue"
+          ? new Map()
+          : new Map([...current].filter(([id]) => rejected.has(id))),
       );
       queue.reconcile(hidden, resolved);
       // Leaving the Resolved view on Reopen does not expire a new archive.
@@ -509,17 +558,23 @@ export function IssueList({
       lastSelection.current = null;
       return;
     }
-    const ids = new Set(visible.map((row) => row.id));
-    if (lastSelection.current !== null && !ids.has(lastSelection.current))
+    const remaining = new Map(
+      visible
+        .filter((row) => sameSelection(selected.get(row.id), row))
+        .map((row) => [row.id, row]),
+    );
+    if (
+      lastSelection.current !== null &&
+      !visible.some((row) => row.id === lastSelection.current)
+    )
       lastSelection.current = null;
-    const remaining = [...selected].filter((id) => ids.has(id));
-    if (remaining.length !== selected.size) setSelected(new Set(remaining));
+    if (remaining.size !== selected.size) setSelected(remaining);
   }, [selected, visible]);
-  function selectionFor(item: IssueListItem) {
+  function selectionFor(item: OperatorRow) {
     return readOnly
       ? undefined
       : {
-          checked: selected.has(item.id),
+          checked: sameSelection(selected.get(item.id), item),
           disabled:
             interactionDisabled || !eligible.some((row) => row.id === item.id),
           onToggle(range: boolean) {
@@ -543,10 +598,10 @@ export function IssueList({
                   );
             lastSelection.current = item.id;
             setSelected((current) => {
-              const next = new Set(current);
+              const next = new Map(current);
               for (const row of rangeRows) {
                 if (current.has(item.id)) next.delete(row.id);
-                else next.add(row.id);
+                else next.set(row.id, row);
               }
               return next;
             });
@@ -638,7 +693,7 @@ export function IssueList({
     // from the keyboard user's chosen refresh control.
     if (anchor && window.scrollY > 0)
       pendingPoint.current = { point: anchor, focus: false };
-    setSelected(new Set());
+    setSelected(new Map());
     setConfirmation(null);
     dismissPreview();
     void refreshResults();
@@ -837,6 +892,39 @@ export function IssueList({
     />
   );
   const showScopeNote = projectNavigation.unavailable || !aggregate;
+  if (agentView && context.scope) {
+    const agentScope = scopeParams(context.scope);
+    for (const environment of filters.getAll("environment"))
+      agentScope.append("environment", environment);
+    return (
+      <AppShell navigation={projectNavigation} state={context} system={system}>
+        <main id="main-content" className="issues-page">
+          <AgentQueueView
+            refreshKey={batchGate.abandonedDrains}
+            api={api}
+            scope={agentScope}
+            headingRef={headingRef}
+            initialStatus={window.history.state.agentStatus ?? ""}
+            initialAfter={window.history.state.agentAfter ?? 0}
+            onPageChange={(agentStatus, agentAfter) => {
+              window.history.replaceState(
+                { ...window.history.state, agentStatus, agentAfter },
+                "",
+              );
+            }}
+            onClose={() => window.history.back()}
+            onOpen={(item) => {
+              if (!item.issueAvailable || !context.scope) return;
+              const next = scopeParams(context.scope);
+              next.set("issue", String(item.issueId));
+              if (item.evidenceAvailable) next.set("event", item.eventId);
+              onNavigate("/?" + consoleQuery(next), item.id);
+            }}
+          />
+        </main>
+      </AppShell>
+    );
+  }
 
   return (
     <AppShell
@@ -926,6 +1014,16 @@ export function IssueList({
                   ))}
                 </select>
               </div>
+              {canViewAgentQueue && (
+                <button
+                  type="button"
+                  className="button agent-queue-link"
+                  disabled={batchGate.busy || editing}
+                  onClick={onAgentQueue}
+                >
+                  Agent queue
+                </button>
+              )}
               <SavedViews
                 applied={filters}
                 open={(next) => onNavigate("/?" + consoleQuery(next))}
@@ -971,7 +1069,7 @@ export function IssueList({
               progress={
                 progress === null
                   ? null
-                  : `${progress.action === "resolve" ? "Resolving" : progress.action === "reopen" ? "Reopening" : "Deleting"} issues: ${String(progress.completed)} of ${String(progress.total)} processed.`
+                  : `${progressLabels[progress.action]}: ${String(progress.completed)} of ${String(progress.total)} processed.`
               }
               refreshFailed={
                 refreshFailed && (visible.length > 0 || feedback !== null)
@@ -1034,6 +1132,13 @@ export function IssueList({
                   displayed={eligible.length}
                   selected={targets.length}
                   resolvable={resolvable}
+                  cancelsTasks={targets.some(
+                    (row) =>
+                      row.status === "unresolved" &&
+                      activeAgentTask(row.agentStatus),
+                  )}
+                  sendable={sendable}
+                  onSend={() => void startBatch("enqueue")}
                   reopenOutsideCount={outsideCount(
                     targets.filter((row) => row.status === "resolved"),
                   )}
@@ -1056,11 +1161,11 @@ export function IssueList({
                   onToggleAll={() =>
                     setSelected(
                       targets.length === eligible.length
-                        ? new Set()
-                        : new Set(eligible.map((item) => item.id)),
+                        ? new Map()
+                        : new Map(eligible.map((item) => [item.id, item])),
                     )
                   }
-                  onClear={() => setSelected(new Set())}
+                  onClear={() => setSelected(new Map())}
                   onResolve={() => void startBatch("resolve")}
                   onReopen={() => void startBatch("reopen")}
                   matchingCount={targets.reduce(
@@ -1079,6 +1184,14 @@ export function IssueList({
                     issue={issue}
                     variant={mobile ? "card" : "table"}
                     selection={selectionFor(issue)}
+                    onSend={
+                      !readOnly &&
+                      api.changeAgentTask &&
+                      canEnqueue(issue) &&
+                      eligible.includes(issue)
+                        ? () => void startBatch("enqueue", issue)
+                        : undefined
+                    }
                     filters={detailFilters}
                     onNavigate={(path) => visit(path, issue.id)}
                     onPreview={openPreview}
@@ -1116,7 +1229,7 @@ export function IssueList({
                   disabled={interactionDisabled}
                   type="button"
                   onClick={() => {
-                    setSelected(new Set());
+                    setSelected(new Map());
                     setConfirmation(null);
                     void queue.restart();
                   }}

@@ -178,6 +178,9 @@ image. Review each migration the database will cross.
   events begin as `received`, other existing projects as `unknown`, and
   new projects as `waiting`. The first stored event establishes `received`
   even if retention later removes it. This migration preserves issue history.
+- **Schema 13** adds Android alert delivery for new transitions.
+- **Schema 14** adds the shared agent queue. Existing issues stay unassigned.
+  Upgrade the server before publishing clients that use the queue.
 
 An older runtime cannot open a newer schema. Repair forward to preserve
 writes after the checkpoint. Restoring it discards those writes.
@@ -192,7 +195,7 @@ Issue states are `unresolved` and `resolved`:
   generation.
 - Manual reopen changes state without pretending that a new occurrence arrived.
 - Permanent delete removes the issue, occurrences, facets, and associated
-  pending delivery state transactionally. A later matching event creates a new
+  pending delivery state and agent tasks transactionally. A later matching event creates a new
   issue.
 
 SentryBox does not infer resolution from pull requests or automation state.
@@ -291,7 +294,7 @@ serve the console. They are separate from the Sentry compatibility facade.
   ordering, scope, predicates and time window. An explicit refresh can move
   a relative window. Empty chart intervals cannot prove complete coverage.
 - `GET /api/issues/:id?view=operator` is an opt-in private read. Its
-  `{ issue, groupValidator }` response is assembled in one SQLite read
+  `{ issue, groupValidator, agentTask? }` response is assembled in one SQLite read
   transaction and uses `Cache-Control: no-store`. The detail shape without
   `view=operator` is unchanged. The validator describes the issue group,
   not all response fields (such as delivery history), and is not an HTTP ETag.
@@ -332,6 +335,51 @@ outside a filter. Each request from the console carries the group's
 `If-Match` validator. A stale validator returns `412` without applying the
 change. Existing API callers can omit the header. Batch results report
 individual outcomes. Recheck uncertain outcomes before trying again.
+
+### Agent queue
+
+The web console and Android share one queue without priorities. In one
+enabled project, **Send to agent** creates a task for the current open issue
+generation. The task references the selected occurrence, even if it is older.
+List actions use each row's latest matching occurrence. The web batch action
+checks each row individually. A later occurrence never changes the reference.
+Only one task per issue can be active. A regression requires a new decision.
+
+The task and issue have separate states. A human can edit instructions while
+the task is `queued` or `blocked`, retry a blocked task, or cancel active work.
+Resolving an issue cancels any active task. Cancellation invalidates the
+claim. Work already started outside SentryBox may continue. A new assignment
+after cancellation or deployment creates a separate task.
+
+- `POST /api/issues/:id/agent` requires a human or trusted local operator,
+  the current group `If-Match` validator, and the selected event ID for a
+  new assignment. Reassignment also requires the previous task ID for that
+  generation. Changes to a task require its ID and revision. Refresh on
+  `409` or `412` and review the current state before retrying.
+- `GET /api/operator/agent-queue` accepts a project, project set or All,
+  plus optional environment and status filters. Pages contain up to 100
+  tasks in ascending ID order. Pass `nextAfter` as `after` for the next page.
+  A skill must request one enabled project at a time. The
+  [skill](../skills/sentrybox-events/SKILL.md#agent-queue) defaults to
+  `queued` tasks for its repository and fetches all pages.
+- Only a skill installation can call
+  `POST /api/operator/agent-queue/:id/{claim,progress,block,complete}`.
+  A successful claim sets `in_progress` for 30 minutes. Progress renews
+  that lease. Subsequent writes require the same installation, a private
+  claim token, matching scope and current revision. An expired task becomes
+  available again. Blocking requires a reason. Completion records
+  `deployed` and leaves the issue open. SentryBox does not schedule an
+  agent, execute fixes or verify deployments.
+
+Retention can remove an occurrence while the group is still open. In that
+case the task reports missing evidence. The task-bound lookup checks the
+original event row so a reused SDK ID cannot substitute another event.
+Expiry of the whole issue cancels active work. Task identifiers, operator
+name, times, status, instructions and the latest status note survive normal
+retention. The queue stores no copy of the title or payload. Permanent
+issue deletion also erases that issue's tasks. Instructions and status notes
+are shared plain text, limited to 2,000 characters. Keep secrets and personal
+data out of both.
 
 ### Runtime project creation
 

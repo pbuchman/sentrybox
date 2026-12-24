@@ -1,5 +1,6 @@
 import type { FastifyInstance } from "fastify";
 import type { ErrorHubDatabase } from "../storage/database.js";
+import { readAgentTask } from "./agent-queue.js";
 import { issueValidator, withIssueMatch } from "./issue-validator.js";
 import { IssueRepository } from "../storage/issue-repository.js";
 import {
@@ -46,7 +47,15 @@ export function registerIssueRoutes(
       const issue = getIssueDetail(database, id);
       const groupValidator = issueValidator(database, id);
       if (groupValidator === null) throw notFound("Issue not found");
-      return { issue, groupValidator };
+      if (request.identity?.kind === "machine")
+        return { issue, groupValidator };
+      const agentTask = readAgentTask(
+        database,
+        id,
+        issue.generation,
+        options.now(),
+      );
+      return { issue, groupValidator, agentTask };
     })();
   });
 

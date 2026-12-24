@@ -186,6 +186,7 @@ describe("ordered database migration upgrade", () => {
       { version: 11, name: "011_environment_grouping" },
       { version: 12, name: "012_project_ingest_state" },
       { version: 13, name: "013_mobile_alerts" },
+      { version: 14, name: "014_agent_tasks" },
     ]);
     expectUpgradedHistory(database, before);
     const outbox = new OutboxRepository(database);
@@ -304,6 +305,7 @@ describe("ordered database migration upgrade", () => {
       { version: 11, name: "011_environment_grouping" },
       { version: 12, name: "012_project_ingest_state" },
       { version: 13, name: "013_mobile_alerts" },
+      { version: 14, name: "014_agent_tasks" },
     ]);
     expect(
       database.prepare("SELECT * FROM webhook_outbox ORDER BY id").all(),
@@ -378,6 +380,7 @@ describe("ordered database migration upgrade", () => {
       { version: 11, name: "011_environment_grouping" },
       { version: 12, name: "012_project_ingest_state" },
       { version: 13, name: "013_mobile_alerts" },
+      { version: 14, name: "014_agent_tasks" },
     ]);
     expectPrivateApiPlans(database);
     expectRetentionPlans(database);
@@ -609,6 +612,48 @@ describe("ordered database migration upgrade", () => {
       deletedIssues: 1,
       deletedEvents: 2,
     });
+  });
+
+  it("upgrades a populated v13 database without enqueuing any existing issues", () => {
+    const db = populatedVersionTen();
+    db.function("environment_fingerprint_v2", environmentFingerprintV2);
+    for (const name of [
+      "011_environment_grouping",
+      "012_project_ingest_state",
+      "013_mobile_alerts",
+    ]) {
+      const file = name + ".sql";
+      db.exec(migrationSql(file));
+      db.prepare("INSERT INTO schema_migrations VALUES(?,?,?,?)").run(
+        Number(name.slice(0, 3)),
+        name,
+        migrationChecksum(file),
+        APPLIED_AT,
+      );
+    }
+    db.exec(`
+      DROP TABLE temp.issue_scopes_011;
+      PRAGMA user_version=13;
+      UPDATE issues SET status='unresolved', resolved_at=NULL;
+      INSERT INTO mobile_alerts(id,project_id,issue_id,event_id,generation,environment,cause,received_at)
+        SELECT 'alert',project_id,issue_id,event_id,issue_generation,environment,'regressed',received_at
+        FROM events WHERE issue_generation=2;
+    `);
+    const history = () => ({
+      ...historicalRows(db),
+      events: db.prepare("SELECT * FROM events ORDER BY id").all(),
+      alerts: db.prepare("SELECT * FROM mobile_alerts ORDER BY position").all(),
+    });
+    const before = history();
+    expect(before.alerts).toHaveLength(1);
+    migrateDatabase(db);
+    expect(migrateDatabase(db)).toBeNull();
+    expect(db.pragma("user_version", { simple: true })).toBe(
+      CURRENT_MIGRATION_VERSION,
+    );
+    expect(history()).toEqual(before);
+    expect(db.prepare("SELECT * FROM agent_tasks").all()).toEqual([]);
+    expect(db.pragma("foreign_key_check")).toEqual([]);
   });
 
   it("rolls back migration 011 if retained byte accounting disagrees", () => {

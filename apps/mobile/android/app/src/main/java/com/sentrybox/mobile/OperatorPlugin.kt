@@ -386,9 +386,9 @@ class OperatorPlugin : Plugin() {
     }
 }
 
-private val readRoutes = setOf("/auth/library", "/api/mobile/subscriptions", "/api/projects", "/api/operator/issues", "/api/operator/dashboard", "/api/operator/project-counts", "/api/facets", "/api/system/status")
+private val readRoutes = setOf("/auth/library", "/api/mobile/subscriptions", "/api/projects", "/api/operator/issues", "/api/operator/dashboard", "/api/operator/project-counts", "/api/operator/agent-queue", "/api/facets", "/api/system/status")
 private val readRoute = Regex("/api/(?:mobile/alerts/[0-9a-fA-F-]{36}|issues/[1-9][0-9]*(?:/events(?:/by-id)?)?|events/[1-9][0-9]*|operator/(?:projects/[1-9][0-9]*/ingest-state|issues/[1-9][0-9]*/history))")
-private val writeRoute = Regex("/api/issues/[1-9][0-9]*/(?:resolve|reopen)")
+private val writeRoute = Regex("/api/issues/[1-9][0-9]*/(?:resolve|reopen|agent)")
 internal fun validApiRoute(path: String, method: String): String? {
     if (!path.startsWith('/') || path.startsWith("//") || path.length > 8192) return null
     val uri = runCatching { URI.create(path) }.getOrNull() ?: return null

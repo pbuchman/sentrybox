@@ -1,6 +1,8 @@
 # SentryBox Android Preview
 
-The Android app embeds the shared React build in an APK. It uses the device browser for Workspace sign-in at `https://sentrybox.intexuraos.cloud`. Users on Wi-Fi and mobile data can sign in without Tailscale. Only the installer and its Preview catalog are public. Access to monitored projects still requires an authorized Workspace session. It does not expose issue deletion, bulk actions, provisioning, or agent actions. Nothing in the APK changes the existing SDK ingest, operator web, skill or worker authentication.
+The Android app embeds the shared React build in an APK. It uses the device browser for Workspace sign-in at `https://sentrybox.intexuraos.cloud`. Users on Wi-Fi and mobile data can sign in without Tailscale. Only the installer and its Preview catalog are public. Access to monitored projects still requires an authorized Workspace session. The app does not expose issue deletion, bulk actions, provisioning or machine credentials.
+
+Open **Agent queue** from the menu to see the shared queue. Within one enabled project, choose **Send to agent** from the issue list or select an exact occurrence in the issue first. The issue shows the saved instructions and the latest response. You can edit queued or blocked requests, retry a blocked task, or cancel an active one. Writes require a connection. After an uncertain response, check the current task before trying again. See [agent queue](specification.md#agent-queue).
 
 ## Build and evidence
 
@@ -31,4 +33,6 @@ The updater reads the pinned Pages URL directly and accepts only exact release U
 
 ## Compatibility and recovery
 
-Migration 013 is additive and records only post-migration transitions. Preserve and verify a restorable backup before any deployment. Do not start a pre-013 image against a migrated event database. Older clients that do not use the Preview catalog, Android account endpoints, or shared library can still call the existing web routes on the new server. For an update incident, run the same workflow with `tag=withdraw` and both fingerprints omitted. Verify that the published Preview index has `android: null`. A withdrawal takes effect on the next successful check. It leaves the GitHub release and installed copies intact. The installed version remains usable if a download, signature check, or Android approval fails. Deliver fixes as a newly reviewed version with a higher code signed by the same SentryBox identity. Never ship a downgrade. Never claim a published release or accepted device update from a build log alone.
+Migration 013 records only post-migration alert transitions. Migration 014 adds an empty agent queue. Deploy the server first. Preserve and verify a restorable backup before any deployment. A pre-014 image cannot open the migrated event database. Repair forward. Older clients can still call the existing web routes on the new server.
+
+For an update incident, run the same workflow with `tag=withdraw` and both fingerprints omitted. Verify that the published Preview index has `android: null`. A withdrawal takes effect on the next successful check. It leaves the GitHub release and installed copies intact. The installed version remains usable if a download, signature check, or Android approval fails. Deliver fixes as a newly reviewed version with a higher code signed by the same SentryBox identity. Never ship a downgrade. Never claim a published release or accepted device update from a build log alone.

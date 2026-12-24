@@ -2,6 +2,7 @@
 import argparse
 import collections
 from contextlib import contextmanager
+from datetime import datetime, timezone
 import gzip
 import json
 import os
@@ -10,11 +11,14 @@ import re
 import stat
 import subprocess
 import sys
+import tempfile
+import time
 from urllib.parse import urlencode
 
 CONFIG = Path.home() / ".config/sentrybox-events/config.json"
 # Match the server's canonical unpadded base64url encoding of 32 bytes.
-TOKEN_PATTERN = rb"[A-Za-z0-9_-]{42}[AEIMQUYcgkosw048]\n?"
+SECRET_PATTERN = r"[A-Za-z0-9_-]{42}[AEIMQUYcgkosw048]"
+TOKEN_PATTERN = SECRET_PATTERN.encode("ascii") + rb"\n?"
 
 
 @contextmanager
@@ -68,19 +72,31 @@ def read_config():
         raise ValueError("Cannot read the private SentryBox configuration with an HTTPS origin") from None
 
 
-def request(origin, route, validator=None):
+def request(origin, route, validator=None, *, body=None):
     if origin != read_config()["origin"]:
         raise ValueError("Request origin differs from the configured SentryBox origin")
     cmd = ["curl", "-q", "--silent", "--max-time", "90", "--globoff",
-           "--proto", "=https", "--header", "@-", "--write-out", "\\n%{http_code}"]
+           "--proto", "=https", "--write-out", "\\n%{http_code}"]
     if validator is not None:
         if not re.fullmatch(r'"[a-zA-Z0-9_-]+"', validator):
             raise ValueError("Invalid issue validator")
         cmd += ["-H", "Origin: " + origin, "-H", "Content-Type: application/json",
                 "-H", "If-Match: " + validator, "--data", "{}"]
-    header = f"Authorization: Bearer {read_token()}\n".encode("ascii")
+    token = read_token()
+    header = f"Authorization: Bearer {token}"
+    if body is None:
+        cmd += ["--header", "@-"]
+        stdin = (header + "\n").encode("ascii")
+    else:
+        if token in body.get("message", ""):
+            raise ValueError("Do not put credentials in a public note")
+        # A curl config on stdin keeps both credentials and status notes out of argv.
+        # JSON-quote the ASCII JSON again for curl's quoted config syntax.
+        cmd += ["-H", "Origin: " + origin, "-H", "Content-Type: application/json", "--config", "-"]
+        data = json.dumps(json.dumps(body, ensure_ascii=True))
+        stdin = f'header = "{header}"\ndata-binary = {data}\n'.encode("ascii")
     try:
-        result = subprocess.run(cmd + ["--", origin + "/api/" + route], input=header,
+        result = subprocess.run(cmd + ["--", origin + "/api/" + route], input=stdin,
                                 stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, check=True)
     except (OSError, subprocess.CalledProcessError):
         raise RuntimeError("SentryBox request failed. Check connectivity and current issue state.") from None
@@ -90,19 +106,25 @@ def request(origin, route, validator=None):
     if code.startswith(b"3"):
         raise RuntimeError("SentryBox redirect refused")
     if code != b"200":
+        if body is not None:
+            raise RuntimeError(f"HTTP {code.decode('ascii')}. Stop work and refresh the queue.")
         raise RuntimeError(f"HTTP {code.decode('ascii')}. Check current issue state before retrying.")
     return data
+
+
+def mapped_pairs(mapped, env):
+    if isinstance(mapped, list):
+        return [(slug, env) for slug in mapped]
+    if env and env not in mapped:
+        raise ValueError("Unknown environment for repository")
+    return [tuple(v) for k, v in mapped.items() if not env or env == k]
 
 
 def targets(repo, env, catalog, mappings):
     available = {p["slug"] for p in catalog if p["enabled"]}
     mapped = mappings.get(repo, {})
-    if isinstance(mapped, list):
-        pairs = [(slug, env) for slug in mapped]
-    elif mapped:
-        if env and env not in mapped:
-            raise ValueError("Unknown environment for repository")
-        pairs = [tuple(v) for k, v in mapped.items() if not env or env == k]
+    if isinstance(mapped, list) or mapped:
+        pairs = mapped_pairs(mapped, env)
     else:
         name = repo.split("/")[-1]
         family = sorted(s for s in available if s.startswith(name + "-"))
@@ -224,10 +246,272 @@ def resolve(origin, repo, scopes, plan, selected):
         print(slug, "currently open", len(list(issues(origin, slug, label, None, None))))
 
 
+QUEUE_STATUSES = ("queued", "in_progress", "blocked", "deployed", "cancelled")
+TRANSITIONS = {"claim": "in_progress", "progress": "in_progress", "block": "blocked", "complete": "deployed"}
+QUEUE_ACTIONS = ("queue", "evidence", *TRANSITIONS)
+SNAPSHOT_SECONDS = 600
+
+
+def queue_scope(args, repo, cfg, catalog):
+    mappings = cfg.get("repositories", {})
+    if not isinstance(mappings, dict) or not re.fullmatch(r"[\w.-]+/[\w.-]+", repo):
+        raise ValueError("Expected owner/repository and a repository map")
+    if not isinstance(catalog, list) or any(type(p["enabled"]) is not bool for p in catalog):
+        raise ValueError("Invalid project catalog")
+    mapped = repo in mappings
+    if mapped:
+        mapping = mappings[repo]
+        # An empty/malformed explicit mapping must never fall back to discovery.
+        if not mapping or not (
+            isinstance(mapping, list) and all(isinstance(s, str) and s for s in mapping)
+            or isinstance(mapping, dict) and all(
+                isinstance(pair, list) and len(pair) == 2 and isinstance(pair[0], str) and pair[0]
+                and (pair[1] is None or isinstance(pair[1], str) and pair[1])
+                for pair in mapping.values())
+        ):
+            raise ValueError("Invalid repository mapping")
+    elif args.action in TRANSITIONS:
+        raise ValueError("Register an explicit repository mapping before changing a task")
+    if args.env == "" or args.project == "":
+        raise ValueError("Empty queue filter")
+    # Keep the configured scope stable across lease updates. Availability is
+    # checked for the projects actually accessed by each command.
+    scopes = (sorted(set(mapped_pairs(mappings[repo], args.env)), key=str) if mapped
+              else targets(repo, args.env, catalog, mappings))
+    if not mapped and len(scopes) != 1:
+        raise ValueError("Ambiguous discovery. Configure a repository mapping.")
+    projects = {}
+    for slug, label in scopes:
+        if args.project is not None and args.project != slug:
+            continue
+        labels = projects.setdefault(slug, [])
+        if label is None:
+            projects[slug] = None  # The configured project includes every label.
+        elif labels is not None:
+            labels.append(label)
+    if not projects:
+        raise ValueError("Project outside the repository scope")
+    return dict(origin=cfg["origin"], repo=repo, env=args.env, project=args.project,
+                mapped=mapped, projects=projects)
+
+
+def positive(value):
+    return type(value) is int and 0 < value <= 2**53 - 1
+
+
+def check_task(task, slug, labels, status):
+    if (not all(positive(task[k]) for k in ("id", "issueId", "revision", "generation"))
+            or task["project"] != slug or task["status"] != status
+            or not isinstance(task["environment"], str) or not task["environment"]
+            or labels is not None and task["environment"] not in labels
+            or not isinstance(task["eventId"], str) or not 1 <= len(task["eventId"]) <= 1024
+            or type(task["evidenceAvailable"]) is not bool or "claimId" in task):
+        raise ValueError("Invalid task or queue scope")
+
+
+def queue_items(scope, status, *, after=0):
+    seen = set()
+    for slug, labels in scope["projects"].items():
+        params = dict(project=slug, status=status)
+        if after:
+            params["after"] = after
+        if labels is not None:
+            params["environment"] = labels
+        while True:
+            route = "operator/agent-queue?" + urlencode(params, doseq=True)
+            page = json.loads(request(scope["origin"], route))
+            rows = page["items"]
+            if page["v"] != 1 or not isinstance(rows, list) or len(rows) > 100:
+                raise ValueError("Unexpected queue page")
+            last = params.get("after", 0)
+            for task in rows:
+                check_task(task, slug, labels, status)
+                last_id = task["id"]
+                if last_id <= last or last_id in seen:
+                    raise ValueError("Inconsistent queue order. Refresh the snapshot.")
+                seen.add(last_id)
+                last = last_id
+                yield task
+            if page["nextAfter"] is None:
+                break
+            if not rows or not positive(page["nextAfter"]) or page["nextAfter"] != last:
+                raise ValueError("Invalid queue cursor")
+            params["after"] = last
+
+
+def private_json(path):
+    with open_private_file(path, exact_mode=0o600) as file:
+        return json.load(file)
+
+
+def claim_state(path):
+    try:
+        state = private_json(path)
+    except FileNotFoundError:
+        return None
+    if not isinstance(state, dict):
+        raise ValueError("Invalid private claim state")
+    return state
+
+
+def evidence(origin, task, folder):
+    if not task["evidenceAvailable"]:
+        raise ValueError("Selected occurrence unavailable. Do not substitute another event.")
+    issue = task["issueId"]
+    detail = json.loads(request(origin, f"issues/{issue}"))
+    if detail["id"] != issue or detail["project"]["slug"] != task["project"]:
+        raise ValueError("Unexpected issue scope")
+    route = f"issues/{issue}/events/by-id?" + urlencode(dict(eventId=task["eventId"], taskId=task["id"]))
+    event = json.loads(request(origin, route))
+    # A user can select an earlier retained occurrence from this issue.
+    if (event["issueId"] != issue or str(event["projectId"]) != str(detail["project"]["id"])
+            or event["eventId"] != task["eventId"] or event["environment"] != task["environment"]
+            or not positive(event["issueGeneration"]) or event["issueGeneration"] > task["generation"]
+            or event["normalized"]["id"] != task["eventId"]
+            or event["normalized"]["environment"] != task["environment"]):
+        raise ValueError("Unexpected occurrence. No evidence saved.")
+    save(folder / f"event-{task['id']}.json", json.dumps(event).encode())
+    print("saved occurrence for task", task["id"])
+
+
+def check_lease(task, claim):
+    if (task["status"] != "in_progress" or not isinstance(claim, str)
+            or not re.fullmatch(SECRET_PATTERN, claim)):
+        raise ValueError("No active claim")
+    try:
+        until = datetime.strptime(task["leaseUntil"], "%Y-%m-%dT%H:%M:%S.%fZ").replace(tzinfo=timezone.utc)
+    except (TypeError, ValueError):
+        raise ValueError("Invalid lease expiry") from None
+    if until.timestamp() <= time.time():
+        raise ValueError("Lease expired. Stop work and refresh the queue.")
+
+
+def change_task(args, scope, task, state_path, state, note):
+    action = args.action
+    payload = dict(project=task["project"], environment=task["environment"], revision=task["revision"])
+    if action == "claim":
+        if state or task["status"] != "queued":
+            raise ValueError("Claim requires a newly selected queued task")
+        # Recheck the exact selected occurrence before taking ownership. The
+        # server also checks the revision atomically in case of a concurrent edit.
+        selected = dict(origin=scope["origin"], projects={task["project"]: [task["environment"]]})
+        live = next(queue_items(selected, "queued", after=task["id"] - 1), None)
+        if not live or any(live[k] != task[k] for k in (
+                "id", "issueId", "generation", "eventId", "revision", "instructions", "evidenceAvailable")):
+            raise ValueError("Task changed. Refresh the queue before claiming.")
+    else:
+        if not state:
+            raise ValueError("Use the original claim directory")
+        payload["claimId"] = state["claimId"]
+    if note:
+        if payload["claimId"] in note:
+            raise ValueError("Do not put credentials in a public note")
+        payload["message"] = note
+
+    # An exclusive marker serializes concurrent writers and fences uncertain results,
+    # including a lost claim response. Never replay a POST with unknown outcome.
+    marker = state_path.with_suffix(".pending")
+    try:
+        save(marker, b"")
+    except FileExistsError:
+        raise ValueError("Previous write pending. Check the live queue before continuing.") from None
+    # A writer may have committed between our first read and marker acquisition.
+    # Only release our own marker when we know we have not attempted the POST.
+    try:
+        if claim_state(state_path) != state:
+            raise ValueError("Local claim changed. Check the current task before continuing.")
+    except (OSError, ValueError, RuntimeError):
+        marker.unlink()
+        raise
+    route = f"operator/agent-queue/{task['id']}/{action}"
+    response = json.loads(request(scope["origin"], route, body=payload))
+    result = response["task"]
+    check_task(result, task["project"], [task["environment"]], TRANSITIONS[action])
+    if (response["v"] != 1 or result["revision"] != task["revision"] + 1
+            or any(result[k] != task[k] for k in ("id", "issueId", "generation", "eventId"))
+            or ("claimId" in response) != (action == "claim")):
+        raise ValueError("Task change unconfirmed. Stop and refresh the queue.")
+    updated = dict(scope=scope, task=result)
+    if result["status"] == "in_progress":
+        claim = response["claimId"] if action == "claim" else payload["claimId"]
+        check_lease(result, claim)
+        updated["claimId"] = claim
+    file = tempfile.NamedTemporaryFile(dir=state_path.parent, delete=False)
+    try:
+        with file:
+            file.write(json.dumps(updated).encode())
+        os.replace(file.name, state_path)
+    finally:
+        Path(file.name).unlink(missing_ok=True)
+    marker.unlink()
+    print("confirmed task", result["id"], result["status"], "revision", result["revision"])
+
+
+def queue_command(args, repo, cfg, catalog):
+    if (args.issue or args.all_in_snapshot or args.since or args.until
+            or (args.task is not None if args.action == "queue" else not positive(args.task))
+            or args.status and args.action != "queue"
+            or args.prod_verified != (args.action == "complete")
+            or args.action == "block" and not args.message_stdin
+            or args.message_stdin and args.action not in ("progress", "block", "complete")):
+        raise ValueError("Invalid queue options. Select one task, supply a block note or verify production.")
+    scope = queue_scope(args, repo, cfg, catalog)
+    enabled = {p["slug"] for p in catalog if p["enabled"]}
+    folder = args.out.absolute()
+    if folder.resolve() != folder:
+        raise ValueError("Use a private queue directory without symlinks")
+    path = folder / "queue.json"
+    if args.action == "queue":
+        if not enabled.issuperset(scope["projects"]):
+            raise ValueError("Unavailable project in scope. Check projects or select an enabled --project.")
+        folder.mkdir(mode=0o700, parents=True, exist_ok=False)
+        status = args.status or "queued"
+        started = int(time.time())
+        items = list(queue_items(scope, status))
+        snapshot = dict(scope=scope, status=status, fetchedAt=started, items=items)
+        save(path, json.dumps(snapshot, indent=2).encode())
+        print(status, "tasks", len(items))
+        for item in items:
+            print("task", item["id"], "issue", item["issueId"], "evidence", item["evidenceAvailable"])
+        return
+
+    note = None
+    if args.message_stdin:
+        text = sys.stdin.read(2002)
+        note = text.strip()
+        if not note or "\0" in note or len(text) >= 2002 or len(note.encode("utf-16-le")) > 4000:
+            raise ValueError("Expected a nonempty public note of at most 2000 characters")
+
+    snapshot = private_json(path)
+    matches = [t for t in snapshot["items"] if t["id"] == args.task]
+    if scope != snapshot["scope"] or len(matches) != 1:
+        raise ValueError("Task outside original queue scope")
+    task = matches[0]
+    if task["project"] not in scope["projects"] or task["project"] not in enabled:
+        raise ValueError("Task project unavailable or outside queue scope")
+    check_task(task, task["project"], scope["projects"][task["project"]], snapshot["status"])
+    state_path = folder / f"task-{args.task}.json"
+    state = claim_state(state_path)
+    if state is not None:
+        current = state["task"]
+        check_task(current, task["project"], [task["environment"]], "in_progress")
+        if (state["scope"] != scope or current["revision"] <= task["revision"]
+                or any(current[k] != task[k] for k in ("id", "issueId", "generation", "eventId"))):
+            raise ValueError("Claim does not match the queue snapshot")
+        check_lease(current, state["claimId"])
+        task = current
+    elif not 0 <= time.time() - snapshot["fetchedAt"] < SNAPSHOT_SECONDS:
+        raise ValueError("Stale queue snapshot. Read the queue again.")
+    if args.action == "evidence":
+        evidence(scope["origin"], task, folder)
+    else:
+        change_task(args, scope, task, state_path, state, note)
+
+
 def main():
     os.umask(0o077)
-    parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("action", choices=["projects", "read", "resolve"])
+    parser = argparse.ArgumentParser(description=__doc__, allow_abbrev=False)
+    parser.add_argument("action", choices=["projects", "read", "resolve", *QUEUE_ACTIONS])
     parser.add_argument("--env")
     parser.add_argument("--repo", help="owner/repository")
     parser.add_argument("--out", type=Path)
@@ -236,7 +520,16 @@ def main():
     selection = parser.add_mutually_exclusive_group()
     selection.add_argument("--all-in-snapshot", action="store_true")
     selection.add_argument("--issue", action="append", type=int)
+    queue = parser.add_argument_group("agent queue")
+    queue.add_argument("--project", help="limit the queue to one mapped project")
+    queue.add_argument("--status", choices=QUEUE_STATUSES, help="queue filter (default queued)")
+    queue.add_argument("--task", type=int, help="one task ID from the private queue snapshot")
+    queue.add_argument("--message-stdin", action="store_true", help="read a public status note from stdin")
+    queue.add_argument("--prod-verified", action="store_true", help="attest verified production deployment")
     args = parser.parse_args()
+    if args.action not in QUEUE_ACTIONS and (args.project is not None or args.status or
+            args.task is not None or args.message_stdin or args.prod_verified):
+        parser.error("Queue options require a queue action")
     cfg = read_config()
     origin = cfg["origin"]
     catalog = json.loads(request(origin, "projects"))["items"]
@@ -245,7 +538,7 @@ def main():
             print(project["slug"], project["enabled"])
         return
     repo = args.repo
-    if not repo:
+    if repo is None:
         remote = subprocess.check_output(["git", "remote", "get-url", "origin"], text=True).strip()
         match = re.fullmatch(r"(?:https://github.com/|git@github.com:)([\w.-]+/[\w.-]+?)(?:\.git)?", remote)
         if not match:
@@ -253,6 +546,8 @@ def main():
         repo = match[1]
     if not args.out:
         parser.error("Provide --out with a private snapshot directory")
+    if args.action in QUEUE_ACTIONS:
+        return queue_command(args, repo, cfg, catalog)
     scopes = targets(repo, args.env, catalog, cfg.get("repositories", {}))
     if args.action == "read":
         snapshot(origin, repo, scopes, args.since, args.until, args.out)
@@ -271,5 +566,8 @@ def main():
 if __name__ == "__main__":
     try:
         main()
-    except (ValueError, KeyError, RuntimeError, OSError, subprocess.CalledProcessError) as error:
+    except (KeyError, TypeError, AttributeError, IndexError, UnicodeError, json.JSONDecodeError,
+            RecursionError, OverflowError):
+        sys.exit("Stopped: Invalid private data or response. Check current state before continuing.")
+    except (ValueError, RuntimeError, OSError, subprocess.CalledProcessError) as error:
         sys.exit(f"Stopped: {error}")

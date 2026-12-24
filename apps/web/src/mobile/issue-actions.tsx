@@ -44,6 +44,17 @@ export async function changeStatus(
   return "unknown";
 }
 
+export function verifiedOccurrence({ group, history, event }: Occurrence) {
+  const environments = group.issue.facets.environment;
+  return (
+    event !== null &&
+    validValidator(group.groupValidator) &&
+    history.validator === group.groupValidator &&
+    environments.length === 1 &&
+    environments[0]?.value === event.environment
+  );
+}
+
 export function IssueActions({
   api,
   data,
@@ -74,14 +85,7 @@ export function IssueActions({
   const lifetime = useRef<AbortController | null>(null);
   const issue = group.issue;
   const action: Action = issue.status === "unresolved" ? "resolve" : "reopen";
-  const allowed =
-    online &&
-    canChange &&
-    event !== null &&
-    validValidator(group.groupValidator) &&
-    data.history.validator === group.groupValidator &&
-    issue.facets.environment.length === 1 &&
-    issue.facets.environment[0]?.value === event.environment;
+  const allowed = online && canChange && verifiedOccurrence(data);
   const disabled =
     !allowed || busy || blocked === group.groupValidator || uncertain;
   useEffect(() => {
@@ -240,6 +244,12 @@ export function IssueActions({
             group #{issue.id} in {issue.project.name} · {event?.environment}?
             All {issue.occurrenceCount} occurrences are included.
           </p>
+          {dialog.action === "resolve" && (
+            <p>
+              Resolving cancels any active agent task. Work already started
+              outside SentryBox may continue.
+            </p>
+          )}
           <div className="sb-actions">
             <button
               type="button"

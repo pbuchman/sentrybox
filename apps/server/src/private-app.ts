@@ -4,6 +4,7 @@ import { randomUUID } from "node:crypto";
 import Fastify, { LogController, type FastifyInstance } from "fastify";
 import type { SecretStore } from "./secrets.js";
 import type { ErrorHubDatabase } from "./storage/database.js";
+import { registerAgentQueueRoutes } from "./api/agent-queue.js";
 import { registerEventRoutes } from "./api/events.js";
 import { registerExportRoutes } from "./api/exports.js";
 import { registerFacetRoutes } from "./api/facets.js";
@@ -172,6 +173,7 @@ export function createPrivateApp(options: PrivateAppOptions): FastifyInstance {
       now,
     );
   registerOperatorRoutes(app, options.database, now);
+  registerAgentQueueRoutes(app, options.database, now);
   registerIssueRoutes(app, { database: options.database, now });
   registerEventRoutes(app, options.database, options.grafanaExploreUrl ?? null);
   registerFacetRoutes(app, options.database);

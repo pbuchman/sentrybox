@@ -4,6 +4,7 @@ import { consoleQuery } from "../issue-query.js";
 import { Icon } from "./icons.js";
 import { TimeValue } from "./time-value.js";
 import { Activity } from "./activity.js";
+import { AgentBadge } from "./agent-queue.js";
 
 export interface PreviewTarget {
   readonly row: OperatorRow;
@@ -22,6 +23,7 @@ interface IssueRowProps {
     | undefined;
   readonly variant: "table" | "card";
   readonly onNavigate: (path: string) => void;
+  readonly onSend: (() => void) | undefined;
   readonly onPreview: (target: PreviewTarget) => void;
   readonly onLeave: () => void;
   readonly archived: boolean;
@@ -50,6 +52,7 @@ export function IssueRow({
   variant,
   selection,
   onNavigate,
+  onSend,
   onPreview,
   onLeave,
   archived,
@@ -173,6 +176,7 @@ export function IssueRow({
           href={path}
           className="issue-table-link"
           aria-label={name + " · " + label + " · " + text}
+          aria-description={"Environment: " + source.environment}
           onClick={navigate}
           onPointerMove={(e) => {
             // Removing a preview can fire pointerenter on the row underneath
@@ -223,6 +227,9 @@ export function IssueRow({
           <span className="queue-source">
             <span className="queue-id">{name}</span>
             <span className="queue-service">{label}</span>
+            <span className="queue-environment" title={source.environment}>
+              {source.environment}
+            </span>
             {source.culprit ? (
               <span className="queue-culprit">{source.culprit}</span>
             ) : null}
@@ -254,6 +261,35 @@ export function IssueRow({
         <TimeValue value={time} serverTime={serverTime} />
       </span>
       <span className="queue-actions" role={cell}>
+        {onSend || issue.agentStatus ? (
+          <span className="row-agent">
+            {onSend ? (
+              <button
+                type="button"
+                className="row-send-agent"
+                aria-label={"Send to agent " + name}
+                aria-description={
+                  issue.source.environment + " · " + issue.matchingEventId
+                }
+                title={
+                  "Send the matching occurrence to the agent queue · " +
+                  issue.source.environment
+                }
+                disabled={selection?.disabled}
+                onKeyDown={(e) => {
+                  if (e.repeat) e.preventDefault();
+                }}
+                onClick={(e) => {
+                  if (e.detail < 2) onSend();
+                }}
+              >
+                Send to agent
+              </button>
+            ) : (
+              <AgentBadge status={issue.agentStatus ?? null} />
+            )}
+          </span>
+        ) : null}
         <button
           type="button"
           title="Copy ID"

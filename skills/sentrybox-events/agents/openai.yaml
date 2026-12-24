@@ -1,4 +1,4 @@
 interface:
   display_name: "SentryBox Events"
-  short_description: "Read project errors and resolve verified SentryBox groups"
+  short_description: "Read SentryBox errors and manage assigned agent tasks"
   default_prompt: "Use $sentrybox-events to read retained errors for this repository and summarize open groups."

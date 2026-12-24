@@ -43,7 +43,7 @@ export interface Sessions {
   mobileProfile(id: string): MobileProfile | null;
   accountKey(human: Human): string;
   replacesView(id: string, view: string): boolean;
-  viewer(id: string): Viewer | null;
+  viewer(id: string, type?: SessionType): Viewer | null;
   browserReady(id: string): boolean;
   confirmBrowserReady(id: string): boolean;
   preferences(id: string): AccountPrefs | null;
@@ -319,8 +319,8 @@ export function openSessions(path: string, now: () => number): Sessions {
           }) !== undefined
         );
       },
-      viewer(id) {
-        return readViewer.get(sessionQuery(id, now())) ?? null;
+      viewer(id, type = "browser") {
+        return readViewer.get(sessionQuery(id, now(), type)) ?? null;
       },
       browserReady(id) {
         return browserReady.get(sessionQuery(id, now())) !== undefined;

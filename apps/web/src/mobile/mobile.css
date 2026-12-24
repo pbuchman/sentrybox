@@ -481,7 +481,7 @@ html:has(.sb-drawer[open]) {
   display: grid;
   gap: 0.5rem;
 }
-.sb-issue-list button {
+.sb-issue-list > li > button {
   width: 100%;
   text-align: left;
   display: flex;

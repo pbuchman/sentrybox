@@ -52,11 +52,9 @@ function remember(
     !["all", "custom"].includes(url.get("window")!)
   )
     url.set("asOf", asOf);
-  history.replaceState(
-    { ...history.state, occurrenceMode: mode, asOf },
-    "",
-    "/?" + consoleQuery(url, location.search),
-  );
+  const next = { ...history.state, occurrenceMode: mode, asOf };
+  if (next.agentEvidence?.eventId !== id) delete next.agentEvidence;
+  history.replaceState(next, "", "/?" + consoleQuery(url, location.search));
 }
 
 function consistent(
@@ -91,6 +89,16 @@ export function useOccurrence(
       ...(typeof asOf === "string" ? { asOf } : {}),
     };
   });
+  // An SDK can reuse an event ID after retention. Only the server can
+  // verify that a task still points to this particular occurrence.
+  const evidence = history.state?.agentEvidence;
+  const taskId: number | null =
+    evidence?.issueId === issue.id &&
+    evidence.eventId === selection.anchor &&
+    Number.isSafeInteger(evidence.taskId) &&
+    evidence.taskId > 0
+      ? evidence.taskId
+      : null;
   const [snapshot, publish] = useState<Snapshot | null>(null);
   const paging = useRef<AbortController | null>(null);
   const current = snapshot?.for === selection ? snapshot : null;
@@ -128,7 +136,10 @@ export function useOccurrence(
       // Keep navigation available during a slow payload read. A new selection
       // synchronously hides every byte and download from the previous event.
       publish(snapshot);
-      const event = await api.getIssueEvent(issue.id, id, signal);
+      const event =
+        taskId === null
+          ? await api.getIssueEvent(issue.id, id, signal)
+          : await api.getIssueEvent(issue.id, id, signal, taskId);
       if (signal.aborted) return;
       if (!event) {
         publish({ ...snapshot, problem: "expired" });
@@ -164,7 +175,7 @@ export function useOccurrence(
       paging.current?.abort();
       paging.current = null;
     };
-  }, [api, groupValidator, issue, params, selection]);
+  }, [api, groupValidator, issue, params, selection, taskId]);
 
   function select(id: string | null, mode: Mode) {
     if (!page) return;

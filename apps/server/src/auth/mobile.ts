@@ -25,6 +25,7 @@ const reads = new Set([
   "/api/operator/projects/:id/ingest-state",
   "/api/operator/issues",
   "/api/operator/dashboard",
+  "/api/operator/agent-queue",
   "/api/operator/issues/:id/history",
   "/api/operator/project-counts",
   "/api/issues/:id",
@@ -38,6 +39,7 @@ const writes = new Set([
   "/auth/mobile/activity",
   "/auth/mobile/logout",
   "/auth/mobile/logout-all",
+  "/api/issues/:id/agent",
   "/api/issues/:id/resolve",
   "/api/issues/:id/reopen",
 ]);

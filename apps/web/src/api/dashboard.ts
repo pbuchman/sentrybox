@@ -1,3 +1,4 @@
+import { validAgentStatus, type AgentStatus } from "./agent-queue.js";
 import { validRow, type OperatorRow } from "./operator-contract.js";
 export interface DashboardBucket {
   project: string;
@@ -10,6 +11,7 @@ export interface DashboardBucket {
 }
 
 export interface DashboardIssue {
+  agentStatus?: AgentStatus | null;
   id: number;
   project: string;
   generation: number;
@@ -60,6 +62,7 @@ export function parseDashboard(
       list.every(
         (row) =>
           row &&
+          (row.agentStatus == null || validAgentStatus(row.agentStatus)) &&
           count(row.id) &&
           row.id > 0 &&
           typeof row.project === "string" &&
