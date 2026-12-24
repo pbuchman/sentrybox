@@ -1,3 +1,4 @@
+import { staleApproval } from "../components/dotmail-review.js";
 import { DotmailProvider, useDotmail } from "../components/dotmail-context.js";
 import { DotmailSettings } from "../components/dotmail-settings.js";
 import { RefreshSlot } from "./refresh.js";
@@ -92,14 +93,17 @@ function Shell(props: ShellProps) {
   // A mutation may finish after Back has already loaded the old queue.
   // Refresh that view on completion, including uncertain responses.
   const [queueRevision, setQueueRevision] = useState(0);
-  const [unconfirmed, setUnconfirmed] = useState<number[]>([]);
-  function reportUnconfirmed(id: number) {
-    setUnconfirmed((ids) => (ids.includes(id) ? ids : [...ids, id]));
+  const [queueErrors, setQueueErrors] = useState<
+    { id: number; stale: boolean }[]
+  >([]);
+  function reportQueueError(id: number, stale: boolean) {
+    setQueueErrors((errors) => [
+      ...errors.filter((entry) => entry.id !== id),
+      { id, stale },
+    ]);
   }
-  function clearUnconfirmed(id: number) {
-    setUnconfirmed((ids) =>
-      ids.includes(id) ? ids.filter((value) => value !== id) : ids,
-    );
+  function clearQueueError(id: number) {
+    setQueueErrors((errors) => errors.filter((entry) => entry.id !== id));
   }
   const api = useMemo<OperatorContext["api"]>(() => {
     const { changeAgentTask, mutateIssue } = props.api;
@@ -110,7 +114,7 @@ function Shell(props: ShellProps) {
         changeAgentTask: (...args: Parameters<typeof changeAgentTask>) =>
           changeAgentTask(...args)
             .then((receipt) => {
-              clearUnconfirmed(args[0]);
+              clearQueueError(args[0]);
               return receipt;
             })
             .finally(invalidate),
@@ -389,16 +393,24 @@ function Shell(props: ShellProps) {
       <main className="sb-screen">
         {route.kind !== "settings" && updates.banner}
         {message && <p role="status">{message}</p>}
-        {unconfirmed.map((id) => (
+        {queueErrors.map(({ id, stale }) => (
           <div className="sb-card" role="alert" key={id}>
             <p>
-              Queue change unconfirmed for issue #{id}. Check the current task
-              before trying again.
+              {stale ? (
+                <>
+                  Issue #{id}. {staleApproval}
+                </>
+              ) : (
+                <>
+                  Queue change unconfirmed for issue #{id}. Check the current
+                  task before trying again.
+                </>
+              )}
             </p>
             <button
               type="button"
               className="sb-quiet"
-              onClick={() => clearUnconfirmed(id)}
+              onClick={() => clearQueueError(id)}
             >
               Dismiss
             </button>
@@ -684,7 +696,7 @@ function Shell(props: ShellProps) {
               activateViews={library.edit}
               views={library.library.views}
               onLoaded={onListLoaded}
-              onUnconfirmed={reportUnconfirmed}
+              onQueueError={reportQueueError}
               depth={route.depth ?? 0}
               archive={archive}
             />
@@ -711,7 +723,7 @@ function Shell(props: ShellProps) {
               target={route}
               singleProject={route.project}
               canChangeAgent={(project) => online && canChange(project)}
-              onUnconfirmed={reportUnconfirmed}
+              onQueueError={reportQueueError}
               filters={route.filters ?? ""}
               native={props.native}
               actions={(data, refresh) => (

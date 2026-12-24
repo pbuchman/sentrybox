@@ -1,6 +1,7 @@
+import { ApiRequestError } from "../api/client.js";
 import { TaskDelivery } from "./dotmail-delivery.js";
-import { useActiveMail } from "./dotmail-context.js";
-import { EnqueueMail } from "./dotmail-review.js";
+import { useActiveMail, useDotmail } from "./dotmail-context.js";
+import { EnqueueMail, staleApproval } from "./dotmail-review.js";
 import type { Decision } from "../api/dotmail.js";
 import {
   useEffect,
@@ -87,6 +88,15 @@ function TaskDetails({ task }: { task: AgentTask }) {
   );
 }
 
+export function staleNotification(action: AgentAction, error: unknown) {
+  return (
+    action.action === "enqueue" &&
+    !!action.notifyDjango &&
+    error instanceof ApiRequestError &&
+    (error.status === 409 || error.status === 412)
+  );
+}
+
 interface ControlsProps {
   api: Partial<AgentApi>;
   issueId: number;
@@ -99,7 +109,7 @@ interface ControlsProps {
   readToken?: object;
   /** Lists can replace a row entirely when a conflicting edit is refreshed. */
   onNotification?: (issueId: number) => void;
-  onUnconfirmed?: ((issueId: number) => void) | undefined;
+  onQueueError?: ((issueId: number, stale: boolean) => void) | undefined;
   refresh(): void;
 }
 
@@ -128,15 +138,19 @@ function TaskActions({
   canChange,
   readToken,
   onNotification,
-  onUnconfirmed,
+  onQueueError,
   refresh,
 }: ControlsProps) {
   const mail = useActiveMail();
+  const settings = useDotmail();
   const [sendingMail, setSendingMail] = useState(false);
   const [editing, setEditing] = useState(false);
   const [confirming, setConfirming] = useState(false);
   const [result, setResult] = useState<
-    "idle" | "saving" | "saved" | { unconfirmedAt: object | undefined }
+    | "idle"
+    | "saving"
+    | "saved"
+    | { failedAt: object | undefined; stale: boolean }
   >("idle");
   // A read completed while the write was in flight cannot verify its outcome.
   const latestRead = useRef(readToken);
@@ -156,7 +170,7 @@ function TaskActions({
     !validValidator(validator) ||
     result === "saving" ||
     result === "saved" ||
-    (typeof result === "object" && readToken === result.unconfirmedAt);
+    (typeof result === "object" && readToken === result.failedAt);
   const target = active && { taskId: active.id, revision: active.revision };
 
   async function send(action: AgentAction) {
@@ -169,9 +183,11 @@ function TaskActions({
       setResult("saved");
       if (action.action === "enqueue" && action.notifyDjango)
         onNotification?.(issueId);
-    } catch {
-      setResult({ unconfirmedAt: latestRead.current });
-      onUnconfirmed?.(issueId);
+    } catch (error) {
+      const stale = staleNotification(action, error);
+      setResult({ failedAt: latestRead.current, stale });
+      if (stale) settings?.refresh();
+      onQueueError?.(issueId, stale);
     }
     refresh();
   }
@@ -366,9 +382,11 @@ function TaskActions({
       )}
       {result === "saving" && <div role="status">Saving…</div>}
       {result === "saved" && <div role="status">Queue change confirmed.</div>}
-      {typeof result === "object" && !onUnconfirmed && (
+      {typeof result === "object" && !onQueueError && (
         <div role="alert">
-          Queue change unconfirmed. Check the current task before trying again.
+          {result.stale
+            ? staleApproval
+            : "Queue change unconfirmed. Check the current task before trying again."}
         </div>
       )}
     </section>

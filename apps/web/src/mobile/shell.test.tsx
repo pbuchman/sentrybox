@@ -774,9 +774,10 @@ it("shows owner delivery independently of queue status, checking it again on dem
   expect(screen.queryByRole("button", { name: "Preview email" })).toBeNull();
 });
 
-it("reports an approved Android issue after the list row is replaced, using the preview validator", async () => {
+it.each([200, 409])("Android issue notification %i", async (status) => {
   const root = "/api/operator/dotmail";
   let saved = false;
+  let version = 3;
   const previewId = "x".repeat(43);
   const request = vi.fn<MobileBridge["request"]>(async ({ path }) => {
     const response = (value: object) => ({
@@ -793,7 +794,7 @@ it("reports an approved Android issue after the list row is replaced, using the 
         connected: true,
         canConnect: false,
         setupUrl: "https://sentrybox.intexuraos.cloud/?settings=django",
-        bindingVersion: 3,
+        bindingVersion: version,
         mode: "active",
         notifyByDefault: false,
         reason: null,
@@ -821,6 +822,10 @@ it("reports an approved Android issue after the list row is replaced, using the 
         },
       });
     if (path !== "/api/issues/41/agent") throw new Error();
+    if (status === 409) {
+      version = 4;
+      return { ...response({ error: { code: "conflict" } }), status };
+    }
     saved = true;
     return response({ v: 1, task: { ...task, eventId: "e41" } });
   });
@@ -859,6 +864,17 @@ it("reports an approved Android issue after the list row is replaced, using the 
   fireEvent.click(
     await screen.findByRole("button", { name: "Send to agent and notify" }),
   );
+  if (status === 409) {
+    await screen.findByText(/Gmail connection.*new preview/i);
+    expect(screen.queryByText(/Queue change unconfirmed/)).toBeNull();
+    expect(request.mock.calls.map(([r]) => r.path)).toEqual([
+      root,
+      root + "/preview",
+      "/api/issues/41/agent",
+      root,
+    ]);
+    return;
+  }
   await screen.findByText("Agent · Queued");
   await screen.findByText(/Notification requested for issue #41/);
   const calls = request.mock.calls.map(([r]) => r);

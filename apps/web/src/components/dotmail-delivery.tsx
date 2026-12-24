@@ -6,7 +6,7 @@ import {
   useDotmail,
   type MailOwner,
 } from "./dotmail-context.js";
-import { MailReview, mailProblem } from "./dotmail-review.js";
+import { MailReview, mailProblem, staleApproval } from "./dotmail-review.js";
 
 const labels: Record<Delivery["status"], string> = {
   pending: "Pending",
@@ -43,8 +43,24 @@ interface Props {
   onSending?: (sending: boolean) => void;
 }
 export function TaskDelivery(props: Props) {
-  const owner = useDotmail()?.owner;
+  const settings = useDotmail();
+  const owner = settings?.owner;
+  const [stale, setStale] = useState(false);
   if (!owner) return null;
+  if (stale)
+    return (
+      <div className="dotmail">
+        <div role="alert">{staleApproval}</div>
+        <button
+          className="button sb-quiet"
+          type="button"
+          disabled={settings.busy}
+          onClick={() => setStale(false)}
+        >
+          Check delivery
+        </button>
+      </div>
+    );
   const { task } = props;
   return (
     <DeliveryView
@@ -54,6 +70,10 @@ export function TaskDelivery(props: Props) {
         task.status,
         owner.connection.bindingVersion,
       ].join("-")}
+      onStale={() => {
+        setStale(true);
+        settings.refresh();
+      }}
       owner={owner}
       {...props}
     />
@@ -66,7 +86,8 @@ function DeliveryView({
   validator,
   disabled,
   onSending,
-}: Props & { owner: MailOwner }) {
+  onStale,
+}: Props & { owner: MailOwner; onStale: () => void }) {
   const active = useActiveMail();
   const [delivery, setDelivery] = useState<Delivery | null>();
   const [refresh, setRefresh] = useState(0);
@@ -116,8 +137,12 @@ function DeliveryView({
         ),
       );
     } catch (error) {
+      if (error instanceof DotmailError && [409, 412].includes(error.status)) {
+        onStale();
+        return;
+      }
       setProblem(
-        error instanceof DotmailError && [403, 409, 412].includes(error.status)
+        error instanceof DotmailError && error.status === 403
           ? mailProblem(error)
           : "Notification unconfirmed. Check delivery, Gmail and Dotmail before trying again.",
       );

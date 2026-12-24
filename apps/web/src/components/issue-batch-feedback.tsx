@@ -91,8 +91,9 @@ export function IssueBatchFeedback({
       {progress ? <p aria-live="off">{progress}</p> : null}
       {count("stale") > 0 ? (
         <p>
-          Some issues changed. Review the refreshed issues before selecting them
-          again.
+          {feedback?.notifications
+            ? "Some approvals are out of date. Review the Gmail connection, select only stale items and request a new preview."
+            : "Some issues changed. Review the refreshed issues before selecting them again."}
         </p>
       ) : null}
       {attention.length === 0 ? null : (
@@ -115,7 +116,9 @@ export function IssueBatchFeedback({
                       : target.evidence
                         ? "Email preview unavailable. Task not queued."
                         : "Review the existing task in issue details"
-                    : DETAILS[result]}
+                    : result === "stale" && feedback?.notifications
+                      ? "Review the issue and notification approval"
+                      : DETAILS[result]}
               </li>
             ))}
           </ul>

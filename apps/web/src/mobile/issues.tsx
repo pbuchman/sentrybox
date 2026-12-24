@@ -40,7 +40,7 @@ interface Props {
   activateViews(patch: LibraryPatch): boolean;
   views: NonNullable<LibraryPatch["views"]>;
   onLoaded?(returnTo: MobileRoute): void;
-  onUnconfirmed?(issueId: number): void;
+  onQueueError?(issueId: number, stale: boolean): void;
   depth?: number;
   archive?: readonly string[];
 }
@@ -54,7 +54,7 @@ export function IssuesScreen({
   activateViews,
   views,
   onLoaded,
-  onUnconfirmed,
+  onQueueError,
   depth = 0,
   archive = [],
 }: Props) {
@@ -590,7 +590,7 @@ export function IssuesScreen({
                         ". Check delivery in the agent queue.",
                     )
                   }
-                  onUnconfirmed={onUnconfirmed}
+                  onQueueError={onQueueError}
                   refresh={result.refreshAfterChange}
                 />
               )}

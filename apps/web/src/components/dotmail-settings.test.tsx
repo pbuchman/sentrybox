@@ -278,11 +278,15 @@ it("requires a fresh preview after editing and never repeats a lost enqueue resp
 it("previews each eligible issue, omits unsafe and resolved rows and never silently falls back", async () => {
   history.replaceState(null, "", "/?project=intexuraos&status=all");
   const user = userEvent.setup();
+  let statusReads = 0;
   const reviewed: number[] = [];
   const writes: object[] = [];
   const base = createFixtureApi();
   const client = createApiClient(async (input, init) => {
-    if (!init?.body) return Response.json({ ...owner, notifyByDefault: true });
+    if (!init?.body) {
+      statusReads++;
+      return Response.json({ ...owner, notifyByDefault: true });
+    }
     const body = JSON.parse(String(init.body)) as {
       issueId: number;
       eventId: string;
@@ -334,6 +338,8 @@ it("previews each eligible issue, omits unsafe and resolved rows and never silen
   expect(writes).toHaveLength(0);
   await user.click(button("Send to agent and notify"));
   await screen.findByText(/2 confirmed, 2 skipped, 1 stale/);
+  expect(screen.getByText(/Gmail connection.*new preview/i)).toBeTruthy();
+  expect(statusReads).toBe(2);
   expect(writes).toHaveLength(3);
   for (const issue of [41, 43, 45])
     expect(writes).toContainEqual({
@@ -365,9 +371,10 @@ it.each(["unknown", "accepted"] as const)(
         : {}),
     };
     const calls: object[] = [];
+    let last: object = current;
     const client = createApiClient(async (input, init) => {
       if (input === path) return Response.json(owner);
-      if (!init?.body) return Response.json({ v: 1, delivery: current });
+      if (!init?.body) return Response.json({ v: 1, delivery: last });
       calls.push({
         input,
         body: JSON.parse(String(init.body)) as object,
@@ -380,18 +387,21 @@ it.each(["unknown", "accepted"] as const)(
           revision: task.revision,
           eventId: task.eventId,
         });
-      return Response.json({
-        v: 1,
-        delivery: {
-          ...current,
-          attempt: status === "unknown" ? 3 : 1,
-          bindingVersion: 3,
-          status: "pending",
-          sentAt: null,
-          gmailId: null,
-          reason: null,
-        },
-      });
+      const pending = {
+        ...current,
+        deliveryId:
+          status === "unknown"
+            ? current.deliveryId
+            : "7077909f-f8af-4996-ab91-d132c9708dd3",
+        attempt: status === "unknown" ? 3 : 1,
+        bindingVersion: 3,
+        status: "pending",
+        sentAt: null,
+        gmailId: null,
+        reason: null,
+      };
+      last = { ...pending, status: "rejected", reason: "refused" };
+      return Response.json({ v: 1, delivery: pending });
     }, "google");
     render(
       <App
@@ -430,6 +440,17 @@ it.each(["unknown", "accepted"] as const)(
         validator: groupValidator,
       },
     ]);
+    // The latest record now hides either an unknown attempt on this delivery
+    // or an accepted email under the previous binding.
+    await user.click(button("Check delivery"));
+    await screen.findByText("Action required");
+    await user.click(button("Preview email"));
+    await screen.findByRole("button", { name: "Confirm notification" });
+    expect(button("Confirm notification").disabled).toBe(true);
+    expect(
+      screen.getByLabelText<HTMLInputElement>(/I checked.*duplicate/).checked,
+    ).toBe(false);
+    expect(calls).toHaveLength(3);
   },
 );
 
@@ -522,4 +543,140 @@ it("hides old owner data during verification of a new session with the same disp
     next.resolve(Response.json({ v: 1, available: false })),
   );
   expect(screen.queryByText(owner.recipient)).toBeNull();
+});
+
+it.each([409, 412])(
+  "refreshes the binding after a stale enqueue approval (%i) and waits for a new preview",
+  async (status) => {
+    history.replaceState(null, "", "/?project=intexuraos&issue=41");
+    const user = userEvent.setup();
+    const versions: number[] = [];
+    let reads = 0;
+    let submissions = 0;
+    render(
+      consoleApp(async (input, init) => {
+        if (input === path)
+          return Response.json({
+            ...owner,
+            notifyByDefault: true,
+            bindingVersion: 3 + reads++,
+          });
+        if (input === path + "/preview") {
+          const body = JSON.parse(String(init?.body)) as {
+            bindingVersion: number;
+            eventId: string;
+          };
+          versions.push(body.bindingVersion);
+          return preview({ issueId: 41, eventId: body.eventId });
+        }
+        submissions++;
+        return Response.json(
+          { error: { code: status === 409 ? "conflict" : "stale_issue" } },
+          { status },
+        );
+      }),
+    );
+    await waitFor(() => expect(button("Preview email").disabled).toBe(false));
+    await user.click(button("Preview email"));
+    await user.click(
+      await screen.findByRole("button", { name: "Send to agent and notify" }),
+    );
+    await screen.findByText(/Gmail connection.*new preview/i);
+    expect(screen.queryByText(/Queue change unconfirmed/)).toBeNull();
+    expect(reads).toBe(2);
+    expect(versions).toEqual([3]);
+    await waitFor(() => expect(button("Preview email").disabled).toBe(false));
+    await user.click(button("Preview email"));
+    await screen.findByRole("button", { name: "Send to agent and notify" });
+    expect(versions).toEqual([3, 4]);
+    expect(submissions).toBe(1);
+  },
+);
+
+it("refreshes the binding after a stale approval for an existing task without resubmitting", async () => {
+  history.replaceState(null, "", "/?project=intexuraos&issue=41");
+  const user = userEvent.setup();
+  const base = createFixtureApi();
+  const { groupValidator } = await base.getOperatorIssue(41);
+  const task = await base.changeAgentTask!(41, groupValidator, {
+    action: "enqueue",
+    eventId: "fixture-41-1",
+  });
+  let reads = 0;
+  let submissions = 0;
+  const versions: number[] = [];
+  const client = createApiClient(async (input, init) => {
+    if (input === path)
+      return Response.json({ ...owner, bindingVersion: 3 + reads++ });
+    if (!init?.body) return Response.json({ v: 1, delivery: null });
+    if (input === path + "/preview") {
+      versions.push(
+        (JSON.parse(String(init.body)) as { bindingVersion: number })
+          .bindingVersion,
+      );
+      return preview({
+        issueId: 41,
+        eventId: task.eventId,
+        taskId: task.id,
+        revision: task.revision,
+      });
+    }
+    submissions++;
+    return Response.json({ error: { code: "conflict" } }, { status: 409 });
+  }, "google");
+  render(
+    <App api={{ ...base, dotmail: client.dotmail! }} logout={async () => {}} />,
+  );
+  await waitFor(() => expect(button("Preview email").disabled).toBe(false));
+  await user.click(button("Preview email"));
+  await user.click(
+    await screen.findByRole("button", { name: "Confirm notification" }),
+  );
+  await screen.findByText(/Gmail connection.*new preview/i);
+  expect(reads).toBe(2);
+  expect(versions).toEqual([3]);
+  await user.click(button("Check delivery"));
+  await user.click(
+    await screen.findByRole("button", { name: "Preview email" }),
+  );
+  await screen.findByRole("button", { name: "Confirm notification" });
+  expect(versions).toEqual([3, 4]);
+  expect(submissions).toBe(1);
+});
+
+it("offers a connection refresh when the binding changed before the first preview", async () => {
+  history.replaceState(null, "", "/?project=intexuraos&issue=41");
+  const user = userEvent.setup();
+  let reads = 0;
+  const versions: number[] = [];
+  render(
+    consoleApp(async (input, init) => {
+      if (input === path)
+        return Response.json({
+          ...owner,
+          notifyByDefault: true,
+          bindingVersion: 3 + reads++,
+        });
+      if (input !== path + "/preview") throw new Error("Unexpected submission");
+      const body = JSON.parse(String(init?.body)) as {
+        bindingVersion: number;
+        eventId: string;
+      };
+      versions.push(body.bindingVersion);
+      if (body.bindingVersion === 3)
+        return Response.json({ error: { code: "conflict" } }, { status: 409 });
+      return preview({ issueId: 41, eventId: body.eventId });
+    }),
+  );
+  await waitFor(() => expect(button("Preview email").disabled).toBe(false));
+  await user.click(button("Preview email"));
+  await user.click(
+    await screen.findByRole("button", { name: "Refresh connection" }),
+  );
+  expect(versions).toEqual([3]);
+  await user.click(
+    await screen.findByRole("button", { name: "Preview email" }),
+  );
+  await screen.findByRole("button", { name: "Send to agent and notify" });
+  expect(versions).toEqual([3, 4]);
 });

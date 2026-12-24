@@ -24,7 +24,8 @@ import {
   type OperatorIssue,
 } from "../api/operator-contract.js";
 import type { AgentAction, AgentTask } from "../api/agent-queue.js";
-import { AgentControls } from "../components/agent-queue.js";
+import { staleApproval } from "../components/dotmail-review.js";
+import { AgentControls, staleNotification } from "../components/agent-queue.js";
 import type { BatchGate } from "../use-batch-gate.js";
 import { returnToIssueList } from "../return-point.js";
 import {
@@ -765,6 +766,9 @@ function VerifiedIssue({
         throw new Error("Unverified receipt.");
       message = "Queue change confirmed.";
       return task;
+    } catch (error) {
+      if (staleNotification(action, error)) message = staleApproval;
+      throw error;
     } finally {
       if (lease.isCurrent()) notify({ message, focusMore: false });
       lease.release();

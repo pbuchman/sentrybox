@@ -1,5 +1,5 @@
 import { BatchMailDialog } from "../components/dotmail-batch.js";
-import { useActiveMail } from "../components/dotmail-context.js";
+import { useActiveMail, useDotmail } from "../components/dotmail-context.js";
 import type { Approvals } from "../components/dotmail-review.js";
 import { validValidator, type OperatorRow } from "../api/operator-contract.js";
 import { useQueueRefresh } from "../use-queue-refresh.js";
@@ -166,6 +166,7 @@ export function IssueList({
     readonly OperatorRow[] | null
   >(null);
   const mail = useActiveMail();
+  const settings = useDotmail();
   const [review, setReview] = useState<{
     rows: readonly OperatorRow[];
     single: boolean;
@@ -569,6 +570,11 @@ export function IssueList({
       const expired = submitted.filter((row) => removed.has(row.id));
       if (expired.length && !expireArchive(expired))
         setArchiveFailure("storage");
+      if (
+        choices?.approvals &&
+        outcomes.some((item) => item.result === "stale")
+      )
+        settings?.refresh();
       setFeedback({ action, outcomes, notifications: !!choices?.approvals });
       focusRequest.current =
         outcomes.find(

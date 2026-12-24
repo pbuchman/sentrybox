@@ -7,7 +7,7 @@ import {
   type Preview,
   type PreviewTarget,
 } from "../api/dotmail.js";
-import type { MailOwner } from "./dotmail-context.js";
+import { useDotmail, type MailOwner } from "./dotmail-context.js";
 import "./dotmail.css";
 
 export interface ReviewItem {
@@ -19,8 +19,11 @@ export interface ReviewItem {
 }
 export type Approvals = ReadonlyMap<number, Decision>;
 type Result =
-  | { issueId: number; problem: string }
+  | { issueId: number; problem: string; stale?: boolean }
   | { issueId: number; preview: Preview; duplicate: boolean; expires: number };
+
+export const staleApproval =
+  "This approval is out of date. Review the issue and Gmail connection, then request a new preview.";
 
 export function mailProblem(error: unknown) {
   if (error instanceof DotmailError) {
@@ -36,8 +39,7 @@ export function mailProblem(error: unknown) {
     }
     if (error.status === 429)
       return "Too many previews. Wait and request a new preview.";
-    if (error.status === 409 || error.status === 412)
-      return "The issue, delivery or connection changed. Refresh and request a new preview.";
+    if (error.status === 409 || error.status === 412) return staleApproval;
     if (error.status === 403) return "Check your account and Gmail connection.";
   }
   return "Could not verify this email. Refresh before trying again.";
@@ -79,10 +81,9 @@ async function reviewItem(
               "Task or delivery changed. Check delivery before a new preview.",
           };
       }
-      duplicate =
-        last?.status === "accepted" ||
-        last?.status === "unknown" ||
-        last?.status === "sending";
+      // Only the latest result is exposed. Even a rejected or held delivery
+      // may hide a previous acceptance or an attempt with unknown outcome.
+      duplicate = last !== null;
     }
     const expires =
       start +
@@ -90,7 +91,13 @@ async function reviewItem(
       Date.parse(preview.notice.previewedAt);
     return { issueId, preview, duplicate, expires };
   } catch (error) {
-    return { issueId, problem: mailProblem(error) };
+    return {
+      issueId,
+      problem: mailProblem(error),
+      stale:
+        error instanceof DotmailError &&
+        (error.status === 412 || error.code === "conflict"),
+    };
   }
 }
 
@@ -168,6 +175,7 @@ export function MailReview({
   onConfirm: (decisions: Approvals) => void;
   existing?: boolean;
 }) {
+  const settings = useDotmail();
   const [results, setResults] = useState<Result[]>([]);
   const [expired, setExpired] = useState(false);
   const [busy, setBusy] = useState(false);
@@ -251,6 +259,16 @@ export function MailReview({
               </div>
             ),
           )}
+          {results.some((result) => "stale" in result && result.stale) && (
+            <button
+              type="button"
+              className="button sb-quiet"
+              disabled={disabled}
+              onClick={settings?.refresh}
+            >
+              Refresh connection
+            </button>
+          )}
           {duplicate && (
             <label>
               <input
@@ -259,7 +277,7 @@ export function MailReview({
                 disabled={disabled}
                 onChange={(event) => setChecked(event.currentTarget.checked)}
               />
-              I checked Gmail and Dotmail. This email may be a duplicate.
+              I checked Gmail and Dotmail. Another email could be a duplicate.
             </label>
           )}
         </>
