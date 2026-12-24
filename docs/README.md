@@ -26,7 +26,7 @@ workflow without connecting an application.
 | `web` | Console, navigation and preferences | [Product](product.md), [operator contract](specification.md#9-operator-ui-and-apis), [testing](testing.md) |
 | `android` | Mobile UI, native client and Preview updates | [Product](product.md), [Android](android.md), [testing](testing.md) |
 | `queue` | Human assignment, exact evidence, claims and skill behavior | [Product](product.md), [queue contract](specification.md#agent-queue), [events skill](../skills/sentrybox-events/SKILL.md), [testing](testing.md) |
-| `operations` | Deployment, administration and recovery | [Operations](operations.md), [standalone](examples/standalone/README.md), [Home Dev runbooks](examples/intexuraos-home-dev/README.md), [architecture](architecture.md) |
+| `operations` | Deployment, executable examples, administration and recovery | [Operations](operations.md), [standalone](examples/standalone/README.md), [Home Dev runbooks](examples/intexuraos-home-dev/README.md), [architecture](architecture.md) |
 | `tooling` | CI, dependencies and contributor workflow | [Development](development.md), [testing](testing.md), [contributing](../CONTRIBUTING.md) |
 | `agents` | Changes to [agent instructions](../AGENTS.md) | [Development](development.md) |
 

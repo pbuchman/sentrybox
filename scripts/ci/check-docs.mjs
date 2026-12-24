@@ -80,21 +80,23 @@ function links(text, errors, file) {
   const targets = [];
   const definitions = new Map();
   const key = (s) => s.trim().replace(/\s+/g, " ").toLowerCase();
-  const remaining = source
-    .replace(
-      /^ {0,3}\[([^\]\n]+)\]:\s*(?:<([^>\n]+)>|(\S+)).*$/gm,
-      (_, label, wrapped, plain) => {
-        definitions.set(key(label), wrapped ?? plain);
-        return "";
-      },
-    )
-    .replace(
+  let remaining = source.replace(
+    /^ {0,3}\[([^\]\n]+)\]:\s*(?:<([^>\n]+)>|(\S+)).*$/gm,
+    (_, label, wrapped, plain) => {
+      definitions.set(key(label), wrapped ?? plain);
+      return "";
+    },
+  );
+  // A linked image has two destinations. Strip the inner image first.
+  for (let pass = 0; pass < 2; pass++) {
+    remaining = remaining.replace(
       /(?<!\\)\[[^\[\]\n]*(?:\n(?![ \t]*\n)[^\[\]\n]*)*\]\(\s*(?:<([^>\n]+)>|((?:[^\s()]|\([^\s()]*\))+))(?:\s+[^)]*)?\)/g,
       (_, wrapped, plain) => {
         targets.push(wrapped ?? plain);
-        return "";
+        return "label";
       },
     );
+  }
   for (const [, label, ref] of remaining.matchAll(
     /(?<!\\)\[([^\[\]\n]+(?:\n(?![ \t]*\n)[^\[\]\n]*)*)\](?:\[([^\]\n]*)\])?/g,
   )) {
@@ -121,7 +123,7 @@ function anchors(text) {
       .replace(/!?\[([^\]]*)\]\([^)]*\)/g, "$1")
       .replace(/<[^>]*>/g, "")
       .replace(/&(?:amp|lt|gt|quot|apos);/gi, "")
-      .replace(/(__|_)(.+?)\1/g, "$2")
+      .replace(/(?<!\w)(__|_)(.+?)\1(?!\w)/g, "$2")
       .toLowerCase()
       .trim()
       .replace(/[^\p{L}\p{M}\p{N}\p{Pc}\s-]/gu, "")
@@ -189,6 +191,8 @@ const areas = {
 
 function affected(file) {
   if (file === "AGENTS.md") return ["agents"];
+  if (file.startsWith("docs/examples/") && !file.endsWith(".md"))
+    return ["operations"];
   if (
     file === skill ||
     file.startsWith("docs/") ||
@@ -209,7 +213,9 @@ function affected(file) {
     area = "android";
   if (/^(?:deploy\/|scripts\/admin\/|Dockerfile$)/.test(file))
     area = "operations";
-  return /agent[-_]?queue/i.test(file) ? [area, "queue"] : [area];
+  return /agent[-_]?(?:queue|tasks?|flow|routes)/i.test(file)
+    ? [area, "queue"]
+    : [area];
 }
 
 function explanations(body) {
@@ -222,16 +228,11 @@ function explanations(body) {
     .replace(/\n[ \t]+(?=\S)/g, " ")
     .matchAll(/^[-*] `([a-z]+)` — `unchanged` — (.+)$/gm)) {
     const text = reason.trim();
-    if (
-      /^(?:todo|tbd|placeholder|n\/a|none|no (?:docs?|impact|changes?)|not applicable|unchanged|documentation (?:is )?(?:unchanged|current))\b/i.test(
-        text,
-      )
-    )
-      continue;
+    if (/^(?:todo|tbd|placeholder|n\/a|not applicable)\b/i.test(text)) continue;
     const detail = text.toLowerCase().match(/[a-z][a-z-]+/g) ?? [];
     const specific = detail.filter(
       (word) =>
-        !/^(?:the|are|there|will|for|this|only|our|any|all|has|is|it|required|needed|necessary|no|not|does|because|therefore|none|update[sd]?|current|docs?|documentation|changes?|impact|affects?|unchanged|behavior|existing|modified|remains?)$/.test(
+        !/^(?:the|are|there|will|for|this|only|our|any|all|has|is|it|required|needed|necessary|no|not|does|because|therefore|none|update[sd]?|current|docs?|documentation|changes?|impact|affects?|unchanged|behavior|existing|modified|remains?|still|accurately|reflects?|implementation|valid|correct|applicable|up-to-date)$/.test(
           word,
         ),
     );

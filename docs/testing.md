@@ -63,6 +63,7 @@ normal mask and real credential permissions intact.
   Exercise account changes and failed saves.
 - **An assignment changes.** Follow the chosen occurrence through the
   [server](../apps/server/src/api/agent-queue.test.ts), [web console](../apps/web/src/components/agent-queue.test.tsx),
+  [mobile shell](../apps/web/src/mobile/shell.test.tsx),
   [Android routes](../apps/mobile/android/app/src/test/java/com/sentrybox/mobile/AgentRoutesTest.kt)
   and [skill](../test/skills/test_sentrybox_queue.py). Check global discovery
   of an unmapped project, refusal to write, expired evidence, competing

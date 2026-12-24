@@ -52,6 +52,8 @@ test("wrapped Markdown labels preserve both inline and reference targets", () =>
 
 test("local links, reference images and fragments resolve against tracked paths", () => {
   const text = [
+    "## `SENTRYBOX_DEV_TOKEN_FILE`",
+    "[token](#sentrybox_dev_token_file)",
     "## Local heading",
     "## Local heading",
     "[first](#local-heading) [second](#local-heading-1)",
@@ -79,6 +81,10 @@ test("local links, reference images and fragments resolve against tracked paths"
       "\n[other](#local-heading-2) [link](docs/old.md) [text][unknown] [site](https://github.com/pbuchman/sentrybox/blob/main/docs/old.md)",
   });
   assert.equal(broken.length, 6);
+  assert.match(
+    check({ "README.md": "[![logo](AGENTS.md)](missing.md)" }).join(),
+    /missing tracked target missing.md/,
+  );
   assert.match(broken.join(), /missing heading/);
   assert.match(broken.join(), /undefined reference/);
 });
@@ -94,6 +100,13 @@ test("each area needs relevant docs or a scoped explanation", () => {
     "docs/decisions.md",
   );
   assert.deepEqual(impact(mixed, reason), []);
+  assert.deepEqual(
+    impact(
+      mixed,
+      "## Documentation impact\n- `server` — `unchanged` — No changes to response ordering or pagination because the query now reuses the same in-memory sort.",
+    ),
+    [],
+  );
   assert.match(impact(mixed, "").join(), /^server:/);
   for (const body of [
     reason.replace("server", "web"),
@@ -110,6 +123,7 @@ test("each area needs relevant docs or a scoped explanation", () => {
     "Documentation is current",
     "This change does not affect the documentation.",
     "N/A",
+    "The documentation still accurately reflects the implementation.",
   ]) {
     assert.equal(
       impact(
@@ -137,7 +151,19 @@ test("path mapping accounts for shared clients, server queue and unclassified to
     ["apps/web/src/mobile/shell.tsx", ["android"]],
     ["apps/web/src/components/agent-queue.tsx", ["web", "queue"]],
     ["apps/server/src/api/agent-queue.ts", ["server", "queue"]],
+    ["apps/server/src/storage/agent-task-lifecycle.ts", ["server", "queue"]],
+    [
+      "apps/server/src/storage/migrations/014_agent_tasks.sql",
+      ["server", "queue"],
+    ],
+    ["apps/server/src/push/queue.ts", ["server"]],
+    ["apps/web/src/routes/agent-flow.test.tsx", ["web", "queue"]],
+    [
+      "apps/mobile/android/app/src/test/AgentRoutesTest.kt",
+      ["android", "queue"],
+    ],
     ["skills/sentrybox-events/scripts/events.py", ["queue"]],
+    ["docs/examples/standalone/send-error.py", ["operations"]],
     ["deploy/standalone/config.ts", ["operations"]],
     ["scripts/admin/example.mjs", ["operations"]],
     ["scripts/updates/publish.mjs", ["android"]],

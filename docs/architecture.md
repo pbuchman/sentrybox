@@ -13,9 +13,11 @@ Keep those boundaries intact even where listeners share route implementations.
 ```mermaid
 flowchart LR
   SDK --> Gate[Public ingest and key checks]
-  Gate --> Protocol[Parse, normalize and redact]
-  Protocol --> Domain[Fingerprint and lifecycle]
-  Domain --> DB[(SQLite transaction)]
+  Gate --> Parsed[Parsed event input]
+  Parsed --> Projection[Normalize and redact]
+  Parsed --> Base[Base fingerprint for admitted events]
+  Projection --> DB[(SQLite transaction)]
+  Base --> DB
   DB --> Outbox[Signed webhook dispatcher]
   DB --> Push[Android alert dispatcher]
   DB --> Reads[Operator and scoped reads]
@@ -25,10 +27,11 @@ flowchart LR
   environment validation and admission. [Protocol](../packages/protocol/src)
   owns decompression, item framing, field limits and redaction. Investigate a
   parsing failure here before changing the stored model.
-- [Domain](../packages/domain/src) computes the fingerprint and decides how an
-  occurrence affects issue status, generation and delivery. The
-  [issue repository](../apps/server/src/storage/issue-repository.ts) applies these
-  rules to current state inside the write transaction. A retained retry takes the
+- [Domain](../packages/domain/src) computes the base fingerprint from the
+  parsed event input. The redacted projection is a separate input to storage.
+  Inside the write transaction the [issue repository](../apps/server/src/storage/issue-repository.ts)
+  scopes the fingerprint to the verified environment and applies lifecycle
+  rules to current state for new occurrences. A retained retry takes the
   duplicate path. Transitions record outbox and mobile alert rows atomically.
 - [Webhooks](../apps/server/src/webhooks) and [push](../apps/server/src/push)
   deliver outside the ingest transaction. The optional [migration forwarder](specification.md#migration-shadow-forwarding)
