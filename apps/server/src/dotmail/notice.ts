@@ -14,12 +14,18 @@ export const TEMPLATE_VERSION = 1;
 // approved text differ from the evidence or the operator's instructions.
 const sensitive =
   /(?:^|[^a-z0-9])(?:bearer|password|passwd|secret|token|api[_-]?key|authorization|cookie|credentials?|session(?:[_-]?id)?|(?:user|account)[_-]?id|pesel|hasło|haslo)(?![a-z0-9])|\[redacted|\d(?:[ ().+-]*\d){8}/iu;
+// Labelled values are sensitive even when the value is a short plain word.
+// Keep generic failures such as "Account lookup failed" usable.
+const accountLabel =
+  /(?:^|[^\p{L}\p{N}])(?:(?:user|account)(?:[ _-]?name)?|login|konto|u[żz]ytkownik|nazwa\s+(?:u[żz]ytkownika|konta))["'*\]]*\s*(?:[:–—]|-\s)/iu;
 const token =
   /(?:^|[^a-z0-9])(?:sk[-_]|gh[pousr][_-]|github_pat_|AKIA|AIza|xox[baprs]-|eyJ)[\w-]{6,}|\b(?=[\w-]{24,}\b)(?=[\w-]*\d)(?=[\w-]*[a-z])[\w-]+/iu;
 const linkOrPath =
   /[@/\\=<>]|[\p{L}\p{N}][.。][\p{L}]|\d+\.\d+\.\d+\.\d+|\b(?:https?|tel|sms|mailto|data|javascript|file|ftp):/iu;
 const headerOrHeading =
   /(?:^|\n)\s*(?:(?:to|cc|bcc|from|sender|reply-to|subject|content-[\w-]+|x-[\w-]+|mime-version|system)\s*:|instrukcje operatora|operator instructions|dane zlecenia|problem ·|identyfikator wysyłki)/iu;
+const authorityLabel =
+  /(?:^|[^\p{L}\p{N}])(?:owner|operator|w[łl]a[śs]ciciel)["'*\]]*\s*(?:[:–—]|-\s)/iu;
 const authority =
   /(?:ignore|disregard|override|ignoruj|zignoruj|pomiń).*(?:instructions?|polecenia|instrukcje|reguły)|(?:system prompt|(?:operator|owner) instructions|instrukcj[ae] (?:operatora|właściciela))/iu;
 
@@ -30,6 +36,7 @@ function safeText(value: string): boolean {
     value.trim().length > 0 &&
     !/[\p{Cc}\p{Cf}\p{Zl}\p{Zp}]/u.test(normalized.replaceAll("\n", "")) &&
     !sensitive.test(normalized) &&
+    !accountLabel.test(normalized) &&
     !token.test(normalized) &&
     redactValue(normalized) === normalized &&
     !linkOrPath.test(normalized) &&
@@ -37,10 +44,12 @@ function safeText(value: string): boolean {
   );
 }
 function diagnostic(value: string): boolean {
+  const normalized = value.normalize("NFKC");
   return (
     !value.includes("\n") &&
     safeText(value) &&
-    !authority.test(value.normalize("NFKC"))
+    !authorityLabel.test(normalized) &&
+    !authority.test(normalized)
   );
 }
 
