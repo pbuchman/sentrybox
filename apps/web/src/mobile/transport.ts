@@ -2,6 +2,9 @@ export interface MobileProfile {
   readonly accountKey: string;
   readonly expiresAt: string;
   readonly email: string;
+  readonly instanceHost?: string;
+  readonly versionName?: string;
+  readonly versionCode?: number;
 }
 export interface MobileReply {
   status: number;

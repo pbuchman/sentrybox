@@ -15,6 +15,8 @@ import { createApiClient } from "../api/client.js";
 import type { ProjectCatalogue } from "../api/project-contract.js";
 import { createScenario } from "../../test/mobile-ux/scenarios.js";
 import { MobileShell } from "./shell.js";
+import { validView } from "../preferences.js";
+import { readAndroidArchive, saveAndroidArchive } from "../local-archive.js";
 import { readScope, writeScope } from "./scope.js";
 
 afterEach(() => {
@@ -58,8 +60,7 @@ function showShell(
   return { account, back: () => act(() => goBack?.()) };
 }
 
-function openMenuScreen(name: string) {
-  fireEvent.click(screen.getByRole("button", { name: "Open menu" }));
+function openTab(name: string) {
   fireEvent.click(screen.getByRole("button", { name }));
 }
 
@@ -81,29 +82,22 @@ it("shows the single project name only in the scope control", async () => {
   ]);
 });
 
-it("menu_and_scope_have_distinct_destinations", async () => {
+it("tabs_and_scope_have_distinct_destinations", async () => {
   const { back } = showShell();
   const scope = await screen.findByRole("button", {
     name: "IntexuraOS Backend",
   });
-  const menu = screen.getByRole("button", { name: "Open menu" });
-  fireEvent.click(menu);
-  expect(screen.queryByRole("searchbox")).toBeNull();
-  const projects = screen.getByRole("button", { name: "Projects" });
-  fireEvent.click(projects);
-  expect(screen.getByRole("dialog", { name: "Projects" })).toBeTruthy();
-  back();
-  expect(document.activeElement).toBe(
-    screen.getByRole("button", { name: "Projects" }),
-  );
-  back();
-  expect(document.activeElement).toBe(menu);
-
+  const nav = screen.getByRole("navigation", { name: "Screens" });
+  expect(within(nav).getAllByRole("button")).toHaveLength(4);
+  expect(
+    within(nav).getByRole("button", { name: "Dashboard", current: "page" }),
+  ).toBeTruthy();
+  expect(screen.queryByRole("button", { name: "Back" })).toBeNull();
   fireEvent.click(scope);
-  const picker = screen.getByRole("dialog", { name: "Projects" });
+  const picker = screen.getByRole("dialog", { name: "Select projects" });
   expect(within(picker).queryByRole("navigation")).toBeNull();
   expect(document.activeElement).toBe(
-    within(picker).getByRole("heading", { name: "Projects" }),
+    within(picker).getByRole("heading", { name: "Select projects" }),
   );
   back();
   expect(document.activeElement).toBe(scope);
@@ -127,8 +121,6 @@ it("back_discards_set_and_restores_trigger", async () => {
 
 it("takes the selection from the Issues route and closes the whole dialog with X", async () => {
   const { account, back } = showShell();
-  const menu = screen.getByRole("button", { name: "Open menu" });
-  fireEvent.click(menu);
   fireEvent.click(screen.getByRole("button", { name: "Views" }));
   fireEvent.click(
     await screen.findByRole("button", { name: /^Explicit project/u }),
@@ -138,7 +130,9 @@ it("takes the selection from the Issues route and closes the whole dialog with X
     name: "Librus Calendar PROD",
   });
   fireEvent.click(trigger);
-  const picker = within(screen.getByRole("dialog", { name: "Projects" }));
+  const picker = within(
+    screen.getByRole("dialog", { name: "Select projects" }),
+  );
   expect(
     picker
       .getByRole("button", { name: "Librus Calendar PROD" })
@@ -155,20 +149,12 @@ it("takes the selection from the Issues route and closes the whole dialog with X
 
   expect(screen.queryByRole("button", { name: "Open menu" })).toBeNull();
   back();
-  expect(screen.getByRole("heading", { name: "Views" })).toBeTruthy();
-  const viewsMenu = screen.getByRole("button", { name: "Open menu" });
-  fireEvent.click(viewsMenu);
-  fireEvent.click(screen.getByRole("button", { name: "Projects" }));
-  fireEvent(
-    screen.getByRole("dialog", { name: "Projects" }),
-    new Event("cancel", { cancelable: true }),
-  );
-  expect(document.activeElement).toBe(
-    screen.getByRole("button", { name: "Projects" }),
-  );
-  fireEvent.click(screen.getByRole("button", { name: "Projects" }));
-  fireEvent.click(screen.getByRole("button", { name: "Close projects" }));
-  expect(document.activeElement).toBe(viewsMenu);
+  expect(screen.getByRole("heading", { name: "Saved views" })).toBeTruthy();
+  openTab("Dashboard");
+  const control = screen.getByRole("button", { name: "IntexuraOS Backend" });
+  fireEvent.click(control);
+  fireEvent.click(screen.getByRole("button", { name: "Close" }));
+  expect(document.activeElement).toBe(control);
   expect(screen.queryByRole("dialog")).toBeNull();
 });
 
@@ -181,7 +167,7 @@ it("recovers a removed project from the dashboard action", async () => {
     }),
   );
   fireEvent.click(
-    within(screen.getByRole("dialog", { name: "Projects" })).getByRole(
+    within(screen.getByRole("dialog", { name: "Select projects" })).getByRole(
       "button",
       { name: "Librus Calendar PROD" },
     ),
@@ -216,7 +202,9 @@ it.each(["projects", "library"] as const)(
     fireEvent.click(
       await screen.findByRole("button", { name: "IntexuraOS Backend" }),
     );
-    const picker = within(screen.getByRole("dialog", { name: "Projects" }));
+    const picker = within(
+      screen.getByRole("dialog", { name: "Select projects" }),
+    );
     const button = picker.getByRole<HTMLButtonElement>("button", {
       name: "Refresh projects and views",
     });
@@ -228,7 +216,7 @@ it.each(["projects", "library"] as const)(
     const libraryCalls = library.mock.calls.length;
     const search = picker.getByRole<HTMLInputElement>("searchbox");
     fireEvent.change(search, { target: { value: "IntexuraOS" } });
-    const scroll = search.closest<HTMLDivElement>(".sb-drawer-scroll")!;
+    const scroll = search.closest<HTMLDivElement>(".sb-sheet-body")!;
     scroll.scrollTop = 300;
 
     fireEvent.click(button);
@@ -278,7 +266,9 @@ it("can retry an unavailable initial catalogue from the picker", async () => {
   fireEvent.click(
     await screen.findByRole("button", { name: "Choose projects" }),
   );
-  const picker = within(screen.getByRole("dialog", { name: "Projects" }));
+  const picker = within(
+    screen.getByRole("dialog", { name: "Select projects" }),
+  );
   expect(picker.getByRole("alert").textContent).toContain("Projects");
   const button = picker.getByRole<HTMLButtonElement>("button", {
     name: "Refresh projects and views",
@@ -330,7 +320,7 @@ it("opens Dot integration settings through the native browser without passing a 
     native.openDotmailSettings = open;
     api.dotmail = createApiClient(get, "google").dotmail!;
   });
-  openMenuScreen("Account and settings");
+  openTab("Settings");
   fireEvent.click(await screen.findByText("Dot integration"));
   fireEvent.click(await screen.findByRole("button", { name: "Connect Gmail" }));
   expect(open).toHaveBeenCalledExactlyOnceWith();
@@ -351,7 +341,7 @@ async function dotShell(single = false) {
       lastSet: [],
     });
   });
-  openMenuScreen("Issues");
+  openTab("Issues");
   await screen.findByText("#41");
   return { ...shell, api, mail, assign };
 }
@@ -395,7 +385,7 @@ it.each([false, true])(
       }),
     ).toBeTruthy();
     fireEvent.click(screen.getByRole("button", { name: "Yes" }));
-    await card(id).findByText("Dot · Assigned");
+    await card(id).findByText("Assigned to Dot");
     expect(assign).toHaveBeenCalledExactlyOnceWith(
       id,
       expect.stringMatching(/^"[\w-]{43}"$/u),
@@ -421,10 +411,14 @@ it.each([false, true])(
 it("uses the chosen detail occurrence and discards old instructions before showing a new address", async () => {
   const { mail, assign, api } = await dotShell();
   fireEvent.click(card(41).getByRole("button", { name: /TypeError/u }));
+  expect(screen.queryByRole("navigation", { name: "Screens" })).toBeNull();
+  fireEvent.click(
+    await screen.findByRole("button", { name: /View timeline/u }),
+  );
   fireEvent.click(
     await screen.findByRole("button", { name: /Event ID: fixture-41-1$/u }),
   );
-  await screen.findByRole("button", { name: /Selected.*fixture-41-1$/u });
+  await screen.findByText("fixture-41-1", { selector: ".sb-event-meta code" });
   fireEvent.click(await screen.findByRole("button", assignButton));
   fireEvent.change(screen.getByLabelText(/Instructions.*optional/u), {
     target: { value: "Trace the retry" },
@@ -449,11 +443,11 @@ it("uses the chosen detail occurrence and discards old instructions before showi
   await act(async () => window.dispatchEvent(new Event("focus")));
   expect(screen.queryByText("Trace the retry")).toBeNull();
   await act(async () => paused.resolve());
-  await screen.findByText("Dot · Assigned");
+  await screen.findByText("Assigned to Dot");
   expect(screen.queryByText("Instructions for Dot")).toBeNull();
   await mail.update(4, "disconnect");
   await act(async () => window.dispatchEvent(new Event("focus")));
-  expect(screen.queryByText("Dot · Assigned")).toBeNull();
+  expect(screen.queryByText("Assigned to Dot")).toBeNull();
   expect(screen.queryByRole("button", assignButton)).toBeNull();
 });
 
@@ -483,7 +477,7 @@ it("recovers an unavailable first owner read upon entering settings", async () =
     context.api.dotmail = api.dotmail!;
   });
   await screen.findByRole("region", { name: "Event trend" });
-  openMenuScreen("Account and settings");
+  openTab("Settings");
   fireEvent.click(await screen.findByText("Dot integration"));
   expect(
     await screen.findByRole("button", { name: "Connect Gmail" }),
@@ -495,7 +489,7 @@ it("enables Dot without sending from the first-use mobile fixture", async () => 
   const scenario = createScenario("S7-first", Date.UTC(2026, 11, 23));
   const assign = vi.spyOn(scenario.api.dotmail!, "assignDot");
   render(<MobileShell {...scenario} />);
-  openMenuScreen("Account and settings");
+  openTab("Settings");
   fireEvent.click(await screen.findByText("Dot integration"));
   fireEvent.click(await screen.findByRole("button", { name: "Connect Gmail" }));
   await screen.findByRole("heading", { name: "Gmail connected" });
@@ -520,7 +514,7 @@ it("verifies the project on a WebView without AbortSignal.any", async () => {
   );
   try {
     fireEvent.click(screen.getByRole("button", { name: "Yes" }));
-    await card(45).findByText("Dot · Assigned");
+    await card(45).findByText("Assigned to Dot");
     expect(assign).toHaveBeenCalledTimes(1);
   } finally {
     vi.unstubAllGlobals();
@@ -533,7 +527,7 @@ it("keeps a draft on an unchanged issue refresh and removes all Dot controls on 
     const { mail, assign } = await dotShell();
     await draft(41);
     fireEvent.click(screen.getByRole("button", { name: "Yes" }));
-    await card(41).findByText("Dot · Assigned");
+    await card(41).findByText("Assigned to Dot");
     await draft(45);
     await act(async () => vi.advanceTimersByTimeAsync(30_000));
     await waitFor(() =>
@@ -549,7 +543,7 @@ it("keeps a draft on an unchanged issue refresh and removes all Dot controls on 
     await mail.update(3, { recipient: "qa@dotmail.com", enabled: false });
     await act(async () => vi.advanceTimersByTimeAsync(30_000));
     await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
-    expect(screen.queryByText("Dot · Assigned")).toBeNull();
+    expect(screen.queryByText("Assigned to Dot")).toBeNull();
     expect(screen.queryByRole("button", assignButton)).toBeNull();
     expect(assign).toHaveBeenCalledTimes(1);
   } finally {
@@ -586,4 +580,125 @@ it("shows a restored block without offering assignment on Android and hides it o
   await mail.update(3, { recipient: "qa@dotmail.com", enabled: false });
   await act(async () => window.dispatchEvent(new Event("focus")));
   expect(screen.queryByText("Dot · Unavailable")).toBeNull();
+});
+
+it.each([
+  [/open issues All time/iu, "dashboardOpen", "1"],
+  [/^\d+ New$/u, "attention", "created"],
+  [/^\d+ Reopened$/u, "attention", "regressed"],
+  [/^\d+ Events$/u, "activity", "received"],
+] as const)(
+  "keeps the snapshot when changing project and saving %s",
+  async (name, marker, value) => {
+    const scenario = createScenario("V21-list", Date.now());
+    const save = vi.spyOn(scenario.library, "saveLibrary");
+    render(<MobileShell {...scenario} />);
+    fireEvent.click(await screen.findByRole("button", { name }));
+    openTab("All projects");
+    fireEvent.click(
+      within(screen.getByRole("dialog")).getByRole("button", {
+        name: "Librus Calendar PROD",
+      }),
+    );
+    openTab("Save this view");
+    openTab("Save view");
+    await waitFor(() => expect(save).toHaveBeenCalledOnce());
+    const view = save.mock.calls[0]![0].views[0]!;
+    expect(validView(view)).toBe(true);
+    const filters = new URLSearchParams(view.params);
+    expect(filters.get("project")).toBe("A");
+    expect(filters.get(marker)).toBe(value);
+    expect(filters.get("asOf")).toBeTruthy();
+    openTab("Views");
+    expect(await screen.findByText(view.name)).toBeTruthy();
+  },
+);
+
+it("drops a hidden marker after a confirmed resolution and invalidates the dashboard count", async () => {
+  const { account, back } = showShell("V21-list", ({ profile }) =>
+    writeScope(profile.accountKey, {
+      active: { kind: "all" },
+      lastSingle: null,
+      lastSet: [],
+    }),
+  );
+  fireEvent.click(
+    await screen.findByRole("button", { name: /open issues All time/iu }),
+  );
+  await screen.findByText("#319");
+  expect(screen.getByRole("navigation").querySelector("b")?.textContent).toBe(
+    "3",
+  );
+  fireEvent.click(card(319).getByRole("button", { name: /generateTitle/u }));
+  fireEvent.click(await screen.findByRole("button", { name: "Issue actions" }));
+  openTab("Hide on this device");
+  expect(readAndroidArchive(account)).toHaveLength(1);
+  openTab("Mark as Resolved");
+  openTab("Confirm resolve");
+  await waitFor(() => expect(readAndroidArchive(account)).toHaveLength(0));
+  back();
+  back();
+  expect(screen.getByRole("navigation").querySelector("b")).toBeNull();
+  openTab("Settings");
+  expect(await screen.findByText("0 hidden issues")).toBeTruthy();
+  openTab("Issues");
+  expect(await screen.findByText("#318")).toBeTruthy();
+  expect(screen.queryByText("#319")).toBeNull();
+  openTab("Filters");
+  openTab("Resolved");
+  openTab("Apply filters");
+  await screen.findByText("#319");
+  fireEvent.click(card(319).getByRole("button", { name: /generateTitle/u }));
+  fireEvent.click(await screen.findByRole("button", { name: "Issue actions" }));
+  openTab("Reopen");
+  openTab("Confirm reopen");
+  await screen.findByRole("button", { name: "Mark as Resolved" });
+  back();
+  back();
+  openTab("Settings");
+  openTab("Issues");
+  expect(await screen.findByText("#319")).toBeTruthy();
+});
+
+it("prunes an older generation in the loaded list but retains unseen hidden groups", async () => {
+  const scenario = createScenario("V21-list", Date.now());
+  const account = scenario.profile.accountKey;
+  const unseen = "A#122@2020-01-01T00:00:00.000Z/1";
+  const page = await scenario.api.operatorIssues(
+    new URLSearchParams("scope=all&status=unresolved"),
+    new AbortController().signal,
+  );
+  const issue = page.items.find((i) => i.id === 319)!;
+  saveAndroidArchive(account, [
+    unseen,
+    issue.project.slug + "#319@" + issue.createdAt + "/0",
+  ]);
+  render(<MobileShell {...scenario} />);
+  openTab("Issues");
+  await screen.findByText("#319");
+  await waitFor(() => expect(readAndroidArchive(account)).toEqual([unseen]));
+});
+
+it("clears the hidden issue on confirmed resolution even if the occurrence refresh fails", async () => {
+  const scenario = createScenario("V21-list", Date.now());
+  const { accountKey } = scenario.profile;
+  render(<MobileShell {...scenario} />);
+  openTab("Issues");
+  await screen.findByText("#319");
+  fireEvent.click(card(319).getByRole("button", { name: /generateTitle/u }));
+  fireEvent.click(await screen.findByRole("button", { name: "Issue actions" }));
+  openTab("Hide on this device");
+  expect(readAndroidArchive(accountKey)).toHaveLength(1);
+  const retry = vi
+    .spyOn(scenario.api, "getOperatorIssue")
+    .mockRejectedValue(new Error("Unavailable"));
+  openTab("Mark as Resolved");
+  openTab("Confirm resolve");
+  await waitFor(() => expect(retry).toHaveBeenCalled());
+  expect(readAndroidArchive(accountKey)).toEqual([]);
+  expect(
+    screen
+      .getByRole("button", { name: "Hide on this device" })
+      .hasAttribute("disabled"),
+  ).toBe(true);
 });

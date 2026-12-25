@@ -1,12 +1,12 @@
+import { dashboardFilter } from "../issue-query.js";
 import { DotScope } from "./dot.js";
-import { DotmailProvider, useDotmail } from "../components/dotmail-context.js";
-import { DotmailSettings } from "../components/dotmail-settings.js";
-import { RefreshSlot } from "./refresh.js";
+import { DotmailProvider } from "../components/dotmail-context.js";
+import { Views } from "./views.js";
+import { RefreshSlot, WebSlot } from "./refresh.js";
 import { Glyph } from "./glyph.js";
 import {
   useCallback,
   useEffect,
-  useEffectEvent,
   useLayoutEffect,
   useRef,
   useState,
@@ -15,7 +15,7 @@ import {
 import { useProjectCatalogue } from "../use-project-catalogue.js";
 import { useOperatorLibrary } from "../api/use-library.js";
 import { ScopeButton } from "./project-name.js";
-import { scopeParams, type Scope } from "../project-scope.js";
+import { scopeParams, scopeLabel, type Scope } from "../project-scope.js";
 import type { OperatorContext } from "./account.js";
 import {
   archiveKey,
@@ -24,12 +24,12 @@ import {
   saveAndroidArchive,
   type ArchiveIssue,
 } from "../local-archive.js";
-import { SettingTitle } from "./settings-row.js";
+import { Settings } from "./settings.js";
 import { usePreviewUpdates } from "./updates.js";
-import { Notifications, usePendingAlert } from "./notifications.js";
+import { usePendingAlert } from "./notifications.js";
 import { IssueActions } from "./issue-actions.js";
 import { DetailScreen } from "./detail.js";
-import { DashboardScreen } from "./dashboard.js";
+import { DashboardScreen, DashboardSkeleton } from "./dashboard.js";
 import { IssuesScreen } from "./issues.js";
 import { Drawer } from "./drawer.js";
 import {
@@ -43,7 +43,7 @@ import type { MobileRoute, ReturnPoint } from "./navigation.js";
 import type { ProjectEntry } from "../api/project-contract.js";
 
 const home: MobileRoute = { kind: "dashboard" };
-export type Panel = "menu" | "projects" | "menu-projects" | null;
+const tabs = ["dashboard", "issues", "views", "settings"] as const;
 type Theme = "system" | "light" | "dark";
 function themeFor(key: string): Theme {
   try {
@@ -96,12 +96,12 @@ function Shell(props: ShellProps) {
   const [archive, setArchive] = useState(() => readAndroidArchive(account));
   const [theme, setTheme] = useState(() => themeFor(themeKey));
   const [device, setDevice] = useState(() => readScope(account));
-  const [panel, setPanel] = useState<Panel>(null);
+  const [panel, setPanel] = useState(false);
   const [route, setRoute] = useState<MobileRoute>(
     props.resumeDot ? { kind: "settings", expandDot: true } : home,
   );
   const [message, setMessage] = useState("");
-  const [confirmAll, setConfirmAll] = useState(false);
+  const [openCount, setOpenCount] = useState<number>();
   const listPosition = useRef<{
     source: MobileRoute;
     pinned: MobileRoute;
@@ -110,7 +110,7 @@ function Shell(props: ShellProps) {
   const restore = useRef(0);
   const [refreshSlot, setRefreshSlot] = useState<HTMLSpanElement | null>(null);
   const header = useRef<HTMLElement>(null);
-  const menu = useRef<HTMLButtonElement>(null);
+  const [webSlot, setWebSlot] = useState<HTMLSpanElement | null>(null);
   const opener = useRef<HTMLButtonElement | null>(null);
   const catalogue = useProjectCatalogue(api, 0);
   const library = useOperatorLibrary(props.library);
@@ -158,7 +158,22 @@ function Shell(props: ShellProps) {
     closeDrawer();
     trail.current = [];
     restore.current = 0;
-    setRoute({ ...home });
+    setOpenCount(undefined);
+    if (route.kind === "issues") {
+      const params = new URLSearchParams(route.params ?? "status=unresolved");
+      params.delete("scope");
+      params.delete("project");
+      // Saved dashboard shortcuts require the original snapshot boundary.
+      if (!dashboardFilter(params)) params.delete("asOf");
+      scopeParams(scope).forEach((value, key) => params.append(key, value));
+      setRoute({ kind: "issues", params: params.toString() });
+    } else if (route.kind !== "settings") setRoute({ ...home });
+  }
+  function switchTab(kind: (typeof tabs)[number]) {
+    if (kind === route.kind) return;
+    trail.current = [];
+    restore.current = 0;
+    setRoute({ kind });
   }
   function navigate(next: MobileRoute, returnOverride?: MobileRoute) {
     trail.current.push({
@@ -210,12 +225,12 @@ function Shell(props: ShellProps) {
     restore.current = 0;
     setRoute(next);
   }
-  function openPanel(next: "menu" | "projects", trigger: HTMLButtonElement) {
+  function openPanel(trigger: HTMLButtonElement) {
     opener.current = trigger;
-    setPanel(next);
+    setPanel(true);
   }
   function closeDrawer() {
-    setPanel(null);
+    setPanel(false);
   }
   useLayoutEffect(() => {
     const element = header.current;
@@ -241,22 +256,21 @@ function Shell(props: ShellProps) {
     };
   }, []);
   useLayoutEffect(() => {
-    if (panel !== null || !opener.current) return;
-    const trigger = opener.current.isConnected ? opener.current : menu.current;
+    if (panel || !opener.current) return;
+    const trigger = opener.current;
     trigger?.focus();
     opener.current = null;
   }, [panel]);
-  function backPanel() {
-    setPanel(panel === "menu-projects" ? "menu" : null);
-  }
   function back() {
-    const confirmation = document.querySelector("dialog.dot-confirm[open]");
-    if (confirmation) {
-      confirmation.dispatchEvent(new Event("cancel", { cancelable: true }));
+    const dialog =
+      document.querySelector("dialog.dot-confirm[open]") ??
+      document.querySelector("dialog.sb-sheet[open]");
+    if (dialog) {
+      dialog.dispatchEvent(new Event("cancel", { cancelable: true }));
       return;
     }
-    if (panel !== null) {
-      backPanel();
+    if (panel) {
+      closeDrawer();
       return;
     }
     const previous = trail.current.pop();
@@ -308,6 +322,17 @@ function Shell(props: ShellProps) {
     ]
       .filter(Boolean)
       .join(" ") || null;
+  const observeArchive = useCallback(
+    (rows: readonly ArchiveIssue[]) => {
+      if (!archive.length) return;
+      const next = pruneArchive(archive, rows);
+      if (next.length === archive.length) return;
+      if (!saveAndroidArchive(account, next))
+        setMessage("This device could not save the hidden state.");
+      setArchive(next);
+    },
+    [account, archive],
+  );
   function setHidden(row: ArchiveIssue, hidden: boolean) {
     const observed = pruneArchive(archive, [row]);
     const key = archiveKey(row);
@@ -326,39 +351,56 @@ function Shell(props: ShellProps) {
       setMessage("This device could not save the theme.");
     }
   }
+  const sameScope =
+    scope &&
+    ownScope &&
+    scopeParams(scope).toString() === scopeParams(ownScope).toString();
   const content = (
     <div className="sb-mobile sb-shell">
       <header ref={header} className="sb-top">
-        {route.kind !== "dashboard" && (
-          <button
-            type="button"
-            className="sb-quiet sb-back"
-            aria-label="Back"
-            onClick={back}
-          >
-            <Glyph name="back" />
-          </button>
-        )}
-        {route.kind !== "detail" && route.kind !== "issues" && (
-          <button
-            className="sb-quiet sb-menu"
-            ref={menu}
-            type="button"
-            aria-label="Open menu"
-            aria-haspopup="dialog"
-            onClick={(event) => openPanel("menu", event.currentTarget)}
-          >
-            <Glyph name="menu" />
-          </button>
-        )}
-        {route.kind !== "settings" && route.kind !== "views" && (
+        {route.kind === "detail" ? (
+          <>
+            <button
+              type="button"
+              className="sb-quiet sb-icon sb-back"
+              aria-label="Back"
+              onClick={back}
+            >
+              <Glyph name="back" />
+            </button>
+            <div className="sb-detail-title">
+              <b>Issue #{route.issueId}</b>
+              <small>
+                {items.find((item) => item.slug === route.project)?.name ??
+                  route.project}
+              </small>
+            </div>
+            <span ref={setWebSlot} />
+          </>
+        ) : route.kind === "settings" ? (
+          <h1>Settings</h1>
+        ) : route.kind === "views" ? (
+          <>
+            <h1>Saved views</h1>
+            <button
+              type="button"
+              className="sb-new-view"
+              onClick={() => navigate({ kind: "issues", openFilters: true })}
+            >
+              <Glyph name="plus" size={16} />
+              New view
+            </button>
+          </>
+        ) : (
           <ScopeButton
             scope={available ? scope : null}
             items={items}
-            open={(event) => openPanel("projects", event.currentTarget)}
+            open={(event) => openPanel(event.currentTarget)}
           />
         )}
-        <span className="sb-refresh-slot" ref={setRefreshSlot} />
+        {route.kind !== "views" && route.kind !== "settings" && (
+          <span className="sb-refresh-slot" ref={setRefreshSlot} />
+        )}
       </header>
       <main className="sb-screen">
         {route.kind !== "settings" && updates.banner}
@@ -394,188 +436,53 @@ function Shell(props: ShellProps) {
           </div>
         )}
         {route.kind === "settings" ? (
-          <section className="sb-settings">
-            <h1>Settings</h1>
-            <div className="sb-settings-list">
-              <MobileDotSettings expanded={!!route.expandDot} />
-              <Notifications
-                native={props.native}
-                fetch={props.request}
-                online={online}
-                projects={items}
-              />
-              <section className="sb-theme-choice">
-                <SettingTitle icon="theme" title="Theme" />
-                <div role="group" aria-label="Theme">
-                  {(["system", "light", "dark"] as const).map((value) => (
-                    <button
-                      key={value}
-                      type="button"
-                      aria-pressed={theme === value}
-                      onClick={() => saveTheme(value)}
-                    >
-                      {value[0]?.toUpperCase() + value.slice(1)}
-                    </button>
-                  ))}
-                </div>
-              </section>
-              {updates.settings}
-              {props.renderSettings?.(props)}
-              <details
-                onToggle={(event) => {
-                  if (!event.currentTarget.open) setConfirmAll(false);
-                }}
-              >
-                <summary>
-                  <SettingTitle
-                    icon="account"
-                    title="Account"
-                    description={profile.email}
-                  />
-                </summary>
-                <div className="sb-actions">
-                  <button
-                    type="button"
-                    onClick={() => void props.signOut(false)}
-                  >
-                    Sign out
-                  </button>
-                  {confirmAll ? (
-                    <>
-                      <button
-                        type="button"
-                        onClick={() => void props.signOut(true)}
-                      >
-                        Confirm sign out everywhere
-                      </button>
-                      <button
-                        type="button"
-                        className="sb-quiet"
-                        onClick={() => setConfirmAll(false)}
-                      >
-                        Cancel
-                      </button>
-                    </>
-                  ) : (
-                    <button
-                      type="button"
-                      className="sb-quiet"
-                      onClick={() => setConfirmAll(true)}
-                    >
-                      Sign out everywhere
-                    </button>
-                  )}
-                </div>
-              </details>
-            </div>
-          </section>
-        ) : route.kind === "views" ? (
-          <section className="sb-views">
-            <div className="sb-section-heading">
-              <h1>Views</h1>
-              <button
-                type="button"
-                className="sb-quiet sb-icon"
-                aria-label="Refresh views"
-                onClick={() => void library.refresh()}
-              >
-                <Glyph name="refresh" />
-              </button>
-            </div>
-            {library.ready && !library.library.views.length && (
-              <div className="sb-card">
-                <h2>No saved views</h2>
-                <p className="sb-subtle">
-                  Save your filters in Issues to use them here.
-                </p>
-                <button
-                  type="button"
-                  onClick={() => navigate({ kind: "issues" })}
-                >
-                  Open issues
-                </button>
-              </div>
-            )}
-            {library.library.views.map((view) => {
-              const filters = new URLSearchParams(view.params);
-              const scopeText =
-                filters
-                  .getAll("project")
-                  .map(
-                    (slug) => items.find((p) => p.slug === slug)?.name ?? slug,
-                  )
-                  .join(", ") ||
-                (filters.get("scope") === "all"
-                  ? "All projects"
-                  : "Current selection");
-              return (
-                <div className="sb-card sb-view" key={view.name}>
-                  <button
-                    type="button"
-                    className="sb-quiet"
-                    onClick={() =>
-                      navigate({ kind: "issues", params: view.params })
-                    }
-                  >
-                    <Glyph name="views" />
-                    <span>
-                      <strong>{view.name}</strong>
-                      <small>
-                        {[
-                          scopeText,
-                          filters.get("environment"),
-                          filters.get("status") === "unresolved"
-                            ? "Open"
-                            : filters.get("status") === "all"
-                              ? "All statuses"
-                              : filters.get("status"),
-                          filters.get("window") === "all"
-                            ? "All time"
-                            : filters.get("window"),
-                        ]
-                          .filter(Boolean)
-                          .join(" · ")}
-                      </small>
-                    </span>
-                    <Glyph name="next" size={17} />
-                  </button>
-                  <button
-                    type="button"
-                    className="sb-quiet"
-                    aria-label={"Remove view " + view.name}
-                    disabled={!canEditLibrary}
-                    onClick={() => {
-                      if (
-                        window.confirm(
-                          "Remove saved view “" +
-                            view.name +
-                            "” from all devices?",
-                        )
-                      )
-                        library.edit({
-                          views: library.library.views.filter(
-                            (row) => row.name !== view.name,
-                          ),
-                        });
-                    }}
-                  >
-                    <Glyph name="trash" size={18} />
-                  </button>
-                </div>
-              );
+          <Settings
+            context={props}
+            projects={items}
+            updates={updates.settings}
+            extra={props.renderSettings?.(props)}
+            theme={theme}
+            saveTheme={saveTheme}
+            expandDot={!!route.expandDot}
+            openProjects={openPanel}
+            openHidden={() =>
+              navigate({
+                kind: "issues",
+                params: "scope=all&status=archived&window=all",
+              })
+            }
+            scopeLabel={scopeLabel({
+              scope: ownScope,
+              items,
+              owner,
+              reason: null,
             })}
-          </section>
+            hiddenCount={archive.length}
+          />
+        ) : route.kind === "views" ? (
+          <Views
+            library={library}
+            projects={items}
+            canEdit={canEditLibrary}
+            open={(params) =>
+              navigate(params ? { kind: "issues", params } : { kind: "issues" })
+            }
+          />
         ) : catalogue.items === null ? (
           catalogue.unavailable ? (
             <div role="status">
               <p>Projects unavailable.</p>
               <button
                 type="button"
-                onClick={(event) => openPanel("projects", event.currentTarget)}
+                onClick={(event) => openPanel(event.currentTarget)}
               >
                 Choose projects
               </button>
             </div>
+          ) : route.kind === "dashboard" ? (
+            <RefreshSlot value={refreshSlot}>
+              <DashboardSkeleton />
+            </RefreshSlot>
           ) : (
             <p role="status">Checking projects…</p>
           )
@@ -584,7 +491,7 @@ function Shell(props: ShellProps) {
             <p role="alert">The project selection is unavailable.</p>
             <button
               type="button"
-              onClick={(event) => openPanel("projects", event.currentTarget)}
+              onClick={(event) => openPanel(event.currentTarget)}
             >
               Choose projects
             </button>
@@ -592,6 +499,7 @@ function Shell(props: ShellProps) {
         ) : route.kind === "dashboard" ? (
           <RefreshSlot value={refreshSlot}>
             <DashboardScreen
+              onOpenCount={setOpenCount}
               api={api}
               scope={scope}
               projects={items}
@@ -603,6 +511,8 @@ function Shell(props: ShellProps) {
         ) : route.kind === "issues" ? (
           <RefreshSlot value={refreshSlot}>
             <IssuesScreen
+              projectCount={items.length}
+              openFilters={!!route.openFilters}
               api={api}
               params={
                 explicit ??
@@ -615,6 +525,7 @@ function Shell(props: ShellProps) {
               replace={replace}
               activateViews={library.edit}
               views={library.library.views}
+              observeArchive={observeArchive}
               onLoaded={onListLoaded}
               depth={route.depth ?? 0}
               archive={archive}
@@ -631,42 +542,64 @@ function Shell(props: ShellProps) {
           })
         ) : route.kind === "detail" ? (
           <RefreshSlot value={refreshSlot}>
-            <DetailScreen
-              key={JSON.stringify([
-                route.project,
-                route.issueId,
-                route.eventId,
-              ])}
-              api={api}
-              target={route}
-              singleProject={route.project}
-              filters={route.filters ?? ""}
-              native={props.native}
-              actions={(data, refresh) => (
-                <IssueActions
-                  api={api}
-                  data={data}
-                  online={online}
-                  canChange={canChange(data.group.issue.project)}
-                  hidden={archive.includes(archiveKey(data.group.issue))}
-                  archive={(hidden) => setHidden(data.group.issue, hidden)}
-                  refresh={refresh}
-                />
-              )}
-            />
+            <WebSlot value={webSlot}>
+              <DetailScreen
+                observeArchive={observeArchive}
+                openAction={route.openAction}
+                key={JSON.stringify([
+                  route.project,
+                  route.issueId,
+                  route.eventId,
+                ])}
+                api={api}
+                target={route}
+                singleProject={route.project}
+                filters={route.filters ?? ""}
+                native={props.native}
+                actions={(data, refresh, open) => (
+                  <IssueActions
+                    open={open}
+                    api={api}
+                    data={data}
+                    online={online}
+                    canChange={canChange(data.group.issue.project)}
+                    hidden={archive.includes(archiveKey(data.group.issue))}
+                    archive={(hidden) => setHidden(data.group.issue, hidden)}
+                    onStatusRequest={() => setOpenCount(undefined)}
+                    refresh={refresh}
+                  />
+                )}
+              />
+            </WebSlot>
           </RefreshSlot>
         ) : null}
       </main>
-      {panel !== null && (
+      {route.kind !== "detail" && (
+        <nav aria-label="Screens" className="sb-nav">
+          {tabs.map((kind) => (
+            <button
+              type="button"
+              key={kind}
+              aria-current={route.kind === kind ? "page" : undefined}
+              onClick={() => switchTab(kind)}
+            >
+              <span className="sb-tab-icon">
+                <Glyph name={kind} />
+                {kind === "issues" && sameScope && !!openCount && (
+                  <b aria-hidden="true">{openCount > 99 ? "99+" : openCount}</b>
+                )}
+              </span>
+              {kind[0]!.toUpperCase() + kind.slice(1)}
+            </button>
+          ))}
+        </nav>
+      )}
+      {panel && (
         <Drawer
-          panel={panel}
           activeScope={scope}
-          openProjects={() => setPanel("menu-projects")}
-          back={backPanel}
-          currentRoute={route.kind}
           device={device}
           projects={items}
-          email={profile.email}
+
           favourites={library.library.favourites}
           canFavourite={canEditLibrary && !refreshingProjects}
           favourite={(slug) =>
@@ -677,7 +610,6 @@ function Shell(props: ShellProps) {
             })
           }
           place={select}
-          navigate={navigate}
           close={closeDrawer}
           refreshing={refreshingProjects}
           refreshError={refreshProjectsError}
@@ -707,33 +639,5 @@ function Shell(props: ShellProps) {
     >
       {content}
     </DotScope>
-  );
-}
-
-function MobileDotSettings({ expanded }: { expanded: boolean }) {
-  const [open, setOpen] = useState(expanded);
-  const state = useDotmail();
-  const enter = useEffectEvent(() => state?.refresh());
-  useLayoutEffect(() => enter(), []);
-  if (!state?.owner) return null;
-  return (
-    <details
-      open={open}
-      onToggle={(event) => setOpen(event.currentTarget.open)}
-    >
-      <summary>
-        <SettingTitle
-          icon="mail"
-          title="Dot integration"
-          description={
-            !open &&
-            (state.owner.connection.connected
-              ? "Gmail connected"
-              : "Gmail disconnected")
-          }
-        />
-      </summary>
-      <DotmailSettings native />
-    </details>
   );
 }

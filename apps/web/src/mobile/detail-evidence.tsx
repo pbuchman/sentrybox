@@ -1,4 +1,7 @@
 import { Fragment, useState } from "react";
+import { Environment } from "./environment.js";
+import { Glyph } from "./glyph.js";
+import type { HistoryPage } from "../api/operator-contract.js";
 import type { EventDetail } from "../api/client.js";
 
 function shortId(text: string) {
@@ -64,8 +67,11 @@ export function EventMessage({
   const message = event.message && event.message !== title ? event.message : "";
   const distinctTitle =
     event.title !== title && event.title !== event.message ? event.title : "";
-  if (!event.exceptionType && !event.truncated && !message && !distinctTitle)
-    return null;
+  const exception =
+    event.exceptionType === "Error" && event.level === "error"
+      ? null
+      : event.exceptionType;
+  if (!exception && !event.truncated && !message && !distinctTitle) return null;
   const block = messageBlock(message);
   const intro = block?.intro ?? message;
   const long =
@@ -73,7 +79,7 @@ export function EventMessage({
   const excerpt = long ? message.split("\n", 1)[0]!.slice(0, 240) : intro;
   return (
     <section className="sb-card sb-message-card">
-      {event.exceptionType && <b>{event.exceptionType}</b>}
+      {exception && <b>{exception}</b>}
       {event.truncated && (
         <p role="status">This event was truncated at ingestion.</p>
       )}
@@ -112,21 +118,14 @@ function RequestId({ value }: { value: string }) {
   }
   return (
     <div className="sb-request-id">
-      <span>
-        Request ID <code>{shortId(value)}</code>
+      <span role="status">
+        {result === "copied" && "Request ID copied."}
+        {result === "manual" && "Could not copy. Select the full ID below."}
+        <code>{value}</code>
       </span>
       <button type="button" className="sb-quiet" onClick={copy}>
         Copy ID
       </button>
-      <span role="status">
-        {result === "copied" && "Request ID copied."}
-        {result === "manual" && (
-          <>
-            Could not copy. Select the full ID below.
-            <code>{value}</code>
-          </>
-        )}
-      </span>
     </div>
   );
 }
@@ -182,7 +181,7 @@ function FieldGroup({
   );
 }
 
-export function DiagnosticContext({ event }: { event: EventDetail }) {
+function DiagnosticContext({ event }: { event: EventDetail }) {
   const normalized = event.normalized;
   const context = {
     tags: normalized?.tags ?? {},
@@ -190,6 +189,14 @@ export function DiagnosticContext({ event }: { event: EventDetail }) {
     extras: normalized?.payload?.extras ?? {},
     breadcrumbs: normalized?.breadcrumbs ?? [],
   };
+  // Keep the entire tag set in Raw JSON, without repeating header metadata.
+  const tags = Object.fromEntries(
+    Object.entries(context.tags).filter(
+      ([key, value]) =>
+        !(key === "environment" && value === event.environment) &&
+        !(key === "service" && value === event.service),
+    ),
+  );
   const extras = record(context.extras) ? context.extras : {};
   const counts = extras.counts ?? extras.sync_counts;
   const other = Object.fromEntries(
@@ -200,9 +207,10 @@ export function DiagnosticContext({ event }: { event: EventDetail }) {
     ),
   );
   return (
-    <section className="sb-card">
-      <h2>Diagnostic context</h2>
-      {Object.keys(context.tags).length > 0 && <Fields values={context.tags} />}
+    <>
+      {Object.keys(tags).length > 0 && (
+        <FieldGroup label="Tags" values={tags} />
+      )}
       {record(counts) && Object.keys(counts).length > 0 && (
         <FieldGroup label="Counts" values={counts} />
       )}
@@ -216,42 +224,126 @@ export function DiagnosticContext({ event }: { event: EventDetail }) {
         <summary>Raw JSON</summary>
         <pre>{JSON.stringify(context, null, 2)}</pre>
       </details>
-    </section>
+    </>
   );
 }
 
-export function OccurrenceDetails({ event }: { event: EventDetail }) {
+// History is newest first. Only a page touching a known endpoint has an
+// absolute position. A middle page's index is not its retained ordinal.
+function position(history: HistoryPage) {
+  const { selectedId, items, retainedCount } = history;
+  if (!selectedId || history.mode !== "all") return null;
+  const index = items.findIndex((item) => item.id === selectedId);
+  if (index < 0) return null;
+  if (items[0]?.id === history.latestId) return retainedCount - index;
+  if (items.at(-1)?.id === history.firstId) return items.length - index;
+  return null;
+}
+
+export function OccurrenceDetails({
+  event,
+  history,
+  select,
+  busy,
+  timeline,
+}: {
+  event: EventDetail;
+  history: HistoryPage;
+  select(id: string): void;
+  busy: boolean;
+  timeline(): void;
+}) {
+  const ordinal = position(history);
+  const showReceived =
+    Math.abs(Date.parse(event.receivedAt) - Date.parse(event.occurredAt)) >
+    1000;
   return (
-    <section className="sb-card">
-      <h2>Selected occurrence</h2>
-      <dl className="sb-data">
-        <dt>Occurred UTC</dt>
+    <section
+      className="sb-card sb-occurrence"
+      aria-label="Occurrence and context"
+    >
+      <header>
+        <h2>
+          Occurrence
+          {ordinal !== null && " " + ordinal + " of " + history.retainedCount}
+        </h2>
+        {history.latestId === event.eventId && (
+          <span className="sb-latest">Latest</span>
+        )}
+        <div>
+          <button
+            type="button"
+            className="sb-quiet"
+            aria-label="Previous occurrence"
+            disabled={busy || !history.olderId}
+            onClick={() => history.olderId && select(history.olderId)}
+          >
+            <Glyph name="prev" size={18} />
+          </button>
+          <button
+            type="button"
+            className="sb-quiet"
+            aria-label="Next occurrence"
+            disabled={busy || !history.newerId}
+            onClick={() => history.newerId && select(history.newerId)}
+          >
+            <Glyph name="next" size={18} />
+          </button>
+        </div>
+      </header>
+      <dl className="sb-event-meta">
+        <dt>Timestamp (UTC)</dt>
         <dd>
           <time dateTime={event.occurredAt}>
             {event.occurredAt.replace("T", " ")}
           </time>
         </dd>
-        <dt>Received UTC</dt>
+        {showReceived && (
+          <>
+            <dt>Received (UTC)</dt>
+            <dd>
+              <time dateTime={event.receivedAt}>
+                {event.receivedAt.replace("T", " ")}
+              </time>
+            </dd>
+          </>
+        )}
+        <dt>Runtime / Env</dt>
         <dd>
-          <time dateTime={event.receivedAt}>
-            {event.receivedAt.replace("T", " ")}
-          </time>
+          <span data-environment={event.environment.toLowerCase()}>
+            <Environment name={event.environment} />
+          </span>
+        </dd>
+        <dt>Event ID</dt>
+        <dd>
+          <code>{shortId(event.eventId)}</code>
         </dd>
       </dl>
-      {event.requestId && (
-        <RequestId key={event.requestId} value={event.requestId} />
-      )}
+      <button
+        type="button"
+        className="sb-quiet sb-view-timeline"
+        onClick={timeline}
+      >
+        View timeline ({history.retainedCount})<Glyph name="next" size={16} />
+      </button>
       <details>
-        <summary>Identifiers and release</summary>
+        <summary>Identifiers &amp; release</summary>
         <dl className="sb-data">
           <dt>Event ID</dt>
           <dd>{event.eventId}</dd>
           <dt>Release</dt>
           <dd>{event.release ?? "Not reported"}</dd>
           <dt>Request ID</dt>
-          <dd>{event.requestId ?? "Not reported"}</dd>
+          <dd>
+            {event.requestId ? (
+              <RequestId key={event.requestId} value={event.requestId} />
+            ) : (
+              "Not reported"
+            )}
+          </dd>
         </dl>
       </details>
+      <DiagnosticContext event={event} />
     </section>
   );
 }

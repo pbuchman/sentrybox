@@ -253,6 +253,10 @@ class OperatorPlugin : Plugin() {
         verified = epoch to view
         AlertStore(context).pending(profile.getString("accountKey"))
         PushRegistration.sync(context)
+        // Settings describes the installed APK, independent of any available update.
+        profile.put("instanceHost", URI.create(origin).host)
+            .put("versionName", BuildConfig.VERSION_NAME)
+            .put("versionCode", BuildConfig.VERSION_CODE)
         call.resolve(JSObject().put("profile", profile).put("pending", false).put("view", view))
     }
 

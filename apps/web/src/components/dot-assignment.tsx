@@ -16,6 +16,8 @@ export interface DotTarget extends Omit<AssignInput, "id" | "instructions"> {
   validator: string;
 }
 interface Props {
+  assignLabel?: React.ReactNode;
+  assignedLabel?: React.ReactNode;
   target: DotTarget | null;
   detail: DotSummary | DotDetail | null;
   onChange: () => void;
@@ -33,7 +35,9 @@ export function DotAssignment(props: Props) {
     return (
       <>
         {detail.status === "assigned" ? (
-          <span className="dot-assigned">Dot · Assigned</span>
+          <span className="dot-assigned">
+            {props.assignedLabel ?? "Dot · Assigned"}
+          </span>
         ) : (
           <span role="alert" className="dot-unknown">
             {unknown}
@@ -60,6 +64,7 @@ export function DotAssignment(props: Props) {
 }
 
 function Assignment({
+  assignLabel,
   target,
   api,
   verifyProject,
@@ -187,7 +192,7 @@ function Assignment({
           ref={trigger}
           onClick={() => setOpen(true)}
         >
-          Assign to Dot
+          {assignLabel ?? "Assign to Dot"}
         </button>
       )}
       {problem && (

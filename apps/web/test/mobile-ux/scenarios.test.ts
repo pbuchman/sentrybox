@@ -1,5 +1,7 @@
 import { expect, it, vi } from "vitest";
 import { parseDashboard } from "../../src/api/dashboard.js";
+import { operatorParams } from "../../src/issue-query.js";
+import { readAndroidArchive, archiveKey } from "../../src/local-archive.js";
 import { openOccurrence } from "../../src/mobile/targets.js";
 import { readScope } from "../../src/mobile/scope.js";
 import { createScenario, scenarioIds, seedScenario } from "./scenarios.js";
@@ -191,4 +193,121 @@ it("opens a pinned e309 against the current group validator", async () => {
   );
   expect(occurrence.event?.eventId).toBe("e309");
   expect(occurrence.history.latestId).toBe("e309");
+});
+it("seeds the quiet V21 dashboard and saved scopes independently of the host clock", async () => {
+  seedScenario("V21");
+  const { api, profile, library } = createScenario("V21", now);
+  const hidden = await api.getOperatorIssue(317, signal);
+  expect(readAndroidArchive(profile.accountKey)).toEqual([
+    archiveKey(hidden.issue),
+  ]);
+  expect(readScope(profile.accountKey).lastSet).toEqual(["A", "C", "D"]);
+  const saved = await library.loadLibrary();
+  expect(saved.favourites).toEqual(["A"]);
+  expect(saved.views).toHaveLength(2);
+  const scope = new URLSearchParams("scope=all");
+  const board = await api.getDashboard(scope, signal);
+  expect(board.asOf).toBe("2026-12-25T23:52:05.087Z");
+  expect(board.rows).toEqual([
+    {
+      project: "C",
+      environment: "prod",
+      events: 0,
+      previousEvents: 21,
+      created: 0,
+      regressed: 0,
+      open: 3,
+    },
+  ]);
+  for (const [index, count] of [3, 0].entries()) {
+    const page = await api.operatorIssues(
+      operatorParams(new URLSearchParams(saved.views[index]!.params)),
+      signal,
+    );
+    expect(page.items).toHaveLength(count);
+  }
+});
+it.each([
+  ["V21-list", 2],
+  ["V21-history", 128],
+] as const)(
+  "%s keeps inline source tied to the latest occurrence of #319",
+  async (id, count) => {
+    const api = createScenario(id, now).api;
+    const target = { project: "C", issueId: 319 };
+    const current = await openOccurrence(api, target, "", signal);
+    expect(current.history.retainedCount).toBe(count);
+    expect(current.history.newerId).toBeNull();
+    const frames = current.event?.normalized.exception?.frames;
+    expect(frames).toHaveLength(10);
+    expect(frames?.at(-1)).toMatchObject({
+      function: "generateTitle",
+      lineno: 142,
+      context_line: "  throw new Error(message)",
+    });
+    const previous = await openOccurrence(
+      api,
+      { ...target, eventId: current.history.olderId! },
+      "",
+      signal,
+    );
+    expect(
+      previous.event?.normalized.exception?.frames?.at(-1),
+    ).not.toHaveProperty("context_line");
+  },
+);
+it("keeps V21 assignments and resolutions local to one running scenario", async () => {
+  const api = createScenario("V21-list", now).api;
+  const list = async () =>
+    (
+      await api.operatorIssues(
+        new URLSearchParams("scope=all&status=unresolved&window=all"),
+        signal,
+      )
+    ).items;
+  const items = await list();
+  expect(items.map((i) => i.id)).toEqual([317, 319, 318]);
+  expect(items[2]?.dot?.status).toBe("assigned");
+  const { group, event } = await openOccurrence(
+    api,
+    { project: "C", issueId: 319 },
+    "",
+    signal,
+  );
+  const assign = () =>
+    api.dotmail!.assignDot(319, group.groupValidator, {
+      id: "00000000-0000-4000-8000-000000000001",
+      projectId: 3,
+      eventId: event!.eventId,
+      bindingVersion: 1,
+      environment: "prod",
+      instructions: "Test",
+    });
+  await expect(assign()).resolves.toMatchObject({ outcome: "accepted" });
+  await expect(assign()).rejects.toThrow();
+  expect((await list())[1]?.dot).toEqual({
+    id: "00000000-0000-4000-8000-000000000001",
+    status: "assigned",
+  });
+  expect((await api.getOperatorIssue(319, signal)).dot).toMatchObject({
+    instructions: "Test",
+  });
+  expect(await api.mutateIssue("resolve", 319, group.groupValidator)).toBe(
+    "confirmed",
+  );
+  expect(await api.mutateIssue("reopen", 319, group.groupValidator)).toBe(
+    "stale",
+  );
+  expect((await list()).map((i) => i.id)).toEqual([317, 318]);
+  const fresh = await createScenario("V21-list", now).api.getOperatorIssue(
+    319,
+    signal,
+  );
+  expect(fresh.dot).toBeUndefined();
+  expect(fresh.issue.status).toBe("unresolved");
+  const assigned = await createScenario(
+    "V21-assigned",
+    now,
+  ).api.getOperatorIssue(319, signal);
+  expect(assigned.dot?.status).toBe("assigned");
 });

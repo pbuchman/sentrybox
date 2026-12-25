@@ -136,6 +136,13 @@ while the user controls installation. Preserve signing continuity.
 the blanket screen capture restriction. Use synthetic data when sharing
 diagnostic screenshots. See [#114](https://github.com/pbuchman/sentrybox/pull/114).
 
+On 2026-12-25 the owner limited the [mobile redesign](android.md#triage-on-the-phone)
+to existing workflows. Keep common destinations within thumb reach and
+reserve issue detail for the selected evidence. A gesture can expose an
+action without authorizing a status change or an email. When a mockup
+assumes unavailable data or commands, preserve the product contract and
+record the difference in the [visual comparison](testing.md#compare-android-screens).
+
 ### D10 — Preserve one human assignment and its evidence
 
 Superseded by D15 · 2026-12-25

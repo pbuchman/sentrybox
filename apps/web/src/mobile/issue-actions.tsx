@@ -1,3 +1,4 @@
+import { Glyph } from "./glyph.js";
 import { useEffect, useRef, useState } from "react";
 import type { IssueMutationResult, OperatorApi } from "../api/client.js";
 import {
@@ -59,17 +60,21 @@ export function IssueActions({
   api,
   data,
   online,
+  open = true,
   canChange,
   hidden,
   archive,
+  onStatusRequest,
   refresh,
 }: {
   api: Pick<OperatorApi, "mutateIssue" | "getOperatorIssue">;
   data: Occurrence;
   online: boolean;
+  open?: boolean;
   canChange: boolean;
   hidden: boolean;
   archive(hidden: boolean): boolean;
+  onStatusRequest?(): void;
   refresh(): void;
 }) {
   const { group, event } = data;
@@ -93,6 +98,11 @@ export function IssueActions({
     lifetime.current = controller;
     return () => controller.abort();
   }, []);
+  // Do not reopen an old confirmation when the sheet is dismissed.
+  // Keep the submission guard and any recovery state across close/reopen.
+  useEffect(() => {
+    if (!open) setDialog(null);
+  }, [open]);
   async function send() {
     const session = lifetime.current;
     if (!session || checking.current || disabled || !dialog) return;
@@ -107,6 +117,7 @@ export function IssueActions({
     setDialog(null);
     setMessage("");
     try {
+      onStatusRequest?.();
       const result = await changeStatus(
         api,
         dialog.action,
@@ -114,6 +125,21 @@ export function IssueActions({
         session.signal,
       );
       if (session.signal.aborted) return;
+      // A subsequent occurrence read can fail. The status confirmation
+      // already establishes that this exact generation left the open list.
+      if (
+        (result === "confirmed" || result === "verified-after-uncertain") &&
+        dialog.action === "resolve" &&
+        hidden &&
+        !archive(false)
+      ) {
+        setMessage(
+          "Status confirmed. This device could not clear the hidden state.",
+        );
+        setBlocked(group.groupValidator);
+        refresh();
+        return;
+      }
       if (result === "confirmed") {
         setMessage("Status change confirmed.");
         setBlocked(group.groupValidator);
@@ -171,8 +197,12 @@ export function IssueActions({
           ? null
           : group.groupValidator,
       );
+      const clearFailed =
+        hidden && checked.issue.status === "resolved" && !archive(false);
       setMessage(
-        `Current status verified: ${checked.issue.status === "resolved" ? "resolved" : "open"}.`,
+        clearFailed
+          ? "Status verified. This device could not clear the hidden state."
+          : `Current status verified: ${checked.issue.status === "resolved" ? "resolved" : "open"}.`,
       );
       refresh();
     } catch {
@@ -187,12 +217,27 @@ export function IssueActions({
   }
   return (
     <section className="sb-management" aria-label="Issue management">
-      <div className="sb-actions">
+      <div className="sb-action-list">
+        <button
+          type="button"
+          className="sb-quiet"
+          disabled={disabled || !!dialog}
+          onClick={() => {
+            setMessage("");
+            setDialog({ action, validator: group.groupValidator });
+          }}
+        >
+          <Glyph name={action === "resolve" ? "check" : "refresh"} />
+          {action === "resolve" ? "Mark as Resolved" : "Reopen"}
+        </button>
         <button
           type="button"
           className="sb-quiet"
           disabled={
-            busy || !!dialog || (!hidden && issue.status !== "unresolved")
+            busy ||
+            !!dialog ||
+            blocked === group.groupValidator ||
+            (!hidden && issue.status !== "unresolved")
           }
           onClick={() =>
             setMessage(
@@ -204,17 +249,8 @@ export function IssueActions({
             )
           }
         >
+          <Glyph name={hidden ? "refresh" : "hide"} />
           {hidden ? "Restore on this device" : "Hide on this device"}
-        </button>
-        <button
-          type="button"
-          disabled={disabled || !!dialog}
-          onClick={() => {
-            setMessage("");
-            setDialog({ action, validator: group.groupValidator });
-          }}
-        >
-          {action === "resolve" ? "Resolve" : "Reopen"}
         </button>
         {uncertain && (
           <button

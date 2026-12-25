@@ -1,0 +1,101 @@
+.sb-top .sb-new-view {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  justify-content: center;
+  color: var(--sb-accent);
+  background: var(--sb-wash);
+  border: 1px solid var(--sb-control-border);
+  border-radius: 999px;
+  min-height: 36px;
+  position: relative;
+}
+.sb-new-view::after {
+  content: "";
+  position: absolute;
+  inset: -5px 0;
+}
+.sb-views {
+  display: grid;
+  gap: 14px;
+  align-content: start;
+  min-height: calc(100dvh - var(--sb-nav-height) - 86px);
+}
+.sb-views .sb-saved-view {
+  position: relative;
+  min-width: 0;
+  padding: 0;
+}
+.sb-saved-view .sb-view-open {
+  display: block;
+  width: 100%;
+  padding: 8px 15px 15px;
+  border: none;
+  text-align: left;
+}
+.sb-saved-view strong {
+  display: flex;
+  align-items: center;
+  min-height: 44px;
+  margin-right: 44px;
+  font-size: 1rem;
+  letter-spacing: -0.03em;
+}
+.sb-saved-view .sb-icon {
+  position: absolute;
+  top: 8px;
+  right: 6px;
+  width: 44px;
+  height: 44px;
+  border: none;
+  color: var(--sb-subtle);
+}
+.sb-view-tags {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 5px;
+  margin-top: 5px;
+}
+.sb-view-tags span {
+  padding: 4px 7px;
+  border-radius: 999px;
+  font-size: var(--sb-meta);
+  line-height: 1.4;
+  font-weight: 500;
+  background: var(--sb-wash);
+  color: light-dark(#0a584e, var(--sb-accent));
+}
+.sb-views .sb-view-refresh {
+  justify-self: center;
+  font-size: 0.8125rem;
+  color: var(--sb-subtle);
+  border: 0;
+  padding: 0 12px;
+}
+.sb-sheet.sb-view-menu .sb-sheet-head h2 {
+  font-size: var(--sb-section);
+}
+.sb-view-menu .sb-sheet-head small {
+  display: block;
+  color: var(--sb-subtle);
+  font-size: var(--sb-meta);
+  font-weight: 550;
+  letter-spacing: normal;
+  margin-bottom: 4px;
+}
+.sb-view-menu .sb-sheet-body button {
+  display: flex;
+  align-items: center;
+  gap: 16px;
+  width: 100%;
+  min-height: 52px;
+  padding-inline: 8px;
+  border: none;
+  border-radius: 0;
+  font-size: 0.9375rem;
+  font-weight: 525;
+}
+.sb-view-menu .sb-sheet-body .sb-view-delete {
+  border-top: 1px solid var(--sb-rule);
+  color: var(--sb-danger);
+}

@@ -9,6 +9,61 @@ requires an authorized session. The app omits issue deletion, bulk actions,
 provisioning and machine credentials. Screenshots and screen recording are
 allowed. Use synthetic data for shareable captures.
 
+## Triage on the phone
+
+Use the bottom bar for **Dashboard**, **Issues**, **Views** and **Settings**.
+Issue detail keeps the project fixed and uses the space for diagnostics.
+Back returns to the list and its filters when you opened the issue there.
+
+1. **Choose projects.** Tap the project name or count on Dashboard or Issues.
+   In **Single**, tap one project or **All projects** to switch immediately.
+   In **Multiple**, select 2–20 available projects and tap **Apply**.
+   Closing discards the draft selection. Stars update favorites separately.
+   Selecting every current project as a set keeps that list fixed. **All
+   projects** also includes projects added later.
+2. **Read the dashboard.** **Open issues** covers all time, including issues
+   hidden on this device. **New** and **Reopened** show issues still open
+   from the last 24 hours. **Events** and **Event trend** open the matching
+   issues by receipt time, including resolved groups. Each shortcut uses
+   the dashboard snapshot. Expand quiet projects to see those with zero
+   open issues. Check **Environments** for receipt information.
+3. **Narrow the list.** Choose a time range or use **More ranges** for
+   custom UTC bounds. **Filters** offers Open, Resolved, All and Hidden,
+   plus environment, level, service, release and text search. **Reset**
+   prepares the default open list for the current projects and sort order.
+   Tap **Apply filters** to update the list. For all-time open issues, **Include
+   hidden issues** uses the dashboard selection. Removing the chip leaves
+   local hiding intact.
+4. **Inspect an occurrence.** Tap an issue to see **Stack trace** first.
+   **In-app** prioritizes recent application frames. **All** restores SDK
+   order. Expand a frame for available details. Use the occurrence arrows
+   or **View timeline** to compare retained events. Check the UTC timestamp
+   in the table and the full ID under **Identifiers & release**. **Raw JSON**
+   shows retained diagnostic context, including tags and breadcrumbs. The original SDK
+   payload and source files are unavailable.
+5. **Choose an action.** Swipe an open issue right to reveal **Resolve**
+   or left to reveal **Hide**. Tap the shortcut to open **Issue actions**
+   in detail. A swipe alone changes nothing. Confirm resolution or reopening
+   for the entire group. Hiding affects only this device. To undo it, open
+   **Settings → Hidden issues on this device**, select the issue and choose
+   **Issue actions → Restore on this device**. The external link in the
+   header opens the web console. [Assign to Dot](product.md#confirm-one-issue)
+   has its own confirmation from the card or detail.
+
+Use **Save** in Issues to name the current view. Include search text only
+when you want it stored with the shared view. **Views → New view** starts
+in the Issues filters. Open a saved view to load its filters. Its options
+sheet offers **Open issues** and **Delete view**. Confirming deletion
+removes the shared view from all devices. To keep a different set of
+filters, open the view, change the filters and save under a new name.
+
+**Settings** shows the signed-in account, connection state and instance
+host. **About** identifies the installed APK by version and build code.
+The host comes from the configured operator origin and the version from
+the installed build, independently of any update offer. The instance and
+relative time display are read-only. Scroll for Dot integration when
+available, notification preferences, theme and Preview updates.
+
 ## Connect Gmail
 
 For the configured owner, **Settings → Dot integration → Connect Gmail**

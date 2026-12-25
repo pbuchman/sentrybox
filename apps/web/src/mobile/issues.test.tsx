@@ -85,9 +85,9 @@ it("SB-R01 preserves the exact regression selection across Apply, save and a sec
   render(<Harness />);
   expect(await screen.findByText("Matching regression")).toBeTruthy();
   expect(screen.getByText("Reopened")).toBeTruthy();
-  expect(screen.getByText("Last 24h")).toBeTruthy();
+  expect(screen.getByRole("button", { name: "Time range: 24h" })).toBeTruthy();
   expect(screen.getByText(/Through snapshot/u)).toBeTruthy();
-  expect(screen.getByText("Open")).toBeTruthy();
+  expect(screen.getByRole("button", { name: "Status: Open" })).toBeTruthy();
   expect(screen.getByText("prod", { selector: ".sb-production" })).toBeTruthy();
   expect(screen.queryByText("Unrelated open group")).toBeNull();
   fireEvent.click(screen.getByRole("button", { name: "Save this view" }));
@@ -185,7 +185,9 @@ it("labels pinned open and frequency lists with their windows", async () => {
   expect(await screen.findByText("Matching regression")).toBeTruthy();
   expect(screen.getByRole("heading", { name: "Open issues (2)" })).toBeTruthy();
   expect(screen.getByText("All time")).toBeTruthy();
-  expect(screen.getByText("Updated 2026-12-22 12:00 UTC")).toBeTruthy();
+  expect(screen.getByText(/Updated just now/u).getAttribute("datetime")).toBe(
+    asOf,
+  );
   expect(screen.queryByText(/^Through /u)).toBeNull();
   rerender(
     display(
@@ -196,7 +198,7 @@ it("labels pinned open and frequency lists with their windows", async () => {
   expect(
     screen.getByRole("heading", { name: "All issues by frequency (3)" }),
   ).toBeTruthy();
-  expect(screen.getByText("Last 24h")).toBeTruthy();
+  expect(screen.getByRole("button", { name: "Time range: 24h" })).toBeTruthy();
   expect(operatorIssues.mock.calls.at(-1)?.[0].get("sort")).toBe("events-desc");
   expect(operatorIssues.mock.calls.at(-1)?.[0].get("asOf")).toBe(asOf);
   fireEvent.click(
@@ -255,12 +257,14 @@ it("distinguishes the transition window from retained events through the snapsho
   const { rerender } = render(display("project=A"));
   await screen.findByRole("heading", { name: "New issues (1 shown)" });
   expect(screen.getByText("Filters (1)")).toBeTruthy();
-  expect(screen.getByText("Through 2026-12-22 12:00 UTC")).toBeTruthy();
+  expect(screen.getByText(/Through just now/u).getAttribute("datetime")).toBe(
+    asOf,
+  );
   expect(screen.queryByText("A")).toBeNull();
   const card = screen
     .getByText("Discovery connection failed")
     .closest("button")!;
-  expect(card.textContent).toContain(
+  expect(card.closest("li")!.textContent).toContain(
     "1 of 2 events · Through snapshot · Hidden here",
   );
   fireEvent.click(card);
@@ -282,4 +286,185 @@ it("distinguishes the transition window from retained events through the snapsho
   });
   rerender(display("scope=all"));
   expect(await screen.findByText("A")).toBeTruthy();
+});
+
+function issues(query: string, openFilters = false) {
+  const navigate = vi.fn();
+  const replace = vi.fn();
+  const activateViews = vi.fn(() => true);
+  const api = {
+    operatorIssues: async (params: URLSearchParams) => ({
+      ...(await list(params)),
+      items: [
+        {
+          ...matching,
+          matchingEventId: "exact-match",
+          matchingLevel: "error" as const,
+        },
+      ],
+    }),
+  };
+  render(
+    <IssuesScreen
+      api={api}
+      params={new URLSearchParams(query)}
+      online
+      navigate={navigate}
+      replace={replace}
+      activateViews={activateViews}
+      views={[]}
+      projectCount={6}
+      openFilters={openFilters}
+    />,
+  );
+  return { navigate, replace, activateViews };
+}
+
+it("keeps the existing period choices and validates both custom UTC endpoints", async () => {
+  const { replace } = issues("project=A&status=resolved&environment=prod");
+  await screen.findByText("Matching regression");
+  fireEvent.click(screen.getByRole("button", { name: "Time range: All time" }));
+  for (const name of [
+    "Last 24 hours",
+    "Last 7 days",
+    "Last 30 days",
+    "All time",
+  ]) {
+    expect(
+      screen.getByRole("button", { name }).getAttribute("aria-pressed"),
+    ).toBe(String(name === "All time"));
+  }
+  fireEvent.click(screen.getByText("More ranges"));
+  fireEvent.click(screen.getByText("Custom UTC"));
+  fireEvent.change(screen.getByLabelText("From UTC"), {
+    target: { value: asOf },
+  });
+  fireEvent.click(screen.getByText("Apply range"));
+  expect(screen.getByRole("alert").textContent).toBe("Set both UTC endpoints.");
+  expect(replace).not.toHaveBeenCalled();
+  fireEvent.change(screen.getByLabelText("To UTC"), {
+    target: { value: asOf },
+  });
+  fireEvent.click(screen.getByText("Apply range"));
+  const next = new URLSearchParams(replace.mock.calls[0]![0].params as string);
+  expect(Object.fromEntries(next)).toEqual({
+    project: "A",
+    status: "resolved",
+    environment: "prod",
+    window: "custom",
+    from: asOf,
+    to: asOf,
+  });
+});
+
+it("resets a draft without dropping the selected projects or applying it before confirmation", async () => {
+  const { replace } = issues(
+    "scope=set&project=A&project=B&status=unresolved&query=title&service=api&window=all&dashboardOpen=1&asOf=" +
+      encodeURIComponent(asOf),
+    true,
+  );
+  expect(
+    (
+      (await screen.findByRole("switch", {
+        name: "Include hidden issues",
+      })) as HTMLInputElement
+    ).checked,
+  ).toBe(true);
+  fireEvent.click(screen.getByRole("button", { name: "Reset" }));
+  expect((screen.getByLabelText("Search") as HTMLInputElement).value).toBe("");
+  expect(replace).not.toHaveBeenCalled();
+  fireEvent.click(screen.getByRole("button", { name: "Apply filters" }));
+  expect(replace).toHaveBeenCalledWith({
+    kind: "issues",
+    params: "scope=set&project=A&project=B&status=unresolved",
+  });
+});
+
+it("clears the suggested view name and keeps search text private by default", async () => {
+  const { activateViews } = issues("scope=all&status=unresolved&query=private");
+  await screen.findByText("Matching regression");
+  fireEvent.click(screen.getByRole("button", { name: "Save this view" }));
+  const field = screen.getByLabelText("View name") as HTMLInputElement;
+  expect(field.value).toBe("Open issues across projects");
+  fireEvent.click(screen.getByRole("button", { name: "Clear view name" }));
+  expect(document.activeElement).toBe(field);
+  expect(screen.queryByRole("button", { name: "Clear view name" })).toBeNull();
+  const saveButton = screen.getByRole("button", {
+    name: "Save view",
+  }) as HTMLButtonElement;
+  expect(saveButton.disabled).toBe(true);
+  fireEvent.change(field, { target: { value: "Public" } });
+  fireEvent.click(saveButton);
+  expect(activateViews).toHaveBeenCalledWith({
+    views: [
+      {
+        name: "Public",
+        params: "scope=all&status=unresolved",
+        includeText: false,
+      },
+    ],
+  });
+});
+
+it.each([
+  [80, "Resolve", "resolve"],
+  [-80, "Hide", "hide"],
+] as const)(
+  "reveals a shortcut after a %i px swipe and opens the exact issue only after a separate tap",
+  async (dx, label, openAction) => {
+    const { navigate } = issues(flags);
+    const card = (await screen.findByText("Matching regression")).closest(
+      "button",
+    )!;
+    function drag(x: number, y: number) {
+      const pointer = {
+        pointerId: 1,
+        isPrimary: true,
+        button: 0,
+        pointerType: "touch",
+      };
+      fireEvent.pointerDown(card, { ...pointer, clientX: 140, clientY: 100 });
+      fireEvent.pointerUp(card, {
+        ...pointer,
+        clientX: x + 140,
+        clientY: y + 100,
+      });
+      fireEvent.click(card, { detail: 1 });
+    }
+    drag(dx, 160);
+    expect(screen.queryByRole("button", { name: label })).toBeNull();
+    drag(dx, 4);
+    expect(navigate).not.toHaveBeenCalled();
+    fireEvent.click(screen.getByRole("button", { name: label }));
+    expect(navigate).toHaveBeenCalledWith(
+      {
+        kind: "detail",
+        project: "A",
+        issueId: 41,
+        eventId: "exact-match",
+        filters: flags,
+        openAction,
+      },
+      { kind: "issues", params: flags, depth: 1 },
+    );
+  },
+);
+
+it("reuses the verified all-time dashboard snapshot to include hidden issues", async () => {
+  const { replace } = issues("project=A&environment=prod&status=unresolved");
+  await screen.findByText("Matching regression");
+  fireEvent.click(screen.getByRole("button", { name: "Status: Open" }));
+  const include = screen.getByRole("switch", { name: "Include hidden issues" });
+  fireEvent.click(include);
+  fireEvent.click(screen.getByRole("button", { name: "Apply filters" }));
+  const next = new URLSearchParams(replace.mock.calls[0]![0].params as string);
+  expect(Object.fromEntries(next)).toEqual({
+    project: "A",
+    environment: "prod",
+    window: "all",
+    status: "unresolved",
+    dashboardOpen: "1",
+    asOf,
+  });
+  expect(operatorParams(next).has("dashboardOpen")).toBe(false);
 });

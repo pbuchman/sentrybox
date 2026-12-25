@@ -1,6 +1,6 @@
 export type MobileRoute =
   | { kind: "dashboard" }
-  | { kind: "issues"; params?: string; depth?: number }
+  | { kind: "issues"; params?: string; depth?: number; openFilters?: boolean }
   | { kind: "views" }
   | { kind: "settings"; expandDot?: boolean }
   | {
@@ -9,6 +9,7 @@ export type MobileRoute =
       issueId: number;
       eventId?: string;
       filters?: string;
+      openAction?: "resolve" | "hide";
     };
 export interface ReturnPoint {
   route: MobileRoute;

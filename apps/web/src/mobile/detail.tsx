@@ -1,17 +1,18 @@
+import type { ArchiveIssue } from "../local-archive.js";
 import { MobileDot } from "./dot.js";
 import { verifiedOccurrence } from "./issue-actions.js";
-import { RefreshButton } from "./refresh.js";
+import { Glyph } from "./glyph.js";
+import { Sheet } from "./sheet.js";
+import { RefreshButton, WebButton } from "./refresh.js";
 import { Environment } from "./environment.js";
-import { useCallback, useState, useRef, useId, type ReactNode } from "react";
-import "./issues.css";
+import { useCallback, useEffect, useState, type ReactNode } from "react";
 import "./detail.css";
 import {
-  DiagnosticContext,
   EventMessage,
   OccurrenceDetails,
   historyIdLabel,
 } from "./detail-evidence.js";
-import { cardTitle } from "./dashboard-model.js";
+import { cardTitle, ageText } from "./dashboard-model.js";
 import type { OperatorApi } from "../api/client.js";
 import { MobileStackTrace } from "./stack-trace.js";
 import type { MobileBridge } from "./transport.js";
@@ -29,7 +30,9 @@ export function DetailScreen({
   filters,
   native,
   actions,
+  observeArchive,
   singleProject,
+  openAction,
 }: {
   api: Pick<
     OperatorApi,
@@ -39,15 +42,18 @@ export function DetailScreen({
   filters: string;
   native: Pick<MobileBridge, "openWeb">;
   singleProject?: string | undefined;
-  actions?(data: Occurrence, refresh: () => void): ReactNode;
+  openAction?: "resolve" | "hide" | undefined;
+  observeArchive?(rows: readonly ArchiveIssue[]): void;
+  actions?(data: Occurrence, refresh: () => void, open: boolean): ReactNode;
 }) {
-  const [showActions, setShowActions] = useState(false);
-  const managementId = useId();
-  const stack = useRef<HTMLDivElement>(null);
-  const historyRegion = useRef<HTMLElement>(null);
-  function jumpTo(region: HTMLElement | null) {
-    region?.focus({ preventScroll: true });
-    region?.scrollIntoView({ block: "start" });
+  const [panel, setPanel] = useState<"actions" | "history" | null>(
+    openAction ? "actions" : null,
+  );
+  const close = () => setPanel(null);
+  function select(eventId: string) {
+    close();
+    setLinkProblem(false);
+    selectOccurrence({ eventId });
   }
   const [{ eventId: picked }, selectOccurrence] =
     useState<Pick<OccurrenceTarget, "eventId">>(target);
@@ -69,10 +75,16 @@ export function DetailScreen({
   );
   const resource = useMobileResource(key, load);
   const data = resource.value;
+  useEffect(() => {
+    if (data) observeArchive?.([data.group.issue]);
+  }, [data, observeArchive]);
   if (!data)
     return (
       <section>
-        <h1>Issue #{target.issueId}</h1>
+        <RefreshButton
+          busy={!resource.failed || resource.busy}
+          refresh={() => void resource.refresh()}
+        />
         {resource.failed ? (
           <div role="alert">
             <p>
@@ -84,7 +96,16 @@ export function DetailScreen({
             </button>
           </div>
         ) : (
-          <p role="status">Checking the occurrence…</p>
+          <div
+            role="status"
+            aria-label="Loading issue"
+            className="sb-detail-loading"
+          >
+            <div />
+            <div />
+            <div />
+            <div />
+          </div>
         )}
       </section>
     );
@@ -139,30 +160,56 @@ export function DetailScreen({
   const releaseLabel = historyIdLabel(
     history.items.flatMap((row) => (row.release ? [row.release] : [])),
   );
+  function openWeb() {
+    close();
+    setLinkProblem(false);
+    void native
+      .openWeb({
+        project: target.project,
+        issueId: target.issueId,
+        ...(event ? { eventId: event.eventId } : {}),
+      })
+      .catch(() => setLinkProblem(true));
+  }
+  const now = Date.now();
   return (
     <section className="sb-investigation">
-      <div className="sb-row-meta">
-        <span className="sb-level" data-level={level}>
+      <WebButton open={openWeb} />
+      <RefreshButton
+        busy={resource.busy}
+        refresh={() => void resource.refresh()}
+      />
+      <div className="sb-detail-status">
+        <span className="sb-event-level" data-level={level}>
           {level}
         </span>
-        <b>#{issue.id}</b>
-        <span className="sb-state" data-open={issue.status === "unresolved"}>
+        <span
+          className="sb-detail-state"
+          data-open={issue.status === "unresolved"}
+        >
           {issue.status === "unresolved" ? "Open" : "Resolved"}
         </span>
-        <span>
-          Env: <Environment name={environment} />
+        <span data-environment={environment.toLowerCase()}>
+          <Environment name={environment} />
         </span>
+        <span>
+          {issue.occurrenceCount}{" "}
+          {issue.occurrenceCount === 1 ? "event" : "events"}
+        </span>
+        · <time dateTime={issue.lastSeen}>{ageText(issue.lastSeen, now)}</time>
       </div>
       <h1>{cardTitle(title)}</h1>
       <div className="sb-detail-meta">
         {singleProject !== issue.project.slug && <b>{issue.project.name} · </b>}
         {event && <>{event.service || "Unknown service"} · </>}
-        {event ? "Received" : "Last received"}{" "}
-        <time dateTime={event?.receivedAt ?? issue.lastReceivedAt}>
-          {(event?.receivedAt ?? issue.lastReceivedAt)
-            .slice(0, 16)
-            .replace("T", " ")}{" "}
-          UTC
+        Last seen{" "}
+        <time dateTime={issue.lastSeen}>
+          {new Date(issue.lastSeen).toLocaleString("en-US", {
+            month: "short",
+            day: "numeric",
+            timeZone: "UTC",
+          })}
+          , {issue.lastSeen.slice(11, 16)} UTC
         </time>
       </div>
       {resource.failed && (
@@ -173,87 +220,65 @@ export function DetailScreen({
       {history.membership === "outside" && (
         <p role="status">This occurrence is outside the current filters.</p>
       )}
-      {resource.dotReady && (
-        <MobileDot
-          project={issue.project}
-          issueId={issue.id}
-          detail={data.group.dot}
-          selection={
-            issue.status === "unresolved" && event && verifiedOccurrence(data)
-              ? {
-                  eventId: event.eventId,
-                  environment: event.environment,
-                  validator: data.group.groupValidator,
-                }
-              : null
-          }
-          onChange={resource.refreshAfterChange}
-        />
-      )}
-      <div className="sb-actions sb-detail-tools">
-        <button
-          type="button"
-          onClick={() => {
-            setLinkProblem(false);
-            void native
-              .openWeb({
-                project: target.project,
-                issueId: target.issueId,
-                ...(event ? { eventId: event.eventId } : {}),
-              })
-              .catch(() => setLinkProblem(true));
-          }}
-        >
-          Open in web ↗
-        </button>
+      <div className="sb-detail-cta">
+        {resource.dotReady && (
+          <MobileDot
+            project={issue.project}
+            issueId={issue.id}
+            detail={data.group.dot}
+            selection={
+              issue.status === "unresolved" && event && verifiedOccurrence(data)
+                ? {
+                    eventId: event.eventId,
+                    environment: event.environment,
+                    validator: data.group.groupValidator,
+                  }
+                : null
+            }
+            onChange={resource.refreshAfterChange}
+          />
+        )}
         {actions && (
           <button
             type="button"
-            className="sb-quiet"
-            aria-expanded={showActions}
-            aria-controls={managementId}
-            onClick={() => setShowActions(!showActions)}
+            className="sb-quiet sb-actions-open"
+            aria-haspopup="dialog"
+            aria-expanded={panel === "actions"}
+            onClick={() => setPanel("actions")}
           >
-            Issue actions
+            Issue actions <Glyph name="down" size={16} />
           </button>
         )}
-        <RefreshButton
-          busy={resource.busy}
-          refresh={() => void resource.refresh()}
-        />
       </div>
       {linkProblem && <p role="alert">Could not open the web console.</p>}
       {actions && (
-        <div id={managementId} hidden={!showActions}>
-          {actions(data, resource.refreshAfterChange)}
-        </div>
-      )}
-      <div className="sb-detail-links">
-        <button
-          type="button"
-          className="sb-quiet"
-          onClick={() => jumpTo(historyRegion.current)}
+        <Sheet
+          title={"Issue #" + issue.id + " actions"}
+          open={panel === "actions"}
+          onClose={close}
+          className="sb-issue-actions"
         >
-          History ({issue.occurrenceCount}) ↓
-        </button>
-        {hasStack && (
+          {actions(data, resource.refreshAfterChange, panel === "actions")}
           <button
             type="button"
-            className="sb-quiet"
-            onClick={() => jumpTo(stack.current)}
+            className="sb-quiet sb-open-web"
+            onClick={openWeb}
           >
-            Jump to stack ↓
+            <Glyph name="external" /> Open in Sentry web
           </button>
-        )}
-      </div>
+        </Sheet>
+      )}
       {event ? (
         <div key={event.eventId}>
+          <MobileStackTrace frames={hasStack ? frames : []} />
           <EventMessage event={event} title={title} />
-          <DiagnosticContext event={event} />
-          <OccurrenceDetails event={event} />
-          <div ref={stack} tabIndex={-1} className="sb-detail-anchor">
-            <MobileStackTrace frames={hasStack ? frames : []} />
-          </div>
+          <OccurrenceDetails
+            event={event}
+            history={history}
+            busy={resource.busy}
+            select={select}
+            timeline={() => setPanel("history")}
+          />
         </div>
       ) : (
         <section className="sb-card">
@@ -266,10 +291,18 @@ export function DetailScreen({
             The requested evidence is not displayed. Choose a retained event
             explicitly instead.
           </p>
+          <button
+            type="button"
+            className="sb-quiet sb-view-timeline"
+            onClick={() => setPanel("history")}
+          >
+            View timeline ({history.retainedCount})
+            <Glyph name="next" size={16} />
+          </button>
           {history.latestId && history.latestId !== picked && (
             <button
               type="button"
-              onClick={() => selectOccurrence({ eventId: history.latestId! })}
+              onClick={() => history.latestId && select(history.latestId)}
             >
               Open latest retained occurrence
             </button>
@@ -282,73 +315,78 @@ export function DetailScreen({
           <p>{title}</p>
         </details>
       )}
-      <section
-        ref={historyRegion}
-        className="sb-card sb-detail-anchor"
-        tabIndex={-1}
-        aria-label="Occurrence history"
-      >
-        <h2>Occurrence history</h2>
-        <div className="sb-lifetime">
-          <b>
-            {history.matchingCount} of {history.retainedCount} retained{" "}
-            {history.retainedCount === 1 ? "event" : "events"} matching filters
-          </b>
-          <span>
-            First{" "}
-            <time dateTime={issue.firstSeen}>
-              {issue.firstSeen.slice(0, 19).replace("T", " ")} UTC
-            </time>
-          </span>
-          <span>
-            Last{" "}
-            <time dateTime={issue.lastSeen}>
-              {issue.lastSeen.slice(0, 19).replace("T", " ")} UTC
-            </time>
-          </span>
-        </div>
-        {history.newerCursor && (
-          <button
-            type="button"
-            className="sb-quiet"
-            disabled={resource.busy}
-            onClick={() => more("newer")}
-          >
-            More recent
-          </button>
-        )}
-        <ul className="sb-issue-list">
-          {history.items.map((row) => (
-            <li key={row.id}>
-              <button
-                type="button"
-                className="sb-quiet"
-                aria-pressed={event?.eventId === row.id}
-                onClick={() => selectOccurrence({ eventId: row.id })}
-              >
-                {event?.eventId === row.id && <b>✓ Selected</b>}
-                <strong>Occurred {row.occurredAt.replace("T", " ")}</strong>
-                <small>Received {row.receivedAt.replace("T", " ")}</small>
-                <small>
-                  Release:{" "}
-                  {row.release ? releaseLabel(row.release) : "Not reported"}
-                </small>
-                <small>Event ID: {eventLabel(row.id)}</small>
-              </button>
-            </li>
-          ))}
-        </ul>
-        {history.olderCursor && (
-          <button
-            type="button"
-            className="sb-quiet"
-            disabled={resource.busy}
-            onClick={() => more("older")}
-          >
-            Older occurrences
-          </button>
-        )}
-      </section>
+      {panel === "history" && (
+        <Sheet
+          title="Occurrence history"
+          onClose={close}
+          className="sb-timeline"
+        >
+          <div className="sb-lifetime">
+            <b>
+              {history.matchingCount} of {history.retainedCount} retained{" "}
+              {history.retainedCount === 1 ? "event" : "events"} matching
+              filters
+            </b>
+            <span>
+              First{" "}
+              <time dateTime={issue.firstSeen}>
+                {issue.firstSeen.slice(0, 19).replace("T", " ")} UTC
+              </time>
+            </span>
+            <span>
+              Last{" "}
+              <time dateTime={issue.lastSeen}>
+                {issue.lastSeen.slice(0, 19).replace("T", " ")} UTC
+              </time>
+            </span>
+          </div>
+          {history.newerCursor && (
+            <button
+              type="button"
+              className="sb-quiet"
+              disabled={resource.busy}
+              onClick={() => more("newer")}
+            >
+              More recent
+            </button>
+          )}
+          <ul className="sb-issue-list">
+            {history.items.map((row) => (
+              <li key={row.id}>
+                <button
+                  type="button"
+                  className="sb-quiet"
+                  aria-pressed={event?.eventId === row.id}
+                  onClick={() => select(row.id)}
+                >
+                  {event?.eventId === row.id && <b>✓ Selected</b>}
+                  <strong>
+                    Occurred{" "}
+                    <time dateTime={row.occurredAt}>
+                      {ageText(row.occurredAt, now)}
+                    </time>
+                  </strong>
+                  <small>
+                    Release:{" "}
+                    {row.release ? releaseLabel(row.release) : "Not reported"}
+                  </small>
+                  <small>Event ID: {eventLabel(row.id)}</small>
+                </button>
+              </li>
+            ))}
+          </ul>
+          {history.olderCursor && (
+            <button
+              type="button"
+              className="sb-quiet"
+              disabled={resource.busy}
+              onClick={() => more("older")}
+            >
+              Older occurrences
+            </button>
+          )}
+        </Sheet>
+      )}
     </section>
   );
 }
