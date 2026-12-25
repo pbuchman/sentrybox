@@ -1,26 +1,27 @@
-import { MobileDot } from "./dot.js";
 import { RefreshButton } from "./refresh.js";
-import { ProjectName } from "./project-name.js";
-import { Environment } from "./environment.js";
+import { IssueListCard, type Swipe } from "./issue-list-card.js";
+import {
+  IssueFilters,
+  SaveView,
+  TimeRange,
+  facetLabel,
+  statuses,
+} from "./issue-panels.js";
 import { Glyph } from "./glyph.js";
 import { useCallback, useEffect, useRef, useState } from "react";
 import "./issues.css";
 import "./triage.css";
-import { cardTitle, utcText } from "./dashboard-model.js";
-import { archiveKey } from "../local-archive.js";
+import { ageText } from "./dashboard-model.js";
+import { archiveKey, type ArchiveIssue } from "../local-archive.js";
 import type { OperatorApi } from "../api/client.js";
 import { type IssuePage, type OperatorRow } from "../api/operator-contract.js";
 import type { LibraryPatch } from "../api/use-library.js";
 import {
   dashboardFilter,
-  preserveDashboardWindow,
   leaveDashboard,
-  dateProblem,
-  facetText,
   fields,
   operatorParams,
   viewParams,
-  windows,
 } from "../issue-query.js";
 import type { MobileRoute } from "./navigation.js";
 import { useMobileResource, usePullRefresh } from "./resource.js";
@@ -35,6 +36,9 @@ interface Props {
   views: NonNullable<LibraryPatch["views"]>;
   onLoaded?(returnTo: MobileRoute): void;
   depth?: number;
+  projectCount?: number;
+  openFilters?: boolean;
+  observeArchive?(rows: readonly ArchiveIssue[]): void;
   archive?: readonly string[];
 }
 export function IssuesScreen({
@@ -47,19 +51,26 @@ export function IssuesScreen({
   views,
   onLoaded,
   depth = 0,
+  projectCount,
+  openFilters = false,
+  observeArchive,
   archive = [],
 }: Props) {
   const key = params.toString();
   const pageCache = useRef<{ key: string; page: IssuePage } | null>(null);
-  const [fieldsDraft, setDraft] = useState(() => new URLSearchParams(key));
-  const [panel, setPanel] = useState<"filters" | "save" | null>(null);
-  const [name, setName] = useState("");
-  const [includeText, setIncludeText] = useState(false);
+  const [panel, setPanel] = useState<"time" | "filters" | "save" | null>(
+    openFilters ? "filters" : null,
+  );
+  const [swipe, setSwipe] = useState<{ row: string; action: Swipe } | null>(
+    null,
+  );
   const [message, setMessage] = useState("");
-  const stateKey = useRef(key);
-  if (stateKey.current !== key) {
-    stateKey.current = key;
-    setDraft(new URLSearchParams(key));
+  const [stateKey, setStateKey] = useState(key);
+  if (stateKey !== key) {
+    setStateKey(key);
+    setSwipe(null);
+    setPanel(null);
+    setMessage("");
   }
   const list = useCallback(
     async (signal: AbortSignal) => {
@@ -98,6 +109,9 @@ export function IssuesScreen({
   const result = useMobileResource(key, list);
   const interaction = usePullRefresh(() => void result.refresh());
   const page = result.value;
+  useEffect(() => {
+    if (page) observeArchive?.(page.items);
+  }, [page, observeArchive]);
   const returnToList = useCallback((): MobileRoute => {
     const pinned = new URLSearchParams(key);
     if (page) pinned.set("asOf", page.asOf);
@@ -115,42 +129,17 @@ export function IssuesScreen({
     metric !== null ||
     params.get("status") === "all" ||
     params.get("status") === "archived";
-  function update(field: string, value: string) {
-    setDraft((previous) => {
-      const next = new URLSearchParams(previous);
-      if (value) next.set(field, value);
-      else next.delete(field);
-      return next;
-    });
-  }
-  function apply() {
-    const next = new URLSearchParams(fieldsDraft);
-    if (!next.has("status")) next.set("status", "unresolved");
-    if (next.get("window") === "all" || next.get("window") !== "custom") {
-      next.delete("from");
-      next.delete("to");
-    }
-    if (!metric) next.delete("asOf");
-    else preserveDashboardWindow(next);
-    const bad = dateProblem(next);
-    if (bad) {
-      setMessage(bad);
-      return;
-    }
-    setMessage("");
+  function apply(next: URLSearchParams) {
     setPanel(null);
     replace({ kind: "issues", params: next.toString() });
   }
-  function save() {
-    const title = name.trim();
+  function save(title: string, includeText: boolean) {
     if (
       !title ||
       title.length > 80 ||
       views.some((view) => view.name === title)
-    ) {
-      setMessage("Choose a unique view name of 1–80 characters.");
-      return;
-    }
+    )
+      return "Choose a unique view name of 1–80 characters.";
     if (
       !activateViews({
         views: [
@@ -162,14 +151,11 @@ export function IssuesScreen({
           },
         ],
       })
-    ) {
-      setMessage("Views are unavailable or another change is pending.");
-      return;
-    }
-    setName("");
-    setIncludeText(false);
+    )
+      return "Views are unavailable or another change is pending.";
     setPanel(null);
     setMessage("View submitted.");
+    return null;
   }
   function more() {
     if (!page?.nextCursor) return;
@@ -192,7 +178,7 @@ export function IssuesScreen({
       return combined;
     });
   }
-  function open(row: OperatorRow) {
+  function open(row: OperatorRow, openAction?: Swipe) {
     navigate(
       {
         kind: "detail",
@@ -200,6 +186,7 @@ export function IssuesScreen({
         issueId: row.id,
         eventId: row.matchingEventId,
         filters: key,
+        ...(openAction ? { openAction } : {}),
       },
       returnToList(),
     );
@@ -212,22 +199,29 @@ export function IssuesScreen({
       ? locallyHidden(row)
       : showHidden || !locallyHidden(row),
   );
-  function toggle(next: "filters" | "save") {
+  function show(next: "time" | "save" | "filters") {
     setMessage("");
-    setPanel(panel === next ? null : next);
+    setSwipe(null);
+    setPanel(next);
   }
-  const status = params.get("status");
-  const period = operatorParams(params).get("window") ?? "all";
-  const rolling = period !== "all" && period !== "custom";
-  const timestamp = rolling
-    ? (page?.asOf ?? params.get("asOf"))
-    : page?.serverTime;
+  function close() {
+    setPanel(null);
+  }
+  const status = params.get("status") ?? "unresolved";
+  const statusLabel = statuses[status as keyof typeof statuses] ?? status;
+  const period =
+    operatorParams(params).get("window") ??
+    (params.has("from") || params.has("to") ? "custom" : "all");
+  const periodLabel =
+    period === "all" ? "All time" : period === "custom" ? "Custom" : period;
+  const now = page
+    ? Date.parse(page.serverTime) +
+      (result.lastChecked ? Math.max(0, Date.now() - result.lastChecked) : 0)
+    : 0;
   const singleProject =
     !params.has("scope") && params.getAll("project").length === 1
       ? params.get("project")
       : null;
-  const facetLabel = (field: string, value: string) =>
-    field === "service" || field === "release" ? facetText(value) : value;
   const heading =
     metric === "received" && params.get("sort") === "events-desc"
       ? "All issues by frequency"
@@ -244,231 +238,160 @@ export function IssuesScreen({
                 : status === "archived"
                   ? "Hidden here"
                   : "Open issues";
-  const periodLabel =
-    period === "all"
-      ? "All time"
-      : period === "custom"
-        ? [params.get("from"), params.get("to")].join(" – ")
-        : "Last " + period;
-  // Attention selects groups by transition time, but counts all matching
-  // events received before asOf, including events older than that window.
-  const eventPeriod =
-    metric === "created" || metric === "regressed"
-      ? "Through snapshot"
-      : period === "custom"
-        ? "Custom period"
-        : periodLabel;
   const facets = fields.flatMap((field) =>
-    params
-      .getAll(field)
-      .map((value) => field + ": " + facetLabel(field, value)),
+    params.getAll(field).map((v) => field + ": " + facetLabel(field, v)),
   );
   if (params.has("query")) facets.push("Search: " + params.get("query"));
   if (params.has("issueId")) facets.push("#" + params.get("issueId"));
   const filterCount =
-    facets.length +
-    (metric
-      ? 1
-      : Number(period !== "all") + Number(!!status && status !== "unresolved"));
+    facets.length + (metric ? 1 : Number(status !== "unresolved"));
   const count = rows
     ? " (" + rows.length + (page?.nextCursor ? " shown" : "") + ")"
     : "";
-
+  const projectTotal = params.has("project")
+    ? params.getAll("project").length
+    : projectCount;
+  const scopeText =
+    singleProject ??
+    (projectTotal
+      ? projectTotal + (projectTotal === 1 ? " project" : " projects")
+      : "All projects");
+  const metricLabel =
+    metric === "created"
+      ? "New"
+      : metric === "regressed"
+        ? "Reopened"
+        : metric === "received"
+          ? "Received"
+          : "Hidden included";
+  const summary = [
+    scopeText,
+    periodLabel,
+    statusLabel,
+    ...(metric ? [metricLabel] : []),
+    ...facets.filter((value) => !value.startsWith("Search: ")),
+  ].join(" · ");
+  // Attention selects by transition time but counts all matching events through the snapshot.
+  const eventPeriod =
+    metric === "created" || metric === "regressed" ? "Through snapshot" : "";
+  const timestamp = metric || period !== "all" ? page?.asOf : page?.serverTime;
+  const label =
+    rows && !page?.nextCursor && heading === "Open issues"
+      ? rows.length + " open " + (rows.length === 1 ? "issue" : "issues")
+      : heading + count;
   return (
-    <section className="sb-triage" {...interaction}>
-      <div className="sb-section-heading">
-        <h1>
-          {heading}
-          {count}
-        </h1>
-        <RefreshButton
-          busy={result.busy}
-          refresh={() => void result.refresh()}
-        />
-      </div>
+    <section className="sb-triage" {...(panel ? {} : interaction)}>
+      <RefreshButton busy={result.busy} refresh={() => void result.refresh()} />
       <div className="sb-tool-row">
-        <strong>{periodLabel}</strong>
         <button
           type="button"
           className="sb-quiet"
-          aria-expanded={panel === "filters"}
-          onClick={() => toggle("filters")}
+          aria-label={"Time range: " + periodLabel}
+          aria-haspopup="dialog"
+          onClick={() => show("time")}
         >
-          <svg
-            width="18"
-            height="18"
-            viewBox="0 0 24 24"
-            fill="none"
-            stroke="currentColor"
-            strokeWidth="2"
-            aria-hidden="true"
-          >
-            <path d="M2 7h5m5 0h10M2 17h10m5 0h5" />
-            <circle cx="9.5" cy="7" r="2.5" />
-            <circle cx="14.5" cy="17" r="2.5" />
-          </svg>
-          Filters{filterCount ? " (" + filterCount + ")" : ""}
+          <span>
+            {periodLabel}
+            <Glyph name="down" size={16} />
+          </span>
         </button>
         <button
           type="button"
           className="sb-quiet"
-          aria-label="Save this view"
-          aria-expanded={panel === "save"}
-          onClick={() => toggle("save")}
+          data-filtered={filterCount > 0}
+          aria-haspopup="dialog"
+          onClick={() => show("filters")}
         >
-          <Glyph name="views" size={18} />
-          Save
+          <span>
+            <Glyph name="filter" size={17} />
+            Filters{filterCount ? " (" + filterCount + ")" : ""}
+          </span>
+        </button>
+        <button
+          type="button"
+          className="sb-quiet sb-save-trigger"
+          aria-label="Save this view"
+          aria-haspopup="dialog"
+          onClick={() => show("save")}
+        >
+          <span>
+            <Glyph name="views" size={18} />
+            Save
+          </span>
         </button>
       </div>
-      <p className="sb-selection">
-        {facets.length > 0 && <span>{facets.join(" · ")}</span>}
-        {timestamp && (
-          <time dateTime={timestamp}>
-            {rolling ? "Through" : "Updated"}{" "}
-            {timestamp.slice(0, 16).replace("T", " ")} UTC
-          </time>
-        )}
-      </p>
-      {metric && (
-        <div className="sb-metric-context">
+      <div className="sb-triage-chips">
+        <button
+          type="button"
+          className="sb-quiet"
+          aria-haspopup="dialog"
+          onClick={() => show("filters")}
+        >
           <span>
-            {metric === "received"
-              ? "Includes resolved issues and those hidden here."
-              : "Includes issues hidden on this device."}
+            Status: {statusLabel}
+            <Glyph name="down" size={16} />
           </span>
+        </button>
+        {metric && (
           <button
             type="button"
             className="sb-quiet"
-            onClick={() => {
-              setPanel(null);
-              setMessage("");
-              replace({
-                kind: "issues",
-                params: leaveDashboard(params).toString(),
-              });
-            }}
+            aria-label={
+              metric === "open"
+                ? "Remove filter · Exclude hidden issues"
+                : "Remove filter · Open issues, all time"
+            }
+            onClick={() => apply(leaveDashboard(params))}
           >
-            <Glyph name="close" size={16} />{" "}
-            {metric === "open"
-              ? "Remove filter · Exclude hidden issues"
-              : "Remove filter · Open issues, all time"}
+            <span>
+              {metricLabel}
+              <Glyph name="close" size={15} />
+            </span>
           </button>
-        </div>
+        )}
+        {showHidden && metric !== "open" && status !== "archived" && (
+          <span className="sb-hidden-note">Hidden included</span>
+        )}
+        {facets.length > 0 && <span>{facets.join(" · ")}</span>}
+      </div>
+      {period === "custom" && (
+        <small>
+          {params.get("from")} – {params.get("to")}
+        </small>
+      )}
+      <div className="sb-list-info">
+        <h1 aria-label={heading + count}>{label}</h1>
+        {timestamp && (
+          <time dateTime={timestamp}>
+            {" "}
+            · {metric && metric !== "open" ? "Through" : "Updated"}{" "}
+            {ageText(timestamp, now)}
+          </time>
+        )}
+      </div>
+      {panel === "time" && (
+        <TimeRange params={params} close={close} apply={apply} />
       )}
       {panel === "filters" && (
-        <form
-          className="sb-card sb-filters"
-          onSubmit={(event) => {
-            event.preventDefault();
-            apply();
-          }}
-        >
-          <label>
-            Search
-            <input
-              type="search"
-              value={fieldsDraft.get("query") ?? ""}
-              maxLength={1024}
-              onChange={(event) => update("query", event.target.value)}
-            />
-          </label>
-          <label>
-            Status
-            <select
-              disabled={metric !== null}
-              value={fieldsDraft.get("status") ?? "unresolved"}
-              onChange={(event) => update("status", event.target.value)}
-            >
-              <option value="unresolved">Open</option>
-              <option value="resolved">Resolved</option>
-              <option value="all">All</option>
-              <option value="archived">Hidden on this device</option>
-            </select>
-          </label>
-          <label>
-            Period
-            <select
-              disabled={metric !== null}
-              value={fieldsDraft.get("window") ?? "all"}
-              onChange={(event) => update("window", event.target.value)}
-            >
-              {windows.map(([value, label]) => (
-                <option key={value} value={value}>
-                  {value === "all" ? "All time" : label}
-                </option>
-              ))}
-            </select>
-          </label>
-          {fieldsDraft.get("window") === "custom" &&
-            ["from", "to"].map((key) => (
-              <label key={key}>
-                {key === "from" ? "From UTC" : "To UTC"}
-                <input
-                  placeholder="2026-12-22T12:00:00.000Z"
-                  value={fieldsDraft.get(key) ?? ""}
-                  onChange={(event) => update(key, event.target.value)}
-                />
-              </label>
-            ))}
-          {fields.map((field) => (
-            <label key={field}>
-              {field[0]!.toUpperCase() + field.slice(1)}
-              <select
-                value={fieldsDraft.get(field) ?? ""}
-                onChange={(event) => update(field, event.target.value)}
-              >
-                <option value="">All</option>
-                {fieldsDraft.has(field) &&
-                  !page?.facets?.[field].some(
-                    (value) => value.queryValue === fieldsDraft.get(field),
-                  ) && (
-                    <option value={fieldsDraft.get(field)!}>
-                      {facetLabel(field, fieldsDraft.get(field)!)}
-                    </option>
-                  )}
-                {page?.facets?.[field].map((value) => (
-                  <option key={value.queryValue} value={value.queryValue}>
-                    {value.label ?? "Unknown"}
-                  </option>
-                ))}
-              </select>
-            </label>
-          ))}
-          <button type="submit">Apply filters</button>
-        </form>
+        <IssueFilters
+          params={params}
+          close={close}
+          apply={apply}
+          facets={page?.facets ?? null}
+          asOf={page?.asOf}
+        />
       )}
       {panel === "save" && (
-        <div className="sb-card">
-          <form
-            className="sb-filters"
-            onSubmit={(event) => {
-              event.preventDefault();
-              save();
-            }}
-          >
-            <label>
-              View name
-              <input
-                value={name}
-                onChange={(event) => setName(event.target.value)}
-                maxLength={80}
-              />
-            </label>
-            {params.has("query") && (
-              <label>
-                <input
-                  type="checkbox"
-                  checked={includeText}
-                  onChange={(event) => setIncludeText(event.target.checked)}
-                />{" "}
-                Include search text
-              </label>
-            )}
-            <button type="submit" disabled={!online}>
-              Save view
-            </button>
-          </form>
-        </div>
+        <SaveView
+          close={close}
+          initialName={(
+            heading + (singleProject ? "" : " across projects")
+          ).slice(0, 80)}
+          summary={summary}
+          hasSearch={params.has("query")}
+          online={online}
+          save={save}
+        />
       )}
       {message && <p role="status">{message}</p>}
       {result.failed && (
@@ -487,81 +410,35 @@ export function IssuesScreen({
             : "No matching issues."}
         </p>
       )}
-      <ul className="sb-issue-list sb-triage-results">
-        {rows?.map((row) => (
-          <li key={row.id}>
-            <button
-              type="button"
-              className="sb-quiet"
-              onClick={() => open(row)}
-            >
-              <span className="sb-row-meta">
-                <span className="sb-level" data-level={row.matchingLevel}>
-                  {row.matchingLevel}
-                </span>
-                <b>#{row.id}</b>
-                {row.status === "resolved" ? (
-                  <span className="sb-state">Resolved</span>
-                ) : metric === "created" || metric === "regressed" ? (
-                  <span className="sb-issue-card-cause">
-                    <span className="sb-visually-hidden">Open </span>
-                    {metric === "created" ? "New" : "Reopened"}
-                  </span>
-                ) : (
-                  <span
-                    className={
-                      status === "all" || metric === "received"
-                        ? "sb-state"
-                        : "sb-visually-hidden"
-                    }
-                  >
-                    Open
-                  </span>
-                )}
-                <time dateTime={row.lastMatchingAt}>
-                  {utcText(row.lastMatchingAt)}
-                </time>
-              </span>
-              <strong>{cardTitle(row.source.title || row.title)}</strong>
-              {row.project.slug !== singleProject && (
-                <ProjectName name={row.project.name} compact />
-              )}
-              <small>
-                {row.source.service ?? "Unknown service"} · Env:{" "}
-                <Environment name={row.source.environment} />
-              </small>
-              <small>
-                <b>
-                  {row.matchingCount === row.occurrenceCount
-                    ? row.matchingCount
-                    : row.matchingCount + " of " + row.occurrenceCount}{" "}
-                  {row.occurrenceCount === 1 ? "event" : "events"}
-                </b>
-                {" · "}
-                {eventPeriod}
-                {locallyHidden(row) ? " · Hidden here" : ""}
-              </small>
-              <Glyph name="next" size={16} />
-            </button>
-            {result.dotReady && !panel && (
-              <MobileDot
-                project={row.project}
-                issueId={row.id}
-                detail={row.dot}
-                selection={
-                  row.status === "unresolved"
-                    ? {
-                        eventId: row.matchingEventId,
-                        validator: row.validator,
-                        environment: row.source.environment,
-                      }
-                    : null
-                }
-                onChange={result.refreshAfterChange}
-              />
-            )}
-          </li>
-        ))}
+      <ul className="sb-triage-results">
+        {rows?.map((row) => {
+          const identity = archiveKey(row);
+          return (
+            <IssueListCard
+              key={identity}
+              row={row}
+              single={singleProject === row.project.slug}
+              now={now}
+              hidden={locallyHidden(row)}
+              period={eventPeriod}
+              state={
+                row.status === "resolved"
+                  ? "Resolved"
+                  : status === "all"
+                    ? "Open"
+                    : ""
+              }
+              refreshDot={
+                result.dotReady ? result.refreshAfterChange : undefined
+              }
+              revealed={swipe?.row === identity ? swipe.action : null}
+              reveal={(action) =>
+                setSwipe(action ? { row: identity, action } : null)
+              }
+              open={(action) => open(row, action)}
+            />
+          );
+        })}
       </ul>
       {page?.nextCursor && (
         <button type="button" disabled={result.busy} onClick={more}>

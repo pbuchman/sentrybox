@@ -17,10 +17,27 @@ export function RefreshButton({
       type="button"
       className="sb-quiet sb-icon"
       aria-label="Refresh"
+      aria-busy={busy}
       disabled={busy}
       onClick={refresh}
     >
       <Glyph name="refresh" />
+    </button>
+  );
+  return slot ? createPortal(button, slot) : button;
+}
+
+export const WebSlot = createContext<HTMLElement | null>(null);
+export function WebButton({ open }: { open(): void }) {
+  const slot = useContext(WebSlot);
+  const button = (
+    <button
+      type="button"
+      className="sb-quiet sb-icon sb-web"
+      onClick={open}
+      aria-label="Open in web"
+    >
+      <Glyph name="external" />
     </button>
   );
   return slot ? createPortal(button, slot) : button;

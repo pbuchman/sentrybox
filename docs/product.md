@@ -51,7 +51,7 @@ an integration that has stopped sending events.
 
 | Operator intent | Expected result |
 | --- | --- |
-| Hide this group on this browser | Archive the current generation locally. Other operators and notifications are unaffected. |
+| Hide this group here | Archive the current generation in this browser or on this Android device. Other operators and notifications are unaffected. |
 | Mark a failure resolved | Keep the history, close the shared group and block assignment reads while resolved. The first new occurrence reopens it as a regression. |
 | Correct a mistaken resolution | Manually reopen the same generation without a new error alert. |
 | Remove the group permanently | Delete its retained evidence, assignments and archived history. A subsequent matching failure starts a new issue. |
@@ -73,9 +73,12 @@ Android. Choosing production on the phone should leave the browser's staging
 selection intact. See [local and shared actions](specification.md#local-and-shared-actions)
 for conflict handling and migration of earlier browser data.
 
-[Android Preview](android.md) focuses on alerts, diagnosis and individual issue
-actions. It currently leaves provisioning, bulk changes and permanent deletion to
-other interfaces. The operator controls push enrollment and APK installation.
+On [Android Preview](android.md#triage-on-the-phone), go from a dashboard
+count to matching issues, inspect the selected occurrence and choose a
+group action. **Views** reopens saved filters. **Settings** includes the
+list of issues hidden on this device. Provisioning, bulk changes and
+permanent issue deletion remain outside the app. The operator controls
+push enrollment and APK installation.
 Screenshots and recording are allowed. Use synthetic data for public evidence.
 
 ## Assign an issue to Dot
@@ -106,17 +109,19 @@ Dot actions, instructions and status disappear from issue views on refresh.
 
 ### Confirm one issue
 
-1. In **Issues**, find an open issue in an enabled project. The **Dot** column
-   also appears in **All projects**. Choose **Assign to Dot** on the row to use
-   the latest matching occurrence. To use a particular occurrence, select it
-   in the issue detail first.
+1. In **Issues**, find an open issue in an enabled project, including from
+   **All projects**. Choose **Assign to Dot** in the web table or on the
+   Android card to use the latest matching occurrence. To use a particular
+   occurrence, select it in the issue detail first.
 2. Check the project and issue number in the question. Review the diagnostics
    and any **Instructions (optional)** for sensitive information before sharing.
    **No**, Escape or Android Back closes the dialog without sending.
    **Yes** submits one email to the saved address. There is no bulk action.
-3. **Dot · Assigned** means Gmail accepted the email. Check **Instructions for Dot**
-   in the issue detail if you supplied them. Receipt, work and deployment remain
-   unverified. Resolution is independent. A regression needs a fresh decision.
+3. **Dot · Assigned** on the web or **Assigned to Dot** on Android means
+   Gmail accepted the email. You cannot undo the send. Check **Instructions
+   for Dot** in the issue detail if you supplied them. Receipt, work and
+   deployment remain unverified. Resolution is independent. A regression
+   needs a fresh decision.
 
 **Email not sent** can mean that SentryBox stopped before sending or Gmail
 refused the message. Check the occurrence, instructions and Dot settings

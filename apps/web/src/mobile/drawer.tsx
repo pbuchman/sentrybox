@@ -1,27 +1,18 @@
-import { Glyph } from "./glyph.js";
-import { SignalMark } from "./mark.js";
-import { useId, useLayoutEffect, useRef } from "react";
+import { useLayoutEffect, useRef, useState } from "react";
 import type { ProjectEntry } from "../api/project-contract.js";
 import type { Scope } from "../project-scope.js";
-import type { MobileRoute } from "./navigation.js";
-import type { DeviceScope } from "./scope.js";
-import type { Panel } from "./shell.js";
+import { missingProjects, selection, type DeviceScope } from "./scope.js";
 import { ProjectPicker } from "./project-picker.js";
+import { Sheet } from "./sheet.js";
 
 export type DrawerProps = {
-  panel: Exclude<Panel, null>;
-  currentRoute?: MobileRoute["kind"];
   activeScope: Scope | null;
   device: DeviceScope;
   projects: readonly ProjectEntry[];
-  email: string;
   favourites: readonly string[];
   canFavourite: boolean;
   favourite(slug: string): void;
   place(scope: Scope): void;
-  navigate(route: MobileRoute): void;
-  openProjects(): void;
-  back(): void;
   close(): void;
   refreshing: boolean;
   refreshError: string | null;
@@ -30,157 +21,99 @@ export type DrawerProps = {
 };
 
 export function Drawer({
-  panel,
-  currentRoute,
-  email,
-  navigate,
-  openProjects,
-  back,
   close,
+  refreshing,
   refreshDisabled,
+  refreshError,
   refresh,
   ...picker
 }: DrawerProps) {
-  const dialog = useRef<HTMLDialogElement>(null);
-  const title = useRef<HTMLHeadingElement>(null);
-  const projectScroll = useRef<HTMLDivElement>(null);
-  const projectsButton = useRef<HTMLButtonElement>(null);
-  const previous = useRef<Panel>(null);
-  const titleId = useId();
-  const isMenu = panel === "menu";
+  const body = useRef<HTMLDivElement>(null);
+  const pullFrom = useRef<number | null>(null);
+  const [multiple, setMultiple] = useState<readonly string[] | null>(
+    picker.activeScope?.kind === "set" ? picker.activeScope.slugs : null,
+  );
+  const draft = multiple ? selection(multiple) : null;
+  const missing = draft ? missingProjects(draft, picker.projects) : [];
+  const valid = draft?.kind === "set" && missing.length === 0;
+  function atTop() {
+    return (
+      body.current?.scrollTop === 0 && !body.current.parentElement?.scrollTop
+    );
+  }
+  function toTop() {
+    if (!body.current) return;
+    body.current.scrollTop = 0;
+    if (body.current.parentElement) body.current.parentElement.scrollTop = 0;
+  }
   useLayoutEffect(() => {
-    const target = dialog.current;
-    title.current?.focus();
-    if (target?.showModal) target.showModal();
-    else if (target) target.open = true;
-    return () => {
-      if (target?.open && target.close) target.close();
-    };
-  }, []);
-  useLayoutEffect(() => {
-    if (panel === "menu" && previous.current === "menu-projects") {
-      projectsButton.current?.focus();
-    } else {
-      title.current?.focus();
-    }
-    previous.current = panel;
-  }, [panel]);
-  const { refreshing, refreshError } = picker;
-  useLayoutEffect(() => {
-    const scroll = projectScroll.current;
-    if (
-      scroll &&
-      !refreshing &&
-      refreshError &&
-      !scroll.contains(document.activeElement)
-    ) {
-      scroll.scrollTop = 0;
-    }
+    if (!refreshing && refreshError) toTop();
   }, [refreshing, refreshError]);
+  function reload() {
+    if (refreshDisabled) return;
+    toTop();
+    refresh();
+  }
   return (
-    <dialog
-      ref={dialog}
-      className="sb-drawer"
-      data-panel={isMenu ? "menu" : "projects"}
-      aria-labelledby={titleId}
-      onCancel={(event) => {
-        event.preventDefault();
-        back();
-      }}
-      onClick={(event) => {
-        if (!isMenu || event.target !== event.currentTarget) return;
-        const bounds = event.currentTarget.getBoundingClientRect();
-        if (event.clientX >= bounds.right) close();
-      }}
+    <Sheet
+      title="Select projects"
+      className="sb-picker"
+      bodyRef={body}
+      onClose={close}
+      footer={
+        multiple && (
+          <button
+            type="button"
+            className="sb-apply-projects"
+            aria-label="Apply projects"
+            disabled={!valid}
+            onClick={() => valid && picker.place(draft)}
+          >
+            Apply ({multiple.length}{" "}
+            {multiple.length === 1 ? "project" : "projects"})
+          </button>
+        )
+      }
     >
-      <header className="sb-drawer-title">
-        {panel === "menu-projects" && (
-          <button
-            type="button"
-            className="sb-quiet"
-            onClick={back}
-            aria-label="Back to menu"
-          >
-            <Glyph name="back" />
-          </button>
-        )}
-        <h2 id={titleId} ref={title} tabIndex={-1} autoFocus>
-          {isMenu ? (
-            <>
-              <SignalMark /> SentryBox menu
-            </>
-          ) : (
-            "Projects"
-          )}
-        </h2>
-        {!isMenu && (
-          <button
-            type="button"
-            className="sb-quiet"
-            onClick={() => {
-              if (projectScroll.current) projectScroll.current.scrollTop = 0;
-              refresh();
-            }}
-            disabled={refreshDisabled}
-            aria-label="Refresh projects and views"
-          >
-            <Glyph name="refresh" />
-          </button>
-        )}
+      <section
+        aria-label="Project scope"
+        onTouchStart={(event) => {
+          pullFrom.current =
+            atTop() && event.touches.length === 1
+              ? event.touches[0]!.clientY
+              : null;
+        }}
+        onTouchCancel={() => {
+          pullFrom.current = null;
+        }}
+        onTouchEnd={(event) => {
+          const start = pullFrom.current;
+          pullFrom.current = null;
+          if (
+            start !== null &&
+            atTop() &&
+            (event.changedTouches[0]?.clientY ?? 0) - start > 80
+          )
+            reload();
+        }}
+      >
+        {refreshing && <p role="status">Refreshing…</p>}
+        {refreshError && <p role="alert">{refreshError}</p>}
+        <ProjectPicker
+          {...picker}
+          multiple={multiple}
+          setMultiple={setMultiple}
+          missing={missing}
+        />
         <button
           type="button"
-          className="sb-quiet sb-drawer-close"
-          onClick={close}
-          aria-label={isMenu ? "Close menu" : "Close projects"}
+          className="sb-quiet sb-picker-refresh"
+          disabled={refreshDisabled}
+          onClick={reload}
         >
-          <Glyph name="close" />
+          Refresh projects and views
         </button>
-      </header>
-      {isMenu ? (
-        <div className="sb-drawer-scroll">
-          <nav aria-label="Screens" className="sb-drawer-links">
-            <button
-              type="button"
-              aria-current={currentRoute === "dashboard" ? "page" : undefined}
-              onClick={() => navigate({ kind: "dashboard" })}
-            >
-              <Glyph name="dashboard" />
-              Dashboard
-            </button>
-            <button
-              type="button"
-              aria-current={currentRoute === "issues" ? "page" : undefined}
-              onClick={() => navigate({ kind: "issues" })}
-            >
-              <Glyph name="issues" />
-              Issues
-            </button>
-            <button
-              type="button"
-              aria-current={currentRoute === "views" ? "page" : undefined}
-              onClick={() => navigate({ kind: "views" })}
-            >
-              <Glyph name="views" />
-              Views
-            </button>
-            <button type="button" ref={projectsButton} onClick={openProjects}>
-              Projects
-            </button>
-          </nav>
-          <footer className="sb-drawer-account">
-            <small>{email}</small>
-            <button
-              type="button"
-              onClick={() => navigate({ kind: "settings" })}
-            >
-              <Glyph name="settings" />
-              Account and settings
-            </button>
-          </footer>
-        </div>
-      ) : (
-        <ProjectPicker {...picker} close={close} scrollRef={projectScroll} />
-      )}
-    </dialog>
+      </section>
+    </Sheet>
   );
 }

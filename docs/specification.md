@@ -352,8 +352,9 @@ export API. [Streaming and retention rules](#8-storage-and-retention)
 
 ### Local and shared actions
 
-Applied filters and search text are visible in the URL. Saving a view with
-free text requires explicit consent. Distinguish these stores:
+The web console shows applied filters and search text in the URL. Saving
+a view with free text requires explicit consent on both clients. Distinguish
+these stores:
 
 - **Shared library.** Signed-in web and Android clients share saved views and
   favorite projects per Google account. `GET /auth/library` returns
@@ -361,11 +362,11 @@ free text requires explicit consent. Distinguish these stores:
   last read revision. Success increments it. A stale write returns `409` and
   the current library. Review the refreshed state before retrying or discarding
   a pending draft. A failed read does not establish an empty library.
-- **Account preferences.** Theme and sidebar expansion follow the account.
+- **Account preferences.** Web theme and sidebar expansion follow the account.
   The legacy `lastScope` field remains supported. When an account key is
   available, a browser can seed its initial local selection from that field.
   Subsequent selections stay in that browser for that account. Android stores
-  its own active, last single and last multi-project selections.
+  its own theme and active, last single and last multi-project selections.
 - **Local state.** Recent projects and archive markers stay local. Without
   account synchronization the web console keeps preferences in browser
   storage. Importing eligible legacy browser views into the shared library
@@ -375,10 +376,12 @@ free text requires explicit consent. Distinguish these stores:
 See [two-client coverage](../apps/server/src/auth/operator-library.test.ts)
 and the [state ownership map](architecture.md#trace-an-investigation).
 
-**Archive here** hides the current generation from the local Open list.
-**All** and **Hidden on this browser** keep it accessible. Resolution clears the
-marker when observed. A later generation surfaces again. Archiving has
-no effect on delivery, retention or shared status.
+**Archive here** on the web and **Hide on this device** on Android hide the
+current generation from the ordinary local Open list. Use **All** or
+**Hidden on this browser** on the web, or the [Android hidden issues list](android.md#triage-on-the-phone),
+to find it again. Dashboard counts include locally hidden issues. Resolution
+clears the marker when observed. A later generation surfaces again.
+Archiving has no effect on delivery, retention or shared status.
 
 The console requires one unambiguous, enabled project for lifecycle
 changes. Resolve, Reopen and Delete affect whole groups, including events

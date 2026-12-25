@@ -10,6 +10,7 @@ import { afterEach, expect, it, vi } from "vitest";
 import { createScenario } from "../../test/mobile-ux/scenarios.js";
 import type { EventDetail } from "../api/client.js";
 import { historyIdLabel } from "./detail-evidence.js";
+import { IssueActions } from "./issue-actions.js";
 import { DetailScreen } from "./detail.js";
 
 const target = { issueId: 309, project: "A", eventId: "e309" };
@@ -69,15 +70,22 @@ it("retains the exact log without inferring counts and opens the selected occurr
   expect(screen.getByRole("button", { name: "Manage group" })).toBeTruthy();
   const open = () =>
     fireEvent.click(screen.getByRole("button", { name: /Open in web/u }));
-  open();
+  fireEvent.click(screen.getByRole("button", { name: "Open in Sentry web" }));
   expect(openWeb).toHaveBeenLastCalledWith(target);
+  const timeline = () =>
+    fireEvent.click(screen.getByRole("button", { name: /View timeline/u }));
+  timeline();
   const history = within(
-    screen.getByRole("region", { name: "Occurrence history" }),
+    screen.getByRole("dialog", { name: "Occurrence history" }),
   );
   fireEvent.click(history.getByRole("button", { name: /Event ID: e310/u }));
-  await screen.findByRole("button", { name: /Selected.*Event ID: e310/u });
+  await screen.findByText("e310", { selector: ".sb-event-meta code" });
   open();
   expect(openWeb).toHaveBeenLastCalledWith({ ...target, eventId: "e310" });
+  timeline();
+  expect(
+    screen.getByRole("button", { name: /Selected.*Event ID: e310/u }),
+  ).toBeTruthy();
 });
 
 it("shows SDK fields, preserves raw evidence and copies only the full request ID", async () => {
@@ -100,7 +108,8 @@ it("shows SDK fields, preserves raw evidence and copies only the full request ID
       exception: { frames: [{ filename: "a.ts", lineno: 2 }] },
     },
   });
-  expect(screen.getByRole("button", { name: /Jump to stack/u })).toBeTruthy();
+  expect(screen.getByRole("region", { name: "Stack trace" })).toBeTruthy();
+  fireEvent.click(screen.getByText("Tags"));
   expect(screen.getByText("connection_failure")).toBeTruthy();
   expect(screen.getByText("analysis_failures: 1")).toBeTruthy();
   const json = screen.getByText("Raw JSON");
@@ -111,6 +120,7 @@ it("shows SDK fields, preserves raw evidence and copies only the full request ID
     contexts: {},
     breadcrumbs: [],
   });
+  fireEvent.click(screen.getByText("Identifiers & release"));
   const copy = screen.getByRole("button", { name: "Copy ID" });
   fireEvent.click(copy);
   expect(await screen.findByText("Request ID copied.")).toBeTruthy();
@@ -157,4 +167,125 @@ it("keeps otherwise indistinguishable occurrence labels intact", () => {
   expect(label(first)).toBe(first);
   expect(label(second)).toBe(second);
   expect(label(requestId)).toBe("synthetic…efghijk");
+});
+
+it.each([
+  ["V21", 2],
+  ["V21-history", 128],
+] as const)(
+  "shows the exact latest position in %s and navigates to the previous occurrence",
+  async (scenario, count) => {
+    const { api } = createScenario(scenario, Date.UTC(2026, 11, 25, 12));
+    render(
+      <DetailScreen
+        api={api}
+        native={{ openWeb: vi.fn() }}
+        target={{ project: "C", issueId: 319 }}
+        filters=""
+      />,
+    );
+    await screen.findByRole("heading", {
+      name: "Occurrence " + count + " of " + count,
+    });
+    expect(screen.getByText("Latest")).toBeTruthy();
+    expect(screen.queryByText("Received (UTC)")).toBeNull();
+    expect(
+      screen.getByRole("button", { name: "Next occurrence" }),
+    ).toHaveProperty("disabled", true);
+    expect(
+      screen.getByRole("button", { name: "View timeline (" + count + ")" }),
+    ).toBeTruthy();
+    fireEvent.click(
+      screen.getByRole("button", { name: "Previous occurrence" }),
+    );
+    await screen.findByRole("heading", {
+      name: "Occurrence " + (count - 1) + " of " + count,
+    });
+    expect(screen.queryByText("Latest")).toBeNull();
+    expect(
+      screen.getByRole("button", { name: "Previous occurrence" }),
+    ).toHaveProperty("disabled", count === 2);
+    expect(
+      screen.getByRole("button", { name: "Next occurrence" }),
+    ).toHaveProperty("disabled", false);
+  },
+);
+
+async function swipe(openAction: "resolve" | "hide") {
+  const { api } = createScenario("V21", Date.UTC(2026, 11, 25, 12));
+  const mutateIssue = vi.spyOn(api, "mutateIssue");
+  const archive = vi.fn(() => true);
+  render(
+    <DetailScreen
+      api={api}
+      native={{ openWeb: vi.fn() }}
+      target={{ project: "C", issueId: 319 }}
+      filters=""
+      openAction={openAction}
+      actions={(data, refresh, open) => (
+        <IssueActions
+          api={api}
+          data={data}
+          open={open}
+          online
+          canChange
+          hidden={false}
+          archive={archive}
+          refresh={refresh}
+        />
+      )}
+    />,
+  );
+  await screen.findByRole("dialog", { name: "Issue #319 actions" });
+  return { mutateIssue, archive };
+}
+
+it.each(["resolve", "hide"] as const)(
+  "opens %s from a swipe without acting, and discards a dismissed confirmation",
+  async (openAction) => {
+    const { mutateIssue, archive } = await swipe(openAction);
+    expect(screen.queryByRole("alertdialog")).toBeNull();
+    fireEvent.click(screen.getByRole("button", { name: "Mark as Resolved" }));
+    expect(screen.getByRole("alertdialog")).toBeTruthy();
+    fireEvent.click(screen.getByRole("button", { name: "Close" }));
+    fireEvent.click(screen.getByRole("button", { name: "Issue actions" }));
+    expect(screen.queryByRole("alertdialog")).toBeNull();
+    expect(mutateIssue).not.toHaveBeenCalled();
+    expect(archive).not.toHaveBeenCalled();
+  },
+);
+
+it("keeps an uncertain result blocked when the action sheet is reopened", async () => {
+  const { mutateIssue } = await swipe("resolve");
+  mutateIssue.mockResolvedValueOnce("unknown");
+  fireEvent.click(screen.getByRole("button", { name: "Mark as Resolved" }));
+  fireEvent.click(screen.getByRole("button", { name: "Confirm resolve" }));
+  await screen.findByRole("button", { name: "Check current status" });
+  fireEvent.click(screen.getByRole("button", { name: "Close" }));
+  fireEvent.click(screen.getByRole("button", { name: "Issue actions" }));
+  expect(
+    screen.getByRole("button", { name: "Mark as Resolved" }),
+  ).toHaveProperty("disabled", true);
+  expect(
+    screen.getByRole("button", { name: "Check current status" }),
+  ).toBeTruthy();
+  expect(mutateIssue).toHaveBeenCalledTimes(1);
+});
+
+it("does not invent an ordinal or code on a middle page with no source context", async () => {
+  const { api } = createScenario("V21-history", Date.UTC(2026, 11, 25, 12));
+  render(
+    <DetailScreen
+      api={api}
+      native={{ openWeb: vi.fn() }}
+      target={{ project: "C", issueId: 319, eventId: "e319-61" }}
+      filters=""
+    />,
+  );
+  await screen.findByRole("heading", { name: "Occurrence" });
+  expect(screen.queryByText("Latest")).toBeNull();
+  expect(screen.queryByLabelText("Code context")).toBeNull();
+  expect(
+    screen.getByRole("button", { name: "View timeline (128)" }),
+  ).toBeTruthy();
 });

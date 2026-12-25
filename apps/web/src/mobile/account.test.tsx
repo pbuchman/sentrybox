@@ -91,8 +91,7 @@ it("drops a draft when the account changes on resume", async () => {
       )}
     />,
   );
-  fireEvent.click(await screen.findByRole("button", { name: "Open menu" }));
-  fireEvent.click(screen.getByRole("button", { name: "Issues" }));
+  fireEvent.click(await screen.findByRole("button", { name: "Issues" }));
   fireEvent.click(
     (await screen.findAllByRole("button", { name: "Assign to Dot" }))[0]!,
   );

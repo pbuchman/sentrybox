@@ -1,11 +1,6 @@
 import { MobileDot } from "./dot.js";
 import type { ProjectEntry } from "../api/project-contract.js";
-import {
-  ageText,
-  cardTitle,
-  utcText,
-  type Highlight,
-} from "./dashboard-model.js";
+import { ageText, cardTitle, type Highlight } from "./dashboard-model.js";
 import { Environment } from "./environment.js";
 import { Glyph } from "./glyph.js";
 import type { MobileRoute } from "./navigation.js";
@@ -58,9 +53,6 @@ export function IssueCard({
             {issue.cause && (
               <b className="sb-issue-card-cause">{causeLabel[issue.cause]}</b>
             )}
-            <time dateTime={issue.lastMatchingAt}>
-              {utcText(issue.lastMatchingAt).slice(11)}
-            </time>
           </span>
           <b className="sb-issue-card-title">{cardTitle(issue.title)}</b>
           {projectName !== null && <ProjectName compact name={projectName} />}

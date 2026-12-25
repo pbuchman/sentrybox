@@ -117,12 +117,233 @@ function RankedIssues({
   );
 }
 
+const dailyMetrics = metrics.filter(([metric]) => metric !== "open");
+
+function SkeletonBar({
+  width,
+  height = 12,
+}: {
+  width: number | string;
+  height?: number;
+}) {
+  return <span className="sb-dash-skeleton" style={{ width, height }} />;
+}
+
+function Overview({
+  total,
+  openMetric,
+}: {
+  total?: ReturnType<typeof summarize>;
+  openMetric?(metric: Metric): void;
+}) {
+  return (
+    <div className="sb-overview" aria-hidden={!total || undefined}>
+      <button
+        className="sb-open-total"
+        type="button"
+        disabled={!total}
+        aria-label={total ? openIssueText(total.open) + " All time" : undefined}
+        onClick={() => openMetric?.("open")}
+      >
+        <b>{total ? total.open : <SkeletonBar width={21} height={27} />}</b>
+        {total?.open === 1 ? "Open issue" : "Open issues"}
+        <span className="sb-open-scope">
+          {total ? (
+            <>
+              All time <Glyph name="next" size={15} />
+            </>
+          ) : (
+            <SkeletonBar width={76} height={27} />
+          )}
+        </span>
+      </button>
+      <div className="sb-period">Last 24 hours</div>
+      <div className="sb-totals" role="group" aria-label="Last 24 hours">
+        {dailyMetrics.map(([metric, label]) => (
+          <button
+            type="button"
+            key={metric}
+            disabled={!total}
+            aria-label={
+              metric === "events" && total?.events === 1 ? "1 event" : undefined
+            }
+            onClick={() => openMetric?.(metric)}
+          >
+            <b>
+              {total ? total[metric] : <SkeletonBar width={23} height={21} />}
+            </b>{" "}
+            {label}
+            {total && <Glyph name="next" size={16} />}
+          </button>
+        ))}
+      </div>
+      {!total ? (
+        <SkeletonBar width="100%" height={32} />
+      ) : (
+        total.created + total.regressed === 0 && (
+          <div className="sb-quiet-day">
+            <Glyph name="check" size={16} />
+            No new or reopened issues still open (24h)
+          </div>
+        )
+      )}
+    </div>
+  );
+}
+
+function Trend({
+  board,
+  total,
+  current,
+  onClick,
+}: {
+  board?: Dashboard;
+  current?: boolean;
+  total?: ReturnType<typeof summarize>;
+  onClick?(): void;
+}) {
+  const max = Math.max(1, ...(board?.bins ?? []));
+  const previous = total?.previousEvents ?? null;
+  const change = previous === null || !total ? null : total.events - previous;
+  return (
+    <button
+      type="button"
+      className="sb-quiet sb-event-trend"
+      disabled={!total}
+      aria-label={
+        total
+          ? "Event trend: " +
+            eventPeriodText(total.events) +
+            " " +
+            comparisonText(previous)
+          : undefined
+      }
+      onClick={onClick}
+    >
+      <span className="sb-trend-heading">
+        <b>
+          Event trend <span>(24h)</span>
+        </b>
+        <Glyph name="next" size={18} />
+      </span>
+      <span className="sb-trend-metrics">
+        {total ? (
+          <>
+            <b>
+              {total.events} {total.events === 1 ? "event" : "events"}
+            </b>
+            <span className="sb-delta">
+              {change === null
+                ? comparisonText(previous)
+                : change === 0
+                  ? "No change vs prev 24h"
+                  : (change > 0 ? "↑ " : "↓ ") +
+                    Math.abs(change) +
+                    " vs prev 24h"}
+            </span>
+          </>
+        ) : (
+          <>
+            <SkeletonBar width={90} height={22} />
+            <SkeletonBar width={116} height={22} />
+          </>
+        )}
+      </span>
+      {board ? (
+        <svg
+          className="sb-spark"
+          viewBox="0 0 326 56"
+          preserveAspectRatio="none"
+          aria-hidden="true"
+        >
+          <path d="M2 7H324M2 29H324" stroke="var(--sb-rule)" />
+          <polyline
+            points={board.bins
+              .map((n, i) =>
+                [2 + (320 * i) / 23, 51 - (44 * n) / max].join(","),
+              )
+              .join(" ")}
+            fill="none"
+            stroke="currentColor"
+            strokeWidth="2.5"
+            strokeLinecap="round"
+            strokeLinejoin="round"
+          />
+          <circle
+            cx="322"
+            cy={51 - (44 * (board.bins.at(-1) ?? 0)) / max}
+            r="3"
+            fill="currentColor"
+          />
+        </svg>
+      ) : (
+        <SkeletonBar width="100%" height={56} />
+      )}
+      <span className="sb-trend-axis">
+        {board ? (
+          <>
+            <time dateTime={board.from}>{current ? "24h ago" : "Start"}</time>
+            <span>{current ? "12h ago" : "+12h"}</span>
+            <time dateTime={board.asOf}>{current ? "Now" : "End"}</time>
+          </>
+        ) : (
+          <>
+            <SkeletonBar width={46} height={10} />
+            <SkeletonBar width={38} height={10} />
+            <SkeletonBar width={30} height={10} />
+          </>
+        )}
+      </span>
+    </button>
+  );
+}
+
+export function DashboardSkeleton({ single = false }: { single?: boolean }) {
+  return (
+    <section
+      className="sb-dashboard"
+      aria-busy="true"
+      aria-label="Loading dashboard"
+    >
+      <div className="sb-section-heading">
+        <h1>Dashboard</h1>
+        <div className="sb-refresh-status">
+          <SkeletonBar width={100} />
+          <RefreshButton busy refresh={() => undefined} />
+        </div>
+      </div>
+      <Overview />
+      <div aria-hidden="true">
+        <Trend />
+        {!single && (
+          <>
+            <h2 className="sb-projects-heading">Projects</h2>
+            <div className="sb-projects-overview">
+              <div className="sb-project-summary">
+                <span>
+                  <SkeletonBar width={158} height={14} />
+                  <SkeletonBar width={184} height={11} />
+                </span>
+                <SkeletonBar width={60} height={22} />
+              </div>
+              <div className="sb-show-quiet">
+                <SkeletonBar width={204} height={13} />
+              </div>
+            </div>
+          </>
+        )}
+      </div>
+    </section>
+  );
+}
+
 export function DashboardScreen({
   scope,
   projects,
   api,
   navigate,
   onLoaded,
+  onOpenCount,
   archive = [],
 }: {
   scope: Scope;
@@ -130,6 +351,7 @@ export function DashboardScreen({
   api: Pick<OperatorApi, "getDashboard" | "getSystemStatus" | "ingestState">;
   navigate(route: MobileRoute): void;
   onLoaded?(): void;
+  onOpenCount?(count: number): void;
   archive?: readonly string[];
 }) {
   const key = scopeParams(scope).toString();
@@ -189,25 +411,26 @@ export function DashboardScreen({
   useEffect(() => {
     if (result.value) onLoaded?.();
   }, [result.value, onLoaded]);
+  useEffect(() => {
+    if (result.value) onOpenCount?.(summarize(result.value.board.rows).open);
+  }, [result.value, onOpenCount]);
   const nowMs =
     clock.lastChecked === result.lastChecked
       ? clock.nowMs
       : (result.lastChecked ?? clock.nowMs);
   const data = result.value;
+  if (!data && (!result.failed || result.busy))
+    return <DashboardSkeleton single={scope.kind === "single"} />;
   if (!data)
     return (
       <section {...interaction}>
         <h1>Dashboard</h1>
-        {result.failed && !result.busy ? (
-          <div role="alert">
-            <p>Dashboard unavailable. No numbers could be verified.</p>
-            <button type="button" onClick={() => void result.refresh()}>
-              Retry
-            </button>
-          </div>
-        ) : (
-          <p role="status">Loading dashboard…</p>
-        )}
+        <div role="alert">
+          <p>Dashboard unavailable. No numbers could be verified.</p>
+          <button type="button" onClick={() => void result.refresh()}>
+            Retry
+          </button>
+        </div>
       </section>
     );
   const { board, health, states } = data;
@@ -216,7 +439,6 @@ export function DashboardScreen({
       scope.kind === "all" || scopeSlugs(scope).includes(project.slug),
   );
   const total = summarize(board.rows);
-  const max = Math.max(0, ...board.bins);
   const { priority, frequent, recent } = rankSections(board);
   const single = scope.kind === "single";
   const common = {
@@ -310,39 +532,36 @@ export function DashboardScreen({
       ))}
     </div>
   );
+  const quiet = summaries.filter((row) => row.open === 0);
   const summary = ({
     project,
-    rows,
     open,
     events,
     previousEvents,
-  }: (typeof summaries)[number]) => {
-    const state = states.get(project.slug);
-    return (
-      <details className="sb-project-summary" key={project.id}>
-        <summary>
-          <span>
-            <strong>
-              <ProjectName compact name={project.name} />
-            </strong>
-            <span className="sb-project-numbers">
-              <b>{openIssueText(open)}</b> · {eventPeriodText(events)}
-            </span>
-            <span className="sb-project-numbers">
-              {comparisonText(previousEvents)}
-            </span>
-            {state && (
-              <span className="sb-project-numbers">{ingestText(state)}</span>
-            )}
-          </span>
-          <Glyph name="down" size={17} />
-        </summary>
-        {renderEnvironments(rows)}
-      </details>
-    );
-  };
-  const dailyMetrics = metrics.filter(([metric]) => metric !== "open");
-
+  }: (typeof summaries)[number]) => (
+    <button
+      className="sb-quiet sb-project-summary"
+      key={project.id}
+      type="button"
+      onClick={() =>
+        navigate(
+          drilldown({ kind: "single", slug: project.slug }, board, "open"),
+        )
+      }
+    >
+      <span>
+        <ProjectName compact name={project.name} />{" "}
+        <span className="sb-project-numbers">
+          {events} {events === 1 ? "event" : "events"} (24h)
+          {previousEvents !== null && <> · {previousEvents} prev 24h</>}
+        </span>
+      </span>{" "}
+      <span className="sb-project-open" data-open={open > 0}>
+        {open} open
+      </span>
+      <Glyph name="next" size={18} />
+    </button>
+  );
   return (
     <section {...interaction} className="sb-dashboard">
       <div className="sb-section-heading">
@@ -380,115 +599,82 @@ export function DashboardScreen({
       {singleIngestState && (
         <p role="status">{ingestText(singleIngestState)}</p>
       )}
-      <div className="sb-overview">
-        <button
-          className="sb-open-total"
-          type="button"
-          onClick={() => navigate(drilldown(scope, board, "open"))}
-        >
-          <span>
-            <b>{total.open}</b>{" "}
-            {total.open === 1 ? "open issue" : "open issues"}
-          </span>{" "}
-          <span className="sb-open-scope">All time</span>
-          <Glyph name="next" size={14} />
-        </button>
-        <div className="sb-daily">
-          <div className="sb-period">Last 24 hours</div>
-          <div className="sb-totals" role="group" aria-label="Last 24 hours">
-            {dailyMetrics.map(([metric, label]) => (
-              <button
-                type="button"
-                key={metric}
-                aria-label={
-                  metric === "events" && total.events === 1
-                    ? "1 event"
-                    : undefined
-                }
-                onClick={() => navigate(drilldown(scope, board, metric))}
-              >
-                <span>
-                  <b>{total[metric]}</b> {label}
-                </span>
-                <Glyph name="next" size={14} />
-              </button>
-            ))}
-          </div>
-        </div>
-      </div>
-      <section aria-label={priorityHeading}>
-        <h2>{priorityHeading}</h2>
-        {!!priority?.length && (
-          <>
-            {(priority.length > 2 ||
-              total.created + total.regressed > priority.length) && (
-              <p className="sb-subtle">
-                Up to 5 open issues · production first
-              </p>
-            )}
-            <RankedIssues {...common} items={priority} />
-          </>
-        )}
-        {total.created + total.regressed === 0 && (
-          <p className="sb-subtle">No new or reopened issues still open.</p>
-        )}
-        {(priority === null || frequent === null) && (
-          <p className="sb-subtle">Ranking unavailable on this server.</p>
-        )}
+      <Overview
+        total={total}
+        openMetric={(metric) => navigate(drilldown(scope, board, metric))}
+      />
+      {!!priority?.length && (
+        <section className="sb-dash-ranking" aria-label={priorityHeading}>
+          <h2>{priorityHeading}</h2>
+
+          {(priority.length > 2 ||
+            total.created + total.regressed > priority.length) && (
+            <p className="sb-subtle">Up to 5 open issues · production first</p>
+          )}
+          <RankedIssues {...common} items={priority} />
+        </section>
+      )}
+      {(priority === null || frequent === null) && (
+        <p className="sb-subtle">Ranking unavailable on this server.</p>
+      )}
+      <section aria-label="Event trend">
+        <Trend
+          board={board}
+          total={total}
+          current={!result.failed && ageText(board.asOf, nowMs) === "just now"}
+          onClick={() => navigate(drilldown(scope, board, "events"))}
+        />
       </section>
       {!single && (
         <section aria-label="Projects">
-          <h2>Projects</h2>
+          <h2 className="sb-projects-heading">Projects</h2>
           <div className="sb-projects-overview">
-            {summaries.slice(0, 3).map(summary)}
-            {summaries.length > 3 && (
+            {summaries.filter((row) => row.open > 0).map(summary)}
+            {!!quiet.length && (
               <details>
-                <summary>
+                <summary className="sb-show-quiet">
                   <span className="sb-more">
-                    Show {summaries.length - 3} more{" "}
-                    {summaries.length === 4 ? "project" : "projects"}
+                    Show {quiet.length} quiet{" "}
+                    {quiet.length === 1 ? "project" : "projects"} (0 open)
                   </span>
-                  <span className="sb-less">Show fewer projects</span>
+                  <span className="sb-less">
+                    Hide quiet {quiet.length === 1 ? "project" : "projects"}
+                  </span>
                   <Glyph name="down" size={16} />
                 </summary>
-                {summaries.slice(3).map(summary)}
+                {quiet.map(summary)}
               </details>
             )}
           </div>
         </section>
       )}
-      <section aria-label="Event trend">
-        <h2>Event trend</h2>
-        <button
-          type="button"
-          className="sb-quiet sb-event-trend"
-          onClick={() => navigate(drilldown(scope, board, "events"))}
-        >
-          <span className="sb-trend-heading">
-            <b>{eventPeriodText(total.events)}</b>{" "}
-            <span>{comparisonText(total.previousEvents)}</span>
-            <Glyph name="next" size={16} />
-          </span>
-          <span className="sb-bars" aria-hidden="true">
-            <span className="sb-peak">{max}</span>
-            {board.bins.map((n, i) => (
-              <i
-                key={i}
-                style={{ height: (n ? Math.max(6, (n / max) * 100) : 0) + "%" }}
-              />
-            ))}
-          </span>
-          <span className="sb-trend-heading">
-            <time dateTime={board.from}>{utcText(board.from).slice(5)}</time>{" "}
-            <time dateTime={board.asOf}>{utcText(board.asOf).slice(5)}</time>
-          </span>
-        </button>
+      <section aria-label="Environments" className="sb-dash-diagnostics">
+        <details className="sb-environments">
+          <summary>
+            Environments <Glyph name="down" size={16} />
+          </summary>
+          {single
+            ? renderEnvironments(board.rows)
+            : summaries.map(({ project, rows }) => {
+                const state = states.get(project.slug);
+                return (
+                  <details key={project.id}>
+                    <summary>
+                      <ProjectName name={project.name} />
+                      <Glyph name="down" size={16} />
+                    </summary>
+                    {state && <p>{ingestText(state)}</p>}
+                    {renderEnvironments(rows)}
+                  </details>
+                );
+              })}
+        </details>
         <details className="sb-exact-times">
           <summary>
             Exact times (UTC) <Glyph name="down" size={16} />
           </summary>
           <p>
-            Dashboard as of{" "}
+            {comparisonText(total.previousEvents)} · Dashboard as of{" "}
             <time dateTime={board.asOf}>{utcText(board.asOf)}</time>
           </p>
           {exactReceipts.length > 0 && (
@@ -569,18 +755,8 @@ export function DashboardScreen({
           </p>
         </details>
       </section>
-      {single && (
-        <section aria-label="Environments">
-          <details className="sb-environments">
-            <summary>
-              Environments <Glyph name="down" size={16} />
-            </summary>
-            {renderEnvironments(board.rows)}
-          </details>
-        </section>
-      )}
       {frequent?.length ? (
-        <section aria-label={frequentHeading}>
+        <section className="sb-dash-ranking" aria-label={frequentHeading}>
           <div className="sb-section-heading">
             <h2>{frequentHeading}</h2>
             {byFrequency}
@@ -591,7 +767,7 @@ export function DashboardScreen({
         byFrequency
       )}
       {recent.length ? (
-        <section aria-label={recentHeading}>
+        <section className="sb-dash-ranking" aria-label={recentHeading}>
           <div className="sb-section-heading">
             <h2>{recentHeading}</h2>
             {activity}

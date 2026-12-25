@@ -3,11 +3,15 @@ import { useState } from "react";
 import "../../src/mobile/mobile.css";
 import { MobileShell } from "../../src/mobile/shell.js";
 import { createScenario, seedScenario, scenarioIds } from "./scenarios.js";
+import { v21Now, v21Scenarios } from "./v21.js";
 const root = createRoot(document.getElementById("root")!);
 function start(id: string, fresh: boolean) {
   if (fresh) seedScenario(id);
   let now = Date.now();
-  if (id.startsWith("S6")) {
+  if (v21Scenarios.includes(id)) {
+    Date.now = () => v21Now;
+    now = v21Now;
+  } else if (id.startsWith("S6")) {
     const base = Date.parse(
       id === "S6-midnight" ? "2026-12-24T00:01:00Z" : "2026-12-23T05:59:00Z",
     );
@@ -70,4 +74,6 @@ function Chooser() {
     </main>
   );
 }
-root.render(<Chooser />);
+const direct = new URLSearchParams(location.search).get("scenario");
+if (direct && v21Scenarios.includes(direct)) start(direct, true);
+else root.render(<Chooser />);

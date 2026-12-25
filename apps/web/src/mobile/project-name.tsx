@@ -66,8 +66,18 @@ export function ScopeButton({
       title={name}
       onClick={open}
     >
-      <ProjectName name={name} compact />
-      <Glyph name="down" size={16} />
+      <span className="sb-scope-pill">
+        <Glyph name="folder" size={18} />
+        <ProjectName
+          name={
+            scope?.kind === "all"
+              ? items.length + (items.length === 1 ? " project" : " projects")
+              : name
+          }
+          compact
+        />
+        <Glyph name="down" size={16} />
+      </span>
     </button>
   );
 }

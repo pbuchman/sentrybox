@@ -28,7 +28,17 @@ import {
 } from "../../src/mobile/scope.js";
 import { mobileBridge, type MobileBridge } from "../../src/mobile/transport.js";
 
+import {
+  v21Actions,
+  v21Frames,
+  v21Library,
+  v21Now,
+  v21Projects,
+  v21Scenarios,
+} from "./v21.js";
+
 export const scenarioIds: readonly string[] = [
+  ...v21Scenarios,
   "S1",
   "S2",
   "S2-extended",
@@ -74,8 +84,20 @@ const libraryKey = (account: string) => "qa.library." + account;
 const datasetMinuteKey = (account: string) => "qa.dataset-minute." + account;
 const floorMinute = (ms: number) => Math.floor(ms / minute) * minute;
 const group41CreatedAt = "2026-01-01T00:00:00.000Z";
+const quietSnapshot = (id: string) => id === "V21" || id === "V21-loading";
 export function seedScenario(id: string) {
   const key = accountFor(id);
+  if (v21Scenarios.includes(id)) {
+    writeScope(key, { ...initialDeviceScope(), lastSet: ["A", "C", "D"] });
+    const hidden = quietSnapshot(id)
+      ? dataset(id, v21Now)
+          .issues.filter((row) => row.id === 317)
+          .map(archiveKey)
+      : [];
+    saveAndroidArchive(key, hidden);
+    localStorage.removeItem(libraryKey(key));
+    return;
+  }
   if (!id.startsWith("S6"))
     localStorage.setItem(
       datasetMinuteKey(key),
@@ -109,14 +131,16 @@ export function seedScenario(id: string) {
   localStorage.removeItem(libraryKey(key));
 }
 function catalogue(id: string) {
-  const names = [
-    "Librus Calendar PROD",
-    "Librus Calendar DEV",
-    "IntexuraOS Backend",
-    "IntexuraOS Web",
-    "Dudu Home Routebook Backend",
-    "Multi Device Context API",
-  ];
+  const names = v21Scenarios.includes(id)
+    ? v21Projects
+    : [
+        "Librus Calendar PROD",
+        "Librus Calendar DEV",
+        "IntexuraOS Backend",
+        "IntexuraOS Web",
+        "Dudu Home Routebook Backend",
+        "Multi Device Context API",
+      ];
   if (id === "S2-extended")
     names.push(
       "X".repeat(80),
@@ -137,6 +161,7 @@ function catalogue(id: string) {
 }
 function dataset(id: string, t: number, newer = false) {
   const projects = catalogue(id);
+  const design = v21Scenarios.includes(id);
   const issues: IssueListItem[] = [];
   const groups = new Map<number, EventSummary[]>();
   const events = (n: number) => groups.get(n) ?? [];
@@ -147,6 +172,7 @@ function dataset(id: string, t: number, newer = false) {
     ages: number[],
     status: IssueListItem["status"] = "unresolved",
     title = "Sync failed " + n,
+    service = id === "S6-service" ? null : "librus-sync",
   ) {
     const project = projects.find((p) => p.slug === slug)!;
     const generation = n === 41 ? 2 : 1;
@@ -154,15 +180,18 @@ function dataset(id: string, t: number, newer = false) {
       .map((age, i): EventSummary => {
         const time = iso(t - age * minute);
         return {
-          id: "e" + (age < 0 ? 310 : n) + (i && age >= 0 ? "-" + i : ""),
-          rowId: n * 100 + i + 1,
+          id:
+            design && n === 319 && i === 0
+              ? "9f8c0000000000000000000000003a1b"
+              : "e" + (age < 0 ? 310 : n) + (i && age >= 0 ? "-" + i : ""),
+          rowId: n * (design ? 1000 : 100) + i + 1,
           issueId: n,
           projectId: Number(project.id),
           projectSlug: slug,
           issueGeneration: generation,
           environment,
           release: "1.0",
-          service: id === "S6-service" ? null : "librus-sync",
+          service,
           level: "error",
           platform: null,
           title,
@@ -199,7 +228,43 @@ function dataset(id: string, t: number, newer = false) {
       updatedAt: lastSeen,
     });
   }
-  if (id.startsWith("S3")) {
+  if (design) {
+    // Different reference screens use different snapshots. In the quiet
+    // snapshot all three groups belong to C; in the list snapshot #317
+    // belongs to B and is recent, so it sorts first under last-desc.
+    const quiet = quietSnapshot(id);
+    const ages = (count: number, age: number) =>
+      Array.from({ length: count }, (_, index) => age + index);
+    group(
+      319,
+      "C",
+      "prod",
+      ages(id === "V21-history" ? 128 : 2, 2880),
+      "unresolved",
+      "linear-agent generateTitle failed",
+      "code-agent",
+    );
+    group(
+      318,
+      "C",
+      "prod",
+      ages(12, 2890),
+      "unresolved",
+      "Webhook delivery timed out",
+      "webhook-service",
+    );
+    group(
+      317,
+      quiet ? "C" : "B",
+      "prod",
+      ages(7, quiet ? 2910 : 14),
+      "unresolved",
+      "Failed to sync repository metadata",
+      "code-agent",
+    );
+    // Only one occurrence above falls exactly on the previous day's start.
+    if (quiet) group(316, "C", "prod", ages(20, 1800), "resolved");
+  } else if (id.startsWith("S3")) {
     group(41, "A", "prod", [30, 31, 32], "unresolved", "Connection timed out");
     group(42, "B", "dev", [10], "unresolved", "Connection timed out");
     group(43, "A", "prod", [2880, 4320]);
@@ -237,7 +302,8 @@ function dataset(id: string, t: number, newer = false) {
     group(308, "A", "prod", [1800], "resolved");
     if (id === "S5-race") group(401, "B", "dev", [5]);
   }
-  return { projects, issues, events };
+  const data = { projects, issues, events };
+  return { ...data, actions: design ? v21Actions(id, data) : null };
 }
 type Match = { issue: IssueListItem; event: EventSummary };
 function aggregate(
@@ -302,7 +368,15 @@ function readsFor(
   params.delete("activity");
   const reads = fixtureReads({
     projects: data.projects,
-    issues: () => data.issues,
+    issues: () =>
+      data.actions
+        ? data.issues.map((issue) => {
+            const assigned = data.actions?.assigned.get(issue.id);
+            return assigned
+              ? { ...issue, dot: { id: assigned.id, status: assigned.status } }
+              : issue;
+          })
+        : data.issues,
     events: data.events,
     facets,
     clock: () => new Date(asOf),
@@ -359,6 +433,7 @@ function ranked(row: OperatorRow): DashboardIssue {
     matchingCount,
     matchingEventId,
     lastMatchingAt,
+    ...(row.dot && { dot: row.dot }),
     project: row.project.slug,
     environment: row.source.environment,
     service: row.source.service,
@@ -483,16 +558,19 @@ function nativePort(): MobileBridge {
 }
 export function createScenario(id: string, now: number): OperatorContext {
   const accountKey = accountFor(id);
-  const t = floorMinute(now);
+  const design = v21Scenarios.includes(id);
+  const t = design ? v21Now : floorMinute(now);
   // A resumed drilldown can still carry the original dashboard's asOf.
-  const seededMinute = id.startsWith("S6")
-    ? NaN
-    : Number(localStorage.getItem(datasetMinuteKey(accountKey)) ?? NaN);
+  const seededMinute =
+    design || id.startsWith("S6")
+      ? NaN
+      : Number(localStorage.getItem(datasetMinuteKey(accountKey)) ?? NaN);
   const data = dataset(id, Number.isFinite(seededMinute) ? seededMinute : t);
   // Only the detail API has seen the subsequent delivery, after the pinned list read.
   const detail = id === "S6-newer" || id === "S6" ? dataset(id, t, true) : data;
   const start = Date.now();
-  const serverTime = () => iso(t + Math.max(0, Date.now() - start));
+  const serverTime = () =>
+    iso(design ? t : t + Math.max(0, Date.now() - start));
   const fixture = createFixtureApi(() => new Date(t));
   let dashboards = 0,
     catalogues = 0,
@@ -507,7 +585,7 @@ export function createScenario(id: string, now: number): OperatorContext {
     getIssue: unsupported,
     listIssueEvents: unsupported,
     getEvent: unsupported,
-    mutateIssue: unsupported,
+    mutateIssue: data.actions?.mutateIssue ?? unsupported,
     retryDelivery: unsupported,
     eventDownload: unsupported,
     issueDownload: unsupported,
@@ -531,7 +609,8 @@ export function createScenario(id: string, now: number): OperatorContext {
       if ((id === "S5-first" && n === 1) || (id === "S5-refresh" && n === 2))
         throw new Error("Offline");
       const wait =
-        id === "S5-race" && params.get("project") === "A"
+        id === "V21-loading" ||
+        (id === "S5-race" && params.get("project") === "A")
           ? 8000
           : id === "S6-delayed"
             ? 2000
@@ -591,6 +670,7 @@ export function createScenario(id: string, now: number): OperatorContext {
             facets: facets(events.map((event) => ({ issue, event }))),
             deliveries: [],
           },
+          dot: detail.actions?.assigned.get(n),
           groupValidator: await fixtureValidator(issue, events),
         },
         n,
@@ -605,7 +685,14 @@ export function createScenario(id: string, now: number): OperatorContext {
         ...event,
         id: event.rowId,
         eventId,
-        normalized: { ...event },
+        normalized: {
+          ...event,
+          ...(design &&
+            n === 319 && {
+              exception: { frames: v21Frames(event === detail.events(n)[0]) },
+              tags: { environment, service },
+            }),
+        },
         logLocator: {
           confidence: "not_applicable",
           query: null,
@@ -619,7 +706,8 @@ export function createScenario(id: string, now: number): OperatorContext {
     },
   };
   // Mobile UX scenarios use their own groups, separate from the demo API.
-  delete api.dotmail;
+  if (data.actions) api.dotmail = data.actions.dotmail;
+  else delete api.dotmail;
   // S7 shares the web demo's projects, validators, exact events and in-memory
   // assignments. Consent is simulated here. Nothing opens the real console.
   const dot = id.startsWith("S7") ? createFixtureApi() : null;
@@ -651,11 +739,16 @@ export function createScenario(id: string, now: number): OperatorContext {
     }),
     native: nativePort(),
     online: true,
-    lastReadAt: now,
+    lastReadAt: design ? t : now,
     signOut: async () => unsupported(),
     profile: {
       accountKey,
       email: dot ? "alex@example.com" : "qa@example.invalid",
+      ...(design && {
+        instanceHost: "sentry.example.invalid",
+        versionName: "1.2.0",
+        versionCode: 42,
+      }),
       expiresAt: iso(t + day),
     },
     request: async (url, options) => {
@@ -675,6 +768,7 @@ export function createScenario(id: string, now: number): OperatorContext {
           throw new Error("Library unavailable");
         const raw = localStorage.getItem(key);
         if (raw) return JSON.parse(raw) as Library;
+        if (design) return v21Library(id);
         if (refreshCase && n >= 3)
           return { ...emptyLibrary, favourites: ["D"] };
         return emptyLibrary;

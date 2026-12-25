@@ -83,11 +83,21 @@ it("home_opens_exact_scope", async () => {
       }}
     />,
   );
-  fireEvent.click(await screen.findByText("Project A"));
+  const summary = await screen.findByRole("region", { name: "Projects" });
+  fireEvent.click(within(summary).getByText("Project A"));
+  const projectParams = new URLSearchParams(navigate.mock.calls[0]![0].params);
+  expect(projectParams.getAll("project")).toEqual(["A"]);
+  expect(projectParams.get("dashboardOpen")).toBe("1");
+  expect(projectParams.get("asOf")).toBe(board.asOf);
+  const environments = within(
+    screen.getByRole("region", { name: "Environments" }),
+  );
+  fireEvent.click(environments.getByText("Environments"));
+  fireEvent.click(environments.getByText("Project A"));
   fireEvent.click(
     await screen.findByRole("button", { name: "A prod Reopened 1" }),
   );
-  const route = navigate.mock.calls[0]![0];
+  const route = navigate.mock.calls.at(-1)![0];
   expect(route.kind).toBe("issues");
   const params = new URLSearchParams(route.params);
   expect(params.get("project")).toBe("A");
@@ -174,17 +184,21 @@ it("keeps all four staging metrics and the fourth project accessible", async () 
     />,
   );
   const summary = await screen.findByRole("region", { name: "Projects" });
-  expect(summary.nextElementSibling).toBe(
-    screen.getByRole("region", { name: "Event trend" }),
-  );
-  const overflow = within(summary).getByText("Show 1 more project");
+  expect(
+    screen.getByRole("region", { name: "Event trend" }).nextElementSibling,
+  ).toBe(summary);
+  const overflow = within(summary).getByText("Show 3 quiet projects (0 open)");
   const fold = overflow.closest("details");
   expect(fold?.open).toBe(false);
   fireEvent.click(overflow);
   expect(fold?.open).toBe(true);
   expect(within(fold!).getByText("Project D")).toBeTruthy();
 
-  fireEvent.click(within(summary).getByText("Project A"));
+  const environments = within(
+    screen.getByRole("region", { name: "Environments" }),
+  );
+  fireEvent.click(environments.getByText("Environments"));
+  fireEvent.click(environments.getByText("Project A"));
   for (const [label, filter, value] of [
     ["Open issues 1", "dashboardOpen", "1"],
     ["New 1", "attention", "created"],
@@ -192,7 +206,7 @@ it("keeps all four staging metrics and the fourth project accessible", async () 
     ["Events 1", "activity", "received"],
   ] as const) {
     fireEvent.click(
-      within(summary).getByRole("button", { name: "A staging " + label }),
+      environments.getByRole("button", { name: "A staging " + label }),
     );
     const params = new URLSearchParams(navigate.mock.calls.at(-1)![0].params);
     expect(params.get("project")).toBe("A");
@@ -236,6 +250,56 @@ it("shows ingest alerts and first-event status outside the empty environments fo
   fireEvent.click(environments.getByText("Environments"));
   expect(environments.getByText("No environments available.")).toBeTruthy();
   expect(environments.queryByRole("button")).toBeNull();
+});
+
+it("shows the stable loading layout before reporting verified totals on a quiet day", async () => {
+  const report = vi.fn();
+  render(
+    <DashboardScreen
+      scope={{ kind: "all" }}
+      projects={projects}
+      navigate={vi.fn()}
+      onOpenCount={report}
+      api={{
+        getDashboard: async () => ({
+          ...board,
+          rows: [
+            {
+              ...board.rows[0]!,
+              open: 3,
+              events: 0,
+              regressed: 0,
+              previousEvents: 21,
+            },
+          ],
+          bins: Array(24).fill(0),
+          priority: [],
+          frequent: [],
+        }),
+        getSystemStatus: unavailableStatus,
+      }}
+    />,
+  );
+  expect(
+    screen
+      .getByRole("region", { name: "Loading dashboard" })
+      .getAttribute("aria-busy"),
+  ).toBe("true");
+  expect(
+    screen.getByRole("button", { name: "Refresh" }).hasAttribute("disabled"),
+  ).toBe(true);
+  expect(report).not.toHaveBeenCalled();
+  expect(
+    await screen.findByText("No new or reopened issues still open (24h)"),
+  ).toBeTruthy();
+  expect(
+    screen.queryByRole("region", { name: /^New and reopened/u }),
+  ).toBeNull();
+  expect(screen.getByText("↓ 21 vs prev 24h")).toBeTruthy();
+  expect(
+    screen.getByRole("button", { name: "3 open issues All time" }),
+  ).toBeTruthy();
+  expect(report).toHaveBeenCalledWith(3);
 });
 
 it("shows a network error before loading any totals and retries", async () => {
@@ -338,9 +402,12 @@ it("shows both priorities immediately and opens the exact event or the same rank
   });
   expect(priority.getByText(/Slow request/u).closest("details")).toBeNull();
   expect(priority.queryByText(/Show .+ more/u)).toBeNull();
-  expect(within(card).getByText("11:57 UTC")).toBeTruthy();
+  expect(within(card).queryByText("11:57 UTC")).toBeNull();
+  expect(card.querySelector("time")?.dateTime).toBe(sample.lastMatchingAt);
   fireEvent.click(screen.getByText("Exact times (UTC)"));
-  const receipts = within(screen.getByRole("region", { name: "Event trend" }));
+  const receipts = within(
+    screen.getByText("Exact times (UTC)").closest("details")!,
+  );
   expect(receipts.getByText("12-21 12:00–13:00 UTC")).toBeTruthy();
   const receipt = receipts.getByRole("button", { name: /#41/u });
   expect(within(receipt).getByText("Project A")).toBeTruthy();
@@ -348,7 +415,8 @@ it("shows both priorities immediately and opens the exact event or the same rank
   expect(navigate.mock.calls.at(-1)).toEqual(navigate.mock.calls[0]);
   const trend = screen.getByRole("region", { name: "Event trend" });
   expect(trend.textContent).toContain("4 events");
-  expect(trend.textContent).toContain("0 in previous 24h");
+  expect(trend.textContent).toContain("↑ 4 vs prev 24h");
+  expect(receipts.getByText(/0 in previous 24h/u)).toBeTruthy();
   expect(trend.textContent).not.toContain("%");
   fireEvent.click(
     screen.getByRole("button", { name: "All issues by frequency" }),
@@ -382,7 +450,8 @@ async function renderRanking(id: string, multiple = id === "S3") {
 
 it("dashboard_accessible_heading_and_refresh", async () => {
   await renderRanking("S1");
-  const refresh = await screen.findByRole("button", { name: "Refresh" });
+  await screen.findByRole("region", { name: "Event trend" });
+  const refresh = screen.getByRole("button", { name: "Refresh" });
   expect(screen.getAllByRole("button", { name: "Refresh" })).toHaveLength(1);
   expect(screen.getAllByRole("heading", { level: 1 })).toHaveLength(1);
   expect(
@@ -484,7 +553,7 @@ it("exact_occurrence_and_raw_detail", async () => {
       "Librus discovery connection failed — connection failure",
     ),
   ).toBeTruthy();
-  expect(await detail.findByText("e309")).toBeTruthy();
+  expect(await detail.findByText("e309", { selector: "code" })).toBeTruthy();
   expect(
     await api.getIssueEvent(309, "e310", new AbortController().signal),
   ).toBeTruthy();
@@ -533,8 +602,8 @@ it("ignores an earlier project's late dashboard after changing selection", async
   ).toBeNull();
   expect(screen.queryByText(/Sign-in failed/u)).toBeNull();
   expect(
-    screen.getByRole("region", { name: "Event trend" }).textContent,
-  ).toContain("1 event in last 24h");
+    screen.getByRole("button", { name: /^Event trend: 1 event in last 24h/u }),
+  ).toBeTruthy();
 });
 
 it("accepts legacy responses but rejects incomplete or cross-scope rankings", () => {
@@ -587,6 +656,9 @@ it("failed_refresh_keeps_as_of", async () => {
   const alert = await screen.findByText(/Showing data from/u);
   expect(screen.getByRole("alert")).toBe(alert);
   expect(alert.textContent).toContain("Showing data from 2026-12-22 12:00 UTC");
+  const trend = within(screen.getByRole("region", { name: "Event trend" }));
+  expect(trend.queryByText("Now")).toBeNull();
+  expect(trend.getByText("End").getAttribute("datetime")).toBe(ranked.asOf);
   expect(
     priority.getByRole("button", { name: /Sign-in failed/u }),
   ).toBeTruthy();
@@ -765,9 +837,9 @@ it.each([
       cards.filter((card) => within(card).queryByText("#" + id)),
     ).toHaveLength(1);
     expect(
-      within(screen.getByRole("region", { name: "Event trend" })).getAllByText(
-        new RegExp("#" + id + "$", "u"),
-      ),
+      within(
+        screen.getByText("Exact times (UTC)").closest("details")!,
+      ).getAllByText(new RegExp("#" + id + "$", "u")),
     ).toHaveLength(1);
   }
 });
@@ -778,7 +850,7 @@ it("shows one legacy notice while retaining recent activity", async () => {
     await screen.findAllByText("Ranking unavailable on this server."),
   ).toHaveLength(1);
   expect(
-    screen.queryByText("No new or reopened issues still open."),
+    screen.queryByText("No new or reopened issues still open (24h)"),
   ).toBeNull();
   const recent = within(
     screen.getByRole("region", { name: "Recent activity" }),
@@ -800,10 +872,10 @@ it("shows Dot on the verified dashboard card and hides it when Off", async () =>
   );
   fireEvent.click(await first.findByRole("button", { name: "Assign to Dot" }));
   fireEvent.click(screen.getByRole("button", { name: "Yes" }));
-  await first.findByText("Dot · Assigned");
+  await first.findByText("Assigned to Dot");
   expect(first.queryByRole("button", { name: "Assign to Dot" })).toBeNull();
   await mail.update(3, { recipient: "qa@dotmail.com", enabled: false });
   await act(async () => window.dispatchEvent(new Event("focus")));
-  expect(screen.queryByText("Dot · Assigned")).toBeNull();
+  expect(screen.queryByText("Assigned to Dot")).toBeNull();
   expect(screen.queryByRole("button", { name: "Assign to Dot" })).toBeNull();
 });

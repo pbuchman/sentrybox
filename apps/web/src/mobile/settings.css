@@ -1,17 +1,151 @@
+.sb-settings {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 14px;
+}
+.sb-settings > .sb-card {
+  padding: 16px 15px 5px;
+}
+.sb-settings h2 {
+  margin: 0;
+  letter-spacing: -0.026em;
+  font-size: 1rem;
+  font-weight: 710;
+  line-height: 1.3125;
+}
+.sb-profile {
+  display: flex;
+  align-items: center;
+  gap: 13px;
+  padding: 20px 0;
+}
+.sb-avatar {
+  display: grid;
+  place-items: center;
+  width: 48px;
+  height: 48px;
+  flex: none;
+  border-radius: 50%;
+  color: var(--sb-accent);
+  background: var(--sb-wash);
+  font-size: 1.0625rem;
+  font-weight: 680;
+}
+.sb-profile > div > bdi {
+  font-size: 0.9375rem;
+  font-weight: 630;
+}
+.sb-instance {
+  display: flex;
+  align-items: center;
+  gap: 2px 6px;
+  flex-wrap: wrap;
+  margin-top: 4px;
+  font-size: 0.8125rem;
+  color: var(--sb-subtle);
+}
+.sb-instance > span {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+}
+.sb-instance[data-online="true"] > span {
+  color: var(--sb-accent);
+}
+.sb-instance bdi {
+  font-weight: 475;
+}
+.sb-instance > span::before {
+  content: "";
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+  background: currentColor;
+}
+.sb-signout {
+  min-height: 54px;
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  column-gap: 8px;
+  border-top: 1px solid var(--sb-rule);
+}
+.sb-signout button.sb-quiet {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  padding-inline: 0;
+  border: none;
+  font-size: 0.84375rem;
+  font-weight: 630;
+  color: var(--sb-accent);
+}
+.sb-signout button.sb-quiet:last-child {
+  color: var(--sb-danger);
+}
+.sb-settings .sb-pref {
+  display: flex;
+  width: 100%;
+  min-height: 55px;
+  padding: 6px 0;
+  align-items: center;
+  gap: 8px;
+  font-size: 0.875rem;
+  font-weight: 500;
+  letter-spacing: -0.02em;
+  text-align: left;
+  border: 0;
+  border-radius: 0;
+}
+.sb-pref > svg {
+  color: var(--sb-accent);
+  flex: none;
+}
+.sb-settings .sb-pref + .sb-pref {
+  border-top: 1px solid var(--sb-rule);
+}
+.sb-settings button.sb-pref:first-of-type {
+  min-height: 77px;
+  justify-content: space-between;
+}
+.sb-pref.sb-quiet > svg {
+  color: var(--sb-subtle);
+}
+.sb-pref small {
+  margin-top: 4px;
+  display: block;
+  font-size: 0.75rem;
+  color: var(--sb-subtle);
+}
+.sb-pref-value {
+  margin-inline-start: auto;
+  max-width: 56%;
+  font-size: 0.8125rem;
+  color: var(--sb-subtle);
+  text-align: end;
+}
 .sb-settings-list {
-  border-radius: 1.1rem;
+  border-radius: 12px;
   background: var(--sb-panel);
   border: 1px solid var(--sb-rule);
   padding-inline: 1rem;
-  margin-block: 1rem;
+  margin-block: 0;
 }
 .sb-settings-list .dotmail input {
   scroll-margin-block-start: calc(var(--sb-sticky-height, 4rem) + 2.5rem);
+  scroll-margin-block-end: var(--sb-nav-height, 0px);
 }
 .sb-settings-list > * + * {
   border-top: 1px solid var(--sb-rule);
 }
+.sb-settings-list details {
+  scroll-margin-block-start: var(--sb-sticky-height, 4rem);
+}
 .sb-settings-list details > summary {
+  display: flex;
+  align-items: center;
+  min-height: 48px;
   list-style: none;
   padding-block: 0.8rem;
   cursor: pointer;
@@ -150,7 +284,7 @@
 }
 .sb-notification-save.is-pending {
   position: sticky;
-  bottom: 0;
+  bottom: var(--sb-nav-height, 0px);
   z-index: 1;
   margin-inline: -1rem;
   padding: 0.55rem 1rem max(0.55rem, env(safe-area-inset-bottom));
@@ -174,5 +308,5 @@
   margin-block: 0.35rem;
 }
 .sb-env-choice input {
-  scroll-margin-bottom: 7rem;
+  scroll-margin-bottom: calc(7rem + var(--sb-nav-height, 0px));
 }

@@ -1,3 +1,4 @@
+import { Glyph } from "./glyph.js";
 import { createContext, useContext } from "react";
 import type { OperatorApi, Project } from "../api/client.js";
 import type { DotDetail, DotSummary } from "../api/dotmail.js";
@@ -37,6 +38,18 @@ export function MobileDot({
   return (
     <div className="sb-dot">
       <DotAssignment
+        assignLabel={
+          <>
+            <Glyph name="sparkles" size={16} />
+            Assign to Dot
+          </>
+        }
+        assignedLabel={
+          <>
+            <Glyph name="check" size={16} />
+            Assigned to Dot
+          </>
+        }
         detail={detail ?? null}
         target={
           selection && validValidator(selection.validator)

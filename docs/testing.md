@@ -123,3 +123,37 @@ delivery to a physical device and a tap opening the intended issue.
 Provider acceptance alone leaves that check open. For an update, distinguish
 a visible offer from a completed installation. Follow the [Android guide](android.md)
 for release evidence. Report unavailable hardware or permissions explicitly.
+
+### Compare Android screens
+
+After the web tests, run `pnpm dev:web:fixtures` and open
+`http://127.0.0.1:4173/test/mobile-ux/?scenario=V21`. This renders the
+[mobile shell](../apps/web/src/mobile/shell.tsx) with a fixed clock,
+synthetic projects and local actions. Replace the scenario ID in the URL
+to start each case fresh. Use the dashboard **Open issues** shortcut to
+include hidden issues. The ordinary Issues tab can show fewer rows.
+
+| Scenario | V2.1 reference | What to compare |
+| --- | --- | --- |
+| `V21`, `V21-loading` | 01–02 | Compare the quiet dashboard with its loading state. Check the positions of navigation, refresh, metric tiles, trend and project rows. Capture the delayed response within eight seconds. |
+| `V21` | 03A–C and all selected | Open the project picker. Check Single, Multiple, Select all and Clear all. Test search with and without text, favorite toggles, cancellation and disabled Apply. |
+| `V21-list` | 04, 08–10 | Check long project names beside environment and age. Open time range, filters and Save. Check Reset, Apply, cancel and keyboard clearance. This snapshot includes a more recent issue in another project, so row order differs from the quiet dashboard. |
+| `V21-list`, `V21-assigned`, `V21-history` | 05–07 and long history | Open #319 before and after assignment and with 128 events. Check stack expansion, occurrence boundaries, timeline, Raw JSON and the actions sheet. Compare the component examples in place. Capture the right swipe on #319 and left swipe on assigned #318 separately, framing only the affected card. |
+| `V21` | 11, view options and 12 | Check saved filters, the separate menu target, bottom sheet and deletion prompt. Check the host, installed version, hidden issues and access to existing settings below About. |
+
+Place each approved PNG beside the matching capture at 390 × 844. Account
+for system bars when comparing a browser viewport with a device image.
+Record the revision, scenario, viewport, differences and any untested states.
+Repeat affected interactions at narrow widths, in dark mode and with larger
+text. Check touch areas of at least 44 × 44 CSS pixels, focus return, Back
+and scrolling. Verify the software keyboard on Android. A resized browser
+only approximates its effect.
+
+Use the [supported actions](android.md#triage-on-the-phone) as the boundary
+for comparison. Record unsupported mockup examples separately, including
+live saved-view counts, rename, snooze, undoing email and a separate trend
+screen. Test New and Reopened from the dashboard. The Filters sheet has
+no independent first-seen or reopened ranges. The fixture supplies sample
+source lines for the latest occurrence to exercise the renderer. Current
+ingestion omits those snippets. Check the earlier occurrence without them.
+Report visual review separately from device and release acceptance.
