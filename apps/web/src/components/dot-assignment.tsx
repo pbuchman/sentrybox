@@ -1,3 +1,5 @@
+import { FormActions } from "../design-system/templates.js";
+import { Action, DotStatus } from "../design-system/controls.js";
 import { useId, useLayoutEffect, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 import {
@@ -35,9 +37,11 @@ export function DotAssignment(props: Props) {
     return (
       <>
         {detail.status === "assigned" ? (
-          <span className="dot-assigned">
-            {props.assignedLabel ?? "Dot · Assigned"}
-          </span>
+          props.assignedLabel ? (
+            <span className="dot-assigned">{props.assignedLabel}</span>
+          ) : (
+            <DotStatus label="Dot · Assigned" />
+          )
         ) : (
           <span role="alert" className="dot-unknown">
             {unknown}
@@ -185,15 +189,15 @@ function Assignment({
   return (
     <>
       {problem !== unknown && (
-        <button
+        <Action
+          intent="secondary"
           type="button"
-          className="button dot-assign"
           aria-haspopup="dialog"
           ref={trigger}
           onClick={() => setOpen(true)}
         >
           {assignLabel ?? "Assign to Dot"}
-        </button>
+        </Action>
       )}
       {problem && (
         <span role="alert" className="dot-unknown">
@@ -235,24 +239,20 @@ function Assignment({
                 rows={3}
                 maxLength={2000}
               />
-              <div className="dot-choices">
-                <button
+              <FormActions>
+                <Action
+                  intent="cancel"
                   type="button"
-                  className="button"
                   disabled={pending}
                   ref={decline}
                   onClick={cancel}
                 >
                   No
-                </button>
-                <button
-                  type="submit"
-                  className="button button-primary"
-                  disabled={pending}
-                >
+                </Action>
+                <Action intent="confirm" type="submit" disabled={pending}>
                   Yes
-                </button>
-              </div>
+                </Action>
+              </FormActions>
             </form>
           </dialog>,
           document.body,

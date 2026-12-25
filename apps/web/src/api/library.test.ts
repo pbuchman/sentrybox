@@ -57,3 +57,19 @@ it("merges a proposed favourite against a newer library without resurrecting unr
     }),
   ).toThrow(/already exists/u);
 });
+
+it("never retries a removal against a changed view with the same name", async () => {
+  const { applyLibraryDraft } = await import("./use-library.js");
+  const original = { name: "Team", params: "project=A", includeText: false };
+  const base = { revision: 1, views: [original], favourites: [] };
+  const draft = { base, patch: { views: [] } };
+  for (const replacement of [
+    { ...original, params: "project=B" },
+    { ...original, includeText: true },
+  ]) {
+    expect(() =>
+      applyLibraryDraft({ ...base, revision: 2, views: [replacement] }, draft),
+    ).toThrow(/changed on another device/);
+  }
+  expect(applyLibraryDraft(base, draft).views).toEqual([]);
+});

@@ -1,3 +1,4 @@
+import { Action } from "../design-system/controls.js";
 import { useCallback, useEffect, useId, useState } from "react";
 import type { IngestState, OperatorApi } from "../api/client.js";
 import type { ProjectEntry } from "../api/project-contract.js";
@@ -75,15 +76,15 @@ export function IntegrationInstructions() {
   const panel = useId();
   return (
     <div className="integration-disclosure">
-      <button
+      <Action
+        intent="secondary"
         type="button"
-        className="button"
         aria-expanded={open}
         aria-controls={panel}
         onClick={() => setOpen(!open)}
       >
         {open ? "Hide integration guide" : "View integration guide"}
-      </button>
+      </Action>
       <div id={panel} hidden={!open}>
         {open ? <SdkInstructions /> : null}
       </div>
@@ -126,14 +127,14 @@ export function IntegrationGuide({
             backend.
           </p>
         ) : api.ingestState ? (
-          <button
+          <Action
+            intent="refresh"
             type="button"
-            className="button"
             disabled={state === "checking"}
             onClick={check}
           >
             {state === "failed" ? "Retry" : "Check again"}
-          </button>
+          </Action>
         ) : null}
       </div>
     </>

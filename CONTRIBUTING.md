@@ -29,7 +29,9 @@ and restart Vite after rotation. Use fixtures for writes.
 
 [CI / quality](.github/workflows/ci.yml) runs on pull requests. It checks
 documentation and PR impact, formatting, lint, types, the application build, tests, production dependency
-licenses, pnpm advisories and committed secrets. The dependency audit covers
+licenses, pnpm advisories and committed secrets. It also runs
+[design, accessibility and visual checks](docs/testing.md#verify-the-user-experience)
+against synthetic client journeys and sign-in states in Chromium. The dependency audit covers
 the workspace packages. It does not assess the operating system in the image.
 
 [Dependabot merges](.github/workflows/dependabot-merge.yml) require a successful

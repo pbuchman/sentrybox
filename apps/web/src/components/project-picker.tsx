@@ -1,3 +1,6 @@
+import { TextField, Checkbox } from "../design-system/patterns.js";
+import { MaterialSymbol } from "../design-system/symbols.js";
+import { Action, IconButton, NativeButton } from "../design-system/controls.js";
 import {
   useId,
   useLayoutEffect,
@@ -39,7 +42,7 @@ export function ProjectPicker(props: PickerProps): ReactElement {
   }
   return (
     <>
-      <button
+      <NativeButton
         className={
           props.variant === "primary"
             ? "button button-primary"
@@ -55,7 +58,7 @@ export function ProjectPicker(props: PickerProps): ReactElement {
       >
         <Icon name="search" size={18} />
         <span>Choose projects</span>
-      </button>
+      </NativeButton>
       {open ? <Chooser {...props} close={close} /> : null}
     </>
   );
@@ -119,25 +122,25 @@ function Chooser({
     >
       <div className="dialog-heading">
         <h2 id={heading}>Choose projects</h2>
-        <button
-          className="button"
+        <IconButton
           type="button"
           aria-label="Close project chooser"
           onClick={close}
         >
           <Icon name="close" />
-        </button>
+        </IconButton>
       </div>
-      <input
+      <TextField
         type="search"
-        aria-label="Find projects"
+        label="Find projects"
         value={text}
         onChange={(e) => setText(e.target.value)}
         placeholder="Search by name or slug"
       />
-      <label className="project-all">
-        <input
-          type="checkbox"
+      <div className="project-all">
+        <Checkbox
+          label="All projects"
+          trailing={<span className="project-count">{total ?? "—"}</span>}
           aria-label="All projects"
           aria-description={countDescription(total)}
           checked={all}
@@ -145,10 +148,8 @@ function Chooser({
             setAll(e.target.checked);
             setSelected([]);
           }}
-        />{" "}
-        All projects
-        <span className="project-count">{total ?? "—"}</span>
-      </label>
+        />
+      </div>
       <p>
         Counts show retained open issues, including those hidden on this
         browser.{" "}
@@ -168,40 +169,40 @@ function Chooser({
             const active = selected.includes(p.slug);
             return (
               <div className="project-option" key={p.id}>
-                <label>
-                  <input
-                    type="checkbox"
-                    aria-label={p.name}
-                    aria-description={
-                      p.slug +
-                      (p.enabled ? "" : " · Disabled") +
-                      " · " +
-                      countDescription(count)
-                    }
-                    checked={active}
-                    disabled={!active && selected.length >= 20}
-                    onChange={() => {
-                      setAll(false);
-                      setSelected(
-                        active
-                          ? selected.filter((s) => s !== p.slug)
-                          : [...selected, p.slug],
-                      );
-                    }}
-                  />
-                  <span>
-                    {p.name}
-                    <small>
-                      {p.slug}
-                      {p.enabled ? "" : " · Disabled"}
-                      {prefs.recent.includes(p.slug) ? " · Recent" : ""}
-                    </small>
-                  </span>
-                  <span className="project-count">{count ?? "—"}</span>
-                </label>
-                <button
+                <Checkbox
+                  label={
+                    <>
+                      {p.name}
+                      <small>
+                        {p.slug}
+                        {p.enabled ? "" : " · Disabled"}
+                        {prefs.recent.includes(p.slug) ? " · Recent" : ""}
+                      </small>
+                    </>
+                  }
+                  trailing={
+                    <span className="project-count">{count ?? "—"}</span>
+                  }
+                  aria-label={p.name}
+                  aria-description={
+                    p.slug +
+                    (p.enabled ? "" : " · Disabled") +
+                    " · " +
+                    countDescription(count)
+                  }
+                  checked={active}
+                  disabled={!active && selected.length >= 20}
+                  onChange={() => {
+                    setAll(false);
+                    setSelected(
+                      active
+                        ? selected.filter((s) => s !== p.slug)
+                        : [...selected, p.slug],
+                    );
+                  }}
+                />
+                <IconButton
                   type="button"
-                  className="button"
                   aria-label={"Favourite " + p.name}
                   aria-pressed={favourite}
                   disabled={
@@ -216,19 +217,11 @@ function Chooser({
                     }))
                   }
                 >
-                  <svg
-                    aria-hidden="true"
-                    viewBox="0 0 24 24"
-                    width="18"
-                    height="18"
-                    stroke="currentColor"
-                    strokeWidth="1.75"
-                    strokeLinejoin="round"
-                    fill={favourite ? "currentColor" : "none"}
-                  >
-                    <path d="m12 2 3 6.5 7 .9-5 5 1.2 7-6.2-3.3-6.2 3.3 1.2-7-5-5 7-.9Z" />
-                  </svg>
-                </button>
+                  <MaterialSymbol
+                    name={favourite ? "star_filled" : "star"}
+                    size={18}
+                  />
+                </IconButton>
               </div>
             );
           })}
@@ -240,28 +233,28 @@ function Chooser({
         </p>
       ) : null}
       <footer>
-        <button
+        <Action
+          intent="reset"
           type="button"
-          className="button"
           onClick={() => {
             setAll(false);
             setSelected([]);
           }}
         >
           Clear
-        </button>
+        </Action>
         <span>{all ? "All" : String(selected.length) + " / 20"}</span>
-        <button type="button" className="button" onClick={close}>
+        <Action intent="cancel" type="button" onClick={close}>
           Cancel
-        </button>
-        <button
+        </Action>
+        <Action
+          intent="apply-filters"
           type="button"
-          className="button button-primary"
           disabled={!all && (removed || selected.length === 0)}
           onClick={submit}
         >
           Apply
-        </button>
+        </Action>
       </footer>
     </dialog>
   );

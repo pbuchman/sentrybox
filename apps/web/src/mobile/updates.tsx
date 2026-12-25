@@ -1,3 +1,5 @@
+import { Action } from "../design-system/controls.js";
+import { ProgressIndicator } from "../design-system/patterns.js";
 import { SettingTitle } from "./settings-row.js";
 import { useEffect, useRef, useState } from "react";
 import type { MobileBridge, UpdateSnapshot } from "./transport.js";
@@ -133,44 +135,46 @@ export function usePreviewUpdates(native: Methods) {
                 : snapshot
                   ? "Version " + snapshot.currentVersion
                   : "Preview";
-  const offer = candidate && (
-    <>
-      <div className="sb-preview-info">
-        <strong>Preview {candidate.version}</strong>
-        <span>{(candidate.size / 1_048_576).toFixed(1)} MB</span>
-      </div>
-      {busy === "downloading" ? (
-        <>
-          <progress value={progress} max={100} aria-label="Download progress" />
-          <button type="button" className="sb-quiet" onClick={cancel}>
-            Cancel download · {progress}%
-          </button>
-        </>
-      ) : (
-        <button type="button" disabled={!!busy} onClick={() => void update()}>
-          {busy === "installing"
-            ? "Opening installer…"
-            : ready
-              ? "Install"
-              : "Download and install"}
-        </button>
-      )}
-    </>
+  const information = candidate && (
+    <div className="sb-preview-info">
+      <strong>Preview {candidate.version}</strong>
+      <span>{(candidate.size / 1_048_576).toFixed(1)} MB</span>
+    </div>
   );
+  const operation =
+    candidate &&
+    (busy === "downloading" ? (
+      <>
+        <ProgressIndicator value={progress} label="Download progress" />
+        <Action intent="cancel" onClick={cancel}>
+          Cancel download · {progress}%
+        </Action>
+      </>
+    ) : (
+      <Action intent="confirm" disabled={!!busy} onClick={() => void update()}>
+        {busy === "installing"
+          ? "Opening installer…"
+          : ready
+            ? "Install"
+            : "Download and install"}
+      </Action>
+    ));
   const error = problem && <p role="status">{problem}</p>;
   return {
     banner: candidate && candidate.versionCode !== dismissed && (
       <aside className="sb-preview-notice" aria-label="App update">
-        {offer}
-        {!busy && (
-          <button
-            type="button"
-            className="sb-quiet"
-            onClick={() => setDismissed(candidate.versionCode)}
-          >
-            Later
-          </button>
-        )}
+        {information}
+        <div className="sb-actions sb-preview-actions">
+          {operation}
+          {!busy && (
+            <Action
+              intent="cancel"
+              onClick={() => setDismissed(candidate.versionCode)}
+            >
+              Later
+            </Action>
+          )}
+        </div>
         {error}
       </aside>
     ),
@@ -191,15 +195,15 @@ export function usePreviewUpdates(native: Methods) {
               <p>Preview channel · Installed {snapshot.currentVersion}</p>
             )}
             <div className="sb-actions sb-preview-actions">
-              {offer}
-              <button
-                type="button"
-                className="sb-quiet"
+              {information}
+              {operation}
+              <Action
+                intent="refresh"
                 disabled={!!busy}
                 onClick={() => checkNow.current()}
               >
                 Check for an update
-              </button>
+              </Action>
             </div>
             {error}
           </>

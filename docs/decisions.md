@@ -196,6 +196,10 @@ Keep documentation checks offline and small. Preserve release approval,
 data protection and actual post-deployment checks. Record durable choices
 here instead of restoring the archive of implementation plans.
 
+[D16](#d16--share-material-3-across-both-clients) adds rendered browser
+checks for UI regressions. The ordinary application tests remain independent
+of a browser and a deployed installation.
+
 ### D13 — Verify each delivery stage independently
 
 Active · 2026-12-24
@@ -216,3 +220,22 @@ Active · 2026-12-12
 moving while reserving ordinary major upgrades for review. Preserve the
 [eligibility checks](../CONTRIBUTING.md#pull-request-checks) and verified
 single quality job. A documentation exemption cannot grant merge eligibility.
+
+### D16 — Share Material 3 across both clients
+
+Active · 2026-12-25 · Pilot accepted
+
+The [audit](design-audit.md) found that the same information could look
+different across views. Use one [design system](design-system.md) for
+the React console and the React UI embedded in Android. Keep the compact
+desktop table and thumb-friendly phone controls. Preserve the interaction
+and evidence boundaries in [D09](#d09--make-android-useful-for-triage-away-from-a-desk)
+and [D15](#d15--send-one-confirmed-assignment-directly-to-dot).
+
+The owner accepted the direction of the Issues pilot, delegated remaining
+design choices for this rollout and requested final visual review **after**
+the production release. The maintained [interface workflow](development.md#changing-the-interface)
+applies to every new view and every edit to an existing one. Make design
+decisions once in shared code, document the choice and test the rendered
+result on both clients. Check that a contributor with only the repository
+can apply the rules. Keep release authority separate from visual acceptance.

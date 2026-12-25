@@ -453,7 +453,9 @@ it("keeps the user's new focus during a delayed list refresh after confirmation"
   );
   await userEvent.click(button("Yes"));
   await waitFor(() => expect(operator.operatorIssues).toHaveBeenCalled());
-  const menu = button("Account menu");
+  const menu = screen.getByRole<HTMLButtonElement>("button", {
+    name: /^Account menu\b/,
+  });
   menu.focus();
   await act(async () => read.resolve());
   await screen.findByText("Dot · Assigned");

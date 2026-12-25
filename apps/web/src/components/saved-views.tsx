@@ -1,5 +1,10 @@
-import { useRef, useState, type ReactElement } from "react";
-import { usePreferences } from "../preferences.js";
+import { TextField, Checkbox } from "../design-system/patterns.js";
+import { FormScreen, FormSection } from "../design-system/templates.js";
+import { Action, IconButton } from "../design-system/controls.js";
+import { useLayoutEffect, useRef, useState, type ReactElement } from "react";
+import { sameView } from "../api/use-library.js";
+import { SavedViewRemoval } from "../screens/saved-view-removal.js";
+import { type SavedView, usePreferences } from "../preferences.js";
 import { viewParams } from "../issue-query.js";
 import { Icon } from "./icons.js";
 
@@ -18,6 +23,43 @@ export function SavedViews({ applied, open }: ViewsProps): ReactElement {
   const [editing, setEditing] = useState<string | null>(null);
   const [message, setMessage] = useState("");
   const [legacyText, setLegacyText] = useState(false);
+  const [removing, setRemoving] = useState<SavedView | null>(null);
+  const focusAfterRemoval = useRef(false);
+  const removalBlocked =
+    library.enabled &&
+    (!library.ready ||
+      library.busy ||
+      library.reading ||
+      !!library.draft ||
+      !!library.problem);
+  const changedWarning = "This saved view changed. Review it before deleting.";
+  useLayoutEffect(() => {
+    if (removing && !prefs.views.some((view) => sameView(view, removing))) {
+      setMessage(changedWarning);
+      focusAfterRemoval.current = true;
+      setRemoving(null);
+    }
+    if (!removing && focusAfterRemoval.current) {
+      focusAfterRemoval.current = false;
+      field.current?.focus();
+    }
+  }, [removing, prefs.views]);
+  function remove() {
+    if (!removing || removalBlocked) return;
+    let problem = "View not removed. Check browser storage.";
+    const accepted = change(({ views }) => {
+      if (!views.some((view) => sameView(view, removing))) {
+        problem = changedWarning;
+        return null;
+      }
+      return { views: views.filter((view) => !sameView(view, removing)) };
+    });
+    if (!accepted) setMessage(problem);
+    else if (editing === removing.name) reset();
+    else setMessage("");
+    focusAfterRemoval.current = true;
+    setRemoving(null);
+  }
   function importViews() {
     const existing = new Set(prefs.views.map((view) => view.name));
     const accepted = legacyViews
@@ -53,6 +95,7 @@ export function SavedViews({ applied, open }: ViewsProps): ReactElement {
     setLegacyText(false);
   }
   function close() {
+    setRemoving(null);
     panel.current?.close?.();
     if (panel.current) panel.current.open = false;
     trigger.current?.focus();
@@ -99,10 +142,10 @@ export function SavedViews({ applied, open }: ViewsProps): ReactElement {
   }
   return (
     <>
-      <button
+      <Action
+        intent="secondary"
         type="button"
         ref={trigger}
-        className="button views-trigger"
         aria-haspopup="dialog"
         onClick={() => {
           reset();
@@ -112,7 +155,7 @@ export function SavedViews({ applied, open }: ViewsProps): ReactElement {
         }}
       >
         Saved views
-      </button>
+      </Action>
       <dialog
         className="preference-dialog saved-views"
         ref={panel}
@@ -122,32 +165,45 @@ export function SavedViews({ applied, open }: ViewsProps): ReactElement {
           close();
         }}
       >
-        <div className="dialog-heading">
-          <h2 id="views-title">Saved views</h2>
-          <button
-            className="button"
-            aria-label="Close saved views"
-            type="button"
-            onClick={close}
-          >
-            <Icon name="close" />
-          </button>
-        </div>
-        <form
-          onSubmit={(e) => {
-            e.preventDefault();
-            save();
-          }}
+        <FormScreen
+          title={<span id="views-title">Saved views</span>}
+          onSubmit={save}
+          actions={
+            <>
+              {editing !== null ? (
+                <Action intent="cancel" type="button" onClick={reset}>
+                  Cancel rename
+                </Action>
+              ) : null}
+              <Action
+                intent="save"
+                type="submit"
+                disabled={
+                  library.enabled &&
+                  (!library.ready || library.busy || !!library.draft)
+                }
+              >
+                {editing === null ? "Save view" : "Save name"}
+              </Action>
+            </>
+          }
+          header={
+            <IconButton
+              aria-label="Close saved views"
+              type="button"
+              onClick={close}
+            >
+              <Icon name="close" />
+            </IconButton>
+          }
         >
-          <label>
-            View name
-            <input
-              ref={field}
-              value={name}
-              onChange={(e) => setName(e.target.value)}
-              maxLength={80}
-            />
-          </label>
+          <TextField
+            label="View name"
+            ref={field}
+            value={name}
+            onChange={(e) => setName(e.target.value)}
+            maxLength={80}
+          />
           {editing === null ? (
             <>
               <p>
@@ -157,81 +213,63 @@ export function SavedViews({ applied, open }: ViewsProps): ReactElement {
                 Search text may be sensitive and is omitted by default.
               </p>
               {applied.has("query") ? (
-                <label>
-                  <input
-                    type="checkbox"
-                    checked={including}
-                    onChange={(e) => setIncluding(e.target.checked)}
-                  />{" "}
-                  Include search text
-                </label>
+                <Checkbox
+                  label="Include search text"
+                  checked={including}
+                  onChange={(e) => setIncluding(e.target.checked)}
+                />
               ) : null}
             </>
           ) : null}
-          <button
-            className="button button-primary"
-            type="submit"
-            disabled={
-              library.enabled &&
-              (!library.ready || library.busy || !!library.draft)
-            }
-          >
-            {editing === null ? "Save view" : "Save name"}
-          </button>
-          {editing !== null ? (
-            <button type="button" className="button" onClick={reset}>
-              Cancel rename
-            </button>
-          ) : null}
-        </form>
+        </FormScreen>
         {message ? <p role="alert">{message}</p> : null}
         {library.enabled && (
           <>
             {library.problem && <p role="alert">{library.problem}</p>}
             {library.draft && (
               <>
-                <button
+                <Action
+                  intent="retry"
                   type="button"
                   disabled={library.busy}
                   onClick={library.retry}
                 >
                   Retry draft
-                </button>
-                <button
+                </Action>
+                <Action
+                  intent="reset"
                   type="button"
                   disabled={library.busy}
                   onClick={library.discard}
                 >
                   Discard draft
-                </button>
+                </Action>
               </>
             )}
-            <button
+            <Action
+              intent="refresh"
               type="button"
               disabled={library.busy}
               onClick={() => void library.refresh()}
             >
               Refresh shared views
-            </button>
+            </Action>
             {legacyViews.length > 0 && (
-              <fieldset>
-                <legend>Views from this browser</legend>
-                <label>
-                  <input
-                    type="checkbox"
-                    checked={legacyText}
-                    onChange={(event) => setLegacyText(event.target.checked)}
-                  />{" "}
-                  Include search text from these views
-                </label>
-                <button
+              <FormSection title="Views from this browser">
+                <Checkbox
+                  label="Include search text from these views"
+                  checked={legacyText}
+                  onChange={(event) => setLegacyText(event.target.checked)}
+                />
+                <Action
+                  intent="save"
                   type="button"
                   disabled={!library.ready || library.busy || !!library.draft}
                   onClick={importViews}
                 >
                   Import non-conflicting browser views
-                </button>
-              </fieldset>
+                </Action>
+              </FormSection>
             )}
           </>
         )}
@@ -239,7 +277,8 @@ export function SavedViews({ applied, open }: ViewsProps): ReactElement {
           <ul>
             {prefs.views.map((view) => (
               <li key={view.name}>
-                <button
+                <Action
+                  intent="open"
                   type="button"
                   aria-label={"Open " + view.name}
                   onClick={() => {
@@ -248,8 +287,9 @@ export function SavedViews({ applied, open }: ViewsProps): ReactElement {
                   }}
                 >
                   {view.name}
-                </button>
-                <button
+                </Action>
+                <Action
+                  intent="secondary"
                   type="button"
                   aria-label={"Rename " + view.name}
                   onClick={() => {
@@ -260,25 +300,17 @@ export function SavedViews({ applied, open }: ViewsProps): ReactElement {
                   }}
                 >
                   Rename
-                </button>
-                <button
+                </Action>
+                <Action
+                  intent="delete"
                   type="button"
-                  aria-label={"Remove " + view.name}
-                  onClick={() => {
-                    if (
-                      !change(({ views }) => ({
-                        views: views.filter((v) => v.name !== view.name),
-                      }))
-                    ) {
-                      setMessage("View not removed. Check browser storage.");
-                      return;
-                    }
-                    reset();
-                    field.current?.focus();
-                  }}
+                  aria-label={"Delete view " + view.name}
+                  aria-haspopup="dialog"
+                  disabled={removalBlocked}
+                  onClick={() => setRemoving(view)}
                 >
-                  Remove
-                </button>
+                  Delete view
+                </Action>
               </li>
             ))}
           </ul>
@@ -290,6 +322,15 @@ export function SavedViews({ applied, open }: ViewsProps): ReactElement {
           </p>
         )}
       </dialog>
+      {removing && (
+        <SavedViewRemoval
+          name={removing.name}
+          scope={library.enabled ? "account" : "browser"}
+          busy={removalBlocked}
+          onClose={() => setRemoving(null)}
+          onConfirm={remove}
+        />
+      )}
     </>
   );
 }

@@ -1,3 +1,4 @@
+import { Action } from "../design-system/controls.js";
 import type { Ref } from "react";
 import type { BatchAction, BatchOutcome } from "../batch-issues.js";
 
@@ -111,9 +112,9 @@ export function IssueBatchFeedback({
               ? "Batch actions remain disabled until you refresh."
               : "The reported write outcomes have not changed."}
           </p>
-          <button type="button" className="button" onClick={onRefresh}>
+          <Action intent="retry" type="button" onClick={onRefresh}>
             Retry refresh
-          </button>
+          </Action>
         </div>
       )}
     </div>

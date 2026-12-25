@@ -1,3 +1,6 @@
+import { TextField } from "../design-system/patterns.js";
+import { FormActions } from "../design-system/templates.js";
+import { Action, IconButton } from "../design-system/controls.js";
 import { usePreferences } from "../preferences.js";
 import {
   useId,
@@ -250,14 +253,13 @@ export function CreateProjectDialog({
     >
       <div className="project-dialog-top">
         <h2 id={heading}>New project</h2>
-        <button
+        <IconButton
           type="button"
-          className="icon-button"
           aria-label="Close new project"
           onClick={onDismiss}
         >
           <Icon name="close" />
-        </button>
+        </IconButton>
       </div>
       <ol className="integration-steps" aria-label="Setup steps">
         <li>Create project</li>
@@ -278,18 +280,16 @@ export function CreateProjectDialog({
             Creates a project and one backend ingest key for{" "}
             <strong>staging</strong>. External delivery stays off.
           </p>
-          <label>
-            Project name
-            <input
-              ref={nameInput}
-              value={name}
-              onChange={(event) => setName(event.target.value)}
-              aria-invalid={invalidName}
-              aria-describedby={nameHint}
-              required
-              disabled={pending}
-            />
-          </label>
+          <TextField
+            label="Project name"
+            ref={nameInput}
+            value={name}
+            onChange={(event) => setName(event.target.value)}
+            aria-invalid={invalidName}
+            aria-describedby={nameHint}
+            required
+            disabled={pending}
+          />
           <p
             id={nameHint}
             className={invalidName ? "project-hint invalid" : "project-hint"}
@@ -298,21 +298,19 @@ export function CreateProjectDialog({
             {[...projectName(name)].length} of 100 characters after trimming and
             Unicode normalization. {invalidName ? errors.name : ""}
           </p>
-          <label>
-            Project slug
-            <input
-              value={slug}
-              onChange={(event) => setSlug(event.target.value)}
-              autoCapitalize="none"
-              spellCheck={false}
-              ref={slugInput}
-              aria-invalid={invalidSlug}
-              aria-describedby={slugHint}
-              placeholder="example-backend"
-              required
-              disabled={pending}
-            />
-          </label>
+          <TextField
+            label="Project slug"
+            value={slug}
+            onChange={(event) => setSlug(event.target.value)}
+            autoCapitalize="none"
+            spellCheck={false}
+            ref={slugInput}
+            aria-invalid={invalidSlug}
+            aria-describedby={slugHint}
+            placeholder="example-backend"
+            required
+            disabled={pending}
+          />
           <p
             id={slugHint}
             className={invalidSlug ? "project-hint invalid" : "project-hint"}
@@ -320,22 +318,20 @@ export function CreateProjectDialog({
             {errors.slug ??
               "Use 1–63 lowercase letters, digits or hyphens. Start with a letter."}
           </p>
-          <label>
-            Provisioning token
-            <input
-              type="password"
-              value={token}
-              onChange={(event) => setToken(event.target.value)}
-              autoComplete="off"
-              autoCapitalize="none"
-              spellCheck={false}
-              ref={tokenInput}
-              aria-invalid={invalidToken}
-              aria-describedby={invalidToken ? tokenHint : undefined}
-              required
-              disabled={pending}
-            />
-          </label>
+          <TextField
+            label="Provisioning token"
+            type="password"
+            value={token}
+            onChange={(event) => setToken(event.target.value)}
+            autoComplete="off"
+            autoCapitalize="none"
+            spellCheck={false}
+            ref={tokenInput}
+            aria-invalid={invalidToken}
+            aria-describedby={invalidToken ? tokenHint : undefined}
+            required
+            disabled={pending}
+          />
           {invalidToken ? (
             <p className="project-hint invalid" id={tokenHint}>
               Enter a valid provisioning token.
@@ -352,18 +348,18 @@ export function CreateProjectDialog({
             </p>
           )}
           {pending ? <p role="status">Creating project…</p> : null}
-          <div className="project-dialog-actions">
-            <button type="button" className="button" onClick={onDismiss}>
+          <FormActions>
+            <Action intent="cancel" type="button" onClick={onDismiss}>
               Cancel
-            </button>
-            <button
+            </Action>
+            <Action
+              intent="save"
               type="submit"
-              className="button button-primary"
               disabled={pending || !canCreate}
             >
               Create project
-            </button>
-          </div>
+            </Action>
+          </FormActions>
         </form>
       ) : (
         <div className="project-create-result">
@@ -378,28 +374,28 @@ export function CreateProjectDialog({
           <div className="project-copy-field">
             <span>Ingestion URL</span>
             <code>{receipt.ingest.url}</code>
-            <button
-              className="button"
+            <Action
+              intent="secondary"
               type="button"
               onClick={() => {
                 void copy(receipt.ingest.url, "URL");
               }}
             >
               Copy URL
-            </button>
+            </Action>
           </div>
           <div className="project-copy-field">
             <span>DSN</span>
             <code data-testid="project-dsn">{receipt.ingest.dsn}</code>
-            <button
-              className="button"
+            <Action
+              intent="secondary"
               type="button"
               onClick={() => {
                 void copy(receipt.ingest.dsn, "DSN");
               }}
             >
               Copy DSN
-            </button>
+            </Action>
           </div>
           <p className="project-copy-status" role="status">
             {copyMessage}
@@ -412,28 +408,28 @@ export function CreateProjectDialog({
           {verified === "failed" ? (
             <p role="status">
               Project access could not be verified.{" "}
-              <button
-                className="button"
+              <Action
+                intent="retry"
                 type="button"
                 onClick={() => setCheck((n) => n + 1)}
               >
                 Retry project access
-              </button>
+              </Action>
             </p>
           ) : null}
-          <div className="project-dialog-actions">
-            <button className="button" type="button" onClick={onDismiss}>
+          <FormActions>
+            <Action intent="close" type="button" onClick={onDismiss}>
               Done
-            </button>
-            <button
-              className="button button-primary"
+            </Action>
+            <Action
+              intent="open"
               type="button"
               disabled={verified !== "ready"}
               onClick={() => onOpenProject(receipt.project.slug)}
             >
               Open project
-            </button>
-          </div>
+            </Action>
+          </FormActions>
         </div>
       )}
     </dialog>

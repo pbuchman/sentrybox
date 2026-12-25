@@ -1,3 +1,10 @@
+import { Action, Chip } from "../design-system/controls.js";
+import {
+  SettingsScreen,
+  SettingsSection,
+  SettingsNavigation,
+  SettingsRow,
+} from "../design-system/templates.js";
 import {
   useEffectEvent,
   useLayoutEffect,
@@ -40,8 +47,7 @@ function AccountCard({ profile, online, signOut }: OperatorContext) {
     .join("")
     .toUpperCase();
   return (
-    <section className="sb-card">
-      <h2>Account &amp; connection</h2>
+    <SettingsSection title="Account &amp; connection">
       <div className="sb-profile">
         <span className="sb-avatar" aria-hidden="true">
           {initials}
@@ -50,49 +56,33 @@ function AccountCard({ profile, online, signOut }: OperatorContext) {
           <bdi>{profile.email}</bdi>
           <div className="sb-instance" data-online={online}>
             <span>{online ? "Connected" : "Offline"}</span>
-            {profile.instanceHost && <bdi>· {profile.instanceHost}</bdi>}
+            {profile.instanceHost && <bdi>{profile.instanceHost}</bdi>}
           </div>
         </div>
       </div>
       <div className="sb-signout">
         {confirmAll ? (
           <>
-            <button
-              type="button"
-              className="sb-quiet"
-              onClick={() => setConfirmAll(false)}
-            >
+            <Action intent="cancel" onClick={() => setConfirmAll(false)}>
               Cancel
-            </button>
-            <button
-              type="button"
-              className="sb-quiet"
-              onClick={() => void signOut(true)}
-            >
+            </Action>
+            <Action intent="delete" onClick={() => void signOut(true)}>
               Confirm sign out everywhere
-            </button>
+            </Action>
           </>
         ) : (
           <>
-            <button
-              type="button"
-              className="sb-quiet"
-              onClick={() => setConfirmAll(true)}
-            >
+            <Action intent="secondary" onClick={() => setConfirmAll(true)}>
               Sign out everywhere
-            </button>
-            <button
-              type="button"
-              className="sb-quiet"
-              onClick={() => void signOut(false)}
-            >
+            </Action>
+            <Action intent="secondary" onClick={() => void signOut(false)}>
               <Glyph name="logout" size={17} />
               Sign out
-            </button>
+            </Action>
           </>
         )}
       </div>
-    </section>
+    </SettingsSection>
   );
 }
 
@@ -111,45 +101,39 @@ export function Settings({
 }: SettingsProps) {
   const { profile, native, request, online } = context;
   return (
-    <div className="sb-settings">
+    <SettingsScreen title={null} aria-label="Settings">
       <AccountCard {...context} />
-      <section className="sb-card">
-        <h2>Device &amp; triage preferences</h2>
-        <button type="button" className="sb-pref sb-quiet" onClick={openHidden}>
-          <span>
-            Hidden issues on this device{" "}
-            <small>
-              {hiddenCount} hidden {hiddenCount === 1 ? "issue" : "issues"}
-            </small>
-          </span>
-          <Glyph name="next" size={18} />
-        </button>
-        <button
-          type="button"
-          className="sb-pref sb-quiet"
+      <SettingsSection title="Device &amp; triage preferences">
+        <SettingsNavigation
+          title="Hidden issues on this device"
+          description={
+            hiddenCount +
+            (hiddenCount === 1 ? " hidden issue" : " hidden issues")
+          }
+          onClick={openHidden}
+        />
+        <SettingsNavigation
+          title="Project scope"
+          description={scopeLabel}
           onClick={(event) => openProjects(event.currentTarget)}
-        >
-          Project scope <span className="sb-pref-value">{scopeLabel}</span>
-          <Glyph name="next" size={18} />
-        </button>
-        <div className="sb-pref">
-          Time format <span className="sb-pref-value">Relative (2d ago)</span>
-        </div>
-      </section>
-      <section className="sb-card">
-        <h2>About</h2>
-        <div className="sb-pref">
-          <Glyph name="box" size={21} />
-          SentryBox Mobile{" "}
-          {profile.versionName && (
-            <span className="sb-pref-value">
-              v{profile.versionName}
-              {profile.versionCode !== undefined &&
-                " (" + profile.versionCode + ")"}
-            </span>
-          )}
-        </div>
-      </section>
+        />
+        <SettingsRow title="Time format" description="Relative (2d ago)" />
+      </SettingsSection>
+      <SettingsSection title="About">
+        <SettingsRow
+          title="SentryBox Mobile"
+          icon={<Glyph name="box" size={21} />}
+          description={
+            profile.versionName && (
+              <>
+                v{profile.versionName}
+                {profile.versionCode !== undefined &&
+                  " (" + profile.versionCode + ")"}
+              </>
+            )
+          }
+        />
+      </SettingsSection>
       <div className="sb-settings-list">
         <MobileDotSettings expanded={expandDot} />
         <Notifications
@@ -162,26 +146,24 @@ export function Settings({
           <SettingTitle icon="theme" title="Theme" />
           <div role="group" aria-label="Theme">
             {(["system", "light", "dark"] as const).map((value) => (
-              <button
+              <Chip
                 key={value}
-                type="button"
-                aria-pressed={theme === value}
+                selected={theme === value}
                 onClick={() => saveTheme(value)}
               >
                 {value[0]?.toUpperCase() + value.slice(1)}
-              </button>
+              </Chip>
             ))}
           </div>
         </section>
         {updates}
         {extra}
       </div>
-    </div>
+    </SettingsScreen>
   );
 }
 
 function MobileDotSettings({ expanded }: { expanded: boolean }) {
-  const [open, setOpen] = useState(expanded);
   const state = useDotmail();
   const enter = useEffectEvent(() => state?.refresh());
   useLayoutEffect(() => enter(), []);
@@ -189,26 +171,22 @@ function MobileDotSettings({ expanded }: { expanded: boolean }) {
   const resume = useRef(expanded);
   useLayoutEffect(() => {
     if (resume.current && section.current) {
+      section.current.open = true;
       section.current.scrollIntoView?.({ block: "start" });
       resume.current = false;
     }
   }, [state?.owner]);
   if (!state?.owner) return null;
   return (
-    <details
-      ref={section}
-      open={open}
-      onToggle={(event) => setOpen(event.currentTarget.open)}
-    >
+    <details ref={section} className="sb-dot-settings">
       <summary>
         <SettingTitle
           icon="mail"
           title="Dot integration"
           description={
-            !open &&
-            (state.owner.connection.connected
+            state.owner.connection.connected
               ? "Gmail connected"
-              : "Gmail disconnected")
+              : "Gmail disconnected"
           }
         />
       </summary>

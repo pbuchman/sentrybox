@@ -1,3 +1,4 @@
+import { Action, IconButton } from "../design-system/controls.js";
 import {
   useId,
   useLayoutEffect,
@@ -117,14 +118,9 @@ export function EventHistory({ state, select, close }: HistoryProps) {
             {page.mode === "all" ? "All retained events" : "Matching events"}
           </span>
         </div>
-        <button
-          type="button"
-          className="icon-button"
-          aria-label="Close history"
-          onClick={close}
-        >
+        <IconButton type="button" aria-label="Close history" onClick={close}>
           <Icon name="close" />
-        </button>
+        </IconButton>
       </header>
       <div
         ref={list}
@@ -161,22 +157,22 @@ export function EventHistory({ state, select, close }: HistoryProps) {
         {state.paging === "failed" ? (
           <span role="alert">Could not load more events. Try again.</span>
         ) : null}
-        <button
+        <Action
+          intent="secondary"
           type="button"
-          className="button"
           disabled={!page.newerCursor || busy}
           onClick={() => load("newer")}
         >
           Load newer
-        </button>
-        <button
+        </Action>
+        <Action
+          intent="secondary"
           type="button"
-          className="button"
           disabled={!page.olderCursor || busy}
           onClick={() => load("older")}
         >
           Load older
-        </button>
+        </Action>
       </footer>
     </dialog>
   );

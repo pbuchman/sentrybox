@@ -205,7 +205,11 @@ it.each([true, false])(
     );
     await screen.findByRole("link", { name: /^intexuraos#41 ·/ });
     expect(fetcher).toHaveBeenCalledOnce();
-    await user.click(button("Account menu"));
+    await user.click(
+      screen.getByRole<HTMLButtonElement>("button", {
+        name: /^Account menu\b/,
+      }),
+    );
     await user.click(button("Settings"));
     await waitFor(() => expect(fetcher).toHaveBeenCalledTimes(2));
     if (authorized) {

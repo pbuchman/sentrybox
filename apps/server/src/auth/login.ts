@@ -1,3 +1,5 @@
+import { loginTokens } from "./login-tokens.js";
+
 export type LoginState = "start" | "denied" | "expired" | "unavailable";
 
 const messages = {
@@ -28,17 +30,17 @@ const messages = {
 // The cube and palette match CubeMark and the console's design tokens.
 const brand = `<header>
   <svg width="36" height="36" viewBox="0 0 32 32" aria-hidden="true">
-    <path fill="#edeaff" d="M16 3 29 10 16 17 3 10Z"/>
-    <path fill="#b7acff" d="M3 12 15 19V30L3 23Z"/>
-    <path fill="#8f7eff" d="M29 12 17 19V30L29 23Z"/>
+    <path fill="color-mix(in srgb, var(--sys-color-inverse-primary) 65%, var(--sys-color-inverse-on-surface))" d="M16 3 29 10 16 17 3 10Z"/>
+    <path fill="var(--sys-color-inverse-primary)" d="M3 12 15 19V30L3 23Z"/>
+    <path fill="color-mix(in srgb, var(--sys-color-inverse-primary) 65%, var(--sys-color-inverse-surface))" d="M29 12 17 19V30L29 23Z"/>
   </svg>
   <span>SentryBox</span>
   <svg class="pattern" width="160" height="88" viewBox="0 0 160 88" preserveAspectRatio="xMaxYMid slice" aria-hidden="true">
-    <g stroke="#b7acff" stroke-opacity=".35" fill="none">
+    <g stroke="var(--sys-color-inverse-primary)" stroke-opacity=".35" fill="none">
       <path d="M0 88V52L32 34L64 52V88L32 106ZM0 52L32 70L64 52M32 70V106M32 34V-2L64-20L96-2V34L64 52M32-2L64 16L96-2M64 16V52"/>
       <path d="M96 34L128 52V88L96 106L64 88M64 52L96 70L128 52M96 70V106M96-2L128-20L160-2V34L128 52M96-2L128 16L160-2M128 16V52M160 34L192 52L160 70L128 52M160 70V106"/>
     </g>
-    <path fill="#b7acff" fill-opacity=".12" d="M64 52L96 34L128 52L96 70ZM128 16L160-2V34L128 52Z"/>
+    <path fill="var(--sys-color-inverse-primary)" fill-opacity=".12" d="M64 52L96 34L128 52L96 70ZM128 16L160-2V34L128 52Z"/>
   </svg>
 </header>`;
 
@@ -53,11 +55,10 @@ const googleMark = `<svg width="20" height="20" viewBox="0 0 48 48" aria-hidden=
 const styles = `
   :root {
     color-scheme: light dark;
-    --accent: light-dark(#5145a6, #b7acff);
-    --inset: clamp(1rem, 6vw, 2rem);
-    font-family: Inter, system-ui, sans-serif;
-    color: light-dark(#18212f, #f1f2f7);
-    background: light-dark(#f7f8fa, #13151d);
+    --inset: var(--space-section-gap);
+    font: var(--type-body);
+    color: var(--sys-color-on-surface);
+    background: var(--sys-color-surface);
     overflow-wrap: anywhere;
   }
   * { box-sizing: border-box }
@@ -65,30 +66,28 @@ const styles = `
     min-height: 100vh;
     min-height: 100svh;
     margin: 0;
-    padding: 1rem;
+    padding: var(--space-screen-padding);
     display: grid;
     place-items: center;
   }
   main {
     width: min(100%, 26rem);
     min-width: 0;
-    background: light-dark(white, #1b1e29);
-    border: 1px solid light-dark(#e1e5eb, #343847);
-    border-radius: 6px;
-    box-shadow: 0 12px 32px rgb(10 12 28 / 10%);
+    background: var(--sys-color-surface-container-lowest);
+    border-radius: var(--sys-shape-lg);
+    box-shadow: var(--sys-elevation-3);
   }
   header {
     position: relative;
     display: flex;
     align-items: center;
-    gap: 8px;
-    padding: 1.5rem var(--inset);
-    background: #29263d;
-    border-radius: 5px 5px 0 0;
-    color: white;
-    font-size: 1.25rem;
-    font-weight: 700;
-    letter-spacing: -.01em;
+    gap: var(--space-icon-label);
+    padding: var(--inset);
+    background: var(--sys-color-inverse-surface);
+    border-radius: var(--sys-shape-lg) var(--sys-shape-lg) 0 0;
+    color: var(--sys-color-inverse-on-surface);
+    font: var(--type-section-title);
+    letter-spacing: var(--sys-tracking-section);
   }
   svg { flex: none }
   .pattern {
@@ -96,38 +95,41 @@ const styles = `
     inset: 0 0 auto auto;
     height: 100%;
     max-width: 40%;
-    mask-image: linear-gradient(to right, transparent, black);
+    mask-image: linear-gradient(to right, transparent, currentColor);
   }
   section { padding: var(--inset) }
-  h1 { font-size: 1.5rem; letter-spacing: -.025em; line-height: 1.25; margin: 0 }
-  p { color: light-dark(#515e73, #bbc1d3); line-height: 1.5; text-wrap: pretty; margin: .5rem 0 1.5rem }
-  p:has(+ p) { margin-bottom: .5rem }
+  h1 { font: var(--type-screen-title); letter-spacing: var(--sys-tracking-screen); margin: 0 }
+  p {
+    color: var(--sys-color-on-surface-variant);
+    text-wrap: pretty;
+    margin: var(--sys-space-2) 0 var(--space-section-gap);
+  }
+  p:has(+ p) { margin-bottom: var(--sys-space-2) }
   a {
     display: flex;
     align-items: center;
     justify-content: center;
-    gap: 10px;
-    min-height: 48px;
-    padding: 12px;
-    background: var(--accent);
-    color: light-dark(white, #201e32);
+    gap: var(--space-icon-label);
+    min-height: var(--sys-touch);
+    padding: var(--sys-space-3);
+    background: var(--sys-color-primary);
+    color: var(--sys-color-on-primary);
     border: 1px solid transparent;
-    border-radius: 5px;
-    font-size: .9375rem;
-    font-weight: 600;
+    border-radius: var(--sys-shape-full);
+    font: var(--type-action);
     text-align: center;
     text-decoration: none;
   }
   .google {
-    color: light-dark(#1f1f1f, #e3e3e3);
-    background: light-dark(white, #131314);
-    border-color: light-dark(#747775, #8e918f);
-    font: 500 .875rem/1.25rem "Google Sans", system-ui, sans-serif;
+    color: var(--sys-provider-google-label);
+    background: var(--sys-provider-google-fill);
+    border-color: var(--sys-provider-google-outline);
+    font: var(--type-provider-google);
   }
-  a:hover { box-shadow: 0 2px 8px rgb(10 12 28 / 15%); border-color: currentColor }
-  a:focus-visible { outline: 3px solid var(--accent); outline-offset: 3px }
-  @media (max-width: 19rem) {
-    body { padding: 0 }
+  a:hover { box-shadow: var(--sys-elevation-2); border-color: currentColor }
+  a:focus-visible { outline: 3px solid var(--sys-color-primary); outline-offset: 3px }
+  @media (max-width: 22rem) {
+    :root { --inset: var(--space-card-padding) }
     header, a { flex-wrap: wrap }
     .pattern { display: none }
   }
@@ -141,7 +143,7 @@ export function renderLogin(state: LoginState, next: string): string {
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <title>${title} · SentryBox</title>
-  <style>${styles}</style>
+  <style>${loginTokens}${styles}</style>
 </head>
 <body>
   <main>

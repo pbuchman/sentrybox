@@ -1,3 +1,10 @@
+import { Checkbox } from "../design-system/patterns.js";
+import {
+  Action,
+  Chip,
+  IconButton,
+  NativeButton,
+} from "../design-system/controls.js";
 import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import type { Facets, FacetValue, Project } from "../api/client.js";
 import { ISSUE_SORT_OPTIONS, issueSort } from "../issue-sort.js";
@@ -218,7 +225,7 @@ export function FilterBar({
           {suggestionsList.length || target ? (
             <div className="query-suggestions" aria-label="Suggestions">
               {target && qualified ? (
-                <button
+                <NativeButton
                   type="button"
                   onClick={() => {
                     window.clearTimeout(timer.current);
@@ -227,10 +234,10 @@ export function FilterBar({
                   }}
                 >
                   Find {target.slug}#{qualified[2]} in {target.name}
-                </button>
+                </NativeButton>
               ) : null}
               {suggestionsList.map(({ label, text }) => (
-                <button
+                <NativeButton
                   key={text}
                   type="button"
                   onClick={() => {
@@ -242,14 +249,14 @@ export function FilterBar({
                   }}
                 >
                   {label}
-                </button>
+                </NativeButton>
               ))}
             </div>
           ) : null}
         </div>
         <div className="status-tabs" role="group" aria-label="Issue status">
           {statusOptions.map(([value, label]) => (
-            <button
+            <NativeButton
               key={value}
               type="button"
               className={status === value ? "is-active" : undefined}
@@ -257,6 +264,7 @@ export function FilterBar({
               aria-pressed={status === value}
               onClick={() => update((next) => next.set("status", value))}
             >
+              {status === value ? <Icon name="check" size={16} /> : null}
               {value === "archived" ? (
                 <>
                   <span className="short-status">Hidden</span>
@@ -265,13 +273,14 @@ export function FilterBar({
               ) : (
                 label
               )}
-            </button>
+            </NativeButton>
           ))}
         </div>
         <div className="toolbar-actions">
-          <button
+          <Action
+            intent="open"
+            aria-haspopup="dialog"
             type="button"
-            className="button range-trigger"
             title={
               bounds
                 ? (bounds.from ?? "No start") + " – " + (bounds.to ?? "No end")
@@ -280,22 +289,21 @@ export function FilterBar({
             onClick={openPanel}
           >
             {timeLabel(filters)}
-          </button>
-          <button
+          </Action>
+          <Action
+            intent="open"
             type="button"
-            className="button filter-trigger"
             ref={trigger}
-            aria-label="Filters"
             aria-haspopup="dialog"
             aria-expanded={draft !== null}
             onClick={openPanel}
           >
             <Icon name="filter" size={17} />
-            Filters
+            Filters{" "}
             {active.length ? (
               <span className="filter-count">{active.length}</span>
             ) : null}
-          </button>
+          </Action>
           <label className="sort-control">
             <select
               aria-label="Sort issues"
@@ -330,7 +338,7 @@ export function FilterBar({
             {active
               .slice(0, expanded ? active.length : 3)
               .map(({ key, value, label }) => (
-                <button
+                <Chip
                   key={key + "-" + value}
                   type="button"
                   title={key + " · " + label}
@@ -344,25 +352,21 @@ export function FilterBar({
                 >
                   <span>{label}</span>
                   <Icon name="close" size={14} />
-                </button>
+                </Chip>
               ))}
             {active.length > 3 ? (
-              <button
+              <Chip
                 type="button"
                 aria-expanded={expanded}
                 onClick={() => setExpanded(!expanded)}
               >
                 {expanded ? "Show less" : "+" + String(active.length - 3)}
-              </button>
+              </Chip>
             ) : null}
           </div>
-          <button
-            type="button"
-            className="clear-filter-link"
-            onClick={clearAll}
-          >
+          <Action intent="reset" type="button" onClick={clearAll}>
             Clear all
-          </button>
+          </Action>
         </div>
       ) : null}
       {draft ? (
@@ -445,14 +449,9 @@ function FilterPanel({
     >
       <header className="filter-panel-header">
         <h2 id="filter-title">Filters</h2>
-        <button
-          type="button"
-          className="button"
-          aria-label="Close filters"
-          onClick={close}
-        >
+        <IconButton type="button" aria-label="Close filters" onClick={close}>
           <Icon name="close" />
-        </button>
+        </IconButton>
       </header>
       <div className="filter-scroll">
         <fieldset className="time-range-group">
@@ -537,21 +536,19 @@ function FilterPanel({
                       : o.queryValue;
                   const checked = selected.includes(value);
                   return (
-                    <label key={o.queryValue}>
-                      <input
-                        type="checkbox"
-                        checked={checked}
-                        disabled={!checked && selected.length >= 20}
-                        onChange={() =>
-                          edit((next) => {
-                            if (checked) next.delete(key, value);
-                            else next.append(key, value);
-                          })
-                        }
-                      />
-                      <span>{optionName(o)}</span>
-                      <span className="option-count">{o.count}</span>
-                    </label>
+                    <Checkbox
+                      key={o.queryValue}
+                      label={optionName(o)}
+                      trailing={<span className="option-count">{o.count}</span>}
+                      checked={checked}
+                      disabled={!checked && selected.length >= 20}
+                      onChange={() =>
+                        edit((next) => {
+                          if (checked) next.delete(key, value);
+                          else next.append(key, value);
+                        })
+                      }
+                    />
                   );
                 })}
               </fieldset>
@@ -560,8 +557,9 @@ function FilterPanel({
         </div>
       </div>
       <footer className="filter-panel-footer">
-        <button
-          className="button button-quiet"
+        <Action
+          intent="reset"
+
           type="button"
           onClick={() =>
             edit((next) => {
@@ -571,15 +569,16 @@ function FilterPanel({
           }
         >
           Clear
-        </button>
-        <button
-          className="button button-primary"
+        </Action>
+        <Action
+          intent="apply-filters"
+
           type="button"
           disabled={problem !== null}
           onClick={submit}
         >
           Show issues
-        </button>
+        </Action>
       </footer>
     </dialog>
   );

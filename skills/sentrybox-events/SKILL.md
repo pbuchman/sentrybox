@@ -18,7 +18,7 @@ python3 "$tool" read --out "$out"
 
 Omit `--env` to read all mapped environments for this repository. For a named environment use its configured alias, for example `--env prod`. For an explicitly named repository use `--repo owner/repository`. Check the printed projects. If the user refers to the current environment, use the unambiguous active deployment. If unclear, read all relevant environments separately and clarify before a write.
 
-The default export includes resolved and unresolved retained occurrences. For date ranges pass UTC timestamps with `--since` and `--until`. Convert local time explicitly. Read numbered JSON summaries for matched groups, frequency, last receipt, release and environment counts. Each matching numbered NDJSON gzip file contains the occurrences. For before/after comparisons split by release and UTC occurrence time, report coverage and recurrence counts. An empty result alone does not establish health.
+The default export includes resolved and unresolved retained occurrences. For date ranges pass UTC timestamps with `--since` and `--until`. Convert local time explicitly. In each numbered JSON summary, event totals and release and environment counts cover the export. The `groups` list covers only matching unresolved groups. Each matching numbered NDJSON gzip file contains the occurrences. For before/after comparisons split by release and UTC occurrence time, report coverage and recurrence counts. An empty result alone does not establish health.
 
 ## Verify a Dot assignment
 
@@ -45,7 +45,7 @@ Run `resolve` only when the user explicitly instructs you to resolve issue group
 python3 "$tool" resolve --out "$out" --issue 123
 ```
 
-Use repeated `--issue` for selected groups. Only for explicit whole-scope cleanup use `--all-in-snapshot` instead. Check scope, counts and eligibility first. Never broaden a filter to get past a partial group. On conflict, report confirmed IDs and re-read. Do not automatically include new occurrences after the requested cutoff. Verify remaining open groups separately from retained events.
+Use repeated `--issue` for selected groups. Only for explicit whole-scope cleanup use `--all-in-snapshot` instead. Check scope, counts and eligibility first. The snapshot fixes the time bounds. Omit `--since` and `--until` on `resolve`. Never broaden a filter to get past a partial group. On conflict, report confirmed IDs and re-read. Do not automatically include new occurrences after the requested cutoff. The final `currently open` count covers the selected projects and environments across all time. Use a fresh bounded read to verify a time-limited request.
 
 ## Host configuration
 

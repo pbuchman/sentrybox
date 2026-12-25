@@ -1,10 +1,16 @@
+import { DiagnosticScreen } from "../design-system/templates.js";
+import { Action, NativeButton } from "../design-system/controls.js";
 import type { ArchiveIssue } from "../local-archive.js";
 import { MobileDot } from "./dot.js";
 import { verifiedOccurrence } from "./issue-actions.js";
 import { Glyph } from "./glyph.js";
 import { Sheet } from "./sheet.js";
 import { RefreshButton, WebButton } from "./refresh.js";
-import { Environment } from "./environment.js";
+import {
+  EnvironmentBadge,
+  SeverityBadge,
+  IssueStatus,
+} from "../design-system/index.js";
 import { useCallback, useEffect, useState, type ReactNode } from "react";
 import "./detail.css";
 import {
@@ -91,9 +97,9 @@ export function DetailScreen({
               Could not verify this group and occurrence. It may no longer be
               retained.
             </p>
-            <button type="button" onClick={() => void resource.refresh()}>
+            <Action intent="retry" onClick={() => void resource.refresh()}>
               Retry
-            </button>
+            </Action>
           </div>
         ) : (
           <div
@@ -173,220 +179,208 @@ export function DetailScreen({
   }
   const now = Date.now();
   return (
-    <section className="sb-investigation">
-      <WebButton open={openWeb} />
-      <RefreshButton
-        busy={resource.busy}
-        refresh={() => void resource.refresh()}
-      />
-      <div className="sb-detail-status">
-        <span className="sb-event-level" data-level={level}>
-          {level}
-        </span>
-        <span
-          className="sb-detail-state"
-          data-open={issue.status === "unresolved"}
-        >
-          {issue.status === "unresolved" ? "Open" : "Resolved"}
-        </span>
-        <span data-environment={environment.toLowerCase()}>
-          <Environment name={environment} />
-        </span>
-        <span>
-          {issue.occurrenceCount}{" "}
-          {issue.occurrenceCount === 1 ? "event" : "events"}
-        </span>
-        · <time dateTime={issue.lastSeen}>{ageText(issue.lastSeen, now)}</time>
-      </div>
-      <h1>{cardTitle(title)}</h1>
-      <div className="sb-detail-meta">
-        {singleProject !== issue.project.slug && <b>{issue.project.name} · </b>}
-        {event && <>{event.service || "Unknown service"} · </>}
-        Last seen{" "}
-        <time dateTime={issue.lastSeen}>
-          {new Date(issue.lastSeen).toLocaleString("en-US", {
-            month: "short",
-            day: "numeric",
-            timeZone: "UTC",
-          })}
-          , {issue.lastSeen.slice(11, 16)} UTC
-        </time>
-      </div>
-      {resource.failed && (
-        <p role="alert">
-          Could not refresh the occurrence. Showing the last verified read.
-        </p>
-      )}
-      {history.membership === "outside" && (
-        <p role="status">This occurrence is outside the current filters.</p>
-      )}
-      <div className="sb-detail-cta">
-        {resource.dotReady && (
-          <MobileDot
-            project={issue.project}
-            issueId={issue.id}
-            detail={data.group.dot}
-            selection={
-              issue.status === "unresolved" && event && verifiedOccurrence(data)
-                ? {
-                    eventId: event.eventId,
-                    environment: event.environment,
-                    validator: data.group.groupValidator,
-                  }
-                : null
-            }
-            onChange={resource.refreshAfterChange}
+    <DiagnosticScreen title={null} aria-label="Issue details">
+      <div className="sb-investigation">
+        <WebButton open={openWeb} />
+        <RefreshButton
+          busy={resource.busy}
+          refresh={() => void resource.refresh()}
+        />
+        <div className="sb-detail-status">
+          <SeverityBadge level={level} />
+          <IssueStatus
+            label={issue.status === "unresolved" ? "Open" : "Resolved"}
           />
-        )}
-        {actions && (
-          <button
-            type="button"
-            className="sb-quiet sb-actions-open"
-            aria-haspopup="dialog"
-            aria-expanded={panel === "actions"}
-            onClick={() => setPanel("actions")}
-          >
-            Issue actions <Glyph name="down" size={16} />
-          </button>
-        )}
-      </div>
-      {linkProblem && <p role="alert">Could not open the web console.</p>}
-      {actions && (
-        <Sheet
-          title={"Issue #" + issue.id + " actions"}
-          open={panel === "actions"}
-          onClose={close}
-          className="sb-issue-actions"
-        >
-          {actions(data, resource.refreshAfterChange, panel === "actions")}
-          <button
-            type="button"
-            className="sb-quiet sb-open-web"
-            onClick={openWeb}
-          >
-            <Glyph name="external" /> Open in Sentry web
-          </button>
-        </Sheet>
-      )}
-      {event ? (
-        <div key={event.eventId}>
-          <MobileStackTrace frames={hasStack ? frames : []} />
-          <EventMessage event={event} title={title} />
-          <OccurrenceDetails
-            event={event}
-            history={history}
-            busy={resource.busy}
-            select={select}
-            timeline={() => setPanel("history")}
-          />
+          <EnvironmentBadge name={environment} />
+          <span>
+            {issue.occurrenceCount}{" "}
+            {issue.occurrenceCount === 1 ? "event" : "events"}
+          </span>
+          ·{" "}
+          <time dateTime={issue.lastSeen}>{ageText(issue.lastSeen, now)}</time>
         </div>
-      ) : (
-        <section className="sb-card">
-          <h2>
-            {history.membership === "missing"
-              ? "Occurrence no longer retained"
-              : "No retained occurrence"}
-          </h2>
-          <p>
-            The requested evidence is not displayed. Choose a retained event
-            explicitly instead.
+        <h1>{cardTitle(title)}</h1>
+        <div className="sb-detail-meta">
+          {singleProject !== issue.project.slug && (
+            <b>{issue.project.name} · </b>
+          )}
+          {event && <>{event.service || "Unknown service"} · </>}
+          Last seen{" "}
+          <time dateTime={issue.lastSeen}>
+            {new Date(issue.lastSeen).toLocaleString("en-US", {
+              month: "short",
+              day: "numeric",
+              timeZone: "UTC",
+            })}
+            , {issue.lastSeen.slice(11, 16)} UTC
+          </time>
+        </div>
+        {resource.failed && (
+          <p role="alert">
+            Could not refresh the occurrence. Showing the last verified read.
           </p>
-          <button
-            type="button"
-            className="sb-quiet sb-view-timeline"
-            onClick={() => setPanel("history")}
+        )}
+        {history.membership === "outside" && (
+          <p role="status">This occurrence is outside the current filters.</p>
+        )}
+        <div className="sb-detail-cta">
+          {resource.dotReady && (
+            <MobileDot
+              project={issue.project}
+              issueId={issue.id}
+              detail={data.group.dot}
+              selection={
+                issue.status === "unresolved" &&
+                event &&
+                verifiedOccurrence(data)
+                  ? {
+                      eventId: event.eventId,
+                      environment: event.environment,
+                      validator: data.group.groupValidator,
+                    }
+                  : null
+              }
+              onChange={resource.refreshAfterChange}
+            />
+          )}
+          {actions && (
+            <Action
+              intent="open"
+              aria-haspopup="dialog"
+              aria-expanded={panel === "actions"}
+              onClick={() => setPanel("actions")}
+            >
+              Issue actions <Glyph name="down" size={16} />
+            </Action>
+          )}
+        </div>
+        {linkProblem && <p role="alert">Could not open the web console.</p>}
+        {actions && (
+          <Sheet
+            title={"Issue #" + issue.id + " actions"}
+            open={panel === "actions"}
+            onClose={close}
+            className="sb-issue-actions"
           >
-            View timeline ({history.retainedCount})
-            <Glyph name="next" size={16} />
-          </button>
-          {history.latestId && history.latestId !== picked && (
-            <button
-              type="button"
-              onClick={() => history.latestId && select(history.latestId)}
-            >
-              Open latest retained occurrence
-            </button>
-          )}
-        </section>
-      )}
-      {cardTitle(title) !== title && (
-        <details>
-          <summary>Full issue title</summary>
-          <p>{title}</p>
-        </details>
-      )}
-      {panel === "history" && (
-        <Sheet
-          title="Occurrence history"
-          onClose={close}
-          className="sb-timeline"
-        >
-          <div className="sb-lifetime">
-            <b>
-              {history.matchingCount} of {history.retainedCount} retained{" "}
-              {history.retainedCount === 1 ? "event" : "events"} matching
-              filters
-            </b>
-            <span>
-              First{" "}
-              <time dateTime={issue.firstSeen}>
-                {issue.firstSeen.slice(0, 19).replace("T", " ")} UTC
-              </time>
-            </span>
-            <span>
-              Last{" "}
-              <time dateTime={issue.lastSeen}>
-                {issue.lastSeen.slice(0, 19).replace("T", " ")} UTC
-              </time>
-            </span>
+            {actions(data, resource.refreshAfterChange, panel === "actions")}
+            <Action intent="open" onClick={openWeb}>
+              <Glyph name="external" /> Open in web
+            </Action>
+          </Sheet>
+        )}
+        {event ? (
+          <div key={event.eventId}>
+            <MobileStackTrace frames={hasStack ? frames : []} />
+            <EventMessage event={event} title={title} />
+            <OccurrenceDetails
+              event={event}
+              history={history}
+              busy={resource.busy}
+              select={select}
+              timeline={() => setPanel("history")}
+            />
           </div>
-          {history.newerCursor && (
-            <button
-              type="button"
-              className="sb-quiet"
-              disabled={resource.busy}
-              onClick={() => more("newer")}
-            >
-              More recent
-            </button>
-          )}
-          <ul className="sb-issue-list">
-            {history.items.map((row) => (
-              <li key={row.id}>
-                <button
-                  type="button"
-                  className="sb-quiet"
-                  aria-pressed={event?.eventId === row.id}
-                  onClick={() => select(row.id)}
-                >
-                  {event?.eventId === row.id && <b>✓ Selected</b>}
-                  <strong>
-                    Occurred{" "}
-                    <time dateTime={row.occurredAt}>
-                      {ageText(row.occurredAt, now)}
-                    </time>
-                  </strong>
-                  <small>
-                    Release:{" "}
-                    {row.release ? releaseLabel(row.release) : "Not reported"}
-                  </small>
-                  <small>Event ID: {eventLabel(row.id)}</small>
-                </button>
-              </li>
-            ))}
-          </ul>
-          {history.olderCursor && (
-            <button
-              type="button"
-              className="sb-quiet"
-              disabled={resource.busy}
-              onClick={() => more("older")}
-            >
-              Older occurrences
-            </button>
-          )}
-        </Sheet>
-      )}
-    </section>
+        ) : (
+          <section className="sb-card">
+            <h2>
+              {history.membership === "missing"
+                ? "Occurrence no longer retained"
+                : "No retained occurrence"}
+            </h2>
+            <p>
+              The requested evidence is not displayed. Choose a retained event
+              explicitly instead.
+            </p>
+            <Action intent="open" onClick={() => setPanel("history")}>
+              View timeline ({history.retainedCount})
+              <Glyph name="next" size={16} />
+            </Action>
+            {history.latestId && history.latestId !== picked && (
+              <Action
+                intent="open"
+                onClick={() => history.latestId && select(history.latestId)}
+              >
+                Open latest retained occurrence
+              </Action>
+            )}
+          </section>
+        )}
+        {cardTitle(title) !== title && (
+          <details>
+            <summary>Full issue title</summary>
+            <p>{title}</p>
+          </details>
+        )}
+        {panel === "history" && (
+          <Sheet
+            title="Occurrence history"
+            onClose={close}
+            className="sb-timeline"
+          >
+            <div className="sb-lifetime">
+              <b>
+                {history.matchingCount} of {history.retainedCount} retained{" "}
+                {history.retainedCount === 1 ? "event" : "events"} matching
+                filters
+              </b>
+              <span>
+                First{" "}
+                <time dateTime={issue.firstSeen}>
+                  {issue.firstSeen.slice(0, 19).replace("T", " ")} UTC
+                </time>
+              </span>
+              <span>
+                Last{" "}
+                <time dateTime={issue.lastSeen}>
+                  {issue.lastSeen.slice(0, 19).replace("T", " ")} UTC
+                </time>
+              </span>
+            </div>
+            {history.newerCursor && (
+              <Action
+                intent="secondary"
+                disabled={resource.busy}
+                onClick={() => more("newer")}
+              >
+                More recent
+              </Action>
+            )}
+            <ul className="sb-issue-list">
+              {history.items.map((row) => (
+                <li key={row.id}>
+                  <NativeButton
+                    className="sb-quiet"
+                    aria-pressed={event?.eventId === row.id}
+                    onClick={() => select(row.id)}
+                  >
+                    {event?.eventId === row.id && <b>✓ Selected</b>}
+                    <strong>
+                      Occurred{" "}
+                      <time dateTime={row.occurredAt}>
+                        {ageText(row.occurredAt, now)}
+                      </time>
+                    </strong>
+                    <small>
+                      Release:{" "}
+                      {row.release ? releaseLabel(row.release) : "Not reported"}
+                    </small>
+                    <small>Event ID: {eventLabel(row.id)}</small>
+                  </NativeButton>
+                </li>
+              ))}
+            </ul>
+            {history.olderCursor && (
+              <Action
+                intent="secondary"
+                disabled={resource.busy}
+                onClick={() => more("older")}
+              >
+                Older occurrences
+              </Action>
+            )}
+          </Sheet>
+        )}
+      </div>
+    </DiagnosticScreen>
   );
 }

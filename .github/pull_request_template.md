@@ -5,6 +5,14 @@
 ## Verification
 
 <!-- Include commands and results, acceptance evidence and remaining gaps. -->
+<!--
+For UI changes, name the inventory row, template, slots, controls, request
+states and recovery behavior. Link any documented exception. Include
+pnpm design:check and pnpm test:ui results and synthetic before and after
+captures in both themes. Identify clients, viewport sizes, device checks,
+reviewed reference changes, README captures and outstanding visual acceptance.
+For system changes include the fresh contributor exercise and any gaps fixed.
+-->
 
 ## Documentation impact
 

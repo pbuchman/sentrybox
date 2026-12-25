@@ -1,3 +1,4 @@
+import { Action } from "./design-system/controls.js";
 import { DotmailProvider } from "./components/dotmail-context.js";
 import { AccountSettings } from "./components/account-settings.js";
 import { readReturnPoint } from "./return-point.js";
@@ -79,13 +80,13 @@ export function App(props: AppProps) {
                 ? "Retry logging out of SentryBox on all devices."
                 : "Retry logging out of this session."}
             </p>
-            <button
+            <Action
+              intent="retry"
               type="button"
-              className="button"
               onClick={() => void logout(leaving.all)}
             >
               Retry
-            </button>
+            </Action>
           </>
         ) : (
           <p role="status">Signing out…</p>
@@ -95,7 +96,15 @@ export function App(props: AppProps) {
   }
   return (
     <AccountContext
-      value={props.logout ? { viewer: props.viewer ?? null, logout } : null}
+      value={
+        props.logout
+          ? {
+              viewer: props.viewer ?? null,
+              localScope: !!props.accountPreferences?.accountKey,
+              logout,
+            }
+          : null
+      }
     >
       <ProjectScroll value={projectScroll}>
         <DotmailProvider
@@ -260,25 +269,25 @@ function Application({
       {preferences.library.enabled && preferences.library.problem && (
         <p role="status" className="standalone-state">
           {preferences.library.problem}{" "}
-          <button
+          <Action
+            intent="refresh"
             type="button"
-            className="button"
             disabled={preferences.library.busy}
             onClick={preferences.library.retry}
           >
             {preferences.library.draft
               ? "Retry library draft"
               : "Refresh library"}
-          </button>{" "}
+          </Action>{" "}
           {preferences.library.draft && (
-            <button
+            <Action
+              intent="reset"
               type="button"
-              className="button"
               disabled={preferences.library.busy}
               onClick={preferences.library.discard}
             >
               Discard library draft
-            </button>
+            </Action>
           )}
         </p>
       )}

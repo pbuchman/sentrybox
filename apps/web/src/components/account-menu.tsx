@@ -1,3 +1,4 @@
+import { NativeButton } from "../design-system/controls.js";
 import { createContext, useContext, useRef, useState } from "react";
 import type { Viewer } from "../api/session.js";
 import { AccountSettings, type SettingsSection } from "./account-settings.js";
@@ -6,6 +7,7 @@ import { ShortcutHelp } from "./shortcut-help.js";
 
 export const AccountContext = createContext<{
   viewer: Viewer | null;
+  localScope: boolean;
   logout: (all: boolean) => Promise<void>;
 } | null>(null);
 
@@ -55,12 +57,10 @@ export function AccountMenu() {
     <>
       {account ? (
         <>
-          <button
+          <NativeButton
             className="account-trigger"
             type="button"
-            aria-label="Account menu"
             aria-haspopup="dialog"
-            aria-describedby="account-name"
             title="Account menu"
             onClick={(event) => {
               event.currentTarget.focus({ preventScroll: true });
@@ -69,12 +69,13 @@ export function AccountMenu() {
               else panel.open = true;
             }}
           >
+            <span className="sr-only">Account menu</span>{" "}
             <Avatar key={account.viewer?.picture} viewer={account.viewer} />
             <span id="account-name">
               {account.viewer?.name ?? account.viewer?.email ?? "Account"}
             </span>
             <Icon name="chevron" size={16} />
-          </button>
+          </NativeButton>
           <dialog
             ref={menu}
             className="preference-dialog account-menu"
@@ -84,13 +85,19 @@ export function AccountMenu() {
             }}
           >
             <div>
-              <button type="button" onClick={() => showSettings("account")}>
+              <NativeButton
+                type="button"
+                onClick={() => showSettings("account")}
+              >
                 Settings
-              </button>
-              <button type="button" onClick={() => showSettings("preferences")}>
+              </NativeButton>
+              <NativeButton
+                type="button"
+                onClick={() => showSettings("preferences")}
+              >
                 Appearance
-              </button>
-              <button
+              </NativeButton>
+              <NativeButton
                 type="button"
                 onClick={() => {
                   closeMenu();
@@ -99,8 +106,8 @@ export function AccountMenu() {
               >
                 Keyboard shortcuts
                 <kbd aria-hidden="true">?</kbd>
-              </button>
-              <button
+              </NativeButton>
+              <NativeButton
                 type="button"
                 onClick={() => {
                   closeMenu();
@@ -108,7 +115,7 @@ export function AccountMenu() {
                 }}
               >
                 Log out
-              </button>
+              </NativeButton>
             </div>
           </dialog>
           <ShortcutHelp dialogRef={help} />
@@ -116,7 +123,7 @@ export function AccountMenu() {
       ) : (
         <>
           <ShortcutHelp />
-          <button
+          <NativeButton
             className="rail-tool"
             type="button"
             aria-label="Appearance"
@@ -126,7 +133,7 @@ export function AccountMenu() {
           >
             <Icon name="appearance" size={18} />
             <span>Appearance</span>
-          </button>
+          </NativeButton>
         </>
       )}
       {section ? (

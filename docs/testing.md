@@ -4,8 +4,9 @@
 
 Start with a failing example for a defect. Keep its regression test close to
 the behavior, then test the boundaries it crosses. Use synthetic records,
-temporary SQLite databases and loopback listeners. Ordinary tests need no
-container, browser installation or deployed preview. See [why the workflow
+temporary SQLite databases and loopback listeners. `pnpm test` needs no
+container, browser installation or deployed preview. The [UI checks](#verify-the-user-experience)
+use a local Chromium installation. See [why the workflow
 changed](decisions.md#d12--keep-routine-verification-lightweight).
 
 ## Select checks
@@ -19,14 +20,15 @@ Use every relevant row for a cross-component change.
 | Domain | `pnpm --filter @sentrybox/domain test` | Fingerprint and lifecycle invariants |
 | Server | `pnpm --filter @sentrybox/server test` | HTTP, auth, SQLite, migrations, retention and delivery |
 | Web and shared UI | `pnpm --filter @sentrybox/web test` | Component behavior, API clients, shared preferences and mobile scenarios |
+| Interface changes | `pnpm test:ui` | [Design rules and rendered workflow checks](#verify-the-user-experience) |
 | Administrative tools | `pnpm run test:admin` | Provisioning, permissions and safe output |
-| Events skill | `python3 -B -m unittest discover -s test/skills` | Repository mappings, evidence, Dot verification and resolution |
+| Agent skills | `python3 -B -m unittest discover -s test/skills` | Repository mappings, exact Dot assignments and resolution. [Portable UI inventory](../test/skills/test_material_inventory.py) positive and negative cases |
 | Preview catalog | `node --test scripts/updates/*.test.mjs` | Publication and artifact validation |
 | Native client | [Android build and device checks](android.md) | Debug build, native tests, lint and device behavior |
 | Documentation | `pnpm docs:check` and `pnpm test:docs` | Structure, links and checker behavior |
 
 `pnpm test` covers the workspace tests and administration scripts. Run skill,
-catalog and documentation checks separately. If the
+catalog, UI and documentation checks separately. If the
 [administration permission test](../scripts/admin/create-runtime-project.test.mjs)
 unexpectedly accepts its synthetic shared directory, check `umask`. A mask
 of `077` turns its requested `0755` into `0700`. Reproduce the intended
@@ -110,6 +112,36 @@ authorized.
 
 ## Verify the user experience
 
+After the workspace build, install the browser for the pinned Playwright
+version with `pnpm exec playwright install --only-shell chromium`. Run `pnpm test:ui`
+from the root. The [quality job](../.github/workflows/ci.yml) runs the UI
+checks alongside the application tests. To isolate a failure, run the
+relevant check separately.
+
+| Check | What to inspect |
+| --- | --- |
+| `pnpm design:check` | [Design rules](design-system.md), token aliases and contrast, generated assets, colors, type, spacing, shape, elevation, motion, JSX controls, named templates and inventory coverage. Fix the source. Never grandfather a new violation. |
+| `pnpm test:a11y` | Serious and critical axe violations on primary viewports in both themes. Inspect the reported elements and their accessible names in context. |
+| `pnpm test:visual` | [Rendered workflows](../scripts/ui/README.md), reference images, overflow, focus return and desktop density. Inspect the captures in the output directory printed by the runner. |
+
+Run `pnpm build` before browser checks, including after server login changes.
+Set `UI_OUTPUT` to an empty directory outside the checkout for evidence.
+To also inspect installed Chrome, run `UI_CHROME=1 pnpm test:a11y`.
+Keep the pinned Chromium browser for reference comparisons.
+The [screen inventory](design-system/screens.md) maps each file to a
+scenario. CI supplies `UI_BASE_SHA` to identify new feature files.
+The static checks do not prove runtime layout, copy or gesture behavior.
+
+These checks use synthetic records. The browser runner starts its own
+loopback server. Compare full-size screenshots even when the automated
+check passes. It compares average colors in tiles to tolerate font
+rasterization differences, so small defects can escape detection.
+To prepare a proposed reference change locally, run
+`node scripts/ui/check.mjs capture`. Review the generated captures against
+the previous rendering before copying only the intended `*.tiles.png`
+files into `scripts/ui/references/`. Explain each change in the PR and run
+the checks again. Preserve unresolved differences for review.
+
 Run `pnpm dev:web:fixtures` for the [synthetic demo](../README.md#try-the-console-locally).
 Inspect the rendered flow at the affected viewport. Try a long title,
 keyboard navigation, the selected occurrence and the return path. Use
@@ -123,6 +155,125 @@ delivery to a physical device and a tap opening the intended issue.
 Provider acceptance alone leaves that check open. For an update, distinguish
 a visible offer from a completed installation. Follow the [Android guide](android.md)
 for release evidence. Report unavailable hardware or permissions explicitly.
+
+Require 4.5:1 contrast for ordinary text and 3:1 for large text and
+essential control boundaries. Preserve at least 90% of the complete
+desktop rows at each reference size and the number of steps to primary
+operations. Check 48 × 48 CSS pixel phone targets and verify effective
+48 dp hit areas on the device. Require zero serious or critical axe
+violations, zero unreviewed image changes, no page overflow and no
+unresolved blocking accessibility or data-scope failure.
+
+### Compare the Issues workflow
+
+1. Compare **All projects** on web, then select **IntexuraOS** and inspect
+   **#41**. On Android use [V21-list](#compare-android-screens) and **#319**.
+   In both clients open and dismiss Filters, inspect the issue, expand
+   stack frames, open the available actions and return to the list.
+   Verify project, filters and occurrence identity. Count the steps on the
+   starting revision from the [audit](design-audit.md) and on the candidate.
+2. Capture the list, filters, details and actions at 390 × 844 on mobile
+   and 1440 × 900 on desktop in light and dark themes. Match data, viewport
+   and scale before and after the change. Check mobile at 320 × 640,
+   430 × 932 and 768 × 1024, plus desktop at 1366 × 768 and 1920 × 1080.
+   Count fully visible rows at the same desktop size with the same records.
+3. Check long identifiers, warnings, failures and empty results. Confirm
+   that a swipe only reveals an action, cancel never sends email, and
+   dismissing a dialog restores focus. Repeat with 200% text and reduced
+   motion. Verify accessible names, reading order and reachability manually
+   with the keyboard and Android TalkBack. Record device results separately.
+4. Report results against the [design system](design-system.md), including
+   untested states, open findings and intentional differences. Present
+   the paired screenshots for [owner review](decisions.md#d16--share-material-3-across-both-clients).
+
+### Native startup and appearance
+
+Use a dedicated emulator with an ordinary unconfigured debug build and
+the matching test APK. Run [SentryBoxStartupTest](../apps/mobile/android/app/src/androidTest/java/com/sentrybox/mobile/SentryBoxStartupTest.java)
+on that device. Keep device tests separate from the Gradle unit tests.
+For a real switch check, disable system UI demo mode and leave SentryBox
+open. Change Android appearance from light to dark and back. Verify the
+foreground of the status icons and navigation indicator against the
+window background immediately after each change. Repeat with the content
+theme fixed to the opposite scheme. The native window follows Android.
+
+Check the native WebView recovery message independently of the React error
+states. Inspect the instruction in both system schemes, at normal and 200%
+font scale, and in a short landscape window. Scroll to the last word.
+Use `webViewUnavailableShowsNativeRecovery` to exercise the isolated test
+surface. Never downgrade a system WebView for QA. Restore temporary
+device settings.
+
+### Refresh README screenshots
+
+Use the same revision as the change and a clean, offline test profile.
+Retain the original PNGs, viewport, build identity and routes for review.
+Do not use live project data or an image editor. A QA screenshot proves
+the rendered layout for that fixture only. Retain the captions and demo
+indicators. Verify every [README image](../README.md#screenshots) after refresh.
+
+**Web** — after `pnpm build`, run the following command at the root with
+Chrome installed. It exercises the real console with the fixed demo clock.
+
+```sh
+UI_OUTPUT="$(mktemp -d)"
+export UI_OUTPUT
+UI_CHROME=1 node scripts/ui/check.mjs capture
+```
+
+Inspect `web-light-1440-100pct-list.png` and `web-dark-1440-100pct-detail.png`
+in that directory at 1440 × 900. Copy them unchanged to
+`docs/images/web-issues.png` and `docs/images/web-detail.png` respectively.
+Use the full frames. Leave the tile maps from this Chrome run out of Git.
+
+**Android** — use a separate clean checkout without operator configuration
+or signing inputs. Complete the [ordinary debug build](android.md#build-and-evidence)
+first. Keep its APK elsewhere if comparing packages. With Node 22.23.2,
+run this from the repository root to produce the offline fixture assets.
+
+```sh
+pnpm --dir apps/web exec vite build test/mobile-ux --base ./ --assetsDir ux-assets \
+  --outDir "$PWD/apps/mobile/android/app/build/ux-assets/public" --emptyOutDir
+```
+
+Use the Android build environment for this debug-only target.
+
+```sh
+cd apps/mobile/android
+./gradlew :app:assembleDebug -PuxAcceptance=true
+```
+
+Check the package ID `com.sentrybox.mobile.ux` and the `SB_UX_ONLY` marker
+in `assets/public/index.html`. The [Gradle guard](../apps/mobile/android/app/build.gradle)
+requires that exact task. The QA and regular debug APKs share an output
+path. Never publish the QA build. Check the normal package separately for
+the absence of that marker, `V21-list` and `ux-assets`.
+
+On a dedicated emulator, install only that QA package, select **V21-list**
+and start fresh. The current images use Android 16 API 36 at 780 × 1688 px,
+320 dpi, 100% font scale and System appearance. System UI demo mode supplies
+a fixed status clock. Capture Dashboard and Issues in light mode, then open
+**#319** in dark mode. Wait for fonts and transitions. Use
+`adb -s "$EMULATOR_SERIAL" exec-out screencap -p > "$CAPTURE_FILE"`
+for each full frame. Check for private notifications and keep both system bars.
+The destination filenames are `android-dashboard.png`, `android-issues.png`
+and `android-detail.png` under `docs/images/`. Document any different device,
+mode or fixture in the change. Restore temporary emulator settings.
+
+### Verify the guide with a fresh contributor
+
+Give two independent contributors a clean copy of the same candidate and
+the same task. Exclude prior conversations, private notes, other attempts
+and the expected component tree. Have each record where they found every
+decision, including integration and any unresolved product behavior.
+Use the [repeatable exercise](design-system/workflow.md#fresh-contributor-exercise)
+and keep prototypes outside production discovery globs. Run the normal
+checks on the untouched candidate. Use a test-only harness to load both
+prototypes against the real shared code. Do not register an exercise route,
+modify production discovery or weaken the checks. Compare observable
+behavior, rendered controls and pixels under identical conditions.
+Repeat after addressing any conflicting instruction. This checks only
+the sampled decisions. Continue the rendered and device checks above.
 
 ### Compare Android screens
 
@@ -141,13 +292,15 @@ include hidden issues. The ordinary Issues tab can show fewer rows.
 | `V21-list`, `V21-assigned`, `V21-history` | 05–07 and long history | Open #319 before and after assignment and with 128 events. Check stack expansion, occurrence boundaries, timeline, Raw JSON and the actions sheet. Compare the component examples in place. Capture the right swipe on #319 and left swipe on assigned #318 separately, framing only the affected card. |
 | `V21` | 11, view options and 12 | Check saved filters, the separate menu target, bottom sheet and deletion prompt. Check the host, installed version, hidden issues and access to existing settings below About. |
 
+Use the V2.1 examples to check workflow coverage. For migrated controls
+apply the [design system](design-system.md) when the old styling differs.
 Place each approved PNG beside the matching capture at 390 × 844. Account
 for system bars when comparing a browser viewport with a device image.
 Record the revision, scenario, viewport, differences and any untested states.
 Repeat affected interactions at narrow widths, in dark mode and with larger
-text. Check touch areas of at least 44 × 44 CSS pixels, focus return, Back
-and scrolling. Verify the software keyboard on Android. A resized browser
-only approximates its effect.
+text. Check touch areas against the design system, focus return, Back
+and scrolling. Verify target sizes in dp and the software keyboard on
+Android. A resized browser only approximates device behavior.
 
 Use the [supported actions](android.md#triage-on-the-phone) as the boundary
 for comparison. Record unsupported mockup examples separately, including

@@ -1,3 +1,4 @@
+import { Action } from "../design-system/controls.js";
 import { useId, useLayoutEffect, useRef, type ReactElement } from "react";
 import type { IssueDetail, WebhookDelivery } from "../api/client.js";
 
@@ -129,26 +130,26 @@ export function RetryDeliveryDialog({
         </p>
       </div>
       <div className="dialog-actions">
-        <button
+        <Action
+          intent="cancel"
           type="button"
           ref={safe}
-          className="button"
           disabled={pending}
           onClick={cancel}
         >
           Cancel
-        </button>
-        <button
+        </Action>
+        <Action
+          intent="confirm"
           type="button"
           ref={submit}
-          className="button button-primary"
           disabled={pending}
           onClick={(e) => {
             if (e.detail < 2) confirm();
           }}
         >
           {pending ? "Checking and queueing…" : "Queue retry"}
-        </button>
+        </Action>
       </div>
     </dialog>
   );

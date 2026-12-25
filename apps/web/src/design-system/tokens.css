@@ -1,0 +1,156 @@
+:root {
+  --ref-teal-40: #0d6e61;
+  --ref-teal-80: #85d6c6;
+  --sys-color-primary: light-dark(var(--ref-teal-40), var(--ref-teal-80));
+  --sys-color-inverse-surface: #112f2b;
+  --sys-color-inverse-on-surface: #f1faf7;
+  --sys-color-inverse-primary: var(--ref-teal-80);
+  --sys-color-scrim: rgb(8 23 19 / 42%);
+  --sys-color-hover: color-mix(in srgb, currentColor 8%, transparent);
+  --sys-color-pressed: color-mix(in srgb, currentColor 12%, transparent);
+  --sys-font-interface: Inter, "Atkinson Hyperlegible", system-ui, sans-serif;
+  --sys-font-code: "JetBrains Mono", ui-monospace, monospace;
+  --sys-touch: 48px;
+  --ref-shadow: rgb(3 23 20 / 16%);
+  --sys-motion-fast: 100ms;
+  --sys-motion-standard: 200ms;
+  --sys-ease-standard: cubic-bezier(0.2, 0, 0, 1);
+  --sys-color-on-primary: light-dark(#fff, #00382f);
+  --sys-color-primary-container: light-dark(#c9f1e7, #104d43);
+  --sys-color-on-primary-container: light-dark(#004e43, #b6f2e5);
+  --sys-color-secondary: light-dark(#48635d, #b0ccc4);
+  --sys-color-on-secondary: light-dark(#fff, #193531);
+  --sys-color-secondary-container: light-dark(#dcebe6, #324c47);
+  --sys-color-on-secondary-container: light-dark(#213e38, #d7eee8);
+  --sys-color-surface: light-dark(#f7faf9, #101514);
+  --sys-color-surface-dim: light-dark(#d6deda, #101514);
+  --sys-color-surface-container-lowest: light-dark(#fff, #0a0f0e);
+  --sys-color-surface-container-low: light-dark(#f1f5f3, #181d1c);
+  --sys-color-surface-container: light-dark(#ebf1ef, #1e2523);
+  --sys-color-surface-container-high: light-dark(#e5edea, #28302e);
+  --sys-color-surface-container-highest: light-dark(#dfe7e4, #323c39);
+  --sys-color-on-surface: light-dark(#17201e, #e0e8e5);
+  --sys-color-on-surface-variant: light-dark(#465c57, #bacbc6);
+  --sys-color-outline: light-dark(#6b7b76, #879994);
+  --sys-color-outline-variant: light-dark(#c8d6d2, #3f504c);
+  --sys-color-error: light-dark(#ab2b22, #ffb4ab);
+  --sys-color-on-error: light-dark(#fff, #690005);
+  --sys-color-error-container: light-dark(#ffe3df, #5b241f);
+  --sys-color-on-error-container: light-dark(#8f211b, #ffcdc6);
+  --sys-color-warning: light-dark(#794900, #ffcf78);
+  --sys-color-warning-container: light-dark(#ffedc8, #503912);
+  --sys-color-on-warning-container: light-dark(#704000, #ffdc9b);
+  --sys-color-success: light-dark(#206a41, #93d9aa);
+  --sys-color-success-container: light-dark(#d0f4dc, #18432a);
+  --sys-color-on-success-container: light-dark(#105233, #b9f1ca);
+  --sys-color-info-container: light-dark(#e0edff, #1d395a);
+  --sys-color-on-info-container: light-dark(#204f82, #c9dfff);
+  --sys-color-dev-container: light-dark(#ede6ff, #412d60);
+  --sys-color-on-dev-container: light-dark(#522b80, #e5ceff);
+  --sys-size-label-small: 0.6875rem;
+  --sys-size-label-medium: 0.75rem;
+  --sys-size-label-large: 0.875rem;
+  --sys-size-body-small: 0.75rem;
+  --sys-size-body-medium: 0.875rem;
+  --sys-size-body-large: 1rem;
+  --sys-size-title-small: 0.875rem;
+  --sys-size-title-medium: 1rem;
+  --sys-size-title-large: 1.375rem;
+  --sys-size-headline-small: 1.5rem;
+  --sys-size-headline-medium: 1.75rem;
+  --sys-size-headline-large: 2rem;
+  --sys-size-display-small: 2.25rem;
+  --sys-size-display-medium: 2.8125rem;
+  --sys-size-display-large: 3.5625rem;
+  --sys-size-body-compact: 0.8125rem;
+  --sys-space-1: 4px;
+  --sys-space-2: 8px;
+  --sys-space-3: 12px;
+  --sys-space-4: 16px;
+  --sys-space-5: 20px;
+  --sys-space-6: 24px;
+  --sys-space-7: 28px;
+  --sys-space-8: 32px;
+  --sys-space-9: 36px;
+  --sys-space-10: 40px;
+  --sys-space-12: 48px;
+  --sys-space-14: 56px;
+  --sys-space-16: 64px;
+  --sys-space-hairline: 1px;
+  --sys-space-optical: 2px;
+  --space-icon-label: var(--sys-space-2);
+  --space-title-description: var(--sys-space-1);
+  --space-card-gap: var(--sys-space-3);
+  --space-card-padding: var(--sys-space-4);
+  --space-screen-padding: var(--sys-space-4);
+  --space-section-gap: var(--sys-space-6);
+  --space-group-gap: var(--sys-space-8);
+  --space-fields: var(--sys-space-4);
+  --sys-weight-regular: 400;
+  --sys-weight-medium: 500;
+  --sys-weight-action: 600;
+  --sys-weight-strong: 650;
+  --sys-weight-bold: 700;
+  --sys-leading-tight: 1.15;
+  --sys-leading-title: 1.25;
+  --sys-leading-compact: 1.35;
+  --sys-leading-body: 1.5;
+  --sys-tracking-screen: -0.03125rem;
+  --sys-tracking-section: -0.015625rem;
+  --sys-tracking-card: -0.0125rem;
+  --sys-tracking-label: 0.04em;
+  --sys-control-compact: 32px;
+  --sys-control-regular: 40px;
+  --sys-nav-height: max(64px, 4rem);
+  --sys-nav-height-wrapped: max(96px, 4rem);
+  --sys-clearance-selection: 96px;
+  --sys-motion-progress: 1s;
+  --sys-motion-pulse: 1.2s;
+  --sys-ease-progress: linear;
+  --sys-ease-pulse: ease-in-out;
+  --sys-state-hover: inset 0 0 0 100vmax var(--sys-color-hover);
+  --sys-size-section: 1.125rem;
+  --type-screen-title: var(--sys-weight-bold)
+    var(--sys-size-headline-small)/2rem var(--sys-font-interface);
+  --type-section-title: var(--sys-weight-strong) var(--sys-size-section)/1.5rem
+    var(--sys-font-interface);
+  --type-card-title: var(--sys-weight-strong)
+    var(--sys-size-title-medium)/1.375rem var(--sys-font-interface);
+  --type-body: var(--sys-weight-regular) var(--sys-size-body-medium)/1.25rem
+    var(--sys-font-interface);
+  --type-supporting: var(--sys-weight-medium) var(--sys-size-body-small)/1rem
+    var(--sys-font-interface);
+  --type-action: var(--sys-weight-action) var(--sys-size-label-large)/1.25rem
+    var(--sys-font-interface);
+  --type-badge: var(--sys-weight-strong) var(--sys-size-label-small)/1rem
+    var(--sys-font-interface);
+  --type-code: var(--sys-weight-regular) var(--sys-size-body-compact)/1.25rem
+    var(--sys-font-code);
+  --sys-provider-google-label: light-dark(#1f1f1f, #e3e3e3);
+  --sys-provider-google-fill: light-dark(#fff, #131314);
+  --sys-provider-google-outline: light-dark(#747775, #8e918f);
+  --type-provider-google:
+    var(--sys-weight-medium) var(--sys-size-label-large)/1.25rem "Google Sans",
+    system-ui, sans-serif;
+  --sys-shape-none: 0px;
+  --sys-shape-xs: 4px;
+  --sys-shape-sm: 8px;
+  --sys-shape-md: 12px;
+  --sys-shape-lg: 16px;
+  --sys-shape-xl: 28px;
+  --sys-shape-full: 999px;
+  --sys-elevation-0: none;
+  --sys-elevation-1: 0 1px 3px var(--ref-shadow);
+  --sys-elevation-2: 0 2px 6px var(--ref-shadow);
+  --sys-elevation-3: 0 4px 10px var(--ref-shadow);
+  --sys-elevation-4: 0 6px 16px var(--ref-shadow);
+  --sys-elevation-5: 0 10px 24px var(--ref-shadow);
+}
+@media (prefers-reduced-motion: reduce) {
+  :root {
+    --sys-motion-fast: 0ms;
+    --sys-motion-standard: 0ms;
+    --sys-motion-progress: 0ms;
+    --sys-motion-pulse: 0ms;
+  }
+}

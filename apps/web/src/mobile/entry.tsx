@@ -1,3 +1,6 @@
+import { Action } from "../design-system/controls.js";
+import { AuthenticationScreen } from "../design-system/templates.js";
+import { MaterialSymbol } from "../design-system/symbols.js";
 import { useEffect, useRef, type ReactNode } from "react";
 import { SignalMark } from "./mark.js";
 
@@ -46,7 +49,6 @@ export function Entry({
   busy,
   error,
   children,
-  menu,
   retry,
 }: {
   title: string;
@@ -54,7 +56,6 @@ export function Entry({
   busy?: boolean;
   error?: boolean;
   children?: ReactNode;
-  menu?: ReactNode;
   retry?: (() => void) | undefined;
 }) {
   const recovered = useRef(false);
@@ -77,47 +78,36 @@ export function Entry({
       <header className="sb-top">
         <SignalMark />
         <strong>SentryBox</strong>
-        {menu}
       </header>
-      <div className="sb-screen">
-        <section className="sb-card">
-          <div
-            className="sb-entry-icon"
-            data-error={!!error}
-            aria-hidden="true"
-          >
-            {busy ? (
-              <span />
-            ) : (
-              <svg
-                width="28"
-                height="28"
-                viewBox="0 0 24 24"
-                fill="none"
-                stroke="currentColor"
-                strokeWidth="1.8"
-                strokeLinecap="round"
-                strokeLinejoin="round"
-              >
-                {error ? (
-                  <path d="M12 8v5m0 3v.2M10.3 4a2 2 0 0 1 3.4 0l8 14a2 2 0 0 1-1.7 3H4a2 2 0 0 1-1.7-3Z" />
-                ) : (
-                  <path d="M12 2 3.5 5.5V11c0 5 4 9 8.5 11 4.5-2 8.5-6 8.5-11V5.5ZM8 12l3 3 5-6" />
-                )}
-              </svg>
-            )}
-          </div>
-          <div role={error ? "alert" : "status"}>
-            <h1>{title}</h1>
-            <p>{description}</p>
-          </div>
+      <div className="sb-screen" role={error ? "alert" : "status"}>
+        <AuthenticationScreen
+          title={title}
+          description={description}
+          busy={!!busy}
+          header={
+            <div
+              className="sb-entry-icon"
+              data-error={!!error}
+              aria-hidden="true"
+            >
+              {busy ? (
+                <span />
+              ) : (
+                <MaterialSymbol
+                  name={error ? "warning" : "verified_user"}
+                  size={28}
+                />
+              )}
+            </div>
+          }
+        >
           {children}
           {retry && (
-            <button type="button" onClick={retry}>
+            <Action intent="retry" onClick={retry}>
               Retry
-            </button>
+            </Action>
           )}
-        </section>
+        </AuthenticationScreen>
       </div>
     </main>
   );

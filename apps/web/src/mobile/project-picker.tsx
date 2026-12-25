@@ -1,3 +1,9 @@
+import {
+  Action,
+  Chip,
+  IconButton,
+  NativeButton,
+} from "../design-system/controls.js";
 import "./project-picker.css";
 import { useRef, useState } from "react";
 import { Glyph } from "./glyph.js";
@@ -83,8 +89,7 @@ export function ProjectPicker({
             return (
               <li key={project.id}>
                 {multiple === null ? (
-                  <button
-                    type="button"
+                  <NativeButton
                     className="sb-quiet sb-project-item"
                     aria-pressed={selected}
                     onClick={() =>
@@ -93,7 +98,7 @@ export function ProjectPicker({
                   >
                     {name}
                     {selected && <Glyph name="check" size={18} />}
-                  </button>
+                  </NativeButton>
                 ) : (
                   <label className="sb-project-item">
                     <input
@@ -105,16 +110,17 @@ export function ProjectPicker({
                     {name}
                   </label>
                 )}
-                <button
-                  type="button"
-                  className="sb-quiet sb-project-favourite"
+                <IconButton
                   aria-pressed={favourites.includes(project.slug)}
                   aria-label={"Favourite " + project.name}
                   disabled={!canFavourite}
                   onClick={() => favourite(project.slug)}
                 >
-                  <Glyph name="star" />
-                </button>
+                  <Glyph
+                    name="star"
+                    filled={favourites.includes(project.slug)}
+                  />
+                </IconButton>
               </li>
             );
           })}
@@ -125,22 +131,18 @@ export function ProjectPicker({
   return (
     <>
       <div className="sb-project-mode" role="group" aria-label="Selection mode">
-        <button
-          type="button"
-          className="sb-quiet"
-          aria-pressed={multiple === null}
+        <Chip
+          selected={multiple === null}
           onClick={() => {
             setMultiple(null);
             setSelectedOnly(false);
           }}
         >
           Single
-        </button>
-        <button
-          type="button"
-          className="sb-quiet"
+        </Chip>
+        <Chip
           aria-label="Select multiple projects"
-          aria-pressed={multiple !== null}
+          selected={multiple !== null}
           onClick={() =>
             setMultiple(
               multiple ??
@@ -151,7 +153,7 @@ export function ProjectPicker({
           }
         >
           Multiple
-        </button>
+        </Chip>
       </div>
       <div className="sb-project-search">
         <Glyph name="search" size={19} />
@@ -164,9 +166,7 @@ export function ProjectPicker({
           onChange={(event) => setQuery(event.target.value)}
         />
         {query && (
-          <button
-            type="button"
-            className="sb-quiet"
+          <IconButton
             aria-label="Clear search"
             onClick={() => {
               setQuery("");
@@ -174,17 +174,15 @@ export function ProjectPicker({
             }}
           >
             <Glyph name="close" size={18} />
-          </button>
+          </IconButton>
         )}
       </div>
       {multiple ? (
         <>
           <div className="sb-picker-help">
-            <button
-              type="button"
-              className="sb-quiet"
+            <Chip
               ref={review}
-              aria-pressed={selectedOnly}
+              selected={selectedOnly}
               onClick={() => {
                 setSelectedOnly(!selectedOnly);
                 setQuery("");
@@ -193,32 +191,27 @@ export function ProjectPicker({
               {selectedOnly
                 ? "Show all"
                 : multiple.length + " of " + projects.length + " selected"}
-            </button>
+            </Chip>
             {!filter && (
               <div>
                 {allowSelectAll && (
-                  <button
-                    type="button"
-                    className="sb-quiet"
+                  <Action
+                    intent="secondary"
                     onClick={() => setMultiple(projects.map((p) => p.slug))}
                   >
                     Select all
-                  </button>
-                )}
-                {allowSelectAll && multiple.length > 0 && (
-                  <span aria-hidden="true">·</span>
+                  </Action>
                 )}
                 {multiple.length > 0 && (
-                  <button
-                    type="button"
-                    className="sb-quiet"
+                  <Action
+                    intent="reset"
                     onClick={() => {
                       setMultiple([]);
                       setSelectedOnly(false);
                     }}
                   >
                     {allChecked ? "Clear all" : "Clear"}
-                  </button>
+                  </Action>
                 )}
               </div>
             )}
@@ -243,15 +236,14 @@ export function ProjectPicker({
         </>
       ) : (
         !filter && (
-          <button
-            type="button"
+          <NativeButton
             className="sb-quiet sb-project-item sb-all-projects"
             aria-pressed={activeScope?.kind === "all"}
             onClick={() => place({ kind: "all" })}
           >
             <Glyph name="folder" size={20} /> All projects ({projects.length})
             {activeScope?.kind === "all" && <Glyph name="check" size={18} />}
-          </button>
+          </NativeButton>
         )
       )}
       {group("Favorites", starred)}
@@ -267,8 +259,7 @@ export function ProjectPicker({
         !filter &&
         lastProject &&
         !current.includes(lastProject.slug) && (
-          <button
-            type="button"
+          <NativeButton
             className="sb-quiet sb-last-project"
             onClick={() => place({ kind: "single", slug: lastProject.slug })}
           >
@@ -277,7 +268,7 @@ export function ProjectPicker({
               name={lastProject.name}
               disabled={!lastProject.enabled}
             />
-          </button>
+          </NativeButton>
         )}
     </>
   );

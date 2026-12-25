@@ -1,5 +1,6 @@
+import { Action } from "../design-system/controls.js";
 import { Fragment, useState } from "react";
-import { Environment } from "./environment.js";
+import { IconButton, EnvironmentBadge } from "../design-system/index.js";
 import { Glyph } from "./glyph.js";
 import type { HistoryPage } from "../api/operator-contract.js";
 import type { EventDetail } from "../api/client.js";
@@ -123,9 +124,9 @@ function RequestId({ value }: { value: string }) {
         {result === "manual" && "Could not copy. Select the full ID below."}
         <code>{value}</code>
       </span>
-      <button type="button" className="sb-quiet" onClick={copy}>
+      <Action intent="secondary" onClick={copy}>
         Copy ID
-      </button>
+      </Action>
     </div>
   );
 }
@@ -271,24 +272,22 @@ export function OccurrenceDetails({
           <span className="sb-latest">Latest</span>
         )}
         <div>
-          <button
+          <IconButton
             type="button"
-            className="sb-quiet"
             aria-label="Previous occurrence"
             disabled={busy || !history.olderId}
             onClick={() => history.olderId && select(history.olderId)}
           >
             <Glyph name="prev" size={18} />
-          </button>
-          <button
+          </IconButton>
+          <IconButton
             type="button"
-            className="sb-quiet"
             aria-label="Next occurrence"
             disabled={busy || !history.newerId}
             onClick={() => history.newerId && select(history.newerId)}
           >
             <Glyph name="next" size={18} />
-          </button>
+          </IconButton>
         </div>
       </header>
       <dl className="sb-event-meta">
@@ -310,22 +309,16 @@ export function OccurrenceDetails({
         )}
         <dt>Runtime / Env</dt>
         <dd>
-          <span data-environment={event.environment.toLowerCase()}>
-            <Environment name={event.environment} />
-          </span>
+          <EnvironmentBadge name={event.environment} />
         </dd>
         <dt>Event ID</dt>
         <dd>
           <code>{shortId(event.eventId)}</code>
         </dd>
       </dl>
-      <button
-        type="button"
-        className="sb-quiet sb-view-timeline"
-        onClick={timeline}
-      >
+      <Action intent="open" onClick={timeline}>
         View timeline ({history.retainedCount})<Glyph name="next" size={16} />
-      </button>
+      </Action>
       <details>
         <summary>Identifiers &amp; release</summary>
         <dl className="sb-data">

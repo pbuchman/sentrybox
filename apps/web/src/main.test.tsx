@@ -485,9 +485,90 @@ it("aborts pending downloads, clears private data and stops late reads after a p
   ).toBeNull();
 });
 
+it("keeps the account theme and shared views when clearing browser preferences", async () => {
+  expect(
+    savePreferences("operator", {
+      ...readPreferences("live"),
+      shortcuts: false,
+    }),
+  ).toBe(true);
+  const key = "sentrybox.v1.operator";
+  const previous = localStorage.getItem(key);
+  expect(previous).not.toBeNull();
+  const scope = "sentrybox.browser-scope.v1.test-viewer";
+  const legacy = "sentrybox.browser-legacy-views.v1.test-viewer";
+  localStorage.setItem(scope, "scope=all");
+  localStorage.setItem(legacy, "[]");
+  const saveLibrary = vi.fn();
+  const saveAccount = vi.fn();
+  render(
+    <App
+      api={createFixtureApi()}
+      logout={vi.fn()}
+      accountPreferences={{
+        accountKey: "test-viewer",
+        initial: { theme: "dark", expanded: true, lastScope: null },
+        savePreferences: saveAccount,
+        library: {
+          loadLibrary: async () => ({
+            revision: 1,
+            views: [
+              { name: "Team inbox", params: "scope=all", includeText: false },
+            ],
+            favourites: [],
+          }),
+          saveLibrary,
+        },
+      }}
+    />,
+  );
+  fireEvent.click(screen.getByRole("button", { name: /^Account menu\b/ }));
+  fireEvent.click(screen.getByRole("button", { name: "Appearance" }));
+  const dialog = within(screen.getByRole("dialog", { name: "Settings" }));
+  expect(
+    dialog.getByRole("button", { name: "Preferences", pressed: true }),
+  ).toBeDefined();
+  expect(
+    dialog.getByText(
+      /This browser remembers your project selection\. .*Shared views and favourites stay on your account\./,
+    ),
+  ).toBeDefined();
+  const clear = dialog.getByRole("button", { name: "Clear local preferences" });
+  clear.focus();
+  fireEvent.click(clear);
+  const warning = screen.getByRole("dialog", {
+    name: "Clear local preferences?",
+  });
+  expect(
+    within(warning).getByText(
+      /Shared views and favourites stay on your account/,
+    ),
+  ).toBeTruthy();
+  expect(
+    within(warning).getByText(/older views for import are kept/),
+  ).toBeTruthy();
+  fireEvent.click(within(warning).getByRole("button", { name: "Cancel" }));
+  expect(document.activeElement).toBe(clear);
+  expect(localStorage.getItem(key)).toBe(previous);
+  fireEvent.click(clear);
+  fireEvent.click(screen.getByRole("button", { name: "Confirm clearing" }));
+  expect(localStorage.getItem(key)).toBeNull();
+  expect(localStorage.getItem(scope)).toBe("scope=all");
+  expect(localStorage.getItem(legacy)).toBe("[]");
+  expect(
+    dialog.getByRole("radio", { name: "Dark", checked: true }),
+  ).toBeDefined();
+  fireEvent.click(dialog.getByRole("button", { name: "Close settings" }));
+  fireEvent.click(await screen.findByRole("button", { name: "Saved views" }));
+  expect(
+    await screen.findByRole("button", { name: "Open Team inbox" }),
+  ).toBeDefined();
+  expect(saveLibrary).not.toHaveBeenCalled();
+  expect(saveAccount).not.toHaveBeenCalled();
+});
 const logoutPrompt = "Log out of SentryBox on all devices, including this one?";
 function openSessions() {
-  fireEvent.click(screen.getByRole("button", { name: "Account menu" }));
+  fireEvent.click(screen.getByRole("button", { name: /^Account menu\b/ }));
   expect(
     screen.queryByRole("button", { name: "Log out everywhere" }),
   ).toBeNull();
@@ -554,7 +635,7 @@ it.each([
     await transport.bootstrap();
     await browser(other).bootstrap();
     render(<App api={createFixtureApi()} logout={transport.logout} />);
-    fireEvent.click(screen.getByRole("button", { name: "Account menu" }));
+    fireEvent.click(screen.getByRole("button", { name: /^Account menu\b/ }));
     if (label === "Log out everywhere") {
       expect(screen.queryByRole("button", { name: label })).toBeNull();
       fireEvent.click(screen.getByRole("button", { name: "Settings" }));
@@ -627,7 +708,7 @@ it("keeps sign-out available for an explicit retry after a failed POST", async (
   const transport = browser(expired);
   await transport.bootstrap();
   render(<App api={createFixtureApi()} logout={transport.logout} />);
-  fireEvent.click(screen.getByRole("button", { name: "Account menu" }));
+  fireEvent.click(screen.getByRole("button", { name: /^Account menu\b/ }));
   fireEvent.click(screen.getByRole("button", { name: "Log out" }));
   const alert = await screen.findByRole("alert");
   expect(alert.textContent).toBe("Sign-out could not be confirmed");

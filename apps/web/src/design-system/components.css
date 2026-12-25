@@ -1,0 +1,133 @@
+.ds-badge {
+  display: inline-flex;
+  align-items: center;
+  vertical-align: middle;
+  max-width: 100%;
+  padding: var(--sys-space-optical) var(--sys-space-2);
+  border-radius: var(--sys-shape-xs);
+  font: var(--type-badge);
+  overflow-wrap: anywhere;
+  letter-spacing: 0;
+  background: var(--sys-color-surface-container-high);
+  color: var(--sys-color-on-surface-variant);
+}
+.ds-severity,
+.ds-status {
+  border-radius: var(--sys-shape-full);
+  text-transform: capitalize;
+}
+.ds-severity::before {
+  content: "";
+  flex: none;
+  width: 6px;
+  height: 6px;
+  margin-inline-end: var(--space-title-description);
+  border-radius: 50%;
+  background: currentColor;
+}
+.ds-badge[data-tone="primary"] {
+  color: var(--sys-color-on-primary-container);
+  background: var(--sys-color-primary-container);
+}
+.ds-badge[data-tone="error"] {
+  color: var(--sys-color-on-error-container);
+  background: var(--sys-color-error-container);
+}
+.ds-badge[data-tone="warning"] {
+  color: var(--sys-color-on-warning-container);
+  background: var(--sys-color-warning-container);
+}
+.ds-badge[data-tone="success"] {
+  color: var(--sys-color-on-success-container);
+  background: var(--sys-color-success-container);
+}
+.ds-badge[data-tone="info"] {
+  color: var(--sys-color-on-info-container);
+  background: var(--sys-color-info-container);
+}
+.ds-badge[data-tone="dev"] {
+  color: var(--sys-color-on-dev-container);
+  background: var(--sys-color-dev-container);
+}
+.ds-badge[data-tone="production"] {
+  color: var(--sys-color-on-secondary-container);
+  background: var(--sys-color-secondary-container);
+}
+.ds-badge[data-tone="fatal"] {
+  color: var(--sys-color-on-error);
+  background: var(--sys-color-error);
+}
+button:is(.ds-button, .ds-chip, .ds-icon-button) {
+  --action-background: var(--sys-color-primary);
+  --action-label: var(--sys-color-on-primary);
+  --action-shape: var(--sys-shape-full);
+  --action-layer: transparent;
+  box-sizing: border-box;
+  display: inline-flex;
+  justify-content: center;
+  align-items: center;
+  gap: var(--space-icon-label);
+  min-height: var(--sys-control-regular);
+  min-width: var(--sys-control-regular);
+  padding: var(--sys-space-2) var(--sys-space-5);
+  cursor: pointer;
+  font: var(--type-action);
+  letter-spacing: 0;
+  border: 1px solid transparent;
+  border-radius: var(--action-shape);
+  color: var(--action-label);
+  background:
+    linear-gradient(var(--action-layer), var(--action-layer)),
+    var(--action-background);
+  transition: background-color var(--sys-motion-fast) var(--sys-ease-standard);
+}
+button.ds-button[data-variant="danger"] {
+  --action-background: var(--sys-color-error);
+  --action-label: var(--sys-color-on-error);
+}
+button.ds-button:is([data-variant="text"], [data-variant="outlined"]),
+button.ds-icon-button,
+button.ds-chip {
+  --action-background: transparent;
+  --action-label: var(--sys-color-primary);
+}
+button.ds-icon-button {
+  padding: var(--sys-space-2);
+}
+button.ds-chip,
+button.ds-button[data-variant="outlined"] {
+  border-color: var(--sys-color-outline);
+}
+button.ds-chip {
+  --action-shape: var(--sys-shape-sm);
+  --action-label: var(--sys-color-on-surface-variant);
+  min-height: var(--sys-control-compact);
+  padding: var(--sys-space-1) var(--sys-space-3);
+}
+button.ds-chip[aria-pressed="true"],
+button.ds-button[data-variant="tonal"] {
+  --action-background: var(--sys-color-primary-container);
+  --action-label: var(--sys-color-on-primary-container);
+  border-color: transparent;
+}
+:is(.sb-mobile, .ds-touch) button:is(.ds-button, .ds-chip, .ds-icon-button) {
+  min-width: var(--sys-touch);
+  min-height: var(--sys-touch);
+}
+@media (hover: hover) {
+  button:is(.ds-button, .ds-chip, .ds-icon-button):enabled:hover {
+    --action-layer: var(--sys-color-hover);
+  }
+}
+button:is(.ds-button, .ds-chip, .ds-icon-button):enabled:active {
+  --action-layer: var(--sys-color-pressed);
+  filter: none;
+}
+button:is(.ds-button, .ds-chip, .ds-icon-button):disabled {
+  cursor: default;
+  opacity: 0.5;
+}
+button:is(.ds-button, .ds-chip, .ds-icon-button):focus-visible {
+  outline: 3px solid var(--sys-color-primary);
+  outline-offset: 2px;
+}

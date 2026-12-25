@@ -1,3 +1,5 @@
+import { CollectionScreen } from "../design-system/templates.js";
+import { Action, NativeButton } from "../design-system/controls.js";
 import { RefreshButton } from "./refresh.js";
 import { IssueListCard, type Swipe } from "./issue-list-card.js";
 import {
@@ -8,7 +10,13 @@ import {
   statuses,
 } from "./issue-panels.js";
 import { Glyph } from "./glyph.js";
-import { useCallback, useEffect, useRef, useState } from "react";
+import {
+  useCallback,
+  useEffect,
+  useLayoutEffect,
+  useRef,
+  useState,
+} from "react";
 import "./issues.css";
 import "./triage.css";
 import { ageText } from "./dashboard-model.js";
@@ -30,7 +38,11 @@ interface Props {
   api: Pick<OperatorApi, "operatorIssues">;
   params: URLSearchParams;
   online: boolean;
-  navigate(route: MobileRoute, returnOverride?: MobileRoute): void;
+  navigate(
+    route: MobileRoute,
+    returnOverride: MobileRoute,
+    rowIndex: number,
+  ): void;
   replace(route: MobileRoute): void;
   activateViews(patch: LibraryPatch): boolean;
   views: NonNullable<LibraryPatch["views"]>;
@@ -121,9 +133,9 @@ export function IssuesScreen({
       depth: page?.items.length ?? 0,
     };
   }, [page, key]);
-  useEffect(() => {
-    if (page) onLoaded?.(returnToList());
-  }, [page, onLoaded, returnToList]);
+  useLayoutEffect(() => {
+    if (page || result.failed) onLoaded?.(returnToList());
+  }, [page, result.failed, onLoaded, returnToList]);
   const metric = dashboardFilter(params);
   const showHidden =
     metric !== null ||
@@ -178,7 +190,7 @@ export function IssuesScreen({
       return combined;
     });
   }
-  function open(row: OperatorRow, openAction?: Swipe) {
+  function open(row: OperatorRow, rowIndex: number, openAction?: Swipe) {
     navigate(
       {
         kind: "detail",
@@ -189,6 +201,7 @@ export function IssuesScreen({
         ...(openAction ? { openAction } : {}),
       },
       returnToList(),
+      rowIndex,
     );
   }
   function locallyHidden(row: OperatorRow) {
@@ -280,171 +293,183 @@ export function IssuesScreen({
       ? rows.length + " open " + (rows.length === 1 ? "issue" : "issues")
       : heading + count;
   return (
-    <section className="sb-triage" {...(panel ? {} : interaction)}>
-      <RefreshButton busy={result.busy} refresh={() => void result.refresh()} />
-      <div className="sb-tool-row">
-        <button
-          type="button"
-          className="sb-quiet"
-          aria-label={"Time range: " + periodLabel}
-          aria-haspopup="dialog"
-          onClick={() => show("time")}
-        >
-          <span>
-            {periodLabel}
-            <Glyph name="down" size={16} />
-          </span>
-        </button>
-        <button
-          type="button"
-          className="sb-quiet"
-          data-filtered={filterCount > 0}
-          aria-haspopup="dialog"
-          onClick={() => show("filters")}
-        >
-          <span>
-            <Glyph name="filter" size={17} />
-            Filters{filterCount ? " (" + filterCount + ")" : ""}
-          </span>
-        </button>
-        <button
-          type="button"
-          className="sb-quiet sb-save-trigger"
-          aria-label="Save this view"
-          aria-haspopup="dialog"
-          onClick={() => show("save")}
-        >
-          <span>
-            <Glyph name="views" size={18} />
-            Save
-          </span>
-        </button>
-      </div>
-      <div className="sb-triage-chips">
-        <button
-          type="button"
-          className="sb-quiet"
-          aria-haspopup="dialog"
-          onClick={() => show("filters")}
-        >
-          <span>
-            Status: {statusLabel}
-            <Glyph name="down" size={16} />
-          </span>
-        </button>
-        {metric && (
-          <button
-            type="button"
+    <CollectionScreen
+      title={null}
+      aria-label="Issues"
+      {...(panel ? {} : interaction)}
+    >
+      <div className="sb-triage">
+        <RefreshButton
+          busy={result.busy}
+          refresh={() => void result.refresh()}
+        />
+        <div className="sb-list-info">
+          <h1
+            id="mobile-issues-heading"
+            tabIndex={-1}
+            aria-label={heading + count}
+          >
+            {label}
+          </h1>
+          {timestamp && (
+            <time dateTime={timestamp}>
+              {metric && metric !== "open" ? "Through" : "Updated"}{" "}
+              {ageText(timestamp, now)}
+            </time>
+          )}
+        </div>
+        <div className="sb-tool-row">
+          <NativeButton
             className="sb-quiet"
-            aria-label={
-              metric === "open"
-                ? "Remove filter · Exclude hidden issues"
-                : "Remove filter · Open issues, all time"
-            }
-            onClick={() => apply(leaveDashboard(params))}
+            aria-label={"Time range: " + periodLabel}
+            aria-haspopup="dialog"
+            onClick={() => show("time")}
           >
             <span>
-              {metricLabel}
-              <Glyph name="close" size={15} />
+              {periodLabel}
+              <Glyph name="down" size={16} />
             </span>
-          </button>
+          </NativeButton>
+          <NativeButton
+            className="sb-quiet sb-status-trigger"
+            aria-label={"Status: " + statusLabel}
+            aria-haspopup="dialog"
+            onClick={() => show("filters")}
+          >
+            <span>
+              {statusLabel}
+              <Glyph name="down" size={16} />
+            </span>
+          </NativeButton>
+          <NativeButton
+            className="sb-quiet"
+            data-filtered={filterCount > 0}
+            aria-haspopup="dialog"
+            onClick={() => show("filters")}
+          >
+            <span>
+              <Glyph name="filter" size={17} />
+              Filters{filterCount ? " (" + filterCount + ")" : ""}
+            </span>
+          </NativeButton>
+          <NativeButton
+            className="sb-quiet sb-save-trigger"
+            aria-label="Save this view"
+            aria-haspopup="dialog"
+            onClick={() => show("save")}
+          >
+            <span>
+              <Glyph name="views" size={18} />
+              Save
+            </span>
+          </NativeButton>
+        </div>
+        <div className="sb-triage-chips">
+          {metric && (
+            <NativeButton
+              className="sb-quiet"
+              aria-label={
+                "Remove filter · " +
+                metricLabel +
+                (metric === "open"
+                  ? " · Exclude hidden issues"
+                  : " · Open issues, all time")
+              }
+              onClick={() => apply(leaveDashboard(params))}
+            >
+              <span>
+                {metricLabel}
+                <Glyph name="close" size={15} />
+              </span>
+            </NativeButton>
+          )}
+          {showHidden && metric !== "open" && status !== "archived" && (
+            <span className="sb-hidden-note">Hidden included</span>
+          )}
+          {facets.length > 0 && <span>{facets.join(" · ")}</span>}
+        </div>
+        {period === "custom" && (
+          <small>
+            {params.get("from")} – {params.get("to")}
+          </small>
         )}
-        {showHidden && metric !== "open" && status !== "archived" && (
-          <span className="sb-hidden-note">Hidden included</span>
+        {panel === "time" && (
+          <TimeRange params={params} close={close} apply={apply} />
         )}
-        {facets.length > 0 && <span>{facets.join(" · ")}</span>}
+        {panel === "filters" && (
+          <IssueFilters
+            params={params}
+            close={close}
+            apply={apply}
+            facets={page?.facets ?? null}
+            asOf={page?.asOf}
+          />
+        )}
+        {panel === "save" && (
+          <SaveView
+            close={close}
+            initialName={(
+              heading + (singleProject ? "" : " across projects")
+            ).slice(0, 80)}
+            summary={summary}
+            hasSearch={params.has("query")}
+            online={online}
+            save={save}
+          />
+        )}
+        {message && <p role="status">{message}</p>}
+        {result.failed && (
+          <p role="alert">
+            Issues unavailable.{" "}
+            {page
+              ? "Showing the last verified list."
+              : "No results could be verified."}
+          </p>
+        )}
+        {!page && !result.failed && <p role="status">Loading issues…</p>}
+        {page && rows?.length === 0 && !result.failed && (
+          <p>
+            {page.nextCursor
+              ? "No matches on the pages loaded. Load more to continue."
+              : "No matching issues."}
+          </p>
+        )}
+        <ul className="sb-triage-results">
+          {rows?.map((row, index) => {
+            const identity = archiveKey(row);
+            return (
+              <IssueListCard
+                key={identity}
+                row={row}
+                single={singleProject === row.project.slug}
+                now={now}
+                hidden={locallyHidden(row)}
+                period={eventPeriod}
+                state={
+                  row.status === "resolved"
+                    ? "Resolved"
+                    : status === "all"
+                      ? "Open"
+                      : ""
+                }
+                refreshDot={
+                  result.dotReady ? result.refreshAfterChange : undefined
+                }
+                revealed={swipe?.row === identity ? swipe.action : null}
+                reveal={(action) =>
+                  setSwipe(action ? { row: identity, action } : null)
+                }
+                open={(action) => open(row, index, action)}
+              />
+            );
+          })}
+        </ul>
+        {page?.nextCursor && (
+          <Action intent="secondary" disabled={result.busy} onClick={more}>
+            Load more
+          </Action>
+        )}
       </div>
-      {period === "custom" && (
-        <small>
-          {params.get("from")} – {params.get("to")}
-        </small>
-      )}
-      <div className="sb-list-info">
-        <h1 aria-label={heading + count}>{label}</h1>
-        {timestamp && (
-          <time dateTime={timestamp}>
-            {" "}
-            · {metric && metric !== "open" ? "Through" : "Updated"}{" "}
-            {ageText(timestamp, now)}
-          </time>
-        )}
-      </div>
-      {panel === "time" && (
-        <TimeRange params={params} close={close} apply={apply} />
-      )}
-      {panel === "filters" && (
-        <IssueFilters
-          params={params}
-          close={close}
-          apply={apply}
-          facets={page?.facets ?? null}
-          asOf={page?.asOf}
-        />
-      )}
-      {panel === "save" && (
-        <SaveView
-          close={close}
-          initialName={(
-            heading + (singleProject ? "" : " across projects")
-          ).slice(0, 80)}
-          summary={summary}
-          hasSearch={params.has("query")}
-          online={online}
-          save={save}
-        />
-      )}
-      {message && <p role="status">{message}</p>}
-      {result.failed && (
-        <p role="alert">
-          Issues unavailable.{" "}
-          {page
-            ? "Showing the last verified list."
-            : "No results could be verified."}
-        </p>
-      )}
-      {!page && !result.failed && <p role="status">Loading issues…</p>}
-      {page && rows?.length === 0 && !result.failed && (
-        <p>
-          {page.nextCursor
-            ? "No matches on the pages loaded. Load more to continue."
-            : "No matching issues."}
-        </p>
-      )}
-      <ul className="sb-triage-results">
-        {rows?.map((row) => {
-          const identity = archiveKey(row);
-          return (
-            <IssueListCard
-              key={identity}
-              row={row}
-              single={singleProject === row.project.slug}
-              now={now}
-              hidden={locallyHidden(row)}
-              period={eventPeriod}
-              state={
-                row.status === "resolved"
-                  ? "Resolved"
-                  : status === "all"
-                    ? "Open"
-                    : ""
-              }
-              refreshDot={
-                result.dotReady ? result.refreshAfterChange : undefined
-              }
-              revealed={swipe?.row === identity ? swipe.action : null}
-              reveal={(action) =>
-                setSwipe(action ? { row: identity, action } : null)
-              }
-              open={(action) => open(row, action)}
-            />
-          );
-        })}
-      </ul>
-      {page?.nextCursor && (
-        <button type="button" disabled={result.busy} onClick={more}>
-          Load more
-        </button>
-      )}
-    </section>
+    </CollectionScreen>
   );
 }

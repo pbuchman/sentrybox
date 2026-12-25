@@ -54,8 +54,11 @@ conflict before merging. Treat named GitHub releases as separate decisions.
    Confirm destructive impact and recovery arrangements before rollout.
 2. **Check the artifact.** Trace the merged SHA through
    [Release SentryBox Image](../.github/workflows/release-image.yml) to the
-   exact successful attempt and approved OCI index digest. The image carries
-   SBOM and provenance. The PR dependency audit and repository secret scan
+   exact successful attempt and approved OCI index digest. Check the
+   `Approved release` job as well as the image build. The workflow refuses
+   to overwrite a published commit tag. If publication is uncertain, reconcile
+   the tag, digest and approval record before considering a rerun. The image
+   carries SBOM and provenance. The PR dependency audit and repository secret scan
    leave operating-system vulnerabilities in the image unassessed.
 3. **Check the host.** Use the [approval and control runbook](examples/intexuraos-home-dev/runbooks/protected-control.md).
    The deployer checks the current canonical main SHA and digest. Stop on
@@ -70,8 +73,11 @@ conflict before merging. Treat named GitHub releases as separate decisions.
 5. **Verify independently.** Follow the [startup checks](examples/intexuraos-home-dev/runbooks/operations.md#check-a-release-after-startup).
    Compare the approved index with committed state and the running image.
    Verify normal routing, authenticated readiness, isolated ingestion and
-   the changed user workflow. Use synthetic data for probes. Report any
-   unverified step separately. A rollback leaves the requested release failed.
+   the changed user workflow. For a UI release, verify that the authenticated
+   console loads the expected assets and renders the affected views in each
+   theme. Use synthetic data for probes and keep private diagnostics out of
+   shared screenshots. Report any unverified step separately. A rollback
+   leaves the requested release failed.
 
 ## Health and recovery
 

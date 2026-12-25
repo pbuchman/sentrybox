@@ -1,4 +1,4 @@
-# ![Purple cube](docs/images/sentrybox-mark.svg) SentryBox
+# ![SentryBox cube](docs/images/sentrybox-mark.svg) SentryBox
 
 SentryBox is a self-hosted error tracker. It accepts error events from Sentry
 SDKs, redacts them and groups repeated failures by project and environment
@@ -23,6 +23,34 @@ Open the URL Vite prints. Select **IntexuraOS**, open issue **#41** and
 inspect the exception and its application frames. The demo uses synthetic
 records in the browser. It needs no server, database or credentials.
 Reload to reset issue changes. Stop Vite with Ctrl+C.
+
+## Screenshots
+
+These captures show the running clients with synthetic records.
+See [how to reproduce the screenshots](docs/testing.md#refresh-readme-screenshots).
+
+### Web console
+
+Compare open issues across projects in the light theme. The demo clock is fixed.
+
+![Seven open issues with project, environment, event count and last activity](docs/images/web-issues.png)
+
+Open **IntexuraOS → #41** to inspect the selected event in the dark theme.
+
+![Web issue 41 with application frames, matching logs and breadcrumbs](docs/images/web-detail.png)
+
+### Android
+
+From **Dashboard**, open **Issues** and select **#319**. These are full
+Android 16 emulator captures from the offline QA build. The highlighted
+source lines come from the fixture. Current ingestion retains frame
+locations and omits source snippets.
+
+<p>
+  <img src="docs/images/android-dashboard.png" alt="Android dashboard with new and reopened counts and event trend" width="31%">
+  <img src="docs/images/android-issues.png" alt="Android list of open issues and assignment actions" width="31%">
+  <img src="docs/images/android-detail.png" alt="Android issue 319 in dark mode with stack frames and a selected occurrence" width="31%">
+</p>
 
 ## Connect your application
 
@@ -80,8 +108,19 @@ node --test scripts/updates/*.test.mjs
 python3 -B -m unittest discover -s test/skills
 ```
 
+For UI work, follow the [design system](docs/design-system.md) and
+[screen workflow](docs/design-system/workflow.md).
+Run the [UI checks](docs/testing.md#verify-the-user-experience) after the
+workspace build. They use synthetic data and a separate Chromium installation.
+
+```bash
+pnpm exec playwright install --only-shell chromium
+pnpm test:ui
+```
+
 ## Documentation
 
+- [Material 3 migration guide for other web and Android projects](skills/adopt-material-3/SKILL.md)
 - [Documentation index](docs/README.md) and [product specification](docs/specification.md)
 - [Release and operations guide](docs/operations.md) · [Android Preview](docs/android.md)
 - [Contributor guide](CONTRIBUTING.md) · [Report a security issue privately](SECURITY.md) · [License](LICENSE)

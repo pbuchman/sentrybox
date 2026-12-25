@@ -1,293 +1,148 @@
 .dotmail,
 .dot-confirm,
 .dot-note,
-.dot-assigned,
-.dot-unknown,
-.dot-assign {
-  --dot-accent: var(--sb-accent, var(--blue, #5145a6));
-  --dot-ink: var(--sb-fg, var(--ink, #18212f));
-  --dot-sub: var(--sb-subtle, var(--muted, #515e73));
-  --dot-panel: var(--sb-panel, var(--surface, #fff));
-  --dot-rule: var(--sb-rule, var(--border, #e1e5eb));
-  min-width: 0;
+.dot-unknown {
+  min-inline-size: 0;
   overflow-wrap: anywhere;
-  line-height: 1.45;
+  font: var(--type-body);
+}
+.dotmail {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: var(--space-group-gap);
+  container: dotmail / inline-size;
 }
 .dot-connection,
-.dot-connection h3,
-.dot-toggle,
-.dot-toggle > span:last-child,
-.dot-choices {
+.dot-connection h3 {
   display: flex;
   align-items: center;
-  gap: 8px;
+  gap: var(--space-icon-label);
 }
-.dot-connection,
-.dot-toggle {
+.dot-connection {
+  flex-wrap: wrap;
   justify-content: space-between;
 }
 .dot-connection h3 {
   margin: 0;
-  font-size: 15px;
-  font-weight: 700;
-  letter-spacing: -0.012em;
+  font: var(--type-card-title);
 }
 .dot-connection svg {
   flex: none;
-  color: var(--dot-sub);
-}
-.dot-connection .button {
-  flex: none;
-  font-size: 13px;
-}
-.dotmail .button,
-.dot-confirm .button {
-  min-height: 44px;
-  border-radius: 7px;
+  color: var(--sys-color-primary);
 }
 .dotmail p,
 .dotmail dl {
-  margin: 10px 0 0;
-  font-size: 13.5px;
+  margin: 0;
 }
 .dotmail p,
-.dotmail dt {
-  color: var(--dot-sub);
+.dotmail dt,
+.dot-confirm label span {
+  color: var(--sys-color-on-surface-variant);
 }
 .dotmail p strong {
-  color: var(--dot-ink);
-  font-weight: 550;
+  color: var(--sys-color-on-surface);
 }
-.dotmail dl {
+.dotmail dl,
+.dotmail form {
   display: grid;
-  grid-template-columns: auto minmax(0, 1fr);
-  gap: 7px 15px;
+  grid-template-columns: minmax(0, 1fr);
+  gap: var(--space-icon-label);
 }
 .dotmail dd {
   margin: 0;
   display: flex;
   flex-wrap: wrap;
   justify-content: space-between;
-  align-items: baseline;
-  gap: 6px;
-  font-weight: 480;
-}
-.dotmail .dot-change {
-  background: none;
-  border: none;
-  padding: 0 3px;
-  color: var(--dot-accent);
-  text-decoration: underline;
-  text-underline-offset: 2px;
-  font-size: 13px;
+  align-items: center;
+  gap: var(--space-title-description);
 }
 .dotmail form,
-.dotmail .dot-toggle {
-  border-top: 1px solid var(--dot-rule);
-  margin-top: 18px;
-  padding-top: 16px;
+.dotmail .ds-settings-row {
+  border-top: 1px solid var(--sys-color-outline-variant);
+  padding-block-start: var(--space-group-gap);
 }
-.dotmail form {
-  display: grid;
-  gap: 8px;
+.dotmail [role="alert"],
+.dot-unknown {
+  color: var(--sys-color-error);
+  font: var(--type-supporting);
 }
-.dotmail form label,
+.dot-confirm {
+  width: min(28rem, calc(100vw - var(--sys-space-8)));
+  max-height: calc(100dvh - var(--sys-space-8));
+  box-sizing: border-box;
+  overflow: auto;
+  color: var(--sys-color-on-surface);
+  background: var(--sys-color-surface-container-high);
+  padding: var(--space-screen-padding);
+  border: none;
+  border-radius: var(--sys-shape-xl);
+  box-shadow: var(--sys-elevation-3);
+}
+.dot-confirm::backdrop {
+  background: var(--sys-color-scrim);
+}
+.dot-confirm h2 {
+  margin: 0 0 var(--space-group-gap);
+  font: var(--type-section-title);
+  text-wrap: balance;
+}
 .dot-confirm label {
   display: block;
-  font-size: 14px;
-  font-weight: 650;
-  min-height: 0;
+  font: var(--type-action);
 }
-.dotmail input,
 .dot-confirm textarea {
   display: block;
   box-sizing: border-box;
   width: 100%;
   min-width: 0;
-  min-height: 44px;
-  padding: 10px 12px;
-  border-radius: 7px;
-  border: 1px solid var(--border-strong, #919eb4);
-  background: var(--dot-panel);
-  color: var(--dot-ink);
-  font: inherit;
-}
-.dotmail input:focus,
-.dot-confirm textarea:focus {
-  outline: 2px solid var(--dot-accent);
-  outline-offset: 1px;
-}
-.dotmail input[aria-invalid="true"] {
-  border-color: var(--error, #b52d37);
-}
-.dotmail [role="alert"],
-.dot-unknown {
-  color: var(--error-deep, light-dark(#963807, #ffbe9f));
-  font-size: 13px;
-}
-.dot-choices {
-  justify-content: flex-end;
-  flex-wrap: wrap;
-  margin-top: 6px;
-}
-.dot-choices > :only-child {
-  width: 100%;
-}
-.dotmail .dot-toggle {
-  border-inline: 0;
-  border-bottom: 0;
-  background: none;
-  color: inherit;
-  width: 100%;
-  text-align: left;
-  padding-inline: 0;
-  line-height: 1.45;
-}
-.dot-toggle strong {
-  display: block;
-  font-size: 14px;
-  font-weight: 690;
-}
-.dot-toggle > span > span,
-.dot-toggle > span:last-child {
-  font-size: 13px;
-  color: var(--dot-sub);
-}
-.dot-toggle > span:last-child {
-  flex: none;
-  font-weight: 650;
-}
-.dot-toggle .dot-track {
-  display: block;
-  position: relative;
-  width: 46px;
-  height: 26px;
-  border-radius: 20px;
-  background: #69738a;
-}
-.dot-track::after {
-  content: "";
-  position: absolute;
-  top: 3px;
-  left: 3px;
-  width: 20px;
-  height: 20px;
-  background: #fff;
-  border-radius: 50%;
-  box-shadow: 0 1px 3px #10162e3d;
-}
-.dot-toggle[aria-checked="true"] .dot-track {
-  background: var(--dot-accent);
-}
-.dot-toggle[aria-checked="true"] .dot-track::after {
-  left: 23px;
-}
-.dot-toggle[aria-checked="true"] > span:last-child {
-  color: var(--dot-accent);
-}
-.dot-toggle:disabled {
-  color: var(--dot-sub);
-  opacity: 1;
-  cursor: default;
-}
-.dot-confirm {
-  width: min(440px, calc(100vw - 32px));
-  box-sizing: border-box;
-  color: var(--dot-ink);
-  background: var(--dot-panel);
-  padding: 22px;
-  border: none;
-  border-radius: 9px;
-  box-shadow: 0 12px 36px #16122938;
-  max-height: calc(100dvh - 32px);
-  overflow: auto;
-}
-.dot-confirm::backdrop {
-  background: rgb(12 10 32 / 42%);
-}
-.dot-confirm h2 {
-  margin: 0 0 20px;
-  font-size: 17.5px;
-  font-weight: 710;
-  line-height: 1.38;
-  letter-spacing: -0.018em;
-  text-wrap: balance;
-}
-.dot-confirm label span {
-  font-weight: 440;
-  color: var(--dot-sub);
-}
-.dot-confirm textarea {
-  margin-top: 7px;
-  min-height: 90px;
-  max-height: 230px;
+  margin-top: var(--space-icon-label);
+  padding: var(--space-group-gap);
+  border-radius: var(--sys-shape-xs);
+  border: 1px solid var(--sys-color-outline);
+  background: var(--sys-color-surface);
+  color: var(--sys-color-on-surface);
+  font: var(--type-body);
+  min-height: 5rem;
+  max-height: 14rem;
   resize: vertical;
 }
-.dot-confirm .dot-choices {
-  margin-top: 18px;
-  gap: 10px;
+.dot-confirm textarea:focus {
+  outline: 2px solid var(--sys-color-primary);
 }
-.dot-confirm .button {
-  min-width: 84px;
-  font-size: 14px;
-}
-.button.dot-assign {
-  width: fit-content;
-  color: var(--blue-deep, var(--dot-accent));
-  border: 1px solid color-mix(in srgb, var(--dot-accent) 30%, var(--dot-panel));
-  border-radius: 6px;
-  font-size: 13px;
-  font-weight: 660;
-  min-height: 34px;
-  background: color-mix(in srgb, var(--dot-accent) 4%, var(--dot-panel));
-  white-space: nowrap;
-  padding: 0 12px;
-}
-.button.dot-assign:hover {
-  background: var(--blue-subtle, #f0efff);
-  border-color: var(--dot-accent);
-}
-.dot-assigned {
-  display: inline-flex;
-  align-items: center;
-  width: fit-content;
-  padding: 4px 8px;
-  border-radius: 5px;
-  font-size: 12px;
-  font-weight: 645;
-  color: var(--blue-deep, var(--dot-accent));
-  background: var(--blue-subtle, #f0efff);
+
+.dot-confirm .ds-button {
+  min-width: var(--sys-touch);
+  min-height: var(--sys-touch);
 }
 .dot-note {
   grid-column: 1/-1;
-  background: var(--surface-subtle, var(--dot-panel));
-  border-inline-start: 3px solid var(--dot-accent);
-  padding: 12px;
-  font-size: 14px;
+  background: var(--sys-color-surface-container-low);
+  border-inline-start: var(--sys-space-1) solid var(--sys-color-primary);
+  padding: var(--space-card-padding);
 }
 .dot-note p {
   white-space: pre-wrap;
-  margin: 4px 0 0;
+  margin: var(--space-title-description) 0 0;
 }
 .dot-unknown {
   display: block;
   grid-column: 1/-1;
 }
-@media (max-width: 760px), (any-pointer: coarse) {
-  .button.dot-assign {
-    min-height: 44px;
+@container dotmail (min-width: 22rem) {
+  .dotmail dl {
+    grid-template-columns: auto minmax(0, 1fr);
+    column-gap: var(--space-group-gap);
   }
-  .dot-confirm {
-    padding: 18px;
-  }
-  .dotmail input,
-  .dot-confirm textarea {
-    font-size: 16px;
+  .dotmail dt {
+    align-self: center;
   }
 }
-@media (max-width: 350px) {
-  .dotmail dl {
-    grid-template-columns: 1fr;
-    gap: 3px;
+
+@container dotmail (max-width: 9rem) {
+  .dot-connection h3 {
+    font: var(--type-action);
+  }
+  .dot-connection svg {
+    display: none;
   }
 }

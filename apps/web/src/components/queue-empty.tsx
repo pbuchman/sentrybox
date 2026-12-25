@@ -1,3 +1,4 @@
+import { Action, NativeButton } from "../design-system/controls.js";
 import type { ReactNode, Ref } from "react";
 import type { ScopeState } from "../project-scope.js";
 import type { Queue } from "../use-issue-page.js";
@@ -62,13 +63,9 @@ export function QueueEmpty(props: QueueEmptyProps): ReactNode {
             ? context.reason
             : "SentryBox could not reach the private project catalog."}
         </p>
-        <button
-          className="button button-primary"
-          type="button"
-          onClick={onRetry}
-        >
+        <Action intent="retry" type="button" onClick={onRetry}>
           Retry
-        </button>
+        </Action>
       </section>
     );
   }
@@ -109,9 +106,9 @@ export function QueueEmpty(props: QueueEmptyProps): ReactNode {
           variant="primary"
         />
         {items.length === 0 ? (
-          <button type="button" className="button" onClick={onRetry}>
+          <Action intent="refresh" type="button" onClick={onRetry}>
             Refresh projects
-          </button>
+          </Action>
         ) : null}
       </section>
     );
@@ -131,7 +128,7 @@ export function QueueEmpty(props: QueueEmptyProps): ReactNode {
         <p>Select a disabled project to view its issues in read-only mode.</p>
         <div className="project-choice-list">
           {items.map((project) => (
-            <button
+            <NativeButton
               key={project.id}
               type="button"
               onClick={() =>
@@ -142,7 +139,7 @@ export function QueueEmpty(props: QueueEmptyProps): ReactNode {
                 {Array.from(project.name)[0]?.toUpperCase()}
               </span>
               <span>{project.name} (disabled)</span>
-            </button>
+            </NativeButton>
           ))}
         </div>
       </section>
@@ -161,15 +158,15 @@ export function QueueEmpty(props: QueueEmptyProps): ReactNode {
       >
         <h2 id="queue-error">Unable to load issues</h2>
         <p>Check the private deployment connection and try again.</p>
-        <button
-          className="button button-primary"
+        <Action
+          intent="retry"
           type="button"
           onClick={
             failure === "initial" ? () => void restart() : refreshResults
           }
         >
           Retry
-        </button>
+        </Action>
       </div>
     );
   }
@@ -199,22 +196,18 @@ export function QueueEmpty(props: QueueEmptyProps): ReactNode {
         <p>{resultLabel}</p>
         <h2>{title}</h2>
         {content}
-        <button
-          className="button button-primary"
-          type="button"
-          onClick={onClick}
-        >
+        <Action intent="open" type="button" onClick={onClick}>
           {action}
-        </button>
+        </Action>
         {page?.nextCursor ? (
-          <button
-            className="button"
+          <Action
+            intent="secondary"
             type="button"
             disabled={busy === "more" || interactionDisabled}
             onClick={() => void loadMore()}
           >
             {busy === "more" ? "Loading…" : "Load more"}
-          </button>
+          </Action>
         ) : null}
       </div>
     );
@@ -249,9 +242,9 @@ export function QueueEmpty(props: QueueEmptyProps): ReactNode {
             aria-labelledby="integration-error"
           >
             <h2 id="integration-error">Unable to verify integration</h2>
-            <button className="button" type="button" onClick={ingest.check}>
+            <Action intent="retry" type="button" onClick={ingest.check}>
               Retry
-            </button>
+            </Action>
           </div>
         );
       case "waiting":
@@ -299,13 +292,13 @@ function FirstProject({
             Create a project for your staging backend, then send a test error.
             You’ll need a provisioning token from your installation operator.
           </p>
-          <button
+          <Action
+            intent="secondary"
             type="button"
-            className="button button-primary"
             onClick={(event) => onCreate(event.currentTarget)}
           >
             Create project
-          </button>
+          </Action>
           <IntegrationInstructions />
         </>
       ) : (
@@ -314,9 +307,9 @@ function FirstProject({
             Ask your installation operator to create a project, then refresh
             this list.
           </p>
-          <button type="button" className="button" onClick={onRetry}>
+          <Action intent="refresh" type="button" onClick={onRetry}>
             Refresh projects
-          </button>
+          </Action>
         </>
       )}
     </section>

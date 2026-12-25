@@ -1,3 +1,13 @@
+import {
+  ConfirmationDialog,
+  SettingsScreen,
+  SettingsSection as Section,
+  SettingsRow,
+  FormSection,
+  FormActions,
+} from "../design-system/templates.js";
+import { Radio } from "../design-system/patterns.js";
+import { Action, Chip, IconButton } from "../design-system/controls.js";
 import { DotmailSettings } from "./dotmail-settings.js";
 import { useDotmail } from "./dotmail-context.js";
 import {
@@ -49,53 +59,63 @@ export function AccountSettings({
         if (event.target === event.currentTarget) onClose();
       }}
     >
-      <div className="dialog-heading">
-        <h2 id="settings-title">{account ? "Settings" : "Preferences"}</h2>
-        <button
-          type="button"
-          aria-label="Close settings"
-          className="button"
-          onClick={onClose}
-        >
-          <Icon name="close" />
-        </button>
-      </div>
-      {account ? (
-        <nav aria-label="Settings sections">
-          {(Object.keys(sections) as SettingsSection[])
-            .filter((key) => key !== "dot" || mail?.owner)
-            .map((key) => (
-              <button
-                type="button"
-                className="button"
-                aria-pressed={active === key}
-                key={key}
-                onClick={() => setActive(key)}
-              >
-                {sections[key]}
-              </button>
-            ))}
-        </nav>
-      ) : null}
-      {active === "account" ? (
-        account?.viewer ? (
-          <div className="account-details">
-            {account.viewer.name ? (
-              <strong>{account.viewer.name}</strong>
-            ) : null}
-            <span>{account.viewer.email}</span>
-          </div>
-        ) : (
-          <p>
-            Account details unavailable. Sign in again to refresh your profile.
-          </p>
-        )
-      ) : null}
-      {active === "dot" && <DotmailSettings />}
-      {active === "preferences" ? <Preferences /> : null}
-      {active === "sessions" && account ? (
-        <Sessions onConfirm={() => void account.logout(true)} />
-      ) : null}
+      <SettingsScreen
+        title={
+          <span id="settings-title">
+            {account ? "Settings" : "Preferences"}
+          </span>
+        }
+        actions={
+          <IconButton
+            type="button"
+            aria-label="Close settings"
+            onClick={onClose}
+          >
+            <Icon name="close" />
+          </IconButton>
+        }
+        navigation={
+          account ? (
+            <nav aria-label="Settings sections">
+              {(Object.keys(sections) as SettingsSection[])
+                .filter((key) => key !== "dot" || mail?.owner)
+                .map((key) => (
+                  <Chip
+                    type="button"
+                    selected={active === key}
+                    key={key}
+                    onClick={() => setActive(key)}
+                  >
+                    {sections[key]}
+                  </Chip>
+                ))}
+            </nav>
+          ) : null
+        }
+      >
+        {active === "account" ? (
+          account?.viewer ? (
+            <Section title="Account">
+              <SettingsRow
+                title={account.viewer.name || account.viewer.email}
+                description={
+                  account.viewer.name ? account.viewer.email : undefined
+                }
+              />
+            </Section>
+          ) : (
+            <p>
+              Account details unavailable. Sign in again to refresh your
+              profile.
+            </p>
+          )
+        ) : null}
+        {active === "dot" && <DotmailSettings />}
+        {active === "preferences" ? <Preferences /> : null}
+        {active === "sessions" && account ? (
+          <Sessions onConfirm={() => void account.logout(true)} />
+        ) : null}
+      </SettingsScreen>
     </dialog>
   );
 }
@@ -117,8 +137,7 @@ function Sessions({ onConfirm }: { onConfirm: () => void }) {
     trigger.current?.focus();
   }
   return (
-    <>
-      <h3>Current session</h3>
+    <Section title="Current session">
       <p>
         Use <strong>Log out</strong> in the account menu to end only this
         session.
@@ -127,15 +146,15 @@ function Sessions({ onConfirm }: { onConfirm: () => void }) {
         Logging out everywhere ends all SentryBox sessions for this account. It
         does not sign you out of Google.
       </p>
-      <button
+      <Action
+        intent="secondary"
         ref={trigger}
-        className="button"
         type="button"
         aria-haspopup="dialog"
         onClick={open}
       >
         Log out everywhere
-      </button>
+      </Action>
       <dialog
         ref={dialog}
         className="preference-dialog"
@@ -152,36 +171,30 @@ function Sessions({ onConfirm }: { onConfirm: () => void }) {
           <h2 id="logout-prompt">
             Log out of SentryBox on all devices, including this one?
           </h2>
-          <button
+          <IconButton
             type="button"
-            className="button"
             aria-label="Close confirmation"
             onClick={dismiss}
           >
             <Icon name="close" />
-          </button>
+          </IconButton>
         </div>
-        <div className="dialog-actions">
-          <button
-            type="button"
-            className="button"
-            ref={cancel}
-            onClick={dismiss}
-          >
+        <FormActions>
+          <Action intent="cancel" type="button" ref={cancel} onClick={dismiss}>
             Cancel
-          </button>
-          <button
+          </Action>
+          <Action
+            intent="delete"
             type="button"
-            className="button button-danger"
             onClick={(event) => {
               if (event.detail < 2) onConfirm();
             }}
           >
             Log out everywhere
-          </button>
-        </div>
+          </Action>
+        </FormActions>
       </dialog>
-    </>
+    </Section>
   );
 }
 
@@ -191,55 +204,83 @@ export function PreferenceSaveWarning() {
   return (
     <div className="storage-warning" role="alert">
       Preferences not saved{" "}
-      <button className="button" type="button" onClick={retryAccountSave}>
+      <Action intent="retry" type="button" onClick={retryAccountSave}>
         Retry
-      </button>
+      </Action>
     </div>
   );
 }
 
 function Preferences() {
   const account = useContext(AccountContext);
-  const { prefs, change, failed, clear } = usePreferences();
+  const { prefs, change, failed, clear, library } = usePreferences();
+  const [confirming, setConfirming] = useState(false);
+  const cleared = library.enabled
+    ? "Clearing local preferences removes archive markers and other browser settings. Shared views and favourites stay on your account."
+    : account
+      ? "Clearing local preferences removes saved views, archive markers and other browser settings. It keeps your account choices."
+      : "Clearing removes saved views, archive markers and preferences for this data source in this browser profile.";
+  const scopeNotice = account
+    ? cleared +
+      " Your project selection and any separate copy of older views for import are kept."
+    : cleared;
   return (
     <>
-      <fieldset>
-        <legend>Theme</legend>
+      <FormSection title="Theme">
         {(["system", "light", "dark"] as const).map((theme) => (
-          <label key={theme}>
-            <input
-              type="radio"
-              name="theme"
-              checked={prefs.theme === theme}
-              onChange={() => change({ theme })}
-            />
-            {theme[0]?.toUpperCase()}
-            {theme.slice(1)}
-          </label>
+          <Radio
+            key={theme}
+            label={theme.charAt(0).toUpperCase() + theme.slice(1)}
+            name="theme"
+            checked={prefs.theme === theme}
+            onChange={() => change({ theme })}
+          />
         ))}
-      </fieldset>
-      {account ? (
-        <p>
-          Your theme, sidebar and last project selection follow your account.
-          Clearing local preferences removes saved views, archive markers and
-          other browser settings. It keeps your account choices.
-        </p>
-      ) : (
-        <p>
-          Everyone using this browser profile shares these settings. Clearing
-          removes saved views, archive markers and preferences for this data
-          source.
-        </p>
-      )}
-      <PreferenceSaveWarning />
-      <button className="button" type="button" onClick={() => clear()}>
-        Clear local preferences
-      </button>
-      {failed ? (
-        <p role="alert">
-          Preferences unavailable or not saved. Check browser storage.
-        </p>
-      ) : null}
+      </FormSection>
+      <Section title="Local preferences">
+        {account ? (
+          <p>
+            Your theme and sidebar follow your account.{" "}
+            {account.localScope
+              ? "This browser remembers your project selection."
+              : "Your last project selection follows your account."}{" "}
+            {scopeNotice}
+          </p>
+        ) : (
+          <p>
+            Everyone using this browser profile shares these settings.{" "}
+            {scopeNotice}
+          </p>
+        )}
+        <PreferenceSaveWarning />
+        <Action
+          intent="reset"
+          type="button"
+          aria-haspopup="dialog"
+          onClick={() => setConfirming(true)}
+        >
+          Clear local preferences
+        </Action>
+        {confirming && (
+          <ConfirmationDialog
+            title="Clear local preferences?"
+            confirmLabel="Confirm clearing"
+            destructive
+            onClose={() => setConfirming(false)}
+            onConfirm={() => {
+              clear();
+              setConfirming(false);
+            }}
+          >
+            <p>{scopeNotice}</p>
+          </ConfirmationDialog>
+        )}
+        {failed ? (
+          <p role="alert">
+            Preferences unavailable or not saved. Check browser storage.
+          </p>
+        ) : null}
+      </Section>
     </>
   );
 }

@@ -1,3 +1,4 @@
+import { IconButton } from "../design-system/controls.js";
 import { createContext, useContext } from "react";
 import { createPortal } from "react-dom";
 import { Glyph } from "./glyph.js";
@@ -13,16 +14,14 @@ export function RefreshButton({
 }) {
   const slot = useContext(RefreshSlot);
   const button = (
-    <button
-      type="button"
-      className="sb-quiet sb-icon"
+    <IconButton
       aria-label="Refresh"
       aria-busy={busy}
       disabled={busy}
       onClick={refresh}
     >
       <Glyph name="refresh" />
-    </button>
+    </IconButton>
   );
   return slot ? createPortal(button, slot) : button;
 }
@@ -31,14 +30,9 @@ export const WebSlot = createContext<HTMLElement | null>(null);
 export function WebButton({ open }: { open(): void }) {
   const slot = useContext(WebSlot);
   const button = (
-    <button
-      type="button"
-      className="sb-quiet sb-icon sb-web"
-      onClick={open}
-      aria-label="Open in web"
-    >
+    <IconButton onClick={open} aria-label="Open in web">
       <Glyph name="external" />
-    </button>
+    </IconButton>
   );
   return slot ? createPortal(button, slot) : button;
 }

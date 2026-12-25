@@ -1,3 +1,5 @@
+import { MaterialSymbol } from "../design-system/symbols.js";
+import { NativeButton } from "../design-system/controls.js";
 import { AccountMenu } from "./account-menu.js";
 import { PreferenceSaveWarning } from "./account-settings.js";
 import {
@@ -94,7 +96,7 @@ export function AppShell({
             <CubeMark variant="dark" />
             <span>SentryBox</span>
           </a>
-          <button
+          <NativeButton
             type="button"
             className="rail-tool rail-collapse"
             aria-expanded={prefs.expanded}
@@ -104,8 +106,8 @@ export function AppShell({
             title={prefs.expanded ? "Collapse navigation" : "Expand navigation"}
             onClick={() => change({ expanded: !prefs.expanded })}
           >
-            <Icon name="panel" size={18} />
-          </button>
+            <Icon name={prefs.expanded ? "panel-close" : "panel"} size={18} />
+          </NativeButton>
         </div>
         <nav className="project-navigation" aria-label="Projects">
           <div className="project-tools">
@@ -115,40 +117,37 @@ export function AppShell({
               apply={apply}
             />
             {navigation.onCreate && projects.length > 0 ? (
-              <button
+              <NativeButton
                 type="button"
                 aria-label="New project"
                 className="rail-tool new-project-button"
                 title="New project"
                 onClick={(e) => navigation.onCreate?.(e.currentTarget)}
               >
-                <svg
-                  width="18"
-                  height="18"
-                  viewBox="0 0 24 24"
-                  aria-hidden="true"
-                  stroke="currentColor"
-                  strokeWidth="1.75"
-                  strokeLinecap="round"
-                >
-                  <path d="M4 12h16M12 4v16" />
-                </svg>
-              </button>
+                <MaterialSymbol name="add" size={18} />
+              </NativeButton>
             ) : null}
           </div>
           {projects.length > 0 ? (
-            <button
+            <NativeButton
               type="button"
               className="all-projects"
-              aria-label="All projects"
               aria-description={countDescription(total)}
               aria-current={state.scope?.kind === "all" ? "page" : undefined}
               onClick={() => apply({ kind: "all" })}
             >
               <Icon name="box" size={18} />
-              <span>All{!mobile && prefs.expanded ? " projects" : ""}</span>
+              <span>
+                {mobile || !prefs.expanded ? (
+                  <>
+                    All <span className="sr-only">projects</span>
+                  </>
+                ) : (
+                  "All projects"
+                )}
+              </span>{" "}
               <span className="project-count">{total ?? "—"}</span>
-            </button>
+            </NativeButton>
           ) : null}
           {mobile ? (
             <select
@@ -189,16 +188,13 @@ export function AppShell({
                 const title = name + " · " + p.slug;
                 return (
                   <li key={p.id}>
-                    <button
+                    <NativeButton
                       className={
                         active ? "project-link is-active" : "project-link"
                       }
                       type="button"
-                      aria-label={name}
                       title={title}
-                      aria-description={
-                        p.slug + " · " + countDescription(count)
-                      }
+                      aria-description={countDescription(count)}
                       aria-current={active ? "page" : undefined}
                       onMouseEnter={(e) => showHint(e.currentTarget)}
                       onFocus={(e) => showHint(e.currentTarget)}
@@ -212,12 +208,14 @@ export function AppShell({
                       <span className="project-avatar" aria-hidden="true">
                         {marks[index]}
                       </span>
-                      <span className="project-name">
-                        <span>{name}</span>
+                      <span
+                        className={prefs.expanded ? "project-name" : "sr-only"}
+                      >
+                        <span>{name}</span>{" "}
                         {name === p.slug ? null : <small>{p.slug}</small>}
-                      </span>
+                      </span>{" "}
                       <span className="project-count">{count ?? "—"}</span>
-                    </button>
+                    </NativeButton>
                     {hint?.title === title ? (
                       <span
                         role="tooltip"

@@ -1,0 +1,4 @@
+interface:
+  display_name: "Adopt Material 3"
+  short_description: "Migrate existing web and Android views to shared design rules"
+  default_prompt: "Use $adopt-material-3 to audit this existing app, migrate its UI with measurable gates, and make future edits reproducible from the project alone."

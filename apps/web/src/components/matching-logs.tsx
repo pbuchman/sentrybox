@@ -1,3 +1,4 @@
+import { Action } from "../design-system/controls.js";
 import { useState } from "react";
 import type { LogLocator } from "../api/client.js";
 import { Icon } from "./icons.js";
@@ -62,9 +63,9 @@ export function MatchingLogs({ locator }: { locator: LogLocator }) {
       )}
       <div className="inline-actions">
         {locator.query !== null ? (
-          <button className="button" type="button" onClick={() => void copy()}>
+          <Action intent="secondary" type="button" onClick={() => void copy()}>
             <Icon name="copy" size={16} /> Copy query
-          </button>
+          </Action>
         ) : null}
         {target ? (
           <a

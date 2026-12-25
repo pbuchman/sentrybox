@@ -23,44 +23,57 @@
   font-display: swap;
 }
 
+/* Compact console aliases. System colors and type are shared with Android. */
 :root {
-  --canvas: light-dark(#f7f8fa, #13151d);
-  --surface: light-dark(#fff, #1b1e29);
-  --surface-subtle: light-dark(#f1f3f7, #232634);
-  --surface-hover: light-dark(#f7f7fd, #282a3a);
-  --ink: light-dark(#18212f, #f1f2f7);
+  --canvas: light-dark(
+    var(--sys-color-surface-container-low),
+    var(--sys-color-surface)
+  );
+  --surface: light-dark(
+    var(--sys-color-surface-container-lowest),
+    var(--sys-color-surface-container)
+  );
+  --surface-subtle: light-dark(
+    var(--sys-color-surface-container),
+    var(--sys-color-surface-container-high)
+  );
+  --surface-hover: var(--sys-color-hover);
+  --ink: var(--sys-color-on-surface);
   --ink-strong: var(--ink);
-  --muted: light-dark(#515e73, #bbc1d3);
-  --muted-soft: light-dark(#606a7b, #a6aec5);
-  --border: light-dark(#e1e5eb, #343847);
-  --border-strong: light-dark(#b7bfcd, #656d84);
-  --blue: light-dark(#5145a6, #b7acff);
-  --blue-deep: light-dark(#403682, #d4ceff);
-  --blue-subtle: light-dark(#f0efff, #312d50);
-  --rail: light-dark(#29263d, #201e32);
-  --rail-active: #49446b;
-  --rail-muted: #d2cde5;
-  --warn: light-dark(#914600, #ffd18b);
-  --warn-subtle: light-dark(#fff5e8, #382916);
-  --error: light-dark(#b52d37, #ff989c);
-  --error-deep: light-dark(#a1212b, #ffb4b9);
-  --error-subtle: light-dark(#fff1f0, #422530);
-  --resolved: light-dark(#116d53, #6de0bb);
-  --resolved-subtle: light-dark(#eaf8f2, #193831);
-  --shadow: 0 12px 32px rgb(10 12 28 / 18%);
-  --shadow-small: 0 2px 8px rgb(10 12 28 / 10%);
-  --font-interface: "Inter", "Atkinson Hyperlegible", Arial, sans-serif;
-  --font-code: "JetBrains Mono", ui-monospace, monospace;
-  --radius-small: 4px;
-  --radius: 5px;
-  --radius-large: 6px;
-  --space-1: 4px;
-  --space-2: 8px;
-  --space-3: 12px;
-  --space-4: 16px;
-  --space-5: 20px;
-  --space-6: 24px;
-  --space-7: 32px;
+  --muted: var(--sys-color-on-surface-variant);
+  --muted-soft: var(--muted);
+  --border: var(--sys-color-outline-variant);
+  --border-strong: var(--sys-color-outline);
+  --rail: var(--sys-color-inverse-surface);
+  --rail-muted: color-mix(
+    in srgb,
+    var(--sys-color-inverse-on-surface) 82%,
+    var(--rail)
+  );
+  --rail-hover: color-mix(
+    in srgb,
+    var(--sys-color-inverse-primary) 12%,
+    var(--rail)
+  );
+  --rail-active: color-mix(
+    in srgb,
+    var(--sys-color-inverse-primary) 22%,
+    var(--rail)
+  );
+  --warn: var(--sys-color-warning);
+  --warn-subtle: var(--sys-color-warning-container);
+  --error: var(--sys-color-error);
+  --error-deep: var(--sys-color-on-error-container);
+  --error-subtle: var(--sys-color-error-container);
+  --resolved: var(--sys-color-success);
+  --resolved-subtle: var(--sys-color-success-container);
+  --shadow: var(--sys-elevation-3);
+  --shadow-small: var(--sys-elevation-1);
+  --font-interface: var(--sys-font-interface);
+  --font-code: var(--sys-font-code);
+  --radius-small: var(--sys-shape-xs);
+  --radius: var(--sys-shape-sm);
+  --radius-large: var(--sys-shape-lg);
   color: var(--ink);
   font-family: var(--font-interface);
   font-synthesis: none;

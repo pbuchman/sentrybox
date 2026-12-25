@@ -1,3 +1,4 @@
+import { IconButton } from "../design-system/controls.js";
 import {
   useEffect,
   useLayoutEffect,
@@ -137,9 +138,13 @@ export function QuickLook({
         <strong>
           {row.project.slug}#{row.id}
         </strong>
-        <button type="button" aria-label="Close quick look" onClick={dismiss}>
+        <IconButton
+          type="button"
+          aria-label="Close quick look"
+          onClick={dismiss}
+        >
           <Icon name="close" size={16} />
-        </button>
+        </IconButton>
       </header>
       <p>
         {source.exceptionType && !source.title.startsWith(source.exceptionType)

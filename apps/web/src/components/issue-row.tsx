@@ -1,3 +1,9 @@
+import { MaterialSymbol } from "../design-system/symbols.js";
+import {
+  EnvironmentBadge,
+  IconButton,
+  IssueStatus,
+} from "../design-system/controls.js";
 import { useRef, useState, type MouseEvent as ReactMouseEvent } from "react";
 import type { OperatorRow } from "../api/operator-contract.js";
 import { consoleQuery } from "../issue-query.js";
@@ -151,20 +157,7 @@ export function IssueRow({
           title={severity}
         >
           {issue.matchingLevel === "fatal" ? (
-            <svg
-              width="18"
-              height="18"
-              viewBox="0 0 24 24"
-              fill="currentColor"
-              aria-hidden="true"
-            >
-              <path d="M8 1h8l7 7v8l-7 7H8l-7-7V8Z" />
-              <path
-                d="M12 6v8m0 3v1"
-                stroke="var(--surface)"
-                strokeWidth="2.5"
-              />
-            </svg>
+            <MaterialSymbol name="dangerous" size={18} />
           ) : (
             <Icon
               name={issue.matchingLevel === "warn" ? "warning" : "error"}
@@ -172,69 +165,64 @@ export function IssueRow({
             />
           )}
         </span>
-        <a
-          href={path}
-          className="issue-table-link"
-          aria-label={name + " · " + label + " · " + text}
-          aria-description={"Environment: " + source.environment}
-          onClick={navigate}
-          onPointerMove={(e) => {
-            // Removing a preview can fire pointerenter on the row underneath
-            // without any mouse movement. Start the delay on the first move.
-            if (e.pointerType !== "mouse" || hoverRequested.current) return;
-            hoverRequested.current = true;
-            onPreview({
-              row: issue,
-              anchor: e.currentTarget,
-              explicit: false,
-            });
-          }}
-          onPointerLeave={() => {
-            hoverRequested.current = false;
-            onLeave();
-          }}
-          onFocus={(e) => {
-            if (e.currentTarget.matches(":focus-visible"))
-              onPreview({
-                row: issue,
-                anchor: e.currentTarget,
-                explicit: false,
-              });
-          }}
-          onBlur={onLeave}
-        >
-          <span className="issue-title-line">
-            <span className="issue-title">{text}</span>
+        <div className="issue-summary">
+          <div className="issue-title-line">
+            <a
+              href={path}
+              className="issue-table-link"
+              aria-label={name + " · " + label + " · " + text}
+              aria-description={"Environment: " + source.environment}
+              onClick={navigate}
+              onPointerMove={(e) => {
+                // Removing a preview can fire pointerenter on the row underneath
+                // without any mouse movement. Start the delay on the first move.
+                if (e.pointerType !== "mouse" || hoverRequested.current) return;
+                hoverRequested.current = true;
+                onPreview({
+                  row: issue,
+                  anchor: e.currentTarget,
+                  explicit: false,
+                });
+              }}
+              onPointerLeave={() => {
+                hoverRequested.current = false;
+                onLeave();
+              }}
+              onFocus={(e) => {
+                if (e.currentTarget.matches(":focus-visible"))
+                  onPreview({
+                    row: issue,
+                    anchor: e.currentTarget,
+                    explicit: false,
+                  });
+              }}
+              onBlur={onLeave}
+            >
+              <span className="issue-title">{text}</span>
+            </a>
             {state ? (
-              <span
-                className={
-                  "queue-state state-" + state.toLowerCase().split(" ")[0]
-                }
-                title={statusHint}
-              >
+              <span className="queue-state" title={statusHint}>
                 {filters.get("status") === "all" &&
                 issue.status === "unresolved" &&
                 state !== "Open" ? (
                   <span>Open · </span>
                 ) : null}
-                {state}
+                <IssueStatus label={state} />
                 {statusHint ? (
                   <span className="sr-only">. {statusHint}</span>
                 ) : null}
               </span>
             ) : null}
-          </span>
+          </div>
           <span className="queue-source">
             <span className="queue-id">{name}</span>
             <span className="queue-service">{label}</span>
-            <span className="queue-environment" title={source.environment}>
-              {source.environment}
-            </span>
+            <EnvironmentBadge name={source.environment} />
             {source.culprit ? (
               <span className="queue-culprit">{source.culprit}</span>
             ) : null}
           </span>
-        </a>
+        </div>
       </div>
       <span className="queue-chart" role={cell}>
         <Activity bins={issue.bins} from={chartFrom} to={chartTo} />
@@ -266,7 +254,7 @@ export function IssueRow({
         </div>
       )}
       <span className="queue-actions" role={cell}>
-        <button
+        <IconButton
           type="button"
           title="Copy ID"
           aria-label={"Copy ID " + name}
@@ -279,8 +267,8 @@ export function IssueRow({
               {copy}
             </span>
           ) : null}
-        </button>
-        <button
+        </IconButton>
+        <IconButton
           type="button"
           aria-label={"Preview " + name}
           title="Quick look"
@@ -288,19 +276,8 @@ export function IssueRow({
             onPreview({ row: issue, anchor: e.currentTarget, explicit: true })
           }
         >
-          <svg
-            width="18"
-            height="18"
-            viewBox="0 0 24 24"
-            fill="none"
-            stroke="currentColor"
-            strokeWidth="1.7"
-            aria-hidden="true"
-          >
-            <path d="M2 12q10-16 20 0-10 16-20 0Z" />
-            <circle cx="12" cy="12" r="3" />
-          </svg>
-        </button>
+          <MaterialSymbol name="visibility" size={18} />
+        </IconButton>
       </span>
     </div>
   );

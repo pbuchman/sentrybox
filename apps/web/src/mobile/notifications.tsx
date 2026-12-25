@@ -1,3 +1,5 @@
+import { Action } from "../design-system/controls.js";
+import { Checkbox } from "../design-system/patterns.js";
 import { isProduction } from "./environment.js";
 import { SettingTitle } from "./settings-row.js";
 import { useCallback, useEffect, useRef, useState } from "react";
@@ -248,16 +250,15 @@ export function Notifications({
           >
             <legend>Environments</legend>
             {production.length > 0 && (
-              <button
-                type="button"
-                className="sb-quiet"
+              <Action
+                intent="secondary"
                 onClick={() => {
                   setMessage("");
                   setDraft(production);
                 }}
               >
                 Select production only
-              </button>
+              </Action>
             )}
             {!groups.size && <p>No environments available yet.</p>}
             {Array.from(groups, ([slug, pairs]) => {
@@ -267,15 +268,13 @@ export function Notifications({
                 <div key={slug} className="sb-env-choice">
                   <strong>{name}</strong>
                   {pairs.map((pair) => (
-                    <label key={key(pair)}>
-                      <input
-                        type="checkbox"
-                        aria-label={name + " · " + pair.environment}
-                        checked={selected.has(key(pair))}
-                        onChange={() => toggle(pair)}
-                      />
-                      {pair.environment}
-                    </label>
+                    <Checkbox
+                      key={key(pair)}
+                      label={pair.environment}
+                      aria-label={name + " · " + pair.environment}
+                      checked={selected.has(key(pair))}
+                      onChange={() => toggle(pair)}
+                    />
                   ))}
                 </div>
               );
@@ -302,20 +301,16 @@ export function Notifications({
                     "Clear subscriptions and stop alerts on all your devices?"
                   )}
                 </p>
-                <button
-                  type="button"
+                <Action
+                  intent="confirm"
                   disabled={!canEdit || busy}
                   onClick={() => void save(true)}
                 >
                   {draft.length ? "Confirm notifications" : "Confirm removal"}
-                </button>
-                <button
-                  type="button"
-                  className="sb-quiet"
-                  onClick={() => setConfirm(false)}
-                >
+                </Action>
+                <Action intent="cancel" onClick={() => setConfirm(false)}>
                   Cancel
-                </button>
+                </Action>
               </div>
             ) : (
               <>
@@ -324,8 +319,8 @@ export function Notifications({
                     {busy ? "Saving…" : "Unsaved changes"}
                   </span>
                 )}
-                <button
-                  type="button"
+                <Action
+                  intent="save"
                   disabled={!canEdit || busy || (!draft.length && !changed)}
                   onClick={() =>
                     status.optedIn && draft.length
@@ -336,28 +331,26 @@ export function Notifications({
                   {!draft.length && changed
                     ? "Clear all subscriptions"
                     : "Save notification choices"}
-                </button>
+                </Action>
               </>
             )}
             {message && <p role="status">{message}</p>}
           </div>
           <div className="sb-actions">
-            <button
-              type="button"
-              className="sb-quiet"
+            <Action
+              intent="open"
               onClick={() => void native.notificationSettings()}
             >
               Android notification settings
-            </button>
+            </Action>
             {status.optedIn && (
-              <button
-                type="button"
-                className="sb-quiet"
+              <Action
+                intent="secondary"
                 disabled={busy || !online || confirm || Boolean(changed)}
                 onClick={() => void save(false)}
               >
                 Disable on this device
-              </button>
+              </Action>
             )}
           </div>
         </>

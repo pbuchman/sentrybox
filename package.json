@@ -8,6 +8,11 @@
     "node": ">=22.22.2 <23"
   },
   "scripts": {
+    "design:sync": "node scripts/design/sync.mjs --write",
+    "design:check": "node --test scripts/design/*.test.mjs && node scripts/design/sync.mjs && node scripts/design/check.mjs && node scripts/design/structure.mjs",
+    "test:a11y": "node scripts/ui/check.mjs a11y",
+    "test:visual": "node scripts/ui/check.mjs visual",
+    "test:ui": "pnpm design:check && node scripts/ui/check.mjs all",
     "docs:check": "node scripts/ci/check-docs.mjs",
     "test:docs": "node --test scripts/ci/check-docs.test.mjs",
     "dev:web": "pnpm --filter @sentrybox/web dev",
@@ -22,9 +27,15 @@
   },
   "devDependencies": {
     "@eslint/js": "9.39.5",
+    "axe-core": "4.14.1",
+    "color-name": "2.1.1",
     "eslint": "9.39.1",
     "node-gyp": "13.2.0",
+    "playwright": "1.66.1",
+    "pngjs": "7.0.0",
+    "postcss": "8.5.35",
     "prettier": "3.10.2",
+    "stylelint": "18.3.0",
     "typescript": "6.0.3",
     "typescript-eslint": "8.76.0",
     "vitest": "5.1.2"

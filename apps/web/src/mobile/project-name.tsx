@@ -1,3 +1,4 @@
+import { ProjectSuffix, NativeButton } from "../design-system/controls.js";
 import type { MouseEvent } from "react";
 import { scopeLabel, type Scope } from "../project-scope.js";
 import type { ProjectEntry } from "../api/project-contract.js";
@@ -29,12 +30,7 @@ export function ProjectName({
         {suffix && (
           <>
             {" "}
-            <bdi
-              className="sb-project-suffix"
-              data-suffix={suffix.toUpperCase()}
-            >
-              {suffix}
-            </bdi>
+            <ProjectSuffix text={suffix} />
           </>
         )}
       </span>
@@ -57,27 +53,23 @@ export function ScopeButton({
     : scope.kind === "set"
       ? scope.slugs.length + " projects"
       : scopeLabel({ scope, items, owner: null, reason: null });
+  const visibleName =
+    scope?.kind === "all"
+      ? items.length + (items.length === 1 ? " project" : " projects")
+      : name;
   return (
-    <button
-      type="button"
+    <NativeButton
       className="sb-quiet sb-scope-label"
       aria-haspopup="dialog"
-      aria-label={name}
+      aria-label={scope?.kind === "all" ? name + ", " + visibleName : name}
       title={name}
       onClick={open}
     >
       <span className="sb-scope-pill">
         <Glyph name="folder" size={18} />
-        <ProjectName
-          name={
-            scope?.kind === "all"
-              ? items.length + (items.length === 1 ? " project" : " projects")
-              : name
-          }
-          compact
-        />
+        <ProjectName name={visibleName} compact />
         <Glyph name="down" size={16} />
       </span>
-    </button>
+    </NativeButton>
   );
 }

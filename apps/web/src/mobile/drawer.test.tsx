@@ -123,9 +123,10 @@ it("retains the full single name and distinguishes a set by count", () => {
   );
   expect(screen.getByRole("button", { name: "20 projects" })).toBeTruthy();
   rerender(<ScopeButton open={open} scope={{ kind: "all" }} items={items} />);
-  expect(screen.getByRole("button", { name: "All projects" }).textContent).toBe(
-    "2 projects",
-  );
+  expect(
+    screen.getByRole("button", { name: "All projects, 2 projects" })
+      .textContent,
+  ).toBe("2 projects");
 });
 
 it("keeps_whole_names_and_explicit_suffixes", () => {
