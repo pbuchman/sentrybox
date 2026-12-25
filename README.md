@@ -48,24 +48,19 @@ Review the migration and retention limits before using live data.
    [standalone example](docs/examples/standalone/README.md#find-the-exact-occurrence-and-download-it)
    shows the commands.
 
-## Send an issue to an agent
-
-Select one enabled project on the web or in Android Preview. Open an
-unresolved issue, pick an occurrence and choose **Send to agent**. Add
-instructions if needed. From the list the action uses the latest matching
-occurrence for each selected group. The web console also supports bulk sends.
-
-Open **Agent queue** on either device to check progress, retry a blocked
-request or remove a task from its issue. Each regression needs a fresh
-decision. The [SentryBox skill](skills/sentrybox-events/SKILL.md#agent-queue)
-can fetch these decisions with `queue` for one repository or read all enabled
-projects with `queue --all-projects`. Scheduling, fixing and deploying are
-separate steps. See [queue behavior and retention](docs/specification.md#agent-queue).
+## Assign an issue to Dot
 
 On a [configured installation](docs/operations.md#companion-components-and-automation),
-the owner can [notify Django by email](docs/product.md#notify-django-by-email)
-about a specific assignment. This requires separate Gmail consent, a preview
-and confirmation. The standalone trial and older clients use the queue alone.
+the owner can connect Gmail and save one address under **Settings → Dot integration**.
+Choose **Assign to Dot** on one open issue, check the project and issue number,
+add optional instructions and choose **Yes**. The web console and Android
+support this action even in **All projects**.
+
+**Dot · Assigned** means Gmail accepted the email. The
+[events skill](skills/sentrybox-events/SKILL.md#verify-a-dot-assignment)
+can verify that assignment by ID and retrieve the original occurrence.
+See the [owner workflow](docs/product.md#assign-an-issue-to-dot) for setup,
+privacy and uncertain results.
 
 ## Development
 

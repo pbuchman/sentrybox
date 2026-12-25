@@ -50,6 +50,7 @@ conflict before merging. Treat named GitHub releases as separate decisions.
    [migration](../apps/server/src/storage/migrations/) crossed and the
    [upgrade warnings](specification.md#6-grouping-and-issue-lifecycle).
    Migration 011 removes historical groups containing mixed environments.
+   Before schema 016 follow the [Dot cutover](#dot-cutover).
    Confirm destructive impact and recovery arrangements before rollout.
 2. **Check the artifact.** Trace the merged SHA through
    [Release SentryBox Image](../.github/workflows/release-image.yml) to the
@@ -113,20 +114,27 @@ later changes and requires explicit data-loss authorization.
   determines [permitted actions](reference/sentry-compatibility.md#receiver-authorization-for-automated-actions).
   Check prior deliveries and active work before redrive. There is no shared
   deduplication guarantee across external integrations and manual assignments.
-- **Human assignment.** The [agent queue](specification.md#agent-queue)
-  records a decision. A separate executor needs authorization, approved
-  repository mapping, the exact occurrence and a current claim.
-  [Global discovery](../skills/sentrybox-events/SKILL.md#agent-queue) is
-  read-only. Report missing mappings or expired evidence without silently
-  substituting a later event. Complete only after verifying the fix in
-  production. Issue resolution needs its own instruction.
-- **Assignment email.** Deploy a server supporting [schema 15](specification.md#6-grouping-and-issue-lifecycle)
-  before dependent clients. Verify queue-only behavior first. Local mode
-  has no account-based sender. For Google installations, check the
-  [Dotmail prerequisites and two separate trials](examples/intexuraos-home-dev/runbooks/operations.md#configure-dotmail).
-  Deployment does not authorize either trial. Include the
-  [offline grant](examples/intexuraos-home-dev/runbooks/backup-and-recovery.md#recover-dotmail)
-  in offboarding and incident response. Exclude it and its key from snapshots.
+
+### Dot cutover
+
+1. Coordinate server, web, Android and [skill](../skills/sentrybox-events/SKILL.md#verify-a-dot-assignment)
+   from the same reviewed revision. Stop legacy assignment automation and
+   prevent new submissions before the switch. Account for tasks and deliveries
+   by state, especially work in progress and uncertain sends. Reconcile any
+   outstanding submissions privately and verify a protected checkpoint.
+2. Deploy the server and bundled web console together. Check schema 016,
+   compare archived task and delivery counts against the checkpoint and
+   confirm there are no imported active assignments. Verify Dot is Off or
+   unavailable and obsolete clients have no working assignment routes.
+   Keep [push and webhooks](specification.md#7-automation-delivery) independent.
+3. Verify the matching APK and installed skill before enabling assignments.
+   Run the [synthetic workflow](testing.md#check-a-dot-assignment) separately.
+   Local mode has no sender. On Google installations follow [owner setup](examples/intexuraos-home-dev/runbooks/operations.md#configure-dot).
+   A deployment authorizes no live sends or changes to Google permissions.
+4. For rollback, use only a compatible release that cannot reactivate
+   legacy work. Otherwise repair forward. Follow the [restore precautions](examples/intexuraos-home-dev/runbooks/backup-and-recovery.md#restore-event-data-with-a-fresh-session-directory)
+   before recovering any checkpoint. Include the separate Gmail grant
+   in incident response and offboarding.
 
 ## Private prerequisites and open decisions
 

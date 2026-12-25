@@ -20,7 +20,7 @@ Use every relevant row for a cross-component change.
 | Server | `pnpm --filter @sentrybox/server test` | HTTP, auth, SQLite, migrations, retention and delivery |
 | Web and shared UI | `pnpm --filter @sentrybox/web test` | Component behavior, API clients, shared preferences and mobile scenarios |
 | Administrative tools | `pnpm run test:admin` | Provisioning, permissions and safe output |
-| Events skill | `python3 -B -m unittest discover -s test/skills` | Repository mappings, evidence, claims and resolution |
+| Events skill | `python3 -B -m unittest discover -s test/skills` | Repository mappings, evidence, Dot verification and resolution |
 | Preview catalog | `node --test scripts/updates/*.test.mjs` | Publication and artifact validation |
 | Native client | [Android build and device checks](android.md) | Debug build, native tests, lint and device behavior |
 | Documentation | `pnpm docs:check` and `pnpm test:docs` | Structure, links and checker behavior |
@@ -61,57 +61,44 @@ normal mask and real credential permissions intact.
   then switch scope on only one. Compare [local preferences](../apps/web/src/preferences.test.ts)
   and [archive markers](../apps/web/src/local-archive.test.ts) separately.
   Exercise account changes and failed saves.
-- **An assignment changes.** Follow the chosen occurrence through the
-  [server](../apps/server/src/api/agent-queue.test.ts), [web console](../apps/web/src/components/agent-queue.test.tsx),
-  [mobile shell](../apps/web/src/mobile/shell.test.tsx),
-  [Android routes](../apps/mobile/android/app/src/test/java/com/sentrybox/mobile/AgentRoutesTest.kt)
-  and [skill](../test/skills/test_sentrybox_queue.py). Check global discovery
-  of an unmapped project, refusal to write, expired evidence, competing
-  claims, stale revisions and cancellation. Completing a task leaves the
-  issue open. Verify the [contract](specification.md#agent-queue) for each transition.
 
-## Check assignment email
+## Check a Dot assignment
 
-Use the [fake Gmail provider](../apps/server/test/dotmail.fixture.ts) and an
-isolated event database and session directory. Keep all identities, messages
-and keys synthetic. Run the server, web, native and skill checks above.
+Use an isolated event database, a new session directory and the
+[fake Gmail provider](../apps/server/test/dotmail.fixture.ts). Keep all
+identities, messages and keys synthetic. Run the server, web, native and
+skill checks above. Record live consent or receipt separately only when
+authorized.
 
-1. Upgrade a populated schema 14 database and expect zero mail intents.
-   Exercise [owner consent and routes](../apps/server/src/dotmail/routes.test.ts).
-   Try a second account with the same display name, denial, revoked access
-   and partial [protected storage](../apps/server/src/dotmail/grants.test.ts).
-   Confirm queue-only assignment still works. Capture logs during the
-   callback and a simulated provider failure. Check that synthetic codes,
-   tokens and raw error details stay private.
-2. Ingest two occurrences with different releases. Preview the older one.
-   Check the [message](../apps/server/src/dotmail/render.test.ts), including
-   Polish paragraphs, empty instructions and refusal of unsafe
-   [diagnostics](../apps/server/src/dotmail/notice.test.ts). Previewing
-   sends nothing. Confirm once, expect one intent and verify the selected
-   release in the fake submission. Compare [web batch outcomes](../apps/web/src/components/dotmail-settings.test.tsx)
-   with [Android single actions](android.md#connect-gmail).
-3. Open the [task link](../apps/web/src/routes/agent-flow.test.tsx) through
-   sign-in and reload after reassignment. Verify the original task and event.
-   In a separate case, expire the selected event of a still-queued task,
-   reuse its SDK ID and check that the link reports missing evidence.
-   Expect a blocked preview and failed [skill verification](../test/skills/test_sentrybox_queue.py).
-4. Race [senders](../apps/server/src/dotmail/sender.test.ts), interrupt a
-   submission after fake acceptance and restart. Expect an unknown result,
-   no automatic duplicate and an intact task. Check bounded retries after
-   a definite rate limit. Change settings or cancel while pending.
-   Re-enabling must send nothing.
-   Check the [retry and lease guards](../apps/server/src/dotmail/deliveries.test.ts).
-5. After acceptance, edit the instructions. Check the revision warning
-   in detail and the queue and verify that no email was sent. In a separate
-   case, claim the task and let the claim expire. Check that the old notice
-   stays invalid. Verify a [newly approved notice](specification.md#verify-a-notice-privately)
-   and confirm that the next claim blocks it.
-6. Delay [native replies](../apps/web/src/mobile/shell.test.tsx) on a
-   100-task queue. Open a detail view. Check the [background read limit](architecture.md#trace-a-task-notification)
-   and verify that departing the queue cancels waiting checks.
-
-Record [authorized provider trials](examples/intexuraos-home-dev/runbooks/operations.md#configure-dotmail)
-separately. Local tests establish neither live consent nor receipt.
+1. Test [owner consent](../apps/server/src/dotmail/routes.test.ts), refusal,
+   lost access and [damaged storage](../apps/server/src/dotmail/grants.test.ts).
+   Connect, enter a valid recipient and save on the [settings screen](../apps/web/src/components/dotmail-settings.test.tsx).
+   Expect no email. Verify account isolation and check logs for exposed
+   callback codes or provider details.
+2. In [All projects](../apps/web/src/routes/dot-flow.test.tsx), use similar
+   issue titles and different releases. Cancel with No, Escape and Android
+   Back. Expect zero sends. Confirm once with Polish instructions, then
+   repeat on another issue from detail without instructions. Check each
+   [message](../apps/server/src/dotmail/render.test.ts), issue link through
+   sign-in and exact event against both clients. Reject unsafe
+   [diagnostics](../apps/server/src/dotmail/notice.test.ts).
+3. Pass each ID to the [skill](../test/skills/test_sentrybox_assignment.py).
+   Check a single authenticated read, repository mapping and exact evidence.
+   Expire the original event, reuse the SDK ID and verify that the
+   [receiver](../apps/server/src/dotmail/receiver.test.ts) refuses substitution.
+   Test missing and ambiguous mappings separately.
+4. Race [confirmations](../apps/server/src/dotmail/assign.test.ts) and lose
+   the response after acceptance. Expect at most one submission. Confirm
+   again only after a definite refusal. Change the address, disconnect or
+   switch Off on another device with the dialog open. A stale confirmation
+   must send nothing. Check visibility after refresh on both clients,
+   including the [mobile shell](../apps/web/src/mobile/shell.test.tsx).
+   Verify the [Android route restrictions](../apps/mobile/android/app/src/test/java/com/sentrybox/mobile/DotRoutesTest.kt).
+5. [Restore a synthetic schema 015 backup](../apps/server/src/storage/migration-upgrade.test.ts)
+   with pending mail and a fresh session directory. Open twice. Expect schema
+   016, archived history, no active assignments, Dot Off and zero provider
+   calls. Separately [restart with Dot enabled](../apps/server/src/runtime-shutdown.test.ts)
+   and check that elapsed time cannot trigger a submission.
 
 ## Verify the user experience
 

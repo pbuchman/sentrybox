@@ -183,7 +183,7 @@ const areas = {
   server: ["architecture", "specification", "operations", "testing"],
   web: ["product", "specification", "testing"],
   android: ["product", "android", "testing"],
-  queue: ["product", "specification", skill, "testing"],
+  dot: ["product", "specification", skill, "testing"],
   operations: ["operations", "docs/examples/", "architecture"],
   tooling: ["development", "testing", "CONTRIBUTING.md"],
   agents: ["development"],
@@ -200,7 +200,7 @@ function affected(file) {
     file === ".github/pull_request_template.md"
   )
     return [];
-  if (/^(skills\/|test\/skills\/)/.test(file)) return ["queue"];
+  if (/^(skills\/|test\/skills\/)/.test(file)) return ["dot"];
   const group = file.match(
     /^(?:packages\/(domain|protocol)|apps\/(web|server))\//,
   );
@@ -213,8 +213,8 @@ function affected(file) {
     area = "android";
   if (/^(?:deploy\/|scripts\/admin\/|Dockerfile$)/.test(file))
     area = "operations";
-  return /agent[-_]?(?:queue|tasks?|flow|routes)/i.test(file)
-    ? [area, "queue"]
+  return /(?:^|[\/_])dot(?:mail|Routes|[-_.])/i.test(file)
+    ? [area, "dot"]
     : [area];
 }
 

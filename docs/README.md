@@ -1,7 +1,7 @@
 # SentryBox project map
 
 SentryBox helps an operator investigate an application failure, see whether
-it returned and decide whether to assign it to an agent. Start with the
+it returned and decide whether to assign it to Dot. Start with the
 [synthetic investigation](../README.md#try-the-console-locally) to see the
 workflow without connecting an application.
 
@@ -25,14 +25,14 @@ workflow without connecting an application.
 | `server` | API, SQLite, authentication, retention and migrations | [Architecture](architecture.md), [specification](specification.md), [operations](operations.md), [testing](testing.md) |
 | `web` | Console, navigation and preferences | [Product](product.md), [operator contract](specification.md#9-operator-ui-and-apis), [testing](testing.md) |
 | `android` | Mobile UI, native client and Preview updates | [Product](product.md), [Android](android.md), [testing](testing.md) |
-| `queue` | Human assignment, exact evidence, claims and skill behavior | [Product](product.md), [queue contract](specification.md#agent-queue), [events skill](../skills/sentrybox-events/SKILL.md), [testing](testing.md) |
+| `dot` | Owner settings, email, exact evidence and skill verification | [Product](product.md), [Dot contract](specification.md#dot-assignments), [events skill](../skills/sentrybox-events/SKILL.md), [testing](testing.md) |
 | `operations` | Deployment, executable examples, administration and recovery | [Operations](operations.md), [standalone](examples/standalone/README.md), [Home Dev runbooks](examples/intexuraos-home-dev/README.md), [architecture](architecture.md) |
 | `tooling` | CI, dependencies and contributor workflow | [Development](development.md), [testing](testing.md), [contributing](../CONTRIBUTING.md) |
 | `agents` | Changes to [agent instructions](../AGENTS.md) | [Development](development.md) |
 
-For a queue change that touches the server and both clients, follow all
+For a Dot change that touches the server and both clients, follow all
 four relevant rows. Check how a human selects the event, how the server
-preserves that identity and what the skill can claim after retention.
+preserves that identity and how the skill handles expired evidence.
 A passing server test alone leaves the two client workflows unverified.
 
 ## Evidence and scope

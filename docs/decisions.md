@@ -60,7 +60,7 @@ Alert on creation and regression to avoid repeated-occurrence noise.
 Derive the durable webhook transition from the same lifecycle decision as the
 issue change. Preserve suppressed history when enabling delivery so activation
 cannot flood a receiver. Verify receiver authorization independently of event
-authenticity. A manual reopen, a PR or a deployed task cannot stand in for a
+authenticity. A manual reopen, a PR or a deployment cannot stand in for a
 new occurrence. See [#92](https://github.com/pbuchman/sentrybox/pull/92),
 [delivery semantics](specification.md#7-automation-delivery) and
 [receiver safeguards](reference/sentry-compatibility.md#receiver-authorization-for-automated-actions).
@@ -138,38 +138,38 @@ diagnostic screenshots. See [#114](https://github.com/pbuchman/sentrybox/pull/11
 
 ### D10 — Preserve one human assignment and its evidence
 
-Active · 2026-12-24
+Superseded by D15 · 2026-12-25
 
-One shared queue without priority tiers records the operator's choice.
-Repeated events must neither duplicate work nor silently change the example.
-The task can outlive ordinary retention of the selected payload. Report
-expired evidence. Never substitute a later event, even if its SDK ID matches.
-Claims expire so abandoned work can be recovered. Completing work requires
-independent production evidence and leaves resolution to a separate explicit
-instruction. See [#118](https://github.com/pbuchman/sentrybox/pull/118)
-and [the queue contract](specification.md#agent-queue).
+[#118](https://github.com/pbuchman/sentrybox/pull/118) introduced a shared queue
+on December 24. It preserved the selected occurrence and used expiring claims
+to coordinate work. D15 retains the evidence requirement.
 
 ### D11 — Separate discovery from execution
 
-Active · 2026-12-24
+Superseded by D15 · 2026-12-25
 
-Repository-only polling missed assignments for unmapped projects.
-[#119](https://github.com/pbuchman/sentrybox/pull/119) added global discovery.
-Keep the [skill's](../skills/sentrybox-events/SKILL.md#agent-queue) writes
-bound to a fresh read and an approved mapping. Report missing mappings
-without claiming work. External orchestration owns scheduling, target
-selection and authorization.
+[#119](https://github.com/pbuchman/sentrybox/pull/119) added global discovery
+on December 24 because repository polling missed unmapped projects.
+Optional email originally pointed back to a task revision.
 
-An owner can [signal an assignment](product.md#notify-django-by-email)
-without requiring the receiver to poll. Keep the queue authoritative because
-email can arrive late, twice or after cancellation. Require separate Gmail
-consent and owner review of the selected evidence and instructions before
-sending to the configured recipient. Store the intent with the assignment
-and [track delivery separately](specification.md#task-email). Uncertain
-submissions require reconciliation. Existing webhook consumers coordinate
-their own work. Neither email nor a successful [notice check](../apps/server/src/dotmail/receiver.ts)
-authorizes execution. See the [sender tests](../apps/server/src/dotmail/sender.test.ts)
-and [skill checks](../test/skills/test_sentrybox_queue.py).
+### D15 — Send one confirmed assignment directly to Dot
+
+Active · 2026-12-25
+
+The owner wants to hand off one issue and let the recipient verify the same
+occurrence. A single [confirmation](product.md#assign-an-issue-to-dot) selects
+one recipient and allows at most one Gmail submission. An uncertain result
+blocks another send because the first message may have arrived. Archive all
+prior tasks and deliveries without activating any of them. Preserve valid
+consent and the address during an in-place upgrade, starting with Dot Off.
+
+Only the verified owner can change the recipient. Changing it invalidates
+older confirmations and prevents access to earlier instructions through the
+new address. The [skill](../skills/sentrybox-events/SKILL.md#verify-a-dot-assignment)
+reads one accepted assignment by ID. Expired evidence or an ambiguous mapping
+ends the check. Executing work and resolving issues require separate authority.
+See [concurrent confirmations](../apps/server/src/dotmail/assign.test.ts) and
+[verification tests](../test/skills/test_sentrybox_assignment.py).
 
 ## Engineering and delivery
 

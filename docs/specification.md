@@ -33,7 +33,7 @@ are flat across projects. Provisioning still needs an environment-specific
 grant. Native mobile sessions have their own route restrictions. Human
 sessions expire after seven days of inactivity or thirty days in total.
 Revoke existing sessions explicitly when removing access. The optional
-[task email grant](#task-email) has a separate owner and lifetime. The
+[Gmail grant for Dot](#dot-assignments) has a separate owner and lifetime. The
 [authorization guard](../apps/server/src/auth/guard.ts) limits machine clients
 by listener, method and route. For installation controls see [network exposure](examples/intexuraos-home-dev/runbooks/network-exposure.md).
 
@@ -140,7 +140,8 @@ differences from Sentry event fidelity are documented explicitly in the
 These rules apply when new events are ingested. Older rows and previously
 downloaded exports keep the data captured by the rules in effect at ingest.
 Operators can use issue deletion to remove affected retained events and
-deliveries, or let normal retention expire the data. Review the separate
+deliveries. Event retention can leave assignment instructions and archived
+history in place. Review the separate
 inventory of SQLite backups, snapshots, and exports and restrict, expire, or
 remove affected copies under the deployment's retention policy. Restoring an old
 backup can reintroduce these rows. Review the restored data before granting
@@ -196,11 +197,15 @@ migration already applied to an installation.
   new projects as `waiting`. The first stored event establishes `received`
   even if retention later removes it. This migration preserves issue history.
 - **Schema 13** adds Android alert delivery for new transitions.
-- **Schema 14** adds the shared agent queue. Existing issues stay unassigned.
-  Upgrade the server before publishing clients that use the queue.
-- **Schema 15** adds [task email delivery records](#task-email) and holds
-  pending mail on task changes or project disablement. Migration creates
-  no approvals for existing tasks. Older clients remain queue-only.
+- **Schemas 14 and 15** introduced the former task and mail delivery tables.
+- **[Schema 16](../apps/server/src/storage/migrations/016_dot_assignments.sql)**
+  archives every earlier task and delivery in `dot_legacy_archive`. The
+  transaction checks both counts before dropping the old tables. No history
+  becomes an active assignment. The archive has no submission path.
+  An in-place [grant upgrade](../apps/server/src/dotmail/grants.ts)
+  keeps the configured sender, recipient and valid Gmail grant with Dot Off.
+  See [restore precautions](examples/intexuraos-home-dev/runbooks/backup-and-recovery.md#restore-event-data-with-a-fresh-session-directory)
+  before opening any older checkpoint.
 
 An older runtime cannot open a newer schema. Repair forward to preserve
 writes after the checkpoint. Restoring it discards those writes.
@@ -215,8 +220,8 @@ Issue states are `unresolved` and `resolved`:
   generation.
 - Manual reopen preserves the generation and emits no new error notification.
 - Permanent delete removes the issue, occurrences, facets, and associated
-  pending delivery state and agent tasks transactionally. A later matching event creates a new
-  issue.
+  pending deliveries, Dot decisions and archived history in one transaction.
+  A later matching event creates a new issue.
 
 SentryBox does not infer resolution from pull requests or automation state.
 
@@ -245,7 +250,7 @@ Creation and regression each record one alert per issue generation,
 independent of webhook configuration. Delivery requires a configured sender
 and opted-in devices. Provider acceptance alone cannot establish that the
 phone received or displayed the alert. Neither notification path creates
-an [agent task](#agent-queue).
+a [Dot assignment](#dot-assignments).
 
 ## 8. Storage and retention
 
@@ -321,7 +326,7 @@ serve the console. They are separate from the Sentry compatibility facade.
   ordering, scope, predicates and time window. An explicit refresh can move
   a relative window. Empty chart intervals cannot prove complete coverage.
 - `GET /api/issues/:id?view=operator` is an opt-in operator read. Its
-  `{ issue, groupValidator, agentTask? }` response is assembled in one SQLite read
+  `{ issue, groupValidator, dot? }` response is assembled in one SQLite read
   transaction and uses `Cache-Control: no-store`. The detail shape without
   `view=operator` is unchanged. The validator describes the issue group,
   not all response fields (such as delivery history), and is not an HTTP ETag.
@@ -375,170 +380,100 @@ and the [state ownership map](architecture.md#trace-an-investigation).
 marker when observed. A later generation surfaces again. Archiving has
 no effect on delivery, retention or shared status.
 
-The console requires one unambiguous, enabled project for shared issue
+The console requires one unambiguous, enabled project for lifecycle
 changes. Resolve, Reopen and Delete affect whole groups, including events
 outside a filter. Each request from the console carries the group's
 `If-Match` validator. A stale validator returns `412` without applying the
 change. Existing API callers can omit the header. Batch results report
 individual outcomes. Recheck uncertain outcomes before trying again.
 
-### Agent queue
-
-The web console and Android share one queue without priorities. In one
-enabled project, **Send to agent** creates a task for the current open issue
-generation. The task references the selected occurrence, even if it is older.
-List actions use each row's latest matching occurrence. The web batch action
-checks each row individually. A later occurrence never changes the reference.
-Only one task per issue can be active. A regression requires a new decision.
-
-The task and issue have separate states. A human can edit instructions while
-the task is `queued` or `blocked`, retry a blocked task, or cancel active work.
-Resolving an issue cancels any active task. Cancellation invalidates the
-claim. Work already started outside SentryBox may continue. A new assignment
-after cancellation or deployment creates a separate task.
-
-- `POST /api/issues/:id/agent` requires a human or trusted local operator,
-  the current group `If-Match` validator, and the selected event ID for a
-  new assignment. Reassignment also requires the previous task ID for that
-  generation. Changes to a task require its ID and revision. Refresh on
-  `409` or `412` and review the current state before retrying.
-- `GET /api/operator/agent-queue` accepts a project, project set or All,
-  plus optional environment and status filters. Pages contain up to 100
-  tasks in ascending ID order. Pass `nextAfter` as `after` for the next page.
-  A skill must request one enabled project at a time. The
-  [skill](../skills/sentrybox-events/SKILL.md#agent-queue) defaults to
-  `queued` tasks for its repository and fetches all pages. An explicit
-  `queue --all-projects` read collects every enabled project's queue in task
-  ID order, even outside a checkout. Global snapshots allow evidence reads.
-  Claims still require a fresh read for an explicitly mapped repository.
-- `GET /api/operator/agent-queue/:id` returns `{v:1,task}` to human or
-  trusted local operators. A link such as `/?agentTask=42` selects one
-  positive task ID through sign-in and reload, even after reassignment.
-  The linked view is read-only. Fetch the exact occurrence via
-  `GET /api/issues/:issueId/events/by-id?eventId=…&taskId=42`. The match
-  includes the original row, SDK ID, issue, project and environment.
-  Missing evidence leaves the task readable. Permanent deletion gives
-  `404`. Neither GET changes the queue or confirms receipt.
-- Only a skill installation can call
-  `POST /api/operator/agent-queue/:id/{claim,progress,block,complete}`.
-  A successful claim sets `in_progress` for 30 minutes. Progress renews
-  that lease. Subsequent writes require the same installation, a private
-  claim token, matching scope and current revision. An expired task becomes
-  available again. Blocking requires a reason. Completion records
-  `deployed` and leaves the issue open. SentryBox does not schedule an
-  agent, execute fixes or verify deployments.
-
-Retention can remove an occurrence while the group is still open. In that
-case the task reports missing evidence. The task-bound lookup checks the
-original event row so a reused SDK ID cannot substitute another event.
-Expiry of the whole issue cancels active work. Task identifiers, operator
-name, times, status, instructions and the latest status note survive normal
-retention. The queue stores no copy of the title or payload. Permanent
-issue deletion also erases that issue's tasks. Instructions and status notes
-are shared plain text, limited to 2,000 characters. Keep secrets and personal
-data out of both.
-
-### Task email
+### Dot assignments
 
 #### Owner settings
 
-Ordinary login still requests `openid email profile`. With Google mode and
-the Internet operator enabled, the server matches the signed-in issuer,
-subject and exact verified sender address to a [protected binding](examples/intexuraos-home-dev/runbooks/operations.md#configure-dotmail).
-Only that owner can inspect mail settings or approve delivery. No request
-can specify an address. Browser mutations retain the normal origin and CSRF
-checks. The following [routes](../apps/server/src/dotmail/routes.ts) are
-relative to `/api/operator/dotmail`.
+The [runtime](../apps/server/src/runtime.ts) requires Google authentication
+and the Internet operator for Dot. The [binding](examples/intexuraos-home-dev/runbooks/operations.md#configure-dot)
+matches one Google issuer, subject and exact verified sender. Ordinary login
+grants no Gmail access. The [settings routes](../apps/server/src/dotmail/routes.ts)
+use `/api/operator/dotmail` as their base.
 
-- `GET` on the base path returns `{v:1,available:false}` for other operators
-  or unavailable configuration. Owner status adds sender, recipient, connection
-  state, setup URL, mode, default, `bindingVersion`, reason and last test
-  result. No credential is returned.
-- `POST /connect`, `/test` and `/disconnect` each take `{bindingVersion}`.
-  Only the Internet operator browser can start consent. It receives a URL
-  and a transaction cookie. The existing Google callback checks the same
-  session, binding and separate [OAuth transaction](../apps/server/src/dotmail/oauth.ts)
-  for `openid email` and `gmail.send`. Success enables tests only.
-  A test reserves a code before sending and is limited to one per minute.
-  Disconnect removes the local grant. Test and disconnect return updated
-  owner status.
-- `POST /mode` takes `bindingVersion`, `mode` (`off`, `test` or `active`)
-  and boolean `notifyByDefault`. It returns updated owner status. A changed
-  setting advances the version. Only an active connection can preview and
-  approve assignments.
+- `GET` returns `{sender,recipient,connected,enabled,bindingVersion,lastSentAt}`
+  for the owner, or `{available:false}` when unavailable. The recipient
+  and last acceptance time can be null. The time covers the current owner
+  and recipient version.
+- `POST /connect` takes `{bindingVersion}` from the public operator browser.
+  [Offline consent](../apps/server/src/dotmail/oauth.ts) requests `openid`,
+  `email` and `gmail.send`. A single-use transaction binds the session, owner,
+  settings version and browser for ten minutes. The callback returns to
+  `/?settings=dot`. Android uses the browser for consent.
+- `POST /settings` takes `{bindingVersion,recipient,enabled}`. The owner
+  needs an active grant and one valid `@dotmail.com` address. Saving advances
+  the settings version. Changing the address also advances the recipient
+  version, even if the owner switches back later. Off retains both the
+  grant and address.
+- `POST /disconnect` takes `{bindingVersion}` and removes local consent.
+  Both disconnection and fresh consent leave Dot Off. Settings and
+  disconnection return updated settings. None of these actions sends mail.
 
-#### Approve one revision
+#### Confirm and send
 
-Preview and confirmation require the current issue `If-Match`. Refresh
-and review on stale issue (`412`) or conflicting decision (`409`).
+`POST /api/issues/:id/dot` requires the owner, a connected and enabled
+binding, a single strong `If-Match` group validator and a JSON object with
+`id` (fresh UUIDv4), `projectId`, `environment`, `eventId`, `bindingVersion`
+and `instructions` (null or up to 2,000 characters after trimming). A new
+decision requires an unresolved issue, an enabled project and the retained
+occurrence in that scope. A missing validator returns `428` and a stale one
+returns `412`. A stale binding or conflicting decision returns `409`.
 
-1. `POST /preview` takes `{bindingVersion,issueId,eventId,instructions?}`
-   for a new assignment or `{bindingVersion,taskId,revision}` for a queued
-   task. It returns `{v:1,previewId,expiresAt,notice}`. A preview is scoped
-   to one session and purpose. It is single-use, expires in five minutes
-   and sends nothing.
-2. For a new task, add `notifyDjango: {bindingVersion,previewId}` only to
-   the `enqueue` action on `POST /api/issues/:id/agent`. The task and intent
-   commit together or both fail. The response remains `{v:1,task}`.
-   Omission always means queue only, regardless of the account default.
-3. For an existing task, `POST /tasks/:id/send` takes
-   `{revision,bindingVersion,previewId}`. One delivery ID identifies a task
-   revision and binding version. Retrying `held`, `rejected` or `unknown`
-   on that pair requires a fresh preview plus `deliveryId` and
-   `expectedAttempt`. It advances the attempt. A new revision or binding
-   requires separate approval and a new ID. Pending, sending and accepted
-   deliveries cannot be retried. A live submission blocks overlapping sends.
+The [assignment service](../apps/server/src/dotmail/assign.ts) records
+the current generation, physical event row, SDK ID, instructions and
+owner and recipient references before provider access. Only one accepted
+or uncertain decision may occupy a generation. A matching duplicate can
+return the stored result without a second send. The service rechecks the
+session, binding, validator and evidence after refreshing sender identity.
 
-`GET /tasks/:id` returns `{v:1,delivery}` with the latest result for this
-owner, possibly from an earlier revision or settings version, or `null`
-when none matches. The send command returns the same shape. A delivery
-includes `deliveryId`, `taskId`, `revision`, `bindingVersion`, `status`,
-`attempt`, `reason`, `gmailId`, `sentAt` and `nextAttemptAt`.
+The [message](../apps/server/src/dotmail/render.ts) contains the assignment
+ID, project, issue number, environment, event time, description, occurrence
+count, optional release and exception, instructions and an HTTPS link to
+the issue. The link carries no credentials. Plain text and escaped HTML
+use the same [checked summary](../apps/server/src/dotmail/notice.ts).
+Unsafe or unsupported fields block submission. These checks cannot
+identify all sensitive data.
 
-#### Content and outcomes
+The result is `{id,outcome,sentAt}`. The time is null unless Gmail accepted
+the submission. The [provider client](../apps/server/src/dotmail/gmail.ts)
+makes at most one send request, with no background retries.
 
-The [message](../apps/server/src/dotmail/render.ts) uses one model for plain
-text and escaped HTML. The assignment subject contains a fixed prefix, project
-slug, task ID and revision. The body adds project name, environment, optional
-release, issue and generation, selected event ID and time, group count at
-preview, optional exception type and a description of up to 512 characters.
-The operator's instructions appear separately, up to 2,000 characters, with
-an explicit empty state. A fixed HTTPS task link and delivery ID complete
-the message. [Field checks](../apps/server/src/dotmail/notice.ts) reject
-suspected secrets, paths, links, header lines and unsupported text. No
-silent truncation is allowed. The server reads the redacted summary only.
-Keep exports, stack traces, request metadata and credentials out of the
-instructions. Treat all free text as untrusted even after review.
+- `accepted` requires Gmail success with a valid message ID. It establishes
+  neither receipt nor action by Dot.
+- `rejected` covers a safe stop before submission or a definite refusal.
+  Review the problem and obtain a fresh confirmation with a new ID.
+- `unknown` covers interrupted decisions and ambiguous responses, including
+  a timeout during submission or an unconfirmed local result. Check the
+  [recovery procedure](examples/intexuraos-home-dev/runbooks/backup-and-recovery.md#recover-dot).
+  An unknown result blocks a new assignment for that generation.
 
-The [sender](architecture.md#trace-a-task-notification) moves a due
-`pending` intent to `sending` under a 60-second lease. It holds changed
-approvals, inactive bindings and missing evidence (`held`). Only explicit
-rate limits allow automatic retries, at most two per approval after 30 and
-60 seconds respectively or a longer provider delay. Definite refusal or
-exhausted rate retries require attention (`rejected`). A lost submission
-response, expired lease, spent attempt or success without a Gmail ID gives
-`unknown`. Never replay it automatically. `accepted` records a Gmail ID
-and time. External receipt and exactly-once delivery remain unproven.
+#### Read status and evidence
 
-#### Verify a notice privately
+Only an enabled, connected owner with a valid recipient sees `dot` on
+operator rows and detail. Its `{id,status}` describes the current generation
+as `assigned` or `unknown`. Detail adds `instructions`, null when absent or
+from an earlier recipient version. Repeats leave the chosen event unchanged.
+Resolution blocks private assignment verification. A manual reopen keeps
+the generation. A regression starts a new one.
 
-Only a private skill credential can read
-`GET /api/operator/dotmail/notices/:deliveryId?taskId=42&revision=1`.
-The [receiver](../apps/server/src/dotmail/receiver.ts) requires an accepted
-delivery for those identifiers, the active binding, enabled project,
-unresolved generation, current queued revision and original evidence.
-A claim advances the revision. When the claim expires, the queue and
-receiver both treat the task as queued again. The old notice stays invalid.
-The owner must preview and approve the current revision separately, and
-Gmail must accept that delivery before the receiver can read it.
-Success returns `{v:1,deliveryId,projectId,task}` with assignment identifiers,
-project, environment, status, availability and instructions. It exposes no
-mailboxes, Gmail result or claim authority. Unavailable or mismatched
-notices give `404`, changed or claimed tasks `409`, and missing evidence
-`410`. The [notice command](../skills/sentrybox-events/SKILL.md#verify-a-dotmail-assignment)
-checks repository mapping, reads the task-bound event and rechecks the
-notice. Identify work by installation origin and task ID across all signals.
-A claim still requires a separate fresh repository queue read.
+Only the private `skill` machine client can read
+`GET /api/operator/dotmail/assignments/:id`. The [receiver](../apps/server/src/dotmail/receiver.ts)
+requires an accepted UUIDv4 assignment, active owner and recipient version,
+enabled project, current open generation and original retained occurrence.
+The reply includes `v:1`, assignment ID, project slug and ID, environment,
+issue ID, generation, event ID, instructions and event. An unavailable
+assignment returns `404`. Ordinary retention can leave the decision intact
+after the event expires. Reusing the SDK event ID cannot replace that row.
+
+The [events skill](../skills/sentrybox-events/SKILL.md#verify-a-dot-assignment)
+requires a unique repository mapping. Reading evidence grants no execution
+or resolution authority.
 
 ### Runtime project creation
 
