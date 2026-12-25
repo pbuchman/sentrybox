@@ -1,48 +1,36 @@
 import { randomBytes } from "node:crypto";
 import type { FastifyInstance, FastifyRequest } from "fastify";
 import { z } from "zod";
-import { forbidden, readAgentTaskById } from "../api/agent-queue-read.js";
-import { withIssueMatch } from "../api/issue-validator.js";
 import {
   badRequest,
   conflict,
-  notFound,
   positiveId,
   PrivateApiError,
 } from "../api/query.js";
 import { dotmailCookie, operatorSession } from "../auth/guard.js";
-import { INTERNET_ORIGIN } from "../config.js";
 import type { ErrorHubDatabase } from "../storage/database.js";
-import {
-  holdBinding,
-  latestDelivery,
-  queueDelivery,
-  sendDecision,
-} from "./deliveries.js";
+import { assignInput, createDotAssignments } from "./assign.js";
 import { createGmail } from "./gmail.js";
 import {
-  createGrantStore,
+  activeRecipient,
+  createDotStore,
   matches,
-  modes,
-  type Binding,
+  type DotBinding,
   type BindingRef,
   type GoogleConfig,
 } from "./grants.js";
 import type { Consent } from "./oauth.js";
-import { createPreviews } from "./previews.js";
-import { registerNoticeRead } from "./receiver.js";
-import { createSender } from "./sender.js";
+import { registerAssignmentRead, type AssignmentSource } from "./receiver.js";
+import { dotSettings, saveSettings, type SettingsChange } from "./settings.js";
 
 const path = "/api/operator/dotmail";
-const unavailable = { v: 1, available: false };
+const unavailable = { available: false };
 const version = z.strictObject({ bindingVersion: z.int().positive() });
-const mode = version.extend({ mode: modes, notifyByDefault: z.boolean() });
 const stale = () =>
   conflict("Review the current Gmail connection before continuing");
-const invalid = () => badRequest("Invalid Dotmail command");
-function context({ ownerKey, bindingVersion }: BindingRef) {
-  return { ownerKey, bindingVersion, consoleOrigin: new URL(INTERNET_ORIGIN) };
-}
+const forbidden = () =>
+  new PrivateApiError(403, "forbidden", "Dot access denied");
+const invalid = () => badRequest("Invalid Dot command");
 
 interface PendingConsent extends BindingRef {
   view: string;
@@ -57,15 +45,18 @@ export function createDotmail(
   options: { request?: typeof fetch; now?: () => Date } = {},
 ) {
   const now = options.now ?? (() => new Date());
-  const store = createGrantStore(config);
+  const store = createDotStore(config);
+  // Upgrade an existing grant before serving requests. Missing or damaged
+  // storage disables Dot without preventing the operator console from starting.
+  store.current();
   const gmail = createGmail(config, options.request);
   const pending = new Map<string, PendingConsent>();
-  function active() {
-    const b = store.current();
-    return b?.mode === "active" && b.grant ? context(b) : null;
-  }
-  const sender = createSender(database, active, gmail.sendNotice, now);
-
+  const { assignIssue, lastSentAt } = createDotAssignments(
+    database,
+    store,
+    gmail,
+    now,
+  );
   function session(request: FastifyRequest) {
     const session = operatorSession(request);
     if (!session) return null;
@@ -84,41 +75,7 @@ export function createDotmail(
     if (!owner) throw forbidden();
     return owner;
   }
-  function status(request: FastifyRequest) {
-    const owner = session(request);
-    if (!owner) return unavailable;
-    const {
-      sender,
-      recipient,
-      mode,
-      grant,
-      bindingVersion,
-      notifyByDefault,
-      reason,
-      lastTest,
-    } = owner.b;
-    return {
-      v: 1,
-      available: true,
-      sender,
-      recipient,
-      mode,
-      bindingVersion,
-      notifyByDefault,
-      reason,
-      lastTest,
-      connected: !!grant,
-      canConnect: owner.publicWeb && !grant,
-      setupUrl: INTERNET_ORIGIN + "/?settings=django",
-    };
-  }
-  const previews = createPreviews(database, now, (request, version) => {
-    const { b, view } = requireOwner(request);
-    if (b.bindingVersion !== version || b.mode !== "active" || !b.grant)
-      throw stale();
-    return { context: context(b), view };
-  });
-  async function connect(request: FastifyRequest, b: Binding) {
+  async function connect(request: FastifyRequest, b: DotBinding) {
     const owner = requireOwner(request);
     if (!owner.publicWeb) throw forbidden();
     if (b.grant) throw stale();
@@ -165,213 +122,96 @@ export function createDotmail(
     if (!b) return;
     const token = await gmail.exchange(url, transaction.transaction, b);
     if (!valid()) return;
-    store.change(b, (next) => {
-      next.grant = token;
-      next.mode = token ? "test" : "off";
-      next.notifyByDefault = false;
-      next.reason = token ? null : "authorization_denied";
-      next.bindingVersion++;
-    });
+    store.setConsent(b, token);
   }
 
-  async function test(request: FastifyRequest, b: Binding) {
-    if (!b.grant || b.mode === "off") throw stale();
-    const date = now();
-    const code = "SB-TEST-" + randomBytes(4).toString("hex").toUpperCase();
-    // Reserve durably before any external operation. Unknown survives a crash.
-    let allowed = false;
-    const reserved = store.change(b, (next) => {
-      if (
-        !next.lastTest ||
-        date.getTime() - Date.parse(next.lastTest.at) >= 60000
-      ) {
-        allowed = true;
-        next.lastTest = { code, status: "unknown", at: date.toISOString() };
-      }
-    });
-    if (!reserved) throw stale();
-    if (!allowed)
-      throw new PrivateApiError(
-        429,
-        "test_limit",
-        "Wait one minute before sending another test",
-      );
-    const outcome = await gmail.sendTest(code, b, () => {
+  const assignments: AssignmentSource = {
+    database,
+    binding: store.activeRecipient,
+  };
+  return {
+    complete,
+    assignments,
+    recipient(request: FastifyRequest) {
+      return activeRecipient(session(request)?.b ?? null);
+    },
+    status(request: FastifyRequest) {
       const owner = session(request);
-      return !!owner && matches(owner.b, b) && owner.b.lastTest?.code === code;
-    });
-    if (
-      outcome.kind === "rejected" &&
-      outcome.reason === "grant_store_unavailable"
-    )
-      throw new PrivateApiError(
-        503,
-        "grant_store_unavailable",
-        "Gmail access could not be cleared. Check protected storage.",
-      );
-    const owner = requireOwner(request);
-    if (owner.b.lastTest?.code === code) {
-      store.change(owner.b, (next) => {
-        if (next.lastTest?.code !== code) return;
-        next.lastTest.status =
-          outcome.kind === "held" ? "rejected" : outcome.kind;
-        if (
-          matches(next, b) &&
-          outcome.kind === "rejected" &&
-          outcome.reason === "unavailable"
-        )
-          next.reason = "unavailable";
-        if (outcome.kind === "accepted") {
-          next.lastTest.gmailId = outcome.id;
-          if (matches(next, b)) next.reason = null;
-        }
-      });
-    }
-  }
-
-  function register(app: FastifyInstance) {
-    registerNoticeRead(app, { database, now, binding: store.noticeBinding });
-    const taskPath = path + "/tasks/:id";
-    app.get<{ Params: { id: string } }>(taskPath, async (request) => {
+      return owner ? dotSettings(owner.b, lastSentAt(owner.b)) : unavailable;
+    },
+    async configure(
+      request: FastifyRequest,
+      command: "settings" | "connect" | "disconnect",
+    ) {
       const { b } = requireOwner(request);
       if (Object.keys(request.query as object).length) throw invalid();
-      const id = positiveId(request.params.id, "task id");
-      return database.transaction(() => {
-        if (!readAgentTaskById(database, id, now()))
-          throw notFound("Agent task not found");
-        return { v: 1, delivery: latestDelivery(database, id, b.ownerKey) };
-      })();
-    });
-    app.post<{ Params: { id: string } }>(
-      taskPath + "/send",
-      { bodyLimit: 1024 },
-      async (request) => {
-        requireOwner(request);
-        const id = positiveId(request.params.id, "task id");
-        const validator = request.headers["if-match"];
-        if (!validator)
-          throw new PrivateApiError(
-            428,
-            "issue_validator_required",
-            "If-Match is required",
-          );
-        const input = sendDecision.safeParse(request.body);
-        if (!input.success || Object.keys(request.query as object).length)
-          throw invalid();
-        const action = input.data;
-        const issueId = readAgentTaskById(database, id, now())?.issueId;
-        if (!issueId) throw notFound("Agent task not found");
-        const delivery = withIssueMatch(database, issueId, validator, () => {
-          const date = now();
-          const task = readAgentTaskById(database, id, date);
-          if (
-            !task ||
-            task.issueId !== issueId ||
-            task.revision !== action.revision ||
-            task.status !== "queued"
-          )
-            throw conflict("Review the current queued task before sending");
-          const verified = previews.verifyPreview(
-            request,
-            task,
-            action,
-            "existing",
-          );
-          return queueDelivery(
-            database,
-            verified,
-            date,
-            "deliveryId" in action ? action : undefined,
-          );
-        });
-        sender.wake();
-        return { v: 1, delivery };
-      },
-    );
-
-    for (const command of [
-      "connect",
-      "test",
-      "disconnect",
-      "mode",
-      "preview",
-    ] as const) {
-      app.post(
-        path + "/" + command,
-        { bodyLimit: command === "preview" ? 16384 : 1024 },
-        async (request, reply) => {
-          const { b } = requireOwner(request);
-          if (Object.keys(request.query as object).length) throw invalid();
-          if (command === "preview") return previews.preview(request);
-          if (command === "mode") {
-            const input = mode.safeParse(request.body);
-            if (!input.success) throw invalid();
-            if (!b.grant || b.bindingVersion !== input.data.bindingVersion)
-              throw stale();
-            if (
-              !store.change(b, (next) => {
-                if (
-                  next.mode !== input.data.mode ||
-                  next.notifyByDefault !== input.data.notifyByDefault
-                )
-                  next.bindingVersion++;
-                next.mode = input.data.mode;
-                next.notifyByDefault = input.data.notifyByDefault;
-              })
-            )
-              throw stale();
-          } else {
-            const input = version.safeParse(request.body);
-            if (!input.success) throw invalid();
-            if (input.data.bindingVersion !== b.bindingVersion) throw stale();
-            if (command === "connect") {
-              const result = await connect(request, b);
-              reply.header("set-cookie", result.cookie);
-              return { url: result.url };
-            }
-            if (command === "test") await test(request, b);
-            // Google revocation also affects login grants in the shared project.
-            // Disconnect only the dedicated local credential.
-            if (
-              command === "disconnect" &&
-              !store.change(b, (next) => {
-                next.mode = "off";
-                next.grant = null;
-                next.reason = null;
-                next.notifyByDefault = false;
-                next.bindingVersion++;
-              })
-            )
-              throw stale();
-          }
-          const current = requireOwner(request);
-          if (!matches(current.b, b)) holdBinding(database, b);
-          return status(request);
-        },
-      );
-    }
-  }
-
-  return {
-    register,
-    ...sender,
-    status,
-    complete,
-    verifyPreview: previews.verifyPreview,
-    sendNotice: gmail.sendNotice,
-    owner(request: FastifyRequest) {
-      const owner = session(request);
-      return owner ? context(owner.b) : null;
+      if (command === "settings")
+        return saveSettings(
+          config,
+          b.ownerKey,
+          request.body as SettingsChange,
+          lastSentAt,
+        );
+      const input = version.safeParse(request.body);
+      if (!input.success) throw invalid();
+      if (input.data.bindingVersion !== b.bindingVersion) throw stale();
+      if (command === "connect") return connect(request, b);
+      // Google revocation also affects login grants in the shared project.
+      // Disconnect only the dedicated local credential.
+      const disconnected = store.disconnect(b);
+      if (!disconnected) throw stale();
+      return dotSettings(disconnected, lastSentAt(disconnected));
     },
-    active,
+    async assign(request: FastifyRequest<{ Params: { id: string } }>) {
+      const { b, view } = requireOwner(request);
+      const input = assignInput.safeParse(request.body);
+      if (!input.success || Object.keys(request.query as object).length)
+        throw invalid();
+      const id = positiveId(request.params.id, "issue id");
+      const stillOwner = () => {
+        const owner = session(request);
+        return owner?.view === view && owner.b.ownerKey === b.ownerKey;
+      };
+      const result = await assignIssue(
+        id,
+        request.headers["if-match"],
+        input.data,
+        b.ownerKey,
+        stillOwner,
+      );
+      if (!stillOwner()) throw forbidden();
+      return result;
+    },
   };
 }
 
 export function registerDotmailRoutes(app: FastifyInstance, dotmail?: Dotmail) {
+  registerAssignmentRead(app, dotmail?.assignments);
   app.get(path, async (request) => {
     if (Object.keys(request.query as object).length) throw invalid();
     return dotmail?.status(request) ?? unavailable;
   });
-  if (dotmail) dotmail.register(app);
-  else registerNoticeRead(app);
+  for (const command of ["settings", "connect", "disconnect"] as const) {
+    app.post(
+      path + "/" + command,
+      { bodyLimit: 1024 },
+      async (request, reply) => {
+        if (!dotmail) throw forbidden();
+        const result = await dotmail.configure(request, command);
+        if ("cookie" in result) {
+          reply.header("set-cookie", result.cookie);
+          return { url: result.url };
+        }
+        return result;
+      },
+    );
+  }
+  app.post<{ Params: { id: string } }>(
+    "/api/issues/:id/dot",
+    { bodyLimit: 16384 },
+    async (request) => {
+      if (!dotmail) throw forbidden();
+      return dotmail.assign(request);
+    },
+  );
 }

@@ -1,27 +1,21 @@
 import { randomBytes } from "node:crypto";
 import { z } from "zod";
-import { INTERNET_ORIGIN } from "../config.js";
 import {
   createDotStore,
-  createGrantStore,
   gmailId,
   matches,
-  type Binding,
   type DotBinding,
   type BindingRef,
   type GoogleConfig,
-  type Attempt,
 } from "./grants.js";
 import { createConsent, refreshSender } from "./oauth.js";
-import { renderTest, type RenderedMail } from "./render.js";
+import type { RenderedMail } from "./render.js";
 
 const SEND_URL = "https://gmail.googleapis.com/gmail/v1/users/me/messages/send";
 
 export type SendOutcome =
   | { kind: "accepted"; id: string }
-  | { kind: "unknown"; reason: "uncertain" | "attempt_spent" }
-  | { kind: "limited"; retryAfterMs: number }
-  | { kind: "held"; reason: "changed" }
+  | { kind: "unknown"; reason: "uncertain" }
   | {
       kind: "rejected";
       reason:
@@ -33,7 +27,6 @@ export type SendOutcome =
         | "refused";
     };
 
-const held = { kind: "held", reason: "changed" } as const;
 const unknown = { kind: "unknown", reason: "uncertain" } as const;
 
 // Fold RFC 2047 encoded words only between complete Unicode code points.
@@ -53,7 +46,7 @@ function subjectHeader(subject: string) {
     .join("\r\n ");
 }
 
-function mime(b: Binding | DotBinding, mail: RenderedMail) {
+function mime(b: DotBinding, mail: RenderedMail) {
   const boundary = randomBytes(24).toString("hex");
   function part(type: string, content: string) {
     return [
@@ -83,17 +76,6 @@ function mime(b: Binding | DotBinding, mail: RenderedMail) {
   });
 }
 
-function limited(response: Response): SendOutcome {
-  const value = response.headers.get("retry-after") ?? "";
-  const ms = /^\d+$/u.test(value)
-    ? Number(value) * 1000
-    : Date.parse(value) - Date.now();
-  return {
-    kind: "limited",
-    retryAfterMs: Number.isFinite(ms) ? Math.max(0, ms) : 0,
-  };
-}
-
 const rejection = z.object({
   error: z.object({
     details: z.array(z.object({ reason: z.string().optional() })).optional(),
@@ -105,10 +87,9 @@ export function createGmail(
   config: GoogleConfig,
   request: typeof fetch = fetch,
 ) {
-  const store = createGrantStore(config);
   const direct = createDotStore(config);
   function invalidate(
-    ref: Binding | DotBinding,
+    ref: DotBinding,
     reason: "grant_lost" | "api_disabled" | "access_denied",
   ): SendOutcome {
     const result = direct.invalidate(ref, reason);
@@ -122,7 +103,7 @@ export function createGmail(
     body: string,
     token: string,
     signal: AbortSignal,
-    b: Binding | DotBinding,
+    b: DotBinding,
   ): Promise<SendOutcome> {
     // Exactly one POST. Once it starts, transport and server failures are ambiguous.
     try {
@@ -143,7 +124,8 @@ export function createGmail(
           ? { kind: "accepted", id: result.data.id }
           : unknown;
       }
-      if (response.status === 429) return limited(response);
+      if (response.status === 429)
+        return { kind: "rejected", reason: "refused" };
       if (response.status === 401) return invalidate(b, "grant_lost");
       if (response.status === 403) {
         const result = rejection.safeParse(data);
@@ -162,7 +144,7 @@ export function createGmail(
             (r) => r === "rateLimitExceeded" || r === "userRateLimitExceeded",
           )
         )
-          return limited(response);
+          return { kind: "rejected", reason: "refused" };
         return invalidate(b, "access_denied");
       }
       if ([400, 404, 413].includes(response.status))
@@ -171,51 +153,6 @@ export function createGmail(
     } catch {
       return unknown;
     }
-  }
-
-  async function send(
-    mail: RenderedMail,
-    signal: AbortSignal,
-    ref: BindingRef,
-    preflight: () => boolean,
-    attempt?: Attempt,
-  ): Promise<SendOutcome> {
-    const b = store.current();
-    if (
-      !matches(b, ref) ||
-      !b.grant ||
-      b.mode === "off" ||
-      (attempt && b.mode !== "active") ||
-      signal.aborted
-    )
-      return held;
-    const body = mime(b, mail);
-    const deadline = AbortSignal.any([signal, AbortSignal.timeout(15000)]);
-    // Reserve the attempt before any provider I/O. Otherwise a 429 while
-    // refreshing could turn an already-spent restored attempt into a retry.
-    if (attempt) {
-      const guard = store.spend(b, attempt);
-      if (guard === "spent")
-        return { kind: "unknown", reason: "attempt_spent" };
-      if (guard !== "ok") return held;
-    }
-    const identity = await refreshSender(config, request, b, deadline);
-    if (identity.kind === "grant_lost") return invalidate(b, "grant_lost");
-    if (identity.kind === "limited") return limited(identity.response);
-    if (identity.kind !== "verified")
-      return { kind: "rejected", reason: "unavailable" };
-    try {
-      if (
-        deadline.aborted ||
-        preflight() !== true ||
-        deadline.aborted ||
-        !matches(store.current(), b)
-      )
-        return held;
-    } catch {
-      return held;
-    }
-    return submit(body, identity.token, deadline, b);
   }
 
   return {
@@ -249,26 +186,7 @@ export function createGmail(
       } catch {
         return stopped;
       }
-      const result = await submit(body, identity.token, deadline, b);
-      return result.kind === "limited"
-        ? { kind: "rejected", reason: "refused" }
-        : result;
-    },
-    sendNotice(
-      mail: RenderedMail,
-      signal: AbortSignal,
-      ref: BindingRef & Attempt,
-      preflight: () => boolean,
-    ) {
-      return send(mail, signal, ref, preflight, ref);
-    },
-    sendTest(code: string, ref: BindingRef, preflight: () => boolean) {
-      return send(
-        renderTest(code, new URL(INTERNET_ORIGIN)),
-        new AbortController().signal,
-        ref,
-        preflight,
-      );
+      return submit(body, identity.token, deadline, b);
     },
   };
 }

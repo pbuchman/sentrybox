@@ -1,104 +1,75 @@
 import type { FastifyInstance } from "fastify";
 import { z } from "zod";
-import {
-  forbidden,
-  readAgentTaskById,
-  taskStatusSql,
-} from "../api/agent-queue-read.js";
-import { badRequest, positiveId, PrivateApiError } from "../api/query.js";
+import { badRequest, PrivateApiError } from "../api/query.js";
+import { eventResponse, getEventByLocator } from "../api/read-model.js";
 import type { ErrorHubDatabase } from "../storage/database.js";
-import type { BindingRef } from "./grants.js";
+import type { DotRecipient } from "./grants.js";
 
-interface Source {
+export interface AssignmentSource {
   database: ErrorHubDatabase;
-  now: () => Date;
-  binding: () => BindingRef | null;
+  binding: () => DotRecipient | null;
+}
+interface Assignment {
+  id: string;
+  projectId: number;
+  project: string;
+  issueId: number;
+  environment: string;
+  generation: number;
+  eventRowId: number;
+  eventId: string;
+  instructions: string | null;
 }
 
-const query = z.strictObject({ taskId: z.string(), revision: z.string() });
-const uuid = z.uuidv4().lowercase();
 const unavailable = () =>
-  new PrivateApiError(404, "notice_unavailable", "Notice unavailable");
+  new PrivateApiError(404, "assignment_unavailable", "Assignment unavailable");
 
-export function registerNoticeRead(app: FastifyInstance, source?: Source) {
-  app.get<{ Params: { deliveryId: string } }>(
-    "/api/operator/dotmail/notices/:deliveryId",
+export function registerAssignmentRead(
+  app: FastifyInstance,
+  source?: AssignmentSource,
+) {
+  app.get<{ Params: { id: string } }>(
+    "/api/operator/dotmail/assignments/:id",
     async (request) => {
       const { identity } = request;
       if (identity?.kind !== "machine" || identity.client !== "skill")
-        throw forbidden();
-      const { deliveryId } = request.params;
-      const input = query.safeParse(request.query);
-      if (!input.success || !uuid.safeParse(deliveryId).success)
-        throw badRequest("Invalid notice request");
-      const taskId = positiveId(input.data.taskId, "task id");
-      const revision = positiveId(input.data.revision, "revision");
-      const binding = source?.binding();
-      if (!source || !binding) throw unavailable();
-      const { database, now } = source;
+        throw new PrivateApiError(403, "forbidden", "Access denied");
+      const { id } = request.params;
+      if (
+        !z.uuidv4().safeParse(id).success ||
+        Object.keys(request.query as object).length
+      )
+        throw badRequest("Invalid assignment request");
+      if (!source) throw unavailable();
+      const { database } = source;
       return database.transaction(() => {
-        // Check the original decision and current scope before reading any
-        // instructions. A claim advances the revision even after it expires.
-        const date = now();
-        const target = database
-          .prepare<
-            [string, string, number, number, string, number],
-            {
-              projectId: number;
-              status: string;
-              revision: number;
-            }
-          >(
-            `SELECT t.project_id AS projectId,${taskStatusSql} AS status,t.revision
-           FROM agent_mail_deliveries d JOIN agent_tasks t ON t.id=d.task_id
-           JOIN projects p ON p.id=t.project_id AND p.enabled=1
-           JOIN issues i ON i.id=t.issue_id AND i.project_id=t.project_id
-             AND i.generation=t.generation AND i.status='unresolved'
-           WHERE d.delivery_id=? AND d.task_id=? AND d.task_revision=?
-             AND d.owner_key=? AND d.binding_version=? AND d.status='accepted'`,
+        const binding = source.binding();
+        if (!binding) throw unavailable();
+        // Retention can free an SDK ID. The physical event row and open issue
+        // generation must both still match the original operator decision.
+        const row = database
+          .prepare<[string, string, number], Assignment>(
+            `
+        SELECT a.id, a.project_id AS projectId,p.slug AS project,a.issue_id AS issueId,
+          a.environment,a.generation,a.event_row_id AS eventRowId,a.event_id AS eventId,a.instructions
+        FROM dot_assignments a
+        JOIN projects p ON p.id=a.project_id AND p.enabled=1
+        JOIN issues i ON i.id=a.issue_id AND i.project_id=a.project_id
+          AND i.generation=a.generation AND i.status='unresolved'
+        JOIN events e ON e.id=a.event_row_id AND e.event_id=a.event_id
+          AND e.issue_id=a.issue_id AND e.project_id=a.project_id AND e.environment=a.environment
+        WHERE a.id=? AND a.owner_key=? AND a.recipient_version=? AND a.outcome='accepted'
+      `,
           )
-          .get(
-            date.toISOString(),
-            deliveryId,
-            taskId,
-            revision,
-            binding.ownerKey,
-            binding.bindingVersion,
-          );
-        if (!target) throw unavailable();
-        if (target.status === "in_progress")
-          throw new PrivateApiError(
-            409,
-            "task_claimed",
-            "Check the existing worker",
-          );
-        if (target.status !== "queued" || target.revision !== revision)
-          throw new PrivateApiError(409, "task_changed", "Assignment changed");
-        const task = readAgentTaskById(database, taskId, date);
-        if (!task) throw unavailable();
-        if (!task.evidenceAvailable)
-          throw new PrivateApiError(
-            410,
-            "evidence_missing",
-            "Original occurrence unavailable",
-          );
+          .get(id, binding.ownerKey, binding.recipientVersion);
+        if (!row) throw unavailable();
+        const { eventRowId, ...assignment } = row;
         return {
           v: 1,
-          deliveryId,
-          projectId: target.projectId,
-          task: {
-            id: task.id,
-            revision,
-            issueId: task.issueId,
-            generation: task.generation,
-            project: task.project,
-            environment: task.environment,
-            eventId: task.eventId,
-            status: task.status,
-            evidenceAvailable: task.evidenceAvailable,
-            issueAvailable: task.issueAvailable,
-            instructions: task.instructions,
-          },
+          ...assignment,
+          event: eventResponse(getEventByLocator(database, eventRowId), {
+            grafanaExploreUrl: null,
+          }),
         };
       })();
     },

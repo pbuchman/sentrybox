@@ -1,4 +1,5 @@
-import { readAgentStatuses, type AgentStatus } from "./agent-queue.js";
+import { readDotSummaries, type DotSummary } from "./dot-status.js";
+import type { DotRecipient } from "../dotmail/grants.js";
 import type { ErrorHubDatabase } from "../storage/database.js";
 import {
   readOperatorPage,
@@ -18,7 +19,7 @@ export interface Bucket {
 }
 
 export interface DashboardIssue {
-  agentStatus?: AgentStatus | null;
+  dot?: DotSummary;
   id: number;
   project: string;
   generation: number;
@@ -46,6 +47,7 @@ export interface Dashboard {
 export function readDashboard(
   db: ErrorHubDatabase,
   query: OperatorQuery,
+  recipient?: DotRecipient | null,
 ): Dashboard {
   const asOf = query.asOf;
   const from = new Date(Date.parse(asOf) - 86_400_000).toISOString();
@@ -171,24 +173,29 @@ export function readDashboard(
     const priority: (DashboardIssue & { cause: "created" | "regressed" })[] =
       [];
     const frequent: DashboardIssue[] = [];
-    const statuses = readAgentStatuses(
+    const statuses = readDotSummaries(
       db,
       ranked.map((row) => row.id),
-      new Date(query.serverTime),
+      recipient,
     );
     for (const { section, cause, ...item } of ranked) {
-      item.agentStatus = statuses.get(item.id) ?? null;
+      const dot = statuses.get(item.id);
+      if (dot) item.dot = dot;
       if (section === "frequent") frequent.push(item);
       else if (cause) priority.push({ ...item, cause });
     }
-    const recent = readOperatorPage(db, {
-      ...query,
-      attention: null,
-      activity: "received",
-      limit: 5,
-      sort: "last-desc",
-      filters: { ...query.filters, from, to: asOf },
-    }).items;
+    const recent = readOperatorPage(
+      db,
+      {
+        ...query,
+        attention: null,
+        activity: "received",
+        limit: 5,
+        sort: "last-desc",
+        filters: { ...query.filters, from, to: asOf },
+      },
+      recipient,
+    ).items;
     const prod = (value: string) =>
       ["prod", "production"].includes(value.toLowerCase());
     return {

@@ -87,9 +87,8 @@ function isProtectedMutation(request: FastifyRequest): boolean {
     request.method === "POST" &&
     (route === "/api/issues/:id/resolve" ||
       route === "/api/issues/:id/reopen" ||
-      route === "/api/issues/:id/agent" ||
+      route === "/api/issues/:id/dot" ||
       route?.startsWith("/api/operator/dotmail/") === true ||
-      route === "/api/operator/agent-queue/:id/:action" ||
       route === "/api/webhook-deliveries/:id/retry")
   );
 }

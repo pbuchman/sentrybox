@@ -234,25 +234,28 @@ it("denies ambiguous and invalid authentication without falling back to cookies"
     ).statusCode,
   ).toBe(401);
 });
-it("restores the original assignment after sign-in", async () => {
-  const redirect = await get("/?agentTask=42&code=discard", {
-    ...validHost,
-    accept: "text/html",
-  });
+it("preserves the original project and issue but discards retired task selectors", async () => {
+  const redirect = await get(
+    "/?project=shop-api&issue=4&agentTask=42&code=discard",
+    {
+      ...validHost,
+      accept: "text/html",
+    },
+  );
   expect(redirect.statusCode).toBe(303);
   const login = new URL(String(redirect.headers.location), origin);
   const next = login.searchParams.get("next");
-  expect(next).toBe("/?agentTask=42");
+  expect(next).toBe("/?project=shop-api&issue=4");
   expect((await get(login.pathname + login.search)).body).toContain(
-    'href="/auth/google/start?next=%2F%3FagentTask%3D42"',
+    'href="/auth/google/start?next=%2F%3Fproject%3Dshop-api%26issue%3D4"',
   );
   const finish = vi.spyOn(google, "finish").mockResolvedValueOnce({
     human: { kind: "human", issuer: "issuer", sub: "subject" },
-    next: "/?agentTask=42",
+    next: "/?project=shop-api&issue=4",
   });
   try {
     expect((await get("/auth/google/callback?code=ok")).headers.location).toBe(
-      "/?agentTask=42",
+      "/?project=shop-api&issue=4",
     );
   } finally {
     finish.mockRestore();
@@ -698,9 +701,9 @@ it("limits skill access by registered route and method, strips catalogue data an
       .statusCode,
   ).toBe(200);
 });
-it("reserves private notice GETs for the skill even on an unconfigured operator", async () => {
+it("reserves private Dot assignment reads for the skill even on an unconfigured operator", async () => {
   const url =
-    "/api/operator/dotmail/notices/9824a6bc-a8dc-4d06-b0a2-bc7695d5303f?taskId=42&revision=1";
+    "/api/operator/dotmail/assignments/9824a6bc-a8dc-4d06-b0a2-bc7695d5303f";
   expect((await get(url)).statusCode).toBe(401);
   expect((await get(url, browser())).statusCode).toBe(403);
   for (const id of clients) {
@@ -1066,173 +1069,24 @@ it("T07 · pending and confirmed browser cleanup survive reopening and follow th
   }
 });
 
-it("shares an explicit request across browser, Android and the scoped skill without mixing roles", async () => {
-  const isolated = openDatabase(":memory:");
-  const { webhookId, lastMatchId, groups } = seedOperatorDatabase(
-    isolated,
-    seedClock,
-    "queue",
-  );
-  const sessions = openSessions(":memory:", () => +seedClock);
-  const api = createPrivateApp({
-    ...options,
-    database: isolated,
-    auth: { ...options.auth, sessions },
-    now: () => new Date(+seedClock + 5000),
-  });
-  const viewer = {
-    email: "operator@example.test",
-    name: "Alex",
-    picture: null,
-  };
-  const web = browser(sessions.issue("issuer", "subject", viewer));
-  const phone = {
-    ...validHost,
-    authorization:
-      "SentryBox-Mobile " + sessions.issueMobile("issuer", "subject", viewer),
-  };
+it("revokes task discovery and evidence reads while preserving operator by-id access", async () => {
   const skill = machine("skill");
-  const queue = "/api/operator/agent-queue";
-  const issue = "/api/issues/" + String(webhookId);
-  const agent = issue + "/agent";
-  const detail = issue + "?view=operator";
-  const scope = "?project=shop-api";
-  const read = (url: string, headers: Record<string, string>) =>
-    get(url, headers, api);
-  const send = (
-    url: string,
-    headers: Record<string, string>,
-    payload: Record<string, unknown>,
-  ) => api.inject({ method: "POST", url, headers, payload });
-  try {
-    const csrf = (await read("/auth/session", web)).json().csrf;
-    const human = { ...web, ...json, "x-csrf-token": csrf };
-    const before = (await read(detail, web)).json();
-    const match = { "if-match": before.groupValidator };
-    const instructions = "Investigate the selected occurrence.";
-    const enqueue = { action: "enqueue", eventId: lastMatchId, instructions };
-    for (const id of ["dev", "worker", "probe-operator", "monitor"]) {
-      expect((await read(queue + scope, machine(id))).statusCode).toBe(403);
-      expect(
-        (await send(queue + "/1/claim", { ...machine(id), ...json }, {}))
-          .statusCode,
-      ).toBe(403);
-    }
-    expect((await read(queue + scope, validHost)).statusCode).toBe(401);
-    expect((await read(queue + "?scope=all", skill)).statusCode).toBe(403);
-    expect(
-      (await send(agent, { ...skill, ...json, ...match }, enqueue)).statusCode,
-    ).toBe(403);
-    expect(
-      (await send(agent, { ...web, ...json, ...match }, enqueue)).statusCode,
-    ).toBe(403);
-    expect((await send(agent, phone, enqueue)).statusCode).toBe(428);
-    const sent = await send(agent, { ...phone, ...match }, enqueue);
-    expect(sent.statusCode).toBe(200);
-    const task = sent.json().task;
-    expect(task).toMatchObject({
-      requestedBy: "Alex",
-      status: "queued",
-      eventId: lastMatchId,
-      instructions,
-    });
-    expect((await read(detail, web)).json()).toMatchObject({
-      agentTask: task,
-      issue: before.issue,
-      groupValidator: before.groupValidator,
-    });
-    expect((await read(detail, machine("dev"))).json()).not.toHaveProperty(
-      "agentTask",
-    );
-    const linked = queue + "/" + String(task.id);
-    expect((await read(linked, web)).json()).toEqual({ v: 1, task });
-    for (const headers of [phone, skill, machine("dev")]) {
-      expect((await read(linked, headers)).statusCode).toBe(403);
-    }
-    const revoked = sessions.issue("issuer", "subject", viewer);
-    sessions.revoke(revoked);
-    expect((await read(linked, browser(revoked))).statusCode).toBe(401);
-    expect((await read(queue + scope, phone)).json().items).toHaveLength(1);
-    const pending = await read(queue + scope + "&status=queued", skill);
-    expect(pending.json().items).toMatchObject([task]);
-    expect(pending.body).not.toContain(viewer.email);
-    const evidence =
-      issue + "/events/by-id?taskId=" + String(task.id) + "&eventId=";
-    expect((await read(evidence + lastMatchId, skill)).json().eventId).toBe(
-      lastMatchId,
-    );
-    expect(
-      (await read(evidence + groups[0]!.events[0]!.id, skill)).statusCode,
-    ).toBe(404);
-    expect(
-      (await read(issue + "/events/by-id?eventId=" + lastMatchId, skill))
-        .statusCode,
-    ).toBe(400);
-    for (const operator of [phone, web]) {
-      expect(
-        (await read(evidence + lastMatchId, operator)).json().eventId,
-      ).toBe(lastMatchId);
-      expect(
-        (await read(evidence + groups[0]!.events[0]!.id, operator)).statusCode,
-      ).toBe(404);
-    }
-    const rows = (
-      await read(
-        "/api/operator/issues" + scope + "&issueId=" + String(webhookId),
-        web,
-      )
-    ).json().items;
-    expect(rows).toMatchObject([{ agentStatus: "queued", id: webhookId }]);
-    const dashboard = (
-      await read("/api/operator/dashboard" + scope, phone)
-    ).json();
-    expect(dashboard.frequent).toContainEqual(
-      expect.objectContaining({ id: webhookId, agentStatus: "queued" }),
-    );
-    const claim = queue + "/" + String(task.id) + "/claim";
-    const body = {
-      project: task.project,
-      environment: task.environment,
-      revision: task.revision,
-    };
-    for (const headers of [human, phone, skill])
-      expect((await send(claim, headers, body)).statusCode).toBe(403);
-    const claimed = await send(claim, { ...skill, ...json }, body);
-    expect(claimed.statusCode).toBe(200);
-    const current = (await read(detail, phone)).json().agentTask;
-    expect(current.status).toBe("in_progress");
-    expect(JSON.stringify(current)).not.toContain(claimed.json().claimId);
-    const cancel = await send(
-      agent,
-      { ...human, ...match },
-      { action: "cancel", taskId: task.id, revision: current.revision },
-    );
-    expect(cancel.json().task.status).toBe("cancelled");
-    expect(
-      (await read(queue + scope + "&status=queued", skill)).json().items,
-    ).toEqual([]);
-    // Simulate expiration followed by reuse of the SDK id in the same issue.
-    isolated
-      .prepare("UPDATE events SET id=id+10000 WHERE issue_id=? AND event_id=?")
-      .run(webhookId, lastMatchId);
-    for (const headers of [phone, web, skill])
-      expect((await read(evidence + lastMatchId, headers)).statusCode).toBe(
-        404,
-      );
-    expect(
-      (await read(issue + "/events/by-id?eventId=" + lastMatchId, phone))
-        .statusCode,
-    ).toBe(200);
-  } finally {
-    await api.close();
-    sessions.close();
-    isolated.close();
+  const url = "/api/issues/1/events/by-id?eventId=example";
+  for (const route of [
+    url,
+    url + "&taskId=1",
+    "/api/operator/agent-queue?project=shop-api",
+    "/api/operator/dotmail/notices/9824a6bc-a8dc-4d06-b0a2-bc7695d5303f?taskId=1&revision=1",
+  ]) {
+    expect((await get(route, skill)).statusCode).toBe(403);
   }
+  expect((await get(url, browser())).statusCode).toBe(404);
+  expect((await get(url + "&taskId=1", browser())).statusCode).toBe(400);
 });
 
-it("retains only the supported Django settings selector on login", async () => {
+it("retains only the supported Dot settings selector on login", async () => {
   for (const [query, target] of [
-    ["settings=django&code=secret", "/?settings=django"],
+    ["settings=dot&code=secret", "/?settings=dot"],
     ["settings=other", "/"],
   ] as const) {
     const redirect = await get("/?" + query, {
@@ -1256,7 +1110,7 @@ it("never delivers a mail authorization to the login handler even when mail is u
         "/auth/google/callback?code=secret&state=" + state,
         { ...validHost, cookie: "__Host-sentrybox-login=" + binding },
       );
-      expect(response.headers.location).toBe("/?settings=django");
+      expect(response.headers.location).toBe("/?settings=dot");
       expect(response.cookies.some((c) => c.name === "__Host-sentrybox")).toBe(
         false,
       );
@@ -1267,13 +1121,13 @@ it("never delivers a mail authorization to the login handler even when mail is u
   }
 });
 
-it("returns to the fixed Django settings destination after interactive sign-in", async () => {
-  const target = "/?settings=django";
+it("returns to the fixed Dot settings destination after interactive sign-in", async () => {
+  const target = "/?settings=dot";
   const redirect = await get(target, { ...validHost, accept: "text/html" });
   expect(redirect.statusCode).toBe(303);
   const login = await get(String(redirect.headers.location));
   expect(login.body).toContain(
-    'href="/auth/google/start?next=%2F%3Fsettings%3Ddjango"',
+    'href="/auth/google/start?next=%2F%3Fsettings%3Ddot"',
   );
   const begin = vi.spyOn(google, "begin").mockResolvedValueOnce({
     binding,

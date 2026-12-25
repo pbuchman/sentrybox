@@ -1,4 +1,3 @@
-import { readFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { mailFixture } from "../../test/dotmail.fixture.js";
@@ -50,12 +49,6 @@ beforeEach(() => {
   f = mailFixture();
   db = open();
   const facts = seedOperatorDatabase(db, seedClock, "queue");
-  db.exec(
-    readFileSync(
-      new URL("../storage/migrations/016_dot_assignments.sql", import.meta.url),
-      "utf8",
-    ),
-  );
   store = f.provisionDot();
   const connected = store.setConsent(
     store.current()!,

@@ -49,6 +49,7 @@ export function createDotAssignments(
     ifMatch: string | undefined,
     input: AssignInput,
     ownerKey: string,
+    stillOwner: () => boolean = () => true,
   ): Promise<DotResult> {
     if (ifMatch === undefined)
       throw new PrivateApiError(
@@ -123,6 +124,7 @@ export function createDotAssignments(
     // The durable unknown decision already blocks a second send. No lock is
     // held during OAuth or Gmail I/O. Recheck the exact row after refreshing.
     const preflight = () =>
+      stillOwner() &&
       withIssueMatch(db, issueId, ifMatch, () =>
         isDeepStrictEqual(
           prepare.notice,
@@ -130,18 +132,24 @@ export function createDotAssignments(
         ),
       );
     const result = await gmail.sendDirect(prepare.mail, ref, preflight);
-    const outcome =
-      result.kind === "accepted" || result.kind === "unknown"
-        ? result.kind
-        : "rejected";
+    const outcome = result.kind;
     const sentAt = outcome === "accepted" ? now().toISOString() : null;
     try {
       finishDecision(db, id, outcome, sentAt);
-      return { id, outcome, sentAt };
     } catch {
       // Never offer another confirmation after an uncertain local write.
       return { id, outcome: "unknown", sentAt: null };
     }
+    if (
+      result.kind === "rejected" &&
+      result.reason === "grant_store_unavailable"
+    )
+      throw new PrivateApiError(
+        503,
+        "grant_store_unavailable",
+        "Gmail access could not be cleared. Check protected storage.",
+      );
+    return { id, outcome, sentAt };
   }
 
   return { assignIssue, lastSentAt };

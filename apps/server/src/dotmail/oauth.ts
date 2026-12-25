@@ -122,9 +122,7 @@ export function createConsent(config: GoogleConfig, request: typeof fetch) {
 }
 
 type RefreshResult =
-  | { kind: "verified"; token: string }
-  | { kind: "limited"; response: Response }
-  | { kind: "unavailable" | "grant_lost" };
+  { kind: "verified"; token: string } | { kind: "unavailable" | "grant_lost" };
 
 const USERINFO = "https://openidconnect.googleapis.com/v1/userinfo";
 
@@ -175,7 +173,6 @@ export async function refreshSender(
     });
     if (!response.ok) {
       void response.body?.cancel();
-      if (response.status === 429) return { kind: "limited", response };
       return response.status === 401 || response.status === 403
         ? lost
         : unavailable;
@@ -203,7 +200,6 @@ export async function refreshSender(
         : error instanceof oidc.ClientError && error.cause instanceof Response
           ? error.cause
           : null;
-    if (response?.status === 429) return { kind: "limited", response };
     if (response?.status === 401 || response?.status === 403) return lost;
     return unavailable;
   }

@@ -25,9 +25,7 @@ const reads = new Set([
   "/api/operator/projects/:id/ingest-state",
   "/api/operator/issues",
   "/api/operator/dashboard",
-  "/api/operator/agent-queue",
   "/api/operator/dotmail",
-  "/api/operator/dotmail/tasks/:id",
   "/api/operator/issues/:id/history",
   "/api/operator/project-counts",
   "/api/issues/:id",
@@ -41,19 +39,19 @@ const writes = new Set([
   "/auth/mobile/activity",
   "/auth/mobile/logout",
   "/auth/mobile/logout-all",
-  "/api/issues/:id/agent",
-  "/api/operator/dotmail/preview",
-  "/api/operator/dotmail/test",
-  "/api/operator/dotmail/mode",
+  "/api/issues/:id/dot",
+  "/api/operator/dotmail/settings",
   "/api/operator/dotmail/disconnect",
-  "/api/operator/dotmail/tasks/:id/send",
   "/api/issues/:id/resolve",
   "/api/issues/:id/reopen",
 ]);
 
 export function authorizeMobile(request: FastifyRequest): void {
   const route = request.routeOptions.url;
-  if (route?.startsWith("/api/operator/dotmail")) {
+  if (
+    route === "/api/issues/:id/dot" ||
+    route?.startsWith("/api/operator/dotmail")
+  ) {
     const id = (request.params as { id?: string }).id;
     if (
       (id !== undefined &&
@@ -87,9 +85,7 @@ export function authorizeMobile(request: FastifyRequest): void {
     );
   }
   if (
-    (route.startsWith("/api/issues/") ||
-      route === "/api/operator/dotmail/preview" ||
-      route === "/api/operator/dotmail/tasks/:id/send") &&
+    route.startsWith("/api/issues/") &&
     request.headers["if-match"] === undefined
   ) {
     throw new PrivateApiError(

@@ -1,3 +1,4 @@
+import type { Dotmail } from "../dotmail/routes.js";
 import type { FastifyInstance } from "fastify";
 import type { ErrorHubDatabase } from "../storage/database.js";
 import { readDashboard } from "./operator-dashboard.js";
@@ -11,6 +12,7 @@ export function registerOperatorRoutes(
   app: FastifyInstance,
   db: ErrorHubDatabase,
   now: () => Date,
+  dotmail?: Dotmail,
 ): void {
   app.get<{ Params: { id: string } }>(
     "/api/operator/projects/:id/ingest-state",
@@ -42,10 +44,15 @@ export function registerOperatorRoutes(
     return readDashboard(
       db,
       parseOperatorQuery({ ...query, window: "24h" }, now()),
+      dotmail?.recipient(request),
     );
   });
   app.get("/api/operator/issues", async (request) =>
-    readOperatorPage(db, parseOperatorQuery(request.query, now())),
+    readOperatorPage(
+      db,
+      parseOperatorQuery(request.query, now()),
+      dotmail?.recipient(request),
+    ),
   );
   app.get("/api/operator/project-counts", async (request) => {
     if (Object.keys(checkedQuery(request.query)).length)
