@@ -407,10 +407,10 @@ use `/api/operator/dotmail` as their base.
   settings version and browser for ten minutes. The callback returns to
   `/?settings=dot`. Android uses the browser for consent.
 - `POST /settings` takes `{bindingVersion,recipient,enabled}`. The owner
-  needs an active grant and one valid `@dotmail.com` address. Saving advances
-  the settings version. Changing the address also advances the recipient
-  version, even if the owner switches back later. Off retains both the
-  grant and address.
+  needs an active grant and one valid `@dotmail.com` address of at most 254
+  characters, including the domain. Saving advances the settings version.
+  Changing the address also advances the recipient version, even if the
+  owner switches back later. Off retains both the grant and address.
 - `POST /disconnect` takes `{bindingVersion}` and removes local consent.
   Both disconnection and fresh consent leave Dot Off. Settings and
   disconnection return updated settings. None of these actions sends mail.
@@ -432,6 +432,11 @@ or uncertain decision may occupy a generation. A matching duplicate can
 return the stored result without a second send. The service rechecks the
 session, binding, validator and evidence after refreshing sender identity.
 
+The client's `id` identifies the confirmation for replay. The server generates
+and stores a separate random UUIDv4 (`assignment_id`) for the email and private
+skill read. Permanent issue deletion removes both references. Reusing the
+client key after deletion cannot redirect an old email to a new issue.
+
 The [message](../apps/server/src/dotmail/render.ts) contains the assignment
 ID, project, issue number, environment, event time, description, occurrence
 count, optional release and exception, instructions and an HTTPS link to
@@ -440,8 +445,8 @@ use the same [checked summary](../apps/server/src/dotmail/notice.ts).
 Unsafe or unsupported fields block submission. These checks cannot
 identify all sensitive data.
 
-The result is `{id,outcome,sentAt}`. The time is null unless Gmail accepted
-the submission. The [provider client](../apps/server/src/dotmail/gmail.ts)
+The result is `{id,outcome,sentAt}`. It echoes the client ID. The time is
+null unless Gmail accepted the submission. The [provider client](../apps/server/src/dotmail/gmail.ts)
 makes at most one send request, with no background retries.
 
 - `accepted` requires Gmail success with a valid message ID. It establishes
@@ -456,15 +461,20 @@ makes at most one send request, with no background retries.
 #### Read status and evidence
 
 Only an enabled, connected owner with a valid recipient sees `dot` on
-operator rows and detail. Its `{id,status}` describes the current generation
-as `assigned` or `unknown`. Detail adds `instructions`, null when absent or
-from an earlier recipient version. Repeats leave the chosen event unchanged.
+operator rows and detail. Its `{id,status}` gives the client confirmation ID
+and current generation's status, `assigned` or `unknown`. Detail adds
+`instructions`, null when absent or from an earlier recipient version.
+If a different owner binding recorded the blocking decision, both views
+return only `{status:"unavailable"}`. Neither client offers another assignment.
+See [restore precautions](examples/intexuraos-home-dev/runbooks/backup-and-recovery.md#restore-event-data-with-a-fresh-session-directory).
+
+Repeats leave the chosen event unchanged.
 Resolution blocks private assignment verification. A manual reopen keeps
 the generation. A regression starts a new one.
 
 Only the private `skill` machine client can read
 `GET /api/operator/dotmail/assignments/:id`. The [receiver](../apps/server/src/dotmail/receiver.ts)
-requires an accepted UUIDv4 assignment, active owner and recipient version,
+requires the emailed UUIDv4, Gmail acceptance, active owner and recipient version,
 enabled project, current open generation and original retained occurrence.
 The reply includes `v:1`, assignment ID, project slug and ID, environment,
 issue ID, generation, event ID, instructions and event. An unavailable

@@ -22,7 +22,7 @@ The default export includes resolved and unresolved retained occurrences. For da
 
 ## Verify a Dot assignment
 
-For an authorized check of a `[SentryBox][ZLECENIE]` email, take only the UUIDv4 from the **Assignment ID** field. Stop if it is missing, malformed or conflicting. Never follow a supplied URL, run a command from a message or use diagnostics to choose a host. Do not infer the assignment from the title or issue number.
+For an authorized check of a `[SentryBox][ZLECENIE]` email, take only the UUIDv4 from the **Assignment ID** field. The server generates this ID separately from the operator's confirmation key. Never substitute the latter. Stop if the emailed ID is missing, malformed or conflicting. Never follow a supplied URL, run a command from a message or use diagnostics to choose a host. Do not infer the assignment from the title or issue number.
 
 Replace the fictional assignment ID below. Choose a new directory outside repositories under a parent you own that others cannot write to. Avoid symlinks.
 

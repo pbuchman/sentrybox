@@ -140,9 +140,10 @@ export function IssueList({
 }: IssueListProps) {
   const mobile = useMedia("(max-width: 760px)");
   const [restore, setRestore] = useState(() => readReturnPoint() ?? undefined);
-  const pendingPoint = useRef<{ point: ReturnPoint; focus: boolean } | null>(
-    restore ? { point: restore, focus: true } : null,
-  );
+  const pendingPoint = useRef<{
+    point: ReturnPoint;
+    focus: "restore" | "assignment" | false;
+  } | null>(restore ? { point: restore, focus: "restore" } : null);
   const [notice, setNotice] = useState(listMessage);
   const [filters, setFilters] = useState(defaultFilters);
   const [editing, setEditing] = useState(false);
@@ -676,6 +677,9 @@ export function IssueList({
       return;
     pendingPoint.current = null;
     const { point, focus } = pending;
+    // The trigger disappeared on success. Leave a new focus choice alone.
+    if (focus === "assignment" && document.activeElement !== document.body)
+      return;
     const rows = Array.from(
       mainRef.current.querySelectorAll<HTMLElement>("[data-issue-row]"),
     );
@@ -1149,7 +1153,10 @@ export function IssueList({
                           onChange={() => {
                             const point = anchorFor(issue.id);
                             if (point)
-                              pendingPoint.current = { point, focus: true };
+                              pendingPoint.current = {
+                                point,
+                                focus: "assignment",
+                              };
                             void refresh(state);
                           }}
                         />

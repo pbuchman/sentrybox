@@ -964,3 +964,17 @@ it("rejects malformed assignment details", async () => {
   );
   await expect(api.getOperatorIssue(41)).rejects.toThrow();
 });
+
+it("accepts unavailable Dot details only without identifying fields or instructions", async () => {
+  const issue = await createFixtureApi().getIssue(41);
+  const read = (dot: object) =>
+    createApiClient(async () =>
+      Response.json({ issue, groupValidator: validator, dot }),
+    ).getOperatorIssue(41);
+  const dot = { status: "unavailable" };
+  await expect(read(dot)).resolves.toMatchObject({ dot });
+  await expect(
+    read({ ...dot, id: "cc94baa0-c6b6-45c5-8069-09153802b517" }),
+  ).rejects.toThrow();
+  await expect(read({ ...dot, instructions: "old" })).rejects.toThrow();
+});

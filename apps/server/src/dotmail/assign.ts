@@ -1,6 +1,7 @@
+import { randomUUID } from "node:crypto";
 import { isDeepStrictEqual } from "node:util";
 import { z } from "zod";
-import { withIssueMatch } from "../api/issue-validator.js";
+import { checkIssueValidator, withIssueMatch } from "../api/issue-validator.js";
 import { badRequest, conflict, PrivateApiError } from "../api/query.js";
 import type { ErrorHubDatabase } from "../storage/database.js";
 import { finishDecision, reserveDecision } from "../storage/dot-assignments.js";
@@ -57,8 +58,7 @@ export function createDotAssignments(
         "precondition_required",
         "If-Match is required",
       );
-    if (typeof ifMatch !== "string" || !/^"[A-Za-z0-9_-]{43}"$/u.test(ifMatch))
-      throw badRequest("Expected a single strong issue validator");
+    checkIssueValidator(ifMatch);
     const parsed = assignInput.safeParse(input);
     if (!parsed.success) throw badRequest("Invalid Dot assignment");
     const {
@@ -100,8 +100,10 @@ export function createDotAssignments(
             throw conflict(
               "The selected occurrence does not match the issue scope",
             );
+          const assignmentId = randomUUID();
           const state = reserveDecision(db, {
             ...parsed.data,
+            assignmentId,
             issueId,
             ownerKey,
             recipientVersion: b.recipientVersion,
@@ -112,7 +114,11 @@ export function createDotAssignments(
           if (recorded && state === "duplicate") return recorded;
           if (recorded || state !== "new")
             throw conflict("Review the existing Dot assignment");
-          return { notice, mail: renderAssignment(notice, id) };
+          return {
+            notice,
+            assignmentId,
+            mail: renderAssignment(notice, assignmentId),
+          };
         };
         return recorded
           ? decide()
@@ -137,7 +143,11 @@ export function createDotAssignments(
     try {
       finishDecision(
         db,
-        { id, issueId, generation: prepare.notice.generation },
+        {
+          assignmentId: prepare.assignmentId,
+          issueId,
+          generation: prepare.notice.generation,
+        },
         outcome,
         sentAt,
       );

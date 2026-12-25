@@ -222,3 +222,55 @@ it.each([true, false])(
     }
   },
 );
+
+it.each([77, 254])(
+  "loads a saved %i-character address, switches Off and allows repair",
+  async (length) => {
+    const recipient =
+      "a".repeat(length - "@dotmail.com".length) + "@dotmail.com";
+    const user = userEvent.setup();
+    const writes: unknown[] = [];
+    let current = { ...owner, recipient };
+    settings(async (_, init) => {
+      if (init?.body) {
+        const body = JSON.parse(String(init.body));
+        writes.push(body);
+        current = {
+          ...current,
+          ...body,
+          bindingVersion: current.bindingVersion + 1,
+        };
+      }
+      return Response.json(current);
+    });
+    await screen.findByText(recipient);
+    await user.click(screen.getByRole("switch"));
+    await screen.findByRole("switch", { checked: false });
+    await user.click(button("Change"));
+    const field = screen.getByLabelText<HTMLInputElement>("Dot email address");
+    expect(field.value).toBe(recipient);
+    fireEvent.change(field, { target: { value: owner.recipient } });
+    await user.click(button("Save address"));
+    await screen.findByText(owner.recipient);
+    expect(writes).toEqual([
+      { bindingVersion: 3, recipient, enabled: false },
+      { bindingVersion: 4, recipient: owner.recipient, enabled: false },
+    ]);
+    expect(screen.getByRole("switch").getAttribute("aria-checked")).toBe(
+      "false",
+    );
+  },
+);
+
+it("rejects a 255-character recipient before saving", async () => {
+  const api = settings(async () => Response.json(owner));
+  const update = vi.spyOn(api.dotmail!, "update");
+  const user = userEvent.setup();
+  await user.click(await screen.findByRole("button", { name: "Change" }));
+  fireEvent.change(screen.getByLabelText("Dot email address"), {
+    target: { value: "a".repeat(243) + "@dotmail.com" },
+  });
+  await user.click(button("Save address"));
+  expect(screen.getByRole("alert").textContent).toMatch(/@dotmail.com/);
+  expect(update).not.toHaveBeenCalled();
+});

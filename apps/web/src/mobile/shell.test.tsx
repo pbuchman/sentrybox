@@ -556,3 +556,34 @@ it("keeps a draft on an unchanged issue refresh and removes all Dot controls on 
     vi.useRealTimers();
   }
 });
+
+it("shows a restored block without offering assignment on Android and hides it on Off", async () => {
+  const { api, mail } = await dotShell();
+  const dot = { status: "unavailable" as const };
+  const list = api.operatorIssues;
+  const detail = api.getOperatorIssue;
+  api.operatorIssues = async (...args) => {
+    const page = await list(...args);
+    return {
+      ...page,
+      items: page.items.map((row) => (row.id === 41 ? { ...row, dot } : row)),
+    };
+  };
+  api.getOperatorIssue = async (...args) => ({
+    ...(await detail(...args)),
+    dot,
+  });
+  fireEvent.click(screen.getByRole("button", { name: "Refresh" }));
+  await card(41).findByText("Dot · Unavailable");
+  expect(card(41).queryByRole("button", assignButton)).toBeNull();
+  fireEvent.click(card(41).getByRole("button"));
+  await waitFor(() =>
+    expect(screen.queryByText("#41")?.closest("li")).toBeFalsy(),
+  );
+  await screen.findByText("Dot · Unavailable");
+  expect(screen.queryByRole("button", assignButton)).toBeNull();
+  expect(screen.queryByText("Instructions for Dot")).toBeNull();
+  await mail.update(3, { recipient: "qa@dotmail.com", enabled: false });
+  await act(async () => window.dispatchEvent(new Event("focus")));
+  expect(screen.queryByText("Dot · Unavailable")).toBeNull();
+});

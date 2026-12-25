@@ -94,7 +94,7 @@ const seedOccurrences = new Map(
 
 export function createFixtureApi(clock = demoClock): OperatorApi {
   let issues = [...seedIssues];
-  const assignments = new Map<number, DotDetail>();
+  const assignments = new Map<number, Extract<DotDetail, { id: string }>>();
   const checkVersion = (version: number) => {
     if (version !== connection.bindingVersion)
       throw new DotmailError(409, "stale");

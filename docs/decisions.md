@@ -166,7 +166,10 @@ consent and the address during an in-place upgrade, starting with Dot Off.
 Only the verified owner can change the recipient. Changing it invalidates
 older confirmations and prevents access to earlier instructions through the
 new address. The [skill](../skills/sentrybox-events/SKILL.md#verify-a-dot-assignment)
-reads one accepted assignment by ID. Expired evidence or an ambiguous mapping
+reads one accepted assignment by a server-issued ID. A client can reuse
+its confirmation key after erasure, so an email must never use that key for
+lookup. A fresh binding can see that a restored generation is blocked but
+cannot inspect the earlier decision. Expired evidence or an ambiguous mapping
 ends the check. Executing work and resolving issues require separate authority.
 See [concurrent confirmations](../apps/server/src/dotmail/assign.test.ts) and
 [verification tests](../test/skills/test_sentrybox_assignment.py).

@@ -44,6 +44,11 @@ export function issueValidator(
   return row ? validatorFromFacts(row) : null;
 }
 
+export function checkIssueValidator(header: string): void {
+  if (typeof header !== "string" || !/^"[A-Za-z0-9_-]{43}"$/u.test(header))
+    throw badRequest("Expected a single strong issue validator");
+}
+
 export function withIssueMatch<T>(
   db: ErrorHubDatabase,
   id: number,
@@ -51,8 +56,7 @@ export function withIssueMatch<T>(
   change: () => T,
 ): T {
   if (header === undefined) return change();
-  if (typeof header !== "string" || !/^"[A-Za-z0-9_-]{43}"$/u.test(header))
-    throw badRequest("Expected a single strong issue validator");
+  checkIssueValidator(header);
   return db
     .transaction(() => {
       const current = issueValidator(db, id);

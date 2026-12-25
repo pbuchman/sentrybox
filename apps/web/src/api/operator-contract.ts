@@ -186,6 +186,8 @@ export const validDotId = (id: unknown) =>
   );
 
 export function validDot(value: unknown, detail = false) {
+  if (record(value) && value.status === "unavailable")
+    return Object.keys(value).length === 1;
   return (
     value === undefined ||
     (record(value) &&

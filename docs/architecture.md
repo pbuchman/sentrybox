@@ -83,7 +83,8 @@ Neither problem calls for resetting the event database.
 2. The [owner route](../apps/server/src/dotmail/routes.ts) checks session
    identity. The [assignment service](../apps/server/src/dotmail/assign.ts)
    validates the occurrence and commits an `unknown` decision in SQLite before
-   network access. A [unique index](../apps/server/src/storage/migrations/016_dot_assignments.sql)
+   network access. The record pairs a client replay key with a server-generated
+   ID for the message and skill. A [unique index](../apps/server/src/storage/migrations/016_dot_assignments.sql)
    blocks concurrent sends for that issue generation.
 3. The [Gmail client](../apps/server/src/dotmail/gmail.ts) refreshes access,
    verifies the sender and rechecks the decision inputs before one submission

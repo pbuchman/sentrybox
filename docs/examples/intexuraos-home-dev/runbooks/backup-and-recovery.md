@@ -124,11 +124,21 @@ unavailable or Off and sends nothing. Confirm that old clients cannot
 submit assignments. The [automated checkpoint check](#isolated-restore-validation)
 uses the checkpoint image offline and does not prove this upgrade path.
 
-Reconcile submissions since capture, including those absent from restored
-history. Keep uncertain results with the owner. Provision a fresh binding
-and obtain fresh consent only after reconciliation and approval. Review
-each new assignment separately. Repair forward if a previous release
-cannot safely open the database.
+For a schema 016 copy, accepted and uncertain decisions still block another
+send for the same issue generation. A fresh binding has no access to the
+earlier IDs, outcomes or instructions. Once enabled, the clients show
+**Dot · Unavailable** instead of an assignment action. The private skill
+cannot retrieve the earlier message's evidence under the new binding.
+
+Reconcile these decisions privately with the original owner using
+[the recovery steps](#stop-sending-and-reconcile). Compare the server-issued
+**Assignment ID** in the message with the protected assignment record's
+`assignment_id`. The client confirmation key `id` identifies the original
+request. Keep the block intact. Reconcile submissions since capture,
+including those absent from restored history. Keep uncertain results with
+the owner. Provision a fresh binding and obtain fresh consent only after
+reconciliation and approval. Review each new assignment separately.
+Repair forward if a previous release cannot safely open the database.
 
 ## Isolated intake recovery
 

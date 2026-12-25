@@ -55,7 +55,16 @@ function Settings({
   useLayoutEffect(() => {
     if (editing || (connected && first)) field.current?.focus();
     if (editing) field.current?.select();
-  }, [editing, first, connected]);
+    if (!native || !editing) return;
+    const input = field.current;
+    const reveal = () => {
+      if (input === document.activeElement)
+        input?.scrollIntoView?.({ block: "nearest" });
+    };
+    reveal();
+    window.visualViewport?.addEventListener("resize", reveal);
+    return () => window.visualViewport?.removeEventListener("resize", reveal);
+  }, [editing, first, connected, native]);
   return (
     <>
       <div className="dot-connection">

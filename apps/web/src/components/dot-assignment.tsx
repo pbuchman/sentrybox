@@ -27,6 +27,8 @@ export function DotAssignment(props: Props) {
   const mail = useActiveMail();
   if (!mail) return null;
   const { detail, target } = props;
+  if (detail?.status === "unavailable")
+    return <span className="dot-unknown">Dot · Unavailable</span>;
   if (detail)
     return (
       <>
@@ -133,7 +135,7 @@ function Assignment({
         const result = await api.assignDot(issueId, validator, input);
         if (result.outcome === "unknown") message = unknown;
         if (result.outcome === "rejected")
-          message = "Gmail rejected this email. Check your Gmail connection.";
+          message = "Email not sent. Review the issue and Dot settings.";
       }
     } catch (error) {
       if (
@@ -144,7 +146,7 @@ function Assignment({
         conflict = error.status === 409;
         message =
           error.status === 400
-            ? "Check the instructions and try again."
+            ? "Email not sent. Review the selected occurrence and instructions."
             : "Issue or Dot settings changed. Review before assigning again.";
       } else
         message = submitted

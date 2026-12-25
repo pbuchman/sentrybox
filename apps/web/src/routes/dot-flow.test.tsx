@@ -9,6 +9,7 @@ import {
 } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { afterEach, expect, it, vi } from "vitest";
+import { DotmailError } from "../api/dotmail.js";
 import { createApiClient } from "../api/client.js";
 import { createFixtureApi } from "../api/fixture-api.js";
 import { App } from "../app.js";
@@ -326,7 +327,7 @@ it("allows only a fresh confirmation with a new decision ID after rejection", as
   setOutcome("rejected");
   await userEvent.click(await rowButton());
   await userEvent.click(button("Yes"));
-  await screen.findByText(/Gmail rejected/);
+  await screen.findByText(/Email not sent/);
   expect(calls).toHaveLength(1);
   setOutcome("accepted");
   await userEvent.click(await rowButton());
@@ -437,4 +438,69 @@ it("releases a normal Issues refresh and withholds Dot if the grant check hangs"
   } finally {
     vi.useRealTimers();
   }
+});
+
+it("keeps the user's new focus during a delayed list refresh after confirmation", async () => {
+  const { operator } = open();
+  await userEvent.click(await rowButton());
+  const read = Promise.withResolvers<void>();
+  const issues = operator.operatorIssues;
+  vi.spyOn(operator, "operatorIssues").mockImplementationOnce(
+    async (...args) => {
+      await read.promise;
+      return issues(...args);
+    },
+  );
+  await userEvent.click(button("Yes"));
+  await waitFor(() => expect(operator.operatorIssues).toHaveBeenCalled());
+  const menu = button("Account menu");
+  menu.focus();
+  await act(async () => read.resolve());
+  await screen.findByText("Dot · Assigned");
+  expect(document.activeElement).toBe(menu);
+});
+
+it("does not blame instructions when evidence validation fails", async () => {
+  const { operator } = open();
+  await userEvent.click(await rowButton());
+  vi.spyOn(operator.dotmail, "assignDot").mockRejectedValueOnce(
+    new DotmailError(400, "bad_request"),
+  );
+  await userEvent.click(button("Yes"));
+  await screen.findByText(/Review the selected occurrence and instructions/);
+});
+
+it("shows a restored block in the list and detail without offering assignment", async () => {
+  const { operator, state } = open();
+  await rowButton();
+  const dot = { status: "unavailable" as const };
+  const list = operator.operatorIssues;
+  const detail = operator.getOperatorIssue;
+  vi.spyOn(operator, "operatorIssues").mockImplementation(async (...args) => {
+    const page = await list(...args);
+    return {
+      ...page,
+      items: page.items.map((row) => (row.id === 41 ? { ...row, dot } : row)),
+    };
+  });
+  vi.spyOn(operator, "getOperatorIssue").mockImplementation(
+    async (...args) => ({
+      ...(await detail(...args)),
+      dot,
+    }),
+  );
+  fireEvent.click(button("Refresh issues"));
+  const status = await screen.findByText("Dot · Unavailable");
+  const row = within(status.closest<HTMLElement>('[role="row"]')!);
+  expect(row.queryByRole("button", { name: "Assign to Dot" })).toBeNull();
+  await userEvent.click(row.getByRole("link", { name: /^intexuraos#41 ·/ }));
+  await screen.findByLabelText("Selected occurrence metadata");
+  await screen.findByText("Dot · Unavailable");
+  expect(screen.queryByRole("button", { name: "Assign to Dot" })).toBeNull();
+  expect(screen.queryByText("Instructions for Dot")).toBeNull();
+  state.enabled = false;
+  fireEvent.focus(window);
+  await waitFor(() =>
+    expect(screen.queryByText("Dot · Unavailable")).toBeNull(),
+  );
 });

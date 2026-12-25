@@ -118,8 +118,11 @@ Dot actions, instructions and status disappear from issue views on refresh.
    in the issue detail if you supplied them. Receipt, work and deployment remain
    unverified. Resolution is independent. A regression needs a fresh decision.
 
-If Gmail rejects a message, review the connection and confirm again only after
-correcting the problem. For an unknown result, check **Sent** in Gmail and
+**Email not sent** can mean that SentryBox stopped before sending or Gmail
+refused the message. Check the occurrence, instructions and Dot settings
+before confirming again. **Dot · Unavailable** means an earlier assignment
+still blocks another send but its details are private to a previous setup.
+For an unknown result, check **Sent** in Gmail and
 follow [recovery](examples/intexuraos-home-dev/runbooks/backup-and-recovery.md#recover-dot).
 A submitted message can still arrive after you switch Dot off.
 

@@ -105,6 +105,7 @@ class AssignmentTest(unittest.TestCase):
             with self.subTest(mapping=mapping), self.assertRaisesRegex(ValueError, "shop-prod.*owner"):
                 self.cli(*options)
             self.assertFalse(self.out.exists())
+        self.cfg["repositories"] = {REPO: ["shop-prod"], "team/other": {"all": ["shop-prod", None]}}
         self.response["instructions"] = None
         self.cli("--repo", "team/other")
         saved = json.loads((self.out / "assignment.json").read_text())

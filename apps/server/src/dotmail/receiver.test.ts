@@ -1,4 +1,6 @@
 import { afterEach, beforeEach, expect, it } from "vitest";
+import { issueValidator } from "../api/issue-validator.js";
+import { IssueRepository } from "../storage/issue-repository.js";
 import { fixture, machines, path } from "../../test/dotmail-routes.fixture.js";
 
 let f: ReturnType<typeof fixture>;
@@ -12,11 +14,18 @@ const skill = {
   authorization: "Bearer " + machines.skill,
 };
 const read = (url: string) => f.internal.inject({ url, headers: skill });
+function emailedId(index: number) {
+  const part = f.provider.sent[index]!.split(
+    "Content-Transfer-Encoding: base64\r\n\r\n",
+  )[1]!.split("\r\n--")[0]!;
+  const text = Buffer.from(part, "base64").toString();
+  return /^Assignment ID: (\S+)$/mu.exec(text)![1]!;
+}
 async function accepted() {
   f.provision();
   await f.active();
   expect((await f.assign()).json().outcome).toBe("accepted");
-  return path + "/assignments/" + f.decision().id;
+  return path + "/assignments/" + emailedId(0);
 }
 
 it("returns only the selected evidence on repeated private skill reads", async () => {
@@ -30,7 +39,7 @@ it("returns only the selected evidence on repeated private skill reads", async (
     expect(response.headers["cache-control"]).toBe("no-store");
     expect(response.json()).toEqual({
       v: 1,
-      id: f.decision().id,
+      id: emailedId(0),
       projectId: 1,
       project: "shop-api",
       issueId,
@@ -125,3 +134,33 @@ it.each([
     expect(response.body).not.toMatch(/Żółć|gmail|owner|binding/i);
   },
 );
+
+it("never redirects an old email after erasure and reuse of the client confirmation ID", async () => {
+  const oldUrl = await accepted();
+  const original = (await read(oldUrl)).json();
+  expect(original.issueId).toBe(f.facts.webhookId);
+  expect(new IssueRepository(f.database).delete(original.issueId)).toBe(true);
+  const replacement = f.facts.groups[1]!;
+  const eventId = replacement.events[0]!.id;
+  const decision = { ...f.decision(), eventId, instructions: "Replacement" };
+  const submit = () =>
+    f.post("/api/issues/" + replacement.id + "/dot", decision, f.owner, f.web, {
+      "if-match": issueValidator(f.database, replacement.id)!,
+    });
+  const result = (await submit()).json();
+  expect(result).toMatchObject({ id: decision.id, outcome: "accepted" });
+  expect((await submit()).json()).toEqual(result);
+  expect(f.provider.sent).toHaveLength(2);
+  expect((await read(oldUrl)).statusCode).toBe(404);
+  const id = emailedId(1);
+  expect(id).not.toBe(emailedId(0));
+  expect((await read(path + "/assignments/" + decision.id)).statusCode).toBe(
+    404,
+  );
+  expect((await read(path + "/assignments/" + id)).json()).toMatchObject({
+    id,
+    issueId: replacement.id,
+    eventId,
+    instructions: "Replacement",
+  });
+});

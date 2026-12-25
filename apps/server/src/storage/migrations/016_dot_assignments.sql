@@ -44,9 +44,15 @@ DROP TABLE agent_tasks;
 -- Like the archive, this record survives evidence expiry. Permanent issue
 -- deletion explicitly erases both histories in the issue write transaction.
 CREATE TABLE dot_assignments (
+  -- The client replay key can be reused after erasure. Only the server
+  -- chooses the independent reference carried in mail.
   id TEXT PRIMARY KEY COLLATE NOCASE CHECK (
     length(id) = 36 AND id GLOB '????????-????-4???-[89abAB]???-????????????'
     AND length(replace(id, '-', '')) = 32 AND id NOT GLOB '*[^0-9a-fA-F-]*'
+  ),
+  assignment_id TEXT NOT NULL UNIQUE COLLATE NOCASE CHECK (
+    length(assignment_id) = 36 AND assignment_id GLOB '????????-????-4???-[89abAB]???-????????????'
+    AND length(replace(assignment_id, '-', '')) = 32 AND assignment_id NOT GLOB '*[^0-9a-fA-F-]*'
   ),
   owner_key TEXT NOT NULL CHECK (length(owner_key) = 43),
   binding_version INTEGER NOT NULL CHECK (binding_version > 0),

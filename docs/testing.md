@@ -74,7 +74,8 @@ authorized.
    lost access and [damaged storage](../apps/server/src/dotmail/grants.test.ts).
    Connect, enter a valid recipient and save on the [settings screen](../apps/web/src/components/dotmail-settings.test.tsx).
    Expect no email. Verify account isolation and check logs for exposed
-   callback codes or provider details.
+   callback codes or provider details. Load 77- and 254-character addresses,
+   turn Dot Off and edit the address. Reject a 255-character address.
 2. In [All projects](../apps/web/src/routes/dot-flow.test.tsx), use similar
    issue titles and different releases. Cancel with No, Escape and Android
    Back. Expect zero sends. Confirm once with Polish instructions, then
@@ -86,6 +87,9 @@ authorized.
    Check a single authenticated read, repository mapping and exact evidence.
    Expire the original event, reuse the SDK ID and verify that the
    [receiver](../apps/server/src/dotmail/receiver.test.ts) refuses substitution.
+   Delete an accepted issue and reuse its client confirmation ID for a
+   different issue. Read both assignment IDs from the MIME messages. The
+   first must return `404` and the second must identify only the new issue.
    Test missing and ambiguous mappings separately.
 4. Race [confirmations](../apps/server/src/dotmail/assign.test.ts) and lose
    the response after acceptance. Expect at most one submission. Confirm
@@ -99,6 +103,10 @@ authorized.
    016, archived history, no active assignments, Dot Off and zero provider
    calls. Separately [restart with Dot enabled](../apps/server/src/runtime-shutdown.test.ts)
    and check that elapsed time cannot trigger a submission.
+6. Reopen schema 016 with a [fresh binding](../apps/server/src/dotmail/routes.test.ts).
+   Test both accepted and unknown decisions. With Dot enabled, check
+   **Dot · Unavailable** in both clients, no old ID or instructions and
+   no second submission. Turn Dot Off and verify the status disappears.
 
 ## Verify the user experience
 

@@ -50,7 +50,7 @@ export function registerAssignmentRead(
         const row = database
           .prepare<[string, string, number], Assignment>(
             `
-        SELECT a.id, a.project_id AS projectId,p.slug AS project,a.issue_id AS issueId,
+        SELECT a.assignment_id AS id, a.project_id AS projectId,p.slug AS project,a.issue_id AS issueId,
           a.environment,a.generation,a.event_row_id AS eventRowId,a.event_id AS eventId,a.instructions
         FROM dot_assignments a
         JOIN projects p ON p.id=a.project_id AND p.enabled=1
@@ -58,7 +58,7 @@ export function registerAssignmentRead(
           AND i.generation=a.generation AND i.status='unresolved'
         JOIN events e ON e.id=a.event_row_id AND e.event_id=a.event_id
           AND e.issue_id=a.issue_id AND e.project_id=a.project_id AND e.environment=a.environment
-        WHERE a.id=? AND a.owner_key=? AND a.recipient_version=? AND a.outcome='accepted'
+        WHERE a.assignment_id=? AND a.owner_key=? AND a.recipient_version=? AND a.outcome='accepted'
       `,
           )
           .get(id, binding.ownerKey, binding.recipientVersion);

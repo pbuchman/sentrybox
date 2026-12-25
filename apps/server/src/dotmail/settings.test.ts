@@ -169,3 +169,24 @@ it("invalidates a lost grant across preference changes and fails closed on missi
     saveSettings(f.config, connected.ownerKey, change(active.bindingVersion)),
   ).toThrow();
 });
+
+it.each([77, 254])(
+  "preserves a %i-character recipient through Off",
+  (length) => {
+    const { ownerKey, bindingVersion } = connect();
+    const recipient =
+      "a".repeat(length - "@dotmail.com".length) + "@dotmail.com";
+    const active = saveSettings(f.config, ownerKey, {
+      bindingVersion,
+      recipient,
+      enabled: true,
+    });
+    expect(active).toMatchObject({ recipient, enabled: true });
+    const off = saveSettings(f.config, ownerKey, {
+      bindingVersion: active.bindingVersion,
+      recipient,
+      enabled: false,
+    });
+    expect(off).toMatchObject({ recipient, enabled: false });
+  },
+);

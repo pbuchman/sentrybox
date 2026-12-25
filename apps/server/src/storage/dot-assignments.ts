@@ -2,6 +2,7 @@ import type { ErrorHubDatabase } from "./database.js";
 
 export interface DotDecision {
   id: string;
+  assignmentId: string;
   ownerKey: string;
   bindingVersion: number;
   recipientVersion: number;
@@ -27,10 +28,10 @@ export function reserveDecision(
         .prepare(
           `
       INSERT INTO dot_assignments (
-        id, owner_key, binding_version, recipient_version, project_id, environment,
+        id, assignment_id, owner_key, binding_version, recipient_version, project_id, environment,
         issue_id, generation, event_row_id, event_id, instructions, created_at
       )
-      SELECT @id, @ownerKey, @bindingVersion, @recipientVersion, e.project_id, e.environment,
+      SELECT @id, @assignmentId, @ownerKey, @bindingVersion, @recipientVersion, e.project_id, e.environment,
         i.id, i.generation, e.id, e.event_id, @instructions, @createdAt
       FROM events e
       JOIN issues i ON i.id=e.issue_id AND i.project_id=e.project_id
@@ -64,17 +65,16 @@ export function reserveDecision(
 export function finishDecision(
   db: ErrorHubDatabase,
   {
-    id,
+    assignmentId,
     issueId,
     generation,
-  }: Pick<DotDecision, "id" | "issueId" | "generation">,
+  }: Pick<DotDecision, "assignmentId" | "issueId" | "generation">,
   outcome: "accepted" | "rejected" | "unknown",
   sentAt: string | null,
 ): void {
-  // Deletion frees the UUID while Gmail may still be answering. Only the
-  // originating issue generation can receive that outstanding result.
+  // An outstanding reply belongs only to its original mail and issue generation.
   db.prepare(
     `UPDATE dot_assignments SET outcome=?, sent_at=?
-    WHERE id=? AND issue_id=? AND generation=? AND outcome='unknown'`,
-  ).run(outcome, sentAt, id, issueId, generation);
+    WHERE assignment_id=? AND issue_id=? AND generation=? AND outcome='unknown'`,
+  ).run(outcome, sentAt, assignmentId, issueId, generation);
 }

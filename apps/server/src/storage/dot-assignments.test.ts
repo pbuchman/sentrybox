@@ -11,6 +11,7 @@ import {
 } from "./dot-assignments.js";
 
 const input: DotDecision = {
+  assignmentId: "10000000-0000-4000-8000-000000000001",
   id: "00000000-0000-4000-8000-000000000001",
   ownerKey: "a".repeat(43),
   bindingVersion: 1,
@@ -24,7 +25,11 @@ const input: DotDecision = {
   instructions: null,
   createdAt: "2026-12-25T10:00:00.000Z",
 };
-const next = { ...input, id: "00000000-0000-4000-8000-000000000002" };
+const next = {
+  ...input,
+  assignmentId: "10000000-0000-4000-8000-000000000002",
+  id: "00000000-0000-4000-8000-000000000002",
+};
 const later = "2026-12-25T10:01:00.000Z";
 const directory = new URL("./migrations/", import.meta.url);
 const databases: ErrorHubDatabase[] = [];
@@ -129,13 +134,17 @@ it("archives every legacy record, including orphaned task history, without impor
   expect(db.pragma("integrity_check", { simple: true })).toBe("ok");
 });
 
-it("deduplicates across devices without scheduling work and compares the entire decision except time", () => {
+it("deduplicates across devices without scheduling work and compares the client decision independently of server time and mail ID", () => {
   const web = upgrade();
   const phone = connect();
   expect(reserveDecision(web, input)).toBe("new");
-  expect(reserveDecision(phone, { ...input, createdAt: later })).toBe(
-    "duplicate",
-  );
+  expect(
+    reserveDecision(phone, {
+      ...input,
+      assignmentId: next.assignmentId,
+      createdAt: later,
+    }),
+  ).toBe("duplicate");
   expect(reserveDecision(phone, next)).toBe("conflict");
   for (const changed of [
     { ownerKey: "b".repeat(43) },
@@ -168,7 +177,11 @@ it("keeps an uncertain result locked and permits a fresh decision for a new gene
 it("finalizes only the original issue and generation of a decision", () => {
   const db = upgrade();
   expect(reserveDecision(db, input)).toBe("new");
-  for (const mismatch of [{ issueId: 2 }, { generation: 2 }]) {
+  for (const mismatch of [
+    { assignmentId: next.assignmentId },
+    { issueId: 2 },
+    { generation: 2 },
+  ]) {
     finishDecision(db, { ...input, ...mismatch }, "accepted", later);
     expect(
       db.prepare("SELECT outcome,sent_at FROM dot_assignments").get(),
@@ -185,6 +198,9 @@ it("requires a fresh UUID after rejection and never overwrites acceptance", () =
   reserveDecision(db, input);
   finishDecision(db, input, "rejected", null);
   expect(reserveDecision(db, input)).toBe("duplicate");
+  expect(
+    reserveDecision(db, { ...next, assignmentId: input.assignmentId }),
+  ).toBe("conflict");
   expect(reserveDecision(db, next)).toBe("new");
   finishDecision(db, next, "accepted", later);
   finishDecision(db, next, "rejected", null);

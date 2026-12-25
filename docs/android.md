@@ -74,8 +74,11 @@ Mark untested cases explicitly. Check the following behavior where relevant.
   Cancel consent, return as the same account, then switch accounts. Check
   that addresses and approval cannot carry over. Verify an assignment from
   All projects, keyboard and rotation behavior, cancellation, an uncertain
-  response, and restart without resubmission. Switch Dot Off from the web
-  and check that the phone hides the action, status and instructions on refresh.
+  response, and restart without resubmission. During address changes, check
+  that the keyboard and sticky header leave the input visible. A restored
+  block must show **Dot · Unavailable** without an action or instructions.
+  Switch Dot Off from the web and check that the phone hides the action,
+  status and instructions on refresh.
 - On an opted-in phone with an authorized synthetic project and environment,
   observe one alert on creation, none for a repeat, none for manual reopen
   and one for a regression after resolution. Include a closed-app check

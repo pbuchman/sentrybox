@@ -11,13 +11,14 @@ export interface Connection {
   enabled: boolean;
   lastSentAt: string | null;
 }
-export interface DotSummary {
+interface Decision {
   id: string;
   status: "assigned" | "unknown";
 }
-export interface DotDetail extends DotSummary {
-  instructions: string | null;
-}
+type Unavailable = { status: "unavailable"; instructions?: never };
+export type DotSummary = Decision | Unavailable;
+export type DotDetail =
+  (Decision & { instructions: string | null }) | Unavailable;
 export interface AssignInput {
   id: string;
   projectId: number;
@@ -44,7 +45,7 @@ const address =
 export function validRecipient(value: unknown): value is string {
   return (
     text(value) &&
-    value.length <= 76 &&
+    value.length <= 254 &&
     /^(?!\.)(?!.*\.\.)[a-zA-Z0-9_'+.-]*[a-zA-Z0-9_+-]@dotmail\.com$/u.test(
       value,
     )

@@ -1,3 +1,5 @@
+import { chmodSync, renameSync } from "node:fs";
+import { dirname, join } from "node:path";
 import { format } from "node:util";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { fixture, machines, path } from "../../test/dotmail-routes.fixture.js";
@@ -219,8 +221,6 @@ it("applies delayed Gmail refusal to the same grant across settings changes, nev
 });
 
 it("reports failed grant removal without exposing storage details and retries it on recovery", async () => {
-  const { chmodSync } = await import("node:fs");
-  const { join, dirname } = await import("node:path");
   const key = join(dirname(f.config.sessionPath), "dotmail.key");
   f.provision();
   await f.active();
@@ -477,3 +477,49 @@ it("distinguishes rejection and uncertain submission, and deletes both histories
   for (const table of ["dot_legacy_archive", "dot_assignments"])
     expect(f.database.prepare("SELECT * FROM " + table).all()).toEqual([]);
 });
+
+it.each(["accepted", "unknown"])(
+  "reports only unavailable for a restored %s decision under a fresh binding",
+  async (outcome) => {
+    f.provision();
+    await f.active();
+    if (outcome === "unknown")
+      f.provider.submit = async () => Response.json({}, { status: 503 });
+    expect((await f.assign()).json().outcome).toBe(outcome);
+
+    // Retain the event database, but start with no Gmail files, as after restore.
+    for (const name of ["dotmail.sqlite", "dotmail.key"]) {
+      const file = join(dirname(f.config.sessionPath), name);
+      renameSync(file, file + ".old");
+    }
+    f.provision();
+    await f.active();
+    f.advance(1000);
+    const list = "/api/operator/issues?scope=all&issueId=" + f.facts.webhookId;
+    const dashboard = "/api/operator/dashboard?scope=all";
+    const detail = f.issue + "?view=operator";
+    const unavailable = { status: "unavailable" };
+    expect((await f.get(f.owner, list)).json().items[0].dot).toEqual(
+      unavailable,
+    );
+    expect((await f.get(f.owner, dashboard)).json().frequent).toEqual(
+      expect.arrayContaining([
+        expect.objectContaining({ id: f.facts.webhookId, dot: unavailable }),
+      ]),
+    );
+    expect((await f.get(f.owner, detail)).json().dot).toEqual(unavailable);
+    expect((await f.get()).json().lastSentAt).toBeNull();
+    expect(
+      (
+        await f.assign({
+          ...f.decision(),
+          id: "00000000-0000-4000-8000-000000000001",
+        })
+      ).statusCode,
+    ).toBe(409);
+    expect(f.provider.sent).toHaveLength(1);
+    await f.post("settings", f.settings(false));
+    for (const url of [list, detail, dashboard])
+      expect((await f.get(f.owner, url)).body).not.toMatch(/"dot"|Żółć/);
+  },
+);
