@@ -49,6 +49,7 @@ async function classifyEmpty(
     : "filtered";
 }
 
+type PagePosition = Pick<ReturnPoint, "asOf" | "depth">;
 type Operation = "initial" | "more" | "refresh";
 type Failure = Operation | "restart";
 export type Queue = ReturnType<typeof useIssuePage>;
@@ -80,7 +81,7 @@ export function useIssuePage(
   const load = useCallback(
     async (
       operation: Operation,
-      point?: ReturnPoint,
+      point?: PagePosition,
       poll?: { page: IssuePage; observe: ObserveArchive },
     ): Promise<Snapshot | null> => {
       const previous = current.current;
@@ -257,7 +258,10 @@ export function useIssuePage(
     [api, beginArchiveRead, key, load, onRefresh, publish],
   );
 
-  const refresh = useCallback(() => load("refresh"), [load]);
+  const refresh = useCallback(
+    (position?: PagePosition) => load("refresh", position),
+    [load],
+  );
   const loadMore = useCallback(() => load("more"), [load]);
   const restart = useCallback(async () => {
     const snapshot = await load("initial");

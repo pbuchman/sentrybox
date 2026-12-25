@@ -160,6 +160,9 @@ it("assigns the clicked occurrence in All projects once and preserves filters", 
   await act(async () => pending.resolve());
   await screen.findByText("Dot · Assigned");
   expect(location.search).toBe("?" + query.toString());
+  expect(document.activeElement).toBe(
+    screen.getByRole("link", { name: /^intexuraos#41 ·/ }),
+  );
 });
 
 it("closes on No and Escape, clears the draft and restores focus", async () => {
@@ -219,6 +222,9 @@ it.each(["Inspect this", ""])(
       );
     await user.click(button("Yes"));
     await screen.findByText("Dot · Assigned");
+    expect(document.activeElement).toBe(
+      screen.getByRole("heading", { level: 1 }),
+    );
     expect(calls[0]?.body).toMatchObject({
       eventId: "fixture-41-1",
       instructions: instructions || null,

@@ -1172,6 +1172,84 @@ describe("bounded queue", () => {
     );
     return { api, page, rows };
   }
+  it("keeps the Back restoration pinned while page two and Dot status are delayed", async () => {
+    const { api, page, rows } = await synthetic();
+    const point = {
+      id: 1100,
+      index: 100,
+      depth: 101,
+      offset: 60,
+      asOf: page.asOf,
+    };
+    history.replaceState({ queue: point }, "");
+    const status = Promise.withResolvers<void>();
+    const second = Promise.withResolvers<void>();
+    const signal = new AbortController().signal;
+    const client = api.dotmail!;
+    const initial = await client.status(signal);
+    await client.connect(initial!.bindingVersion);
+    const connected = await client.status(signal);
+    await client.update(connected!.bindingVersion, {
+      recipient: "demo@dotmail.com",
+      enabled: true,
+    });
+    const operatorIssues = vi.fn(
+      async (query: URLSearchParams, request: AbortSignal) => {
+        if (!query.has("cursor"))
+          return { ...page, items: rows.slice(0, 100), nextCursor: "second" };
+        await second.promise;
+        request.throwIfAborted();
+        return {
+          ...page,
+          items: rows.slice(100),
+          nextCursor: null,
+          facets: null,
+        };
+      },
+    );
+    render(
+      <App
+        api={{
+          ...api,
+          operatorIssues,
+          dotmail: {
+            ...client,
+            async status(request) {
+              await status.promise;
+              return client.status(request);
+            },
+          },
+        }}
+        logout={async () => {}}
+      />,
+    );
+    await waitFor(() => expect(operatorIssues).toHaveBeenCalledTimes(2));
+    await act(async () => status.resolve());
+    expect(operatorIssues.mock.calls[1]![1].aborted).toBe(false);
+    await act(async () => second.resolve());
+    await screen.findByRole("columnheader", { name: "Dot" });
+    expect(document.activeElement).toBe(
+      screen.getByRole("link", { name: /Item 100/ }),
+    );
+    const pinnedPages = [
+      [null, page.asOf],
+      ["second", page.asOf],
+    ];
+    const requests = () =>
+      operatorIssues.mock.calls.map(([query]) => [
+        query.get("cursor"),
+        query.get("asOf"),
+      ]);
+    expect(requests()).toEqual(pinnedPages);
+    fireEvent.focus(window);
+    await waitFor(() =>
+      expect(requests()).toEqual([...pinnedPages, ...pinnedPages]),
+    );
+    expect(document.activeElement).toBe(
+      screen.getByRole("link", { name: /Item 100/ }),
+    );
+    history.replaceState({}, "");
+  });
   it("uses server time and generation for state and explains counts beyond the chart", async () => {
     const { api, page, rows } = await synthetic();
     const ages = [-1, 0, 86399999, 86400000, 5, 5, 5];

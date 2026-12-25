@@ -1,6 +1,12 @@
 import { DotmailSettings } from "./dotmail-settings.js";
 import { useDotmail } from "./dotmail-context.js";
-import { useContext, useLayoutEffect, useRef, useState } from "react";
+import {
+  useContext,
+  useEffectEvent,
+  useLayoutEffect,
+  useRef,
+  useState,
+} from "react";
 import { usePreferences } from "../preferences.js";
 import { AccountContext } from "./account-menu.js";
 import { Icon } from "./icons.js";
@@ -25,7 +31,10 @@ export function AccountSettings({
   const mail = useDotmail();
   const [active, setActive] = useState(section);
   const panel = useRef<HTMLDialogElement>(null);
+  const checkAccess = useEffectEvent(() => mail?.refresh());
   useLayoutEffect(() => {
+    // A failed initial check hides the Dot tab, so opening it cannot be the only retry.
+    checkAccess();
     const dialog = panel.current!;
     if (typeof dialog.showModal === "function") dialog.showModal();
     else dialog.open = true;

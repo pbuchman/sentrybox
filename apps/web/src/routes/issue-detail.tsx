@@ -138,10 +138,11 @@ export function IssueDetail(props: IssueDetailProps) {
     },
     [headingRef],
   );
-  const reload = useCallback((automatic = false) => {
+  const reload = useCallback((reason?: ReloadReason) => {
     restoreDetailFocus.current =
+      reason === "assigned" ||
       !!document.activeElement?.closest("main.detail-page");
-    setAttempted(automatic);
+    setAttempted(reason === "changed");
     setError(null);
     setState(null);
     setRetry((n) => n + 1);
@@ -268,6 +269,8 @@ export function IssueDetail(props: IssueDetailProps) {
   );
 }
 
+type ReloadReason = "changed" | "assigned";
+
 interface VerifiedProps extends IssueDetailProps {
   readonly deleteVersion: string | null;
   readonly setDeleteVersion: (version: string | null) => void;
@@ -277,7 +280,7 @@ interface VerifiedProps extends IssueDetailProps {
   readonly params: URLSearchParams;
   readonly scope: ReturnType<typeof withAvailability>;
   readonly attempted: boolean;
-  readonly reload: (automatic?: boolean) => void;
+  readonly reload: (reason?: ReloadReason) => void;
 }
 
 function VerifiedIssue({
@@ -310,7 +313,7 @@ function VerifiedIssue({
     requestedEventId ?? null,
   );
   useLayoutEffect(() => {
-    if (occurrence.problem === "changed" && !attempted) reload(true);
+    if (occurrence.problem === "changed" && !attempted) reload("changed");
   }, [attempted, occurrence.problem, reload]);
   const selected = scope.items?.find(
     (p) =>
@@ -731,7 +734,7 @@ function VerifiedIssue({
                 if (!signal.aborted && !current) projectNavigation.onRetry();
                 return current;
               }}
-              onChange={() => reload()}
+              onChange={() => reload("assigned")}
             />
             <div className="detail-totals">
               <button

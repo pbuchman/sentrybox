@@ -405,7 +405,11 @@ export function IssueList({
     },
     [refresh, invalidateCounts],
   );
-  useDotRefresh(() => void refreshResults("after-write"));
+  useDotRefresh(() => {
+    // Back can still be reconstructing a multi-page window. Only re-read
+    // displayed rows, keeping the same time and depth.
+    if (state && !queue.busy) void refresh(state);
+  });
   useEffect(() => {
     if (seenAbandonedDrains.current === batchGate.abandonedDrains) return;
     seenAbandonedDrains.current = batchGate.abandonedDrains;
@@ -1114,7 +1118,10 @@ export function IssueList({
                             canAssignDot(
                               context,
                               issue.project,
-                              !editing && !queryProblem && !interactionDisabled,
+                              !editing &&
+                                !queryProblem &&
+                                !interactionDisabled &&
+                                !loadingMore,
                               preview,
                             )
                               ? {
@@ -1139,7 +1146,12 @@ export function IssueList({
                               projectNavigation.onRetry();
                             return current;
                           }}
-                          onChange={() => void refreshResults("after-write")}
+                          onChange={() => {
+                            const point = anchorFor(issue.id);
+                            if (point)
+                              pendingPoint.current = { point, focus: true };
+                            void refresh(state);
+                          }}
                         />
                       )
                     }

@@ -180,3 +180,45 @@ it("drops a pre-focus settings read that arrives after access was removed", asyn
   expect(screen.queryByRole("switch")).toBeNull();
   expect(screen.queryByRole("columnheader", { name: "Dot" })).toBeNull();
 });
+
+it.each([true, false])(
+  "rechecks a failed initial read when opening Settings (owner %s)",
+  async (authorized) => {
+    const user = userEvent.setup();
+    const fetcher = vi
+      .fn<typeof fetch>()
+      .mockRejectedValueOnce(new Error("offline"))
+      .mockImplementation(async () =>
+        Response.json(authorized ? owner : { available: false }),
+      );
+    const api = {
+      ...createFixtureApi(),
+      dotmail: createApiClient(fetcher, "google").dotmail!,
+    };
+    history.replaceState(null, "", "/?scope=all");
+    render(
+      <App
+        api={api}
+        viewer={{ email: owner.sender, name: null, picture: null }}
+        logout={async () => {}}
+      />,
+    );
+    await screen.findByRole("link", { name: /^intexuraos#41 ·/ });
+    expect(fetcher).toHaveBeenCalledOnce();
+    await user.click(button("Account menu"));
+    await user.click(button("Settings"));
+    await waitFor(() => expect(fetcher).toHaveBeenCalledTimes(2));
+    if (authorized) {
+      await user.click(
+        await screen.findByRole("button", { name: "Dot integration" }),
+      );
+      await screen.findByText("Gmail connected");
+      expect(screen.getByText(owner.recipient)).toBeTruthy();
+    } else {
+      expect(
+        screen.queryByRole("button", { name: "Dot integration" }),
+      ).toBeNull();
+      expect(screen.queryByRole("columnheader", { name: "Dot" })).toBeNull();
+    }
+  },
+);
