@@ -1,3 +1,4 @@
+import { Action } from "../design-system/controls.js";
 import { useLayoutEffect, useRef, useState } from "react";
 import type { ProjectEntry } from "../api/project-contract.js";
 import type { Scope } from "../project-scope.js";
@@ -62,16 +63,15 @@ export function Drawer({
       onClose={close}
       footer={
         multiple && (
-          <button
-            type="button"
-            className="sb-apply-projects"
+          <Action
+            intent="apply-filters"
             aria-label="Apply projects"
             disabled={!valid}
             onClick={() => valid && picker.place(draft)}
           >
             Apply ({multiple.length}{" "}
             {multiple.length === 1 ? "project" : "projects"})
-          </button>
+          </Action>
         )
       }
     >
@@ -105,14 +105,9 @@ export function Drawer({
           setMultiple={setMultiple}
           missing={missing}
         />
-        <button
-          type="button"
-          className="sb-quiet sb-picker-refresh"
-          disabled={refreshDisabled}
-          onClick={reload}
-        >
+        <Action intent="refresh" disabled={refreshDisabled} onClick={reload}>
           Refresh projects and views
-        </button>
+        </Action>
       </section>
     </Sheet>
   );

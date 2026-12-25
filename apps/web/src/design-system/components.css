@@ -3,9 +3,9 @@
   align-items: center;
   vertical-align: middle;
   max-width: 100%;
-  padding: 2px 7px;
+  padding: var(--sys-space-optical) var(--sys-space-2);
   border-radius: var(--sys-shape-xs);
-  font: 650 var(--sys-size-label-small)/1.45 var(--sys-font-interface);
+  font: var(--type-badge);
   overflow-wrap: anywhere;
   letter-spacing: 0;
   background: var(--sys-color-surface-container-high);
@@ -21,7 +21,7 @@
   flex: none;
   width: 6px;
   height: 6px;
-  margin-inline-end: 5px;
+  margin-inline-end: var(--space-title-description);
   border-radius: 50%;
   background: currentColor;
 }
@@ -66,12 +66,12 @@ button:is(.ds-button, .ds-chip, .ds-icon-button) {
   display: inline-flex;
   justify-content: center;
   align-items: center;
-  gap: var(--sys-space-2);
-  min-height: 40px;
-  min-width: 40px;
-  padding: 8px 20px;
+  gap: var(--space-icon-label);
+  min-height: var(--sys-control-regular);
+  min-width: var(--sys-control-regular);
+  padding: var(--sys-space-2) var(--sys-space-5);
   cursor: pointer;
-  font: 600 var(--sys-size-label-large)/1.35 var(--sys-font-interface);
+  font: var(--type-action);
   letter-spacing: 0;
   border: 1px solid transparent;
   border-radius: var(--action-shape);
@@ -92,7 +92,7 @@ button.ds-chip {
   --action-label: var(--sys-color-primary);
 }
 button.ds-icon-button {
-  padding: 8px;
+  padding: var(--sys-space-2);
 }
 button.ds-chip,
 button.ds-button[data-variant="outlined"] {
@@ -101,8 +101,8 @@ button.ds-button[data-variant="outlined"] {
 button.ds-chip {
   --action-shape: var(--sys-shape-sm);
   --action-label: var(--sys-color-on-surface-variant);
-  min-height: 32px;
-  padding: 5px 12px;
+  min-height: var(--sys-control-compact);
+  padding: var(--sys-space-1) var(--sys-space-3);
 }
 button.ds-chip[aria-pressed="true"],
 button.ds-button[data-variant="tonal"] {

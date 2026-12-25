@@ -1,90 +1,145 @@
 # SentryBox design system
 
-[Project map](README.md) · [Baseline audit](design-audit.md) · [Review the Issues pilot](testing.md#review-the-issues-pilot)
+[Project map](README.md) · [Interface workflow](development.md#changing-the-interface) · [UI checks](testing.md#verify-the-user-experience)
 
-Operators compare application failures under time pressure. Keep the project,
-environment, error and selected occurrence readable together. Use a compact
-table for comparison on a desktop and a list with reachable actions on a phone.
-[D16](decisions.md#d16--share-material-3-across-both-clients) defines the
-migration order and the two visual reviews.
+Operators need to identify the project, environment, issue and exact occurrence
+before taking an action. Keep that identity visible through filtering,
+navigation, refresh, confirmation and recovery. Use the same language and
+interaction model in the web console and the React UI embedded in Android.
+Preserve the desktop comparison table and phone controls reachable by thumb.
 
-## What uses this standard
+## How to make a change
 
-Apply these rules to new work. The first migration covers Issues, filters,
-detail, stack frames and actions. Shared tokens and icons can also affect
-other surfaces. A shared accent alone does not establish that a screen has
-passed review. The [legacy register](../scripts/design/legacy.txt) tracks
-literal declarations still awaiting migration. The audit lists behavior
-and rendering that need separate checks.
+Start at the **screen** and work down this table. At the first gap, fix
+the shared layer that owns it. A feature supplies data, copy and behavior.
+Its visual decisions already belong to shared components.
 
-Start the [synthetic console](../README.md#try-the-console-locally) and open
-`/test/design-system/` on the same origin. Inspect the examples in both
-themes, including focus, pressed, disabled, busy, error and empty states
-where applicable. This catalog is a development entry only.
+| Decision | Source of truth | Required outcome |
+| --- | --- | --- |
+| Which view am I editing? | [Screen inventory](design-system/screens.md) | Match client, entry, owner component, composition, return path and scenario. Preserve existing behavior when editing. |
+| Which layout do I use? | [Template decision table](design-system/templates.md#decision-table) | Pick exactly one root for a new view. Place content in the named slots in order. |
+| How does the task work? | [Interaction patterns](design-system/patterns.md) | Choose immediate or staged changes, state transitions, focus, cancellation and feedback. |
+| Which control do I render? | [Components](design-system/components.md) | Pass the documented intent and accessible name. Use the same action and label on both clients. |
+| Where do color, typography and spacing come from? | [Foundations](#foundations) and [token reference](design-system/tokens.md) | Use the component defaults. Only the shared implementation assigns visual roles. |
+
+For a new screen, follow [the new view procedure](design-system/workflow.md#add-a-view).
+For an edit, follow [the existing view procedure](design-system/workflow.md#change-a-view).
+For a missing choice, follow [the component procedure](design-system/workflow.md#extend-the-system)
+before writing feature JSX. Do not copy the CSS of an older screen.
+Use [the acceptance checklist](design-system/workflow.md#finish-the-change) for every path.
+
+For another application, start with the [portable migration skill](../skills/adopt-material-3/SKILL.md).
+Use this guide as the implementation reference for SentryBox.
+
+Run `pnpm dev:web:fixtures` and open `/test/design-system/` on the printed
+origin. Switch theme and select each example under **Screen template**.
+The [working examples](../apps/web/src/design-system/template-examples.tsx)
+are executable compositions. Keep the catalog and synthetic records out of
+production entry points.
 
 ## Foundations
 
-Use [Material 3](https://m3.material.io/) with a fixed brand palette. Follow
-the [reference, system and component token model](https://material-web.dev/theming/material-theming/).
-Edit [tokens.css](../apps/web/src/design-system/tokens.css) for raw values.
-Components use system roles or local aliases for those roles. A screen can
-arrange controls but must not redefine their colors, type sizes or shape.
+SentryBox applies [Material 3](https://m3.material.io/) using a fixed palette
+and [design tokens](https://m3.material.io/foundations/design-tokens/overview).
+The following numbers and decisions are product choices. They apply equally
+to both clients. Edit raw values only in [tokens.css](../apps/web/src/design-system/tokens.css).
+Run `pnpm design:sync` after a change. It regenerates the token reference,
+public sign-in variables, favicon, README mark and both native resource
+files for the [Android recovery screen](design-system/screens.md#android).
+Review all six outputs. The recovery screen cannot load web fonts. It uses
+the system sans-serif fallback with scaled native body text and the same
+surface, foreground and screen inset roles as the embedded client.
 
-| Decision | Application |
-| --- | --- |
-| [Color](https://m3.material.io/styles/color/roles) | Base teal `#0D6E61`. Pair backgrounds with matching on-colors. Use surfaces for content, container tones for emphasis, outline for control boundaries and outline-variant for decorative separation. Keep the desktop rail dark in both themes. |
-| [Typography](https://m3.material.io/styles/typography/overview) | Use Inter for interface text, JetBrains Mono for identifiers and diagnostics. Choose a role from the rem scale. Use title-medium for an issue card, body-medium for prose and label-medium for supporting text. The 13 px body-compact role preserves desktop data density. Allow text enlargement. |
-| [Shape](https://m3.material.io/styles/shape/overview) and space | Use 4 px steps. Use none for flush edges, xs (4) for metadata, sm (8) for chips, md (12) or lg (16) for panels, xl (28) for sheet tops and full for pill controls. A 50% circle and square corners are geometry exceptions. |
-| [Elevation](https://m3.material.io/styles/elevation/overview) | Use flat surfaces for rows, 1–2 for raised and floating controls, 3 for menus and dialogs. Reserve 4–5 for an overlapping transient surface that needs more separation. |
-| [Motion](https://m3.material.io/styles/motion/overview) | Use fast for a control state, standard for a surface transition, and standard easing. Honor reduced motion. A delay, gesture or animation must never submit a change. |
-| [Material Symbols Rounded](https://developers.google.com/fonts/docs/material_symbols) | Use the [local SVG subset](../apps/web/src/design-system/symbols.tsx). Name icon-only controls. Hide decorative icons from assistive technology. Keep the product mark and provider branding distinct. |
+### Color
 
-## Components and states
+Use [paired roles](https://m3.material.io/styles/color/roles). The primary
+teal is `#0D6E61` in light mode and `#85D6C6` in dark. Honor System, Light
+and Dark. Let `color-scheme` and `light-dark()` resolve roles. Never branch
+on theme in a feature to pick a different paint.
 
-Use [controls](../apps/web/src/design-system/controls.tsx) for actions and badges.
-Use [patterns](../apps/web/src/design-system/patterns.tsx) for fields, selection,
-navigation and feedback. Keep native controls and document semantics where they work.
-The [examples](../apps/web/src/design-system/examples.tsx) show how to compose them.
-Never import catalog examples from application entry points.
+| Context | Background | Foreground |
+| --- | --- | --- |
+| Screen, article and ordinary row | surface | on-surface for content, on-surface-variant for supporting text |
+| Group of settings or fields | surface-container-low | on-surface |
+| Dialog or menu | surface-container-high | on-surface |
+| Selected control | primary-container | on-primary-container |
+| Main action | primary | on-primary |
+| Error, warning, success, info or dev | corresponding container | matching on-container |
+| Destructive confirmation or fatal level | error | on-error |
+| Desktop rail and inverse message | inverse-surface | inverse-on-surface, inverse-primary for actions |
 
-- Give the primary action a filled button. Use tonal or outlined for secondary
-  actions and text for low emphasis. Reserve danger for destructive intent.
-  A chip toggles a filter. Use radio controls for exclusive choices and
-  checkboxes for sets. A switch changes a preference.
-- Keep tabs and status controls readable when text grows. A small visual
-  icon can sit inside a larger target. Separate row activation from Dot,
-  selection, copy and preview controls. Keep the full project name accessible.
-- Use a sheet for phone filters and a dialog for confirmation. Give each
-  overlay an accessible title, move focus into it and return focus to the
-  trigger on dismissal. Preserve the existing request-aware mobile sheet
-  when pending actions must remain mounted. Escape and Back dismiss without
-  submitting. Keep the exact occurrence selected on refresh.
-- Expose hover, pressed, selected, focused, busy and disabled states where
-  relevant. Distinguish loading, an empty result, expired evidence, a failed
-  read and stale data. Show the last successful refresh time if known.
-  Confirm irreversible actions explicitly. Use a snackbar for transient
-  feedback only. Never offer to undo email.
+Use outline for interactive boundaries, outline-variant for separators
+and primary for keyboard focus. A label or symbol must convey meaning
+independently of color. Use the [badge mapping](design-system/components.md#meaning-and-status)
+for API values. Never infer environment from project names.
 
-| Meaning | Visual treatment |
-| --- | --- |
-| Warning, Error, Fatal | Amber, red container and solid red respectively. Include the level in text or an accessible label with distinct glyphs. |
-| New, Open, Resolved, Regressed, Hidden | Information, primary, success, warning and neutral roles. Never conflate local hiding with resolution. |
-| Production, Staging, Development, Unknown | Production, information, dev and neutral tones. Preserve the actual environment name. Never infer it from a project suffix. |
-| Dot | Label accepted, unavailable and unknown outcomes explicitly. Keep the assigned mark distinct from issue resolution. Preserve [delivery semantics](product.md#confirm-one-issue). |
-| Service and freshness | Pair a health indicator with a text summary. Show failures and stale snapshots explicitly. Application errors and service availability are independent. |
+### Typography
 
-## Acceptance
+Use the following [type roles](https://m3.material.io/styles/typography/applying-type).
+The size, line height and tracking below are CSS pixel equivalents at the
+default 16 px root. Font size and line height use rem. Allow text enlargement.
+The shared template supplies heading tracking. Body and controls have normal
+tracking. Inter renders interface text and JetBrains Mono renders code.
+Both are local. Preserve the system fallback when fonts are unavailable.
 
-Use the [test matrix](testing.md#review-the-issues-pilot) in both themes.
-Require at least 4.5:1 for ordinary text and 3:1 for large text and essential
-control boundaries and indicators. Check [Android targets](https://developer.android.com/guide/topics/ui/accessibility/apps)
-at 48 × 48 dp or larger. Measure 48 × 48 CSS pixels in the mobile shell as an
-early check and verify the actual tap area on Android. Retain at least 90%
-of the complete desktop rows at each reference size. Preserve keyboard access,
-visible focus, zoom to 200% and the number of steps to primary operations.
+| Content | Role | Size / line height | Weight | Tracking |
+| --- | --- | --- | --- | --- |
+| One screen heading | `--type-screen-title` | 24 / 32 | 700 | −0.5 |
+| Group or section title | `--type-section-title` | 18 / 24 | 650 | −0.25 |
+| Card or setting title | `--type-card-title` | 16 / 22 | 650 | −0.2 |
+| Body, state explanation | `--type-body` | 14 / 20 | 400 | 0 |
+| Hint, timestamp, description | `--type-supporting` | 12 / 16 | 500 | 0 |
+| Action or chip | `--type-action` | 14 / 20 | 600 | 0 |
+| Compact status label | `--type-badge` | 11 / 16 | 650 | 0 |
+| Identifier, diagnostic code | `--type-code` | 13 / 20 | 400 | 0 |
 
-Block the pilot on any unresolved P0 or P1 in its [audited scope](design-audit.md#findings-and-retest-criteria).
-Require no serious or critical axe violations on tested flows, no unreviewed
-image changes and no new exceptions. At final review account for every
-screen and close all P0–P2 findings. Record the reason, affected surfaces
-and regression test for every intentional departure from Material.
+Dense tables, history selectors and stack frames retain the scale in the
+[screen inventory](design-system/screens.md). Preserve whole identifiers
+for copy and accessibility. Wrap long prose, constrain source text to its
+own scroll region and keep the page free of horizontal overflow.
+
+### Spacing, shape and depth
+
+| Relationship | Token | Default |
+| --- | --- | --- |
+| Title to description | `--space-title-description` | 4 px |
+| Icon to label, neighboring actions | `--space-icon-label` | 8 px |
+| Adjacent collection items | `--space-card-gap` | 12 px |
+| Inner panel, outer screen, form field gap | `--space-card-padding`, `--space-screen-padding`, `--space-fields` | 16 px each |
+| Header to content or status | `--space-section-gap` | 24 px |
+| Separate content groups | `--space-group-gap` | 32 px |
+
+Use the [shape scale](https://m3.material.io/styles/shape/overview) with
+flush edges for rows, xs for rectangular metadata, sm for chips, md for
+feedback and cards, lg for settings and forms, xl for dialogs and sheet
+tops, full for action pills. A round dot can use 50%. The 1 and 2 px
+optical steps are limited to hairlines, badge padding, optical alignment
+and visually hidden controls. Use the 4 px grid elsewhere. Keep ordinary
+content flat. Use elevation 2 for floating controls and 3 for menus and
+dialogs. Leave higher [elevations](https://m3.material.io/styles/elevation/overview)
+unused until a shared overlay needs a distinct level.
+
+### Input and motion
+
+Use 40 px regular actions and 32 px compact chips on pointer-driven screens.
+In the Android shell every target is at least 48 × 48 CSS pixels. Verify
+the [48 dp target](https://developer.android.com/guide/topics/ui/accessibility/apps)
+on the device separately. Respect safe areas. Provide hover only where
+supported, pressed feedback, keyboard focus with a separated outline, and a
+disabled state that blocks invocation. The motion roles are 100 ms for
+control feedback and 200 ms for a surface change. Continuous progress
+uses the shared progress and pulse roles. Honor reduced motion.
+Never depend on animation completion for a request or dismissal.
+
+### Boundaries
+
+Keep the [server sign-in page](../apps/server/src/auth/login.ts) independent
+of protected files. Its Google button follows the [provider branding rules](https://developers.google.com/identity/branding-guidelines).
+System dialogs, permission prompts, keyboards and the Android installer
+belong to the OS. The web cube and Android signal mark keep their distinct
+geometry and share the inverse palette. All other interface icons use the
+[local Material Symbols Rounded set](../apps/web/src/design-system/symbols.tsx).
+
+Compare [the starting audit](design-audit.md) with the current
+[rendered journeys](../scripts/ui/README.md). Use the [test matrix](testing.md#verify-the-user-experience).
+Visual acceptance follows [D16](decisions.md#d16--share-material-3-across-both-clients).

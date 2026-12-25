@@ -205,7 +205,7 @@ it("labels pinned open and frequency lists with their windows", async () => {
   expect(operatorIssues.mock.calls.at(-1)?.[0].get("asOf")).toBe(asOf);
   fireEvent.click(
     screen.getByRole("button", {
-      name: "Remove filter · Open issues, all time",
+      name: /^Remove filter · .+ · Open issues, all time$/u,
     }),
   );
   const cleared = replace.mock.calls.at(-1)?.[0];
@@ -276,10 +276,11 @@ it("distinguishes the transition window from retained events through the snapsho
       depth: 1,
       params: expect.stringContaining(encodeURIComponent(asOf)),
     }),
+    0,
   );
   fireEvent.click(
     screen.getByRole("button", {
-      name: "Remove filter · Open issues, all time",
+      name: /^Remove filter · .+ · Open issues, all time$/u,
     }),
   );
   expect(replace).toHaveBeenCalledWith({
@@ -448,6 +449,7 @@ it.each([
         openAction,
       },
       { kind: "issues", params: flags, depth: 1 },
+      0,
     );
   },
 );

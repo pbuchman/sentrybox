@@ -93,20 +93,20 @@ it("opens a separate sheet and keeps the view readable when editing is disabled"
 });
 it("confirms deletion across devices and preserves the operator library's conflict recovery", async () => {
   const { port } = await show();
-  const confirm = vi
-    .spyOn(window, "confirm")
-    .mockReturnValueOnce(false)
-    .mockReturnValueOnce(true);
   port.saveLibrary.mockRejectedValueOnce(
     new LibraryConflict({ ...original, revision: 2 }),
   );
   fireEvent.click(button("View options for Backend"));
-  fireEvent.click(button("Delete view"));
-  expect(confirm).toHaveBeenCalledWith(
-    "Remove saved view “Backend” from all devices?",
-  );
+  const trigger = button("Delete view");
+  trigger.focus();
+  fireEvent.click(trigger);
+  expect(screen.getByText("Remove this view from all devices?")).toBeTruthy();
+  expect(screen.getByText("“Backend”")).toBeTruthy();
+  fireEvent.click(button("Cancel"));
+  expect(document.activeElement).toBe(trigger);
   expect(port.saveLibrary).not.toHaveBeenCalled();
-  fireEvent.click(button("Delete view"));
+  fireEvent.click(trigger);
+  fireEvent.click(button("Confirm deletion"));
   await screen.findByText(/Changed on another device/);
   expect(port.saveLibrary.mock.calls[0]?.[0]).toEqual({
     ...original,
@@ -123,6 +123,7 @@ it("closes stale actions after a refresh changes a view under the same name", as
     views: [{ ...other, params: "project=A" }],
   });
   fireEvent.click(button("View options for Backend"));
+  fireEvent.click(button("Delete view"));
   fireEvent(window, new Event("focus"));
   await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
   expect(button(/^Backend Project A/)).toBeTruthy();
@@ -134,4 +135,45 @@ it("closes stale actions after a refresh changes a view under the same name", as
   fireEvent.click(button("Refresh views"));
   await screen.findByText("No saved views");
   expect(port.saveLibrary).not.toHaveBeenCalled();
+});
+it.each([
+  [first, other],
+  [other, first],
+])(
+  "returns focus to an adjacent view after deleting $name, then the empty heading",
+  async (removed, remaining) => {
+    const { port } = await show();
+    function remove(name: string) {
+      const options = button("View options for " + name);
+      options.focus();
+      fireEvent.click(options);
+      fireEvent.click(button("Delete view"));
+      fireEvent.click(button("Confirm deletion"));
+    }
+    remove(removed.name);
+    await waitFor(() =>
+      expect(document.activeElement).toBe(
+        button(new RegExp("^" + remaining.name)),
+      ),
+    );
+    remove(remaining.name);
+    const heading = await screen.findByRole("heading", {
+      name: "No saved views",
+    });
+    expect(document.activeElement).toBe(heading);
+    expect(port.saveLibrary).toHaveBeenCalledTimes(2);
+  },
+);
+it("preserves focus moved during a pending deletion", async () => {
+  const { port } = await show();
+  const pending = Promise.withResolvers<Library>();
+  port.saveLibrary.mockReturnValueOnce(pending.promise);
+  fireEvent.click(button("View options for Backend"));
+  fireEvent.click(button("Delete view"));
+  fireEvent.click(button("Confirm deletion"));
+  const options = button("View options for Across projects");
+  options.focus();
+  pending.resolve({ ...original, revision: 2, views: [first] });
+  await waitFor(() => expect(screen.queryByText(other.name)).toBeNull());
+  expect(document.activeElement).toBe(options);
 });

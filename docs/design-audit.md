@@ -6,6 +6,27 @@ This record describes revision `6a2e00cdd3f8f64926494d97850f585590256864`
 before migration. Keep these measurements fixed when evaluating later revisions.
 A finding here describes the baseline only.
 
+## Compare the same task
+
+These original full frames show synthetic records at the baseline revision.
+Use the README captures from the revision under review for comparison.
+Images in the right column follow the current checkout. Open the links
+at the migration commit to reconstruct that specific comparison.
+
+| Task and fixture | Original | README |
+| --- | --- | --- |
+| Web, all projects, light | [Issues before](images/before-m3/web-issues.png) | [Issues](images/web-issues.png) |
+| Web, IntexuraOS #41, dark | [Detail before](images/before-m3/web-detail.png) | [Detail](images/web-detail.png) |
+| Android, V21-list, light | [Issues before](images/before-m3/android-issues.png) | [Issues](images/android-issues.png) |
+| Android, V21-list #319, dark | [Detail before](images/before-m3/android-detail.png) | [Detail](images/android-detail.png) |
+
+Web frames are 1440 × 900. Android frames are full 780 × 1688 px
+emulator captures from the offline QA APK. The status clock and system
+indicators can differ. The app identity, project scope, issue, occurrence,
+visible records and controls are the review targets. The highlighted
+source line is fixture text. Follow the [capture procedure](testing.md#refresh-readme-screenshots)
+for a new revision. Never replace the baseline with a newer rendering.
+
 ## Evidence
 
 On 25 December 2026 the audit used a clean source archive, local synthetic

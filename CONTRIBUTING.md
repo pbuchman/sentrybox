@@ -31,7 +31,7 @@ and restart Vite after rotation. Use fixtures for writes.
 documentation and PR impact, formatting, lint, types, the application build, tests, production dependency
 licenses, pnpm advisories and committed secrets. It also runs
 [design, accessibility and visual checks](docs/testing.md#verify-the-user-experience)
-against synthetic Issues flows in Chromium. The dependency audit covers
+against synthetic client journeys and sign-in states in Chromium. The dependency audit covers
 the workspace packages. It does not assess the operating system in the image.
 
 [Dependabot merges](.github/workflows/dependabot-merge.yml) require a successful

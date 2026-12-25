@@ -1,3 +1,5 @@
+import { Action } from "../design-system/controls.js";
+import { ProgressIndicator } from "../design-system/patterns.js";
 import { SettingTitle } from "./settings-row.js";
 import { useEffect, useRef, useState } from "react";
 import type { MobileBridge, UpdateSnapshot } from "./transport.js";
@@ -141,19 +143,23 @@ export function usePreviewUpdates(native: Methods) {
       </div>
       {busy === "downloading" ? (
         <>
-          <progress value={progress} max={100} aria-label="Download progress" />
-          <button type="button" className="sb-quiet" onClick={cancel}>
+          <ProgressIndicator value={progress} label="Download progress" />
+          <Action intent="cancel" onClick={cancel}>
             Cancel download · {progress}%
-          </button>
+          </Action>
         </>
       ) : (
-        <button type="button" disabled={!!busy} onClick={() => void update()}>
+        <Action
+          intent="confirm"
+          disabled={!!busy}
+          onClick={() => void update()}
+        >
           {busy === "installing"
             ? "Opening installer…"
             : ready
               ? "Install"
               : "Download and install"}
-        </button>
+        </Action>
       )}
     </>
   );
@@ -163,13 +169,12 @@ export function usePreviewUpdates(native: Methods) {
       <aside className="sb-preview-notice" aria-label="App update">
         {offer}
         {!busy && (
-          <button
-            type="button"
-            className="sb-quiet"
+          <Action
+            intent="cancel"
             onClick={() => setDismissed(candidate.versionCode)}
           >
             Later
-          </button>
+          </Action>
         )}
         {error}
       </aside>
@@ -192,14 +197,13 @@ export function usePreviewUpdates(native: Methods) {
             )}
             <div className="sb-actions sb-preview-actions">
               {offer}
-              <button
-                type="button"
-                className="sb-quiet"
+              <Action
+                intent="refresh"
                 disabled={!!busy}
                 onClick={() => checkNow.current()}
               >
                 Check for an update
-              </button>
+              </Action>
             </div>
             {error}
           </>

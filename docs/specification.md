@@ -103,7 +103,7 @@ stores only the bounded data needed to diagnose an admitted failure:
 - at most 100 breadcrumbs;
 - release, environment, server name, and at most 100 user tags;
 - selected, redacted contexts and extras; and
-- request, trace, and task correlation identifiers selected from safe aliases.
+- request, trace, task and dispatch-attempt identifiers selected from safe aliases.
 
 The display title uses a nonblank SDK title, then message, exception value, or
 exception type. If none is available, it describes the exception or names the
@@ -240,10 +240,16 @@ sent when a destination becomes live.
 
 The dispatcher retries transient failures with bounded backoff for up to seven
 days, treats any `2xx` response as success, and dead-letters permanent client
-failures. The operator UI/status API exposes failed delivery state and supports
-explicit redrive after correction. Retries reuse the exact persisted body and
-signature. The only Sentry-shaped payload contract is defined in
-[Sentry compatibility](reference/sentry-compatibility.md).
+failures. Automatic retries reuse the stored destination, delivery ID, body
+and signature. See the [Sentry payload contract](reference/sentry-compatibility.md).
+
+After fixing the cause of a dead-lettered delivery, an operator can request a
+[manual redrive](../apps/server/src/webhooks/dispatcher.test.ts) with
+`POST /api/webhook-deliveries/:id/retry` using the original outbox row ID.
+The server queues one attempt with a new delivery ID, the current live
+destination and the original body signed with the current secret. A `202`
+confirms queuing. A failed attempt ends in `dead_letter` without automatic
+backoff. The original delivery record stays unchanged.
 
 Android push uses a [separate queue](../apps/server/src/push/queue.ts).
 Creation and regression each record one alert per issue generation,
@@ -251,6 +257,16 @@ independent of webhook configuration. Delivery requires a configured sender
 and opted-in devices. Provider acceptance alone cannot establish that the
 phone received or displayed the alert. Neither notification path creates
 a [Dot assignment](#dot-assignments).
+
+The [mobile alert routes](../apps/server/src/push/routes.ts) require a native
+session. `GET` and `PUT /api/mobile/subscriptions` read and replace the
+account's selected project and environment pairs. `PUT` and
+`DELETE /api/mobile/device` register and remove an individual installation.
+Delivery attempts are limited to 24 hours after receipt. Opening an alert
+uses `GET /api/mobile/alerts/:id`. An entitled account receives the
+original project slug, issue ID and event ID. Missing entitlement returns
+`404`. An entitled lookup of an absent or expired alert returns `410`.
+The 30-day alert age limit does not guarantee that the event is still retained.
 
 ## 8. Storage and retention
 
@@ -319,19 +335,33 @@ serve the console. They are separate from the Sentry compatibility facade.
   historical evidence is unavailable. Retention does not reset this state.
 - `GET /api/operator/project-counts` counts retained unresolved issues per
   project, including those archived in a browser.
+- `GET /api/operator/dashboard` accepts a project scope and optional
+  environment filters. The [dashboard](../apps/server/src/api/operator-dashboard.ts)
+  counts open issues across all time. New and Reopened count still-open
+  groups by their current generation's transition in the last 24 hours.
+  Event counts and hourly bins use receipt time and include resolved groups.
+  The response includes the interval boundaries, per-environment counts,
+  recent activity, priority issues and frequent issues.
 - `GET /api/operator/issues` requires one project, a set of 2–20 distinct
   projects or explicit All. Each row identifies the latest matching event,
-  its service and available culprit. Counts, activity and sorting describe
-  matches. Retained totals describe the group. The cursor is bound to the
+  its service and available culprit. `matchingLevel` is the highest severity
+  among matches, which may come from an earlier event. Retained totals and
+  `highestLevel` describe the group. The cursor is bound to the
   ordering, scope, predicates and time window. An explicit refresh can move
   a relative window. Empty chart intervals cannot prove complete coverage.
+  Ordinary windows use occurrence time. For a dashboard drill-down pass
+  the dashboard's `asOf` and `window=24h` with either `activity=received`
+  for receipt time or `attention=created` or `attention=regressed` for the
+  transition window. A transition selects groups and can include older
+  retained events received before the cutoff.
 - `GET /api/issues/:id?view=operator` is an opt-in operator read. Its
   `{ issue, groupValidator, dot? }` response is assembled in one SQLite read
   transaction and uses `Cache-Control: no-store`. The detail shape without
   `view=operator` is unchanged. The validator describes the issue group,
   not all response fields (such as delivery history), and is not an HTTP ETag.
 - `GET /api/operator/issues/:id/history` takes the owning project. The
-  selector follows matches by default and can compare all retained events.
+  selector follows matches by default. Android requests `mode=all` and
+  the web console lets the operator switch to all retained events.
   An exact link identifies an occurrence within its issue. A selection outside
   the filters is labelled. If the event has expired, the operator chooses
   whether to open the latest retained event.
@@ -348,7 +378,7 @@ is a search for the operator to run in an external system. The console
 does not retrieve log lines. **Download occurrence** returns one redacted
 JSON record. **Download issue** streams the retained group as gzipped
 NDJSON regardless of the active filters. For a subset, use the filtered
-export API. [Streaming and retention rules](#8-storage-and-retention)
+`GET /api/export` route. See [streaming and retention rules](#8-storage-and-retention).
 
 ### Local and shared actions
 
@@ -362,6 +392,10 @@ these stores:
   last read revision. Success increments it. A stale write returns `409` and
   the current library. Review the refreshed state before retrying or discarding
   a pending draft. A failed read does not establish an empty library.
+  Both clients confirm a saved view removal with its name and storage scope.
+  Match name, parameters and search inclusion again before removing it.
+  Reject a retried removal of a changed record with a reused name. The
+  operator must discard that draft and review the current record.
 - **Account preferences.** Web theme and sidebar expansion follow the account.
   The legacy `lastScope` field remains supported. When an account key is
   available, a browser can seed its initial local selection from that field.
@@ -387,8 +421,11 @@ The console requires one unambiguous, enabled project for lifecycle
 changes. Resolve, Reopen and Delete affect whole groups, including events
 outside a filter. Each request from the console carries the group's
 `If-Match` validator. A stale validator returns `412` without applying the
-change. Existing API callers can omit the header. Batch results report
-individual outcomes. Recheck uncertain outcomes before trying again.
+change. Legacy lifecycle callers can omit the header. The
+[native session guard](../apps/server/src/auth/mobile.ts) requires it for
+Resolve and Reopen (`428` if missing) and excludes deletion, provisioning,
+downloads and webhook retries. Batch results report individual outcomes.
+Recheck uncertain outcomes before trying again.
 
 ### Dot assignments
 
@@ -513,8 +550,8 @@ must protect the response; the endpoint does not cache it. The provision
 grant authorizes project creation, not ingestion or worker access. The DSN
 accepts events only for the selected project and environment. Each call creates
 one project with one key, no forwarding, no webhooks and no browser origins.
-Use distinct slugs and operation IDs for separate environments. The dashboard
-and catalogue flag `canCreate` cover staging. Production creation requires the
+Use distinct slugs and operation IDs for separate environments. The web
+console and catalogue flag `canCreate` cover staging. Production creation requires the
 API and a separately enabled production grant. The provision-only CLI
 requires the local profile.
 See [two-project setup](examples/intexuraos-home-dev/runbooks/onboard-application.md#two-environments-through-the-private-api).

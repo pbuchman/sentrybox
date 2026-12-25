@@ -1,13 +1,15 @@
-/* global console, URL, document, window, requestAnimationFrame, innerHeight, innerWidth, getComputedStyle */
+/* global console, URL, document, window, requestAnimationFrame, innerWidth */
 import assert from "node:assert/strict";
 import { createRequire } from "node:module";
 import { fileURLToPath } from "node:url";
 import { join } from "node:path";
-import { mkdir, mkdtemp, realpath } from "node:fs/promises";
+import { mkdir, mkdtemp, realpath, readdir } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { env, argv } from "node:process";
 import { chromium } from "playwright";
 import { compare } from "./images.mjs";
+import { issues } from "./issues.mjs";
+import { journeys } from "./journeys.mjs";
 
 const mode = argv[2];
 assert.ok(["a11y", "visual", "all", "capture"].includes(mode));
@@ -26,6 +28,7 @@ assert.notEqual(
 );
 console.log("UI artifacts", folder);
 const failures = [];
+const rendered = new Set();
 const web = fileURLToPath(new URL("../../apps/web/", import.meta.url));
 const { createServer } = await import(
   createRequire(join(web, "package.json")).resolve("vite")
@@ -38,16 +41,31 @@ const server = port
   : await createServer({
       root: web,
       logLevel: "error",
-      server: { host: "127.0.0.1", port: 4186, strictPort: false, hmr: false },
+      // Exercise one revision throughout a journey, including focus after Escape.
+      server: {
+        host: "127.0.0.1",
+        port: 4186,
+        strictPort: false,
+        hmr: false,
+        watch: null,
+      },
     });
 await server?.listen();
 const origin = "http://127.0.0.1:" + (port || server.httpServer.address().port);
 const button = (page, name) => page.getByRole("button", { name, exact: true });
 
-async function run(browser, mobile, colorScheme, width, height, large = false) {
+async function run(
+  browser,
+  mobile,
+  colorScheme,
+  width,
+  height,
+  large = false,
+  journey,
+) {
   const reference = !large && (width === 390 || width === 1440);
   const id = [
-    mobile ? "mobile" : "web",
+    journey?.name ?? (mobile ? "mobile" : "web"),
     colorScheme,
     width,
     large ? "200pct" : "100pct",
@@ -66,6 +84,13 @@ async function run(browser, mobile, colorScheme, width, height, large = false) {
     if (["warning", "error"].includes(msg.type()))
       failures.push(id + " " + msg.text());
   });
+  // Layout errors such as a ResizeObserver loop can reach window without
+  // an exception for Playwright's pageerror event.
+  await page.addInitScript(() => {
+    window.addEventListener("error", (event) => {
+      if (event.message && !event.error) console.error(event.message);
+    });
+  });
   await page.route("**/*", (route) => {
     const url = new URL(route.request().url());
     if (url.origin === origin && !url.pathname.startsWith("/api/"))
@@ -82,71 +107,66 @@ async function run(browser, mobile, colorScheme, width, height, large = false) {
       );
     });
     assert.equal(await page.locator("vite-error-overlay").count(), 0);
-    const overflow = await page.evaluate(
-      () => document.documentElement.scrollWidth - innerWidth,
-    );
-    if (overflow > 1)
-      failures.push(name + " horizontal overflow " + overflow + "px");
-    if (!mobile && width === 320) {
-      // A popup can extend off the left edge without increasing scrollWidth.
-      const offscreen = await page.evaluate(() => {
-        const scope =
-          document.querySelector("dialog[open]") ??
-          document.querySelector("main");
-        return Array.from(
-          scope.querySelectorAll("button, summary, select, input, a[href]"),
-        )
-          .filter((el) => {
-            const { left, right } = el.getBoundingClientRect();
-            return (
-              el.checkVisibility({ visibilityProperty: true }) &&
-              !el.closest("[inert]") &&
-              (left < -1 || right > innerWidth + 1)
-            );
-          })
-          .map(
-            (el) =>
-              el.getAttribute("aria-label") || el.innerText || el.className,
-          );
-      });
-      if (offscreen.length)
-        failures.push(
-          name +
-            " controls outside viewport " +
-            [...new Set(offscreen)].join(", "),
-        );
-    }
-    if (mobile && !candidate) {
-      // A labelled checkbox or switch is also activated by tapping its label.
-      const small = await page.evaluate(() => {
-        const scope = document.querySelector("dialog[open]") ?? document;
-        return Array.from(
-          scope.querySelectorAll(
+    const geometry = await page.evaluate(
+      ({ narrow, touch }) => {
+        const overflow = document.documentElement.scrollWidth - innerWidth;
+        const outside = [];
+        const small = [];
+        if (narrow || touch) {
+          const overlays =
+            'dialog[open], [role="dialog"][aria-modal="true"], [role="alertdialog"]';
+          const scope =
+            document.activeElement?.closest(overlays) ??
+            [...document.querySelectorAll(overlays)].findLast((el) =>
+              el.checkVisibility({ visibilityProperty: true }),
+            ) ??
+            document;
+          for (const el of scope.querySelectorAll(
             "button, summary, input, select, textarea, a[href], [role=switch]",
-          ),
-        )
-          .filter(
-            (el) =>
-              el.checkVisibility({ visibilityProperty: true }) &&
-              !el.closest("[inert]"),
-          )
-          .flatMap((el) => {
-            const targets = [el, ...(el.labels ?? [])];
-            const fits = targets.some((target) => {
-              const { width, height } = target.getBoundingClientRect();
-              return width >= 48 && height >= 48;
-            });
-            if (fits) return [];
-            const { width, height } = el.getBoundingClientRect();
-            return [
-              el.tagName + "." + el.className + " " + width + "×" + height,
-            ];
-          });
-      });
-      if (small.length)
-        failures.push(
-          name + " small touch targets " + [...new Set(small)].join(", "),
-        );
+          )) {
+            if (
+              !el.checkVisibility({ visibilityProperty: true }) ||
+              el.closest("[inert]")
+            )
+              continue;
+            const { left, right, width, height } = el.getBoundingClientRect();
+            const name =
+              el.getAttribute("aria-label") ||
+              el.innerText ||
+              el.tagName + "." + el.className;
+            // A popup can extend off the left edge without increasing scrollWidth.
+            if (narrow && (left < -1 || right > innerWidth + 1))
+              outside.push(name);
+            // A labelled checkbox or switch is also activated by tapping its label.
+            if (
+              touch &&
+              ![el, ...(el.labels ?? [])].some((target) => {
+                const rect = target.getBoundingClientRect();
+                return rect.width >= 48 && rect.height >= 48;
+              })
+            )
+              small.push(name + " " + width + "×" + height);
+          }
+        }
+        return {
+          overflow,
+          outside: [...new Set(outside)],
+          small: [...new Set(small)],
+        };
+      },
+      { narrow: width === 320, touch: mobile && !candidate },
+    );
+    if (geometry.overflow > 1)
+      failures.push(name + " horizontal overflow " + geometry.overflow + "px");
+    if (geometry.outside.length)
+      failures.push(
+        name + " controls outside viewport " + geometry.outside.join(", "),
+      );
+    if (geometry.small.length)
+      failures.push(name + " small touch targets " + geometry.small.join(", "));
+    if (reference) {
+      assert.ok(!rendered.has(name), "Repeated screenshot identifier " + name);
+      rendered.add(name);
     }
     if (reference && visual) {
       const image = await page.screenshot({
@@ -182,161 +202,24 @@ async function run(browser, mobile, colorScheme, width, height, large = false) {
     }
   }
   try {
-    await page.goto(
-      origin + (mobile ? "/test/mobile-ux/?scenario=V21-list" : "/"),
-    );
-    assert.equal(new URL(page.url()).origin, origin);
-    assert.equal(await page.title(), mobile ? "SentryBox QA" : "SentryBox");
-    if (large)
-      await page.addStyleTag({
-        content: "html { font-size: 200% !important }",
-      });
     if (reference && accessibility)
-      await page.addScriptTag({ path: require.resolve("axe-core/axe.min.js") });
-    if (mobile) await button(page, "Issues").click();
-    else await page.getByText(/Demo · Synthetic data/).waitFor();
-    const issue = mobile
-      ? page.getByRole("button", { name: /#319/ })
-      : page.getByRole("link", { name: /intexuraos#41/ });
-    await issue.waitFor();
-    const scheme = await page.evaluate(
-      () => getComputedStyle(document.documentElement).colorScheme,
-    );
-    assert.ok(
-      scheme.includes(colorScheme),
-      "Unexpected color scheme: " + scheme,
-    );
-    await check("list");
-    if (!mobile && large) {
-      // A fixed pixel line height can clip enlarged labels without making the page scroll.
-      const clipped = await page
-        .locator(".queue-time, .queue-identity .issue-title")
-        .evaluateAll((nodes) =>
-          nodes
-            .filter((node) => {
-              const { fontSize, lineHeight } = getComputedStyle(node);
-              return (
-                node.checkVisibility() &&
-                Number.parseFloat(lineHeight) < Number.parseFloat(fontSize)
-              );
-            })
-            .map((node) => node.className),
-        );
-      if (clipped.length)
-        failures.push(id + " clipped text " + [...new Set(clipped)].join(", "));
-      const brand = await page
-        .locator(".rail-heading .brand span")
-        .boundingBox();
-      const toggle = await page
-        .locator(".rail-heading .rail-collapse")
-        .boundingBox();
-      if (
-        brand &&
-        toggle &&
-        brand.x + brand.width > toggle.x &&
-        brand.y + brand.height > toggle.y &&
-        toggle.y + toggle.height > brand.y
-      )
-        failures.push(id + " navigation toggle overlaps the brand");
-    }
-    if (!mobile && !large && width >= 1366) {
-      // All seven data rows fully visible on 6a2e00c at each desktop size.
-      const heights = await page
-        .locator("[data-issue-row]")
-        .evaluateAll((nodes) =>
-          nodes
-            .filter((node) => {
-              const { top, bottom } = node.getBoundingClientRect();
-              return top >= 0 && bottom <= innerHeight;
-            })
-            .map((node) => node.getBoundingClientRect().height),
-        );
-      const meanHeight =
-        heights.reduce((sum, h) => sum + h, 0) / heights.length;
-      console.log(
-        id,
-        heights.length + "/7 complete rows, mean height",
-        meanHeight.toFixed(2),
-        "CSS px",
-      );
-      if (heights.length !== 7 || 62 / meanHeight < 0.9)
-        failures.push(
-          id +
-            " density below 90%: " +
-            heights.length +
-            "/7, mean row height " +
-            meanHeight +
-            "px vs 62px",
-        );
-    }
-    if (!mobile) {
-      if (width === 320)
-        await page
-          .getByRole("combobox", { name: "Active project" })
-          .selectOption({ label: "IntexuraOS" });
-      else await page.getByRole("button", { name: /^IntexuraOS/i }).click();
-      await page.getByText("4 issues", { exact: true }).waitFor();
-    }
-    const filters = button(page, "Filters");
-    await filters.click();
-    const dialog = page.getByRole("dialog", { name: "Filters" });
-    await dialog.waitFor();
-    await check("filters");
-    await page.keyboard.press("Escape");
-    await dialog.waitFor({ state: "hidden" });
-    await page.waitForFunction(() => document.activeElement?.matches("button"));
-    assert.ok(
-      await filters.evaluate((el) => el === document.activeElement),
-      "Filters did not regain focus",
-    );
-    await filters.click();
-    if (mobile) {
-      await button(dialog, "prod").click();
-      await button(dialog, "Apply filters").click();
-    } else {
-      await dialog.getByRole("checkbox", { name: /^production / }).check();
-      await button(dialog, "Show issues").click();
-    }
-    await dialog.waitFor({ state: "hidden" });
-    const applied = mobile
-      ? page.getByText(/^environment: prod$/i)
-      : page.getByRole("button", { name: /^Remove environment production/i });
-    await applied.waitFor();
-    await issue.click();
-    const stack = page.getByRole("region", { name: "Stack trace" });
-    await stack.waitFor();
-    // Mobile displays a shortened ID with the complete value under Identifiers.
-    const expectedEvent = mobile
-      ? "9f8c0000000000000000000000003a1b"
-      : "fixture-41-0";
-    await page
-      .getByText(expectedEvent, { exact: true })
-      .first()
-      .waitFor({ state: "attached" });
-    await check("detail");
-    if (mobile) {
-      await stack.getByRole("button", { name: /09 createIssue/ }).click();
-      await stack
-        .getByRole("button", { name: /09 createIssue/, expanded: true })
-        .waitFor();
-      await button(page, "Issue actions").click();
-      await page.getByRole("dialog", { name: "Issue #319 actions" }).waitFor();
-    } else {
-      const library = stack
-        .locator("summary")
-        .filter({ hasText: "Library frames" });
-      await library.click();
-      assert.ok(await library.evaluate((el) => el.parentElement.open));
-      await page.getByLabel("More issue actions").click();
-      await button(page, "Archive here").waitFor();
-    }
-    await check("actions");
-    if (mobile) await page.keyboard.press("Escape");
-    else await page.getByLabel("More issue actions").click();
-    await button(page, mobile ? "Back" : "Issues").click();
-    await issue.waitFor();
-    await applied.waitFor();
-    console.log(id, "list → filters → details → stack → actions → list");
+      await page.addInitScript({
+        path: require.resolve("axe-core/axe.min.js"),
+      });
+    const flow = journey ?? issues;
+    await flow({
+      page,
+      check,
+      button,
+      id,
+      mobile,
+      origin,
+      large,
+      width,
+      failures,
+      colorScheme,
+    });
+    console.log(id, flow.name);
   } catch (error) {
     failures.push(id + " " + error.message);
     await page
@@ -367,12 +250,38 @@ try {
       [false, 1440, 900, true],
       [false, 320, 640, true],
     );
-  for (const theme of ["light", "dark"]) {
-    for (const [mobile, width, height, large] of cases)
-      await run(browser, mobile, theme, width, height, large);
-  }
+  // Each journey uses a fresh browser context. Limit concurrency to two pages.
+  await Promise.all(
+    ["light", "dark"].map(async (theme) => {
+      for (const [mobile, width, height, large] of cases)
+        await run(browser, mobile, theme, width, height, large);
+      for (const [client, journey] of journeys) {
+        const mobile = client === "android";
+        const small = mobile || client === "login";
+        await run(
+          browser,
+          mobile,
+          theme,
+          small ? 390 : 1440,
+          small ? 844 : 900,
+          false,
+          journey,
+        );
+        if (visual && !candidate)
+          await run(browser, mobile, theme, 320, 640, false, journey);
+      }
+    }),
+  );
 } finally {
   await browser?.close();
   await server?.close();
 }
 if (failures.length) throw new Error(failures.join("\n"));
+if (visual && !candidate) {
+  const files = await readdir(new URL("./references/", import.meta.url));
+  const stale = files.filter(
+    (file) => file.endsWith(".tiles.png") && !rendered.has(file.slice(0, -10)),
+  );
+  assert.deepEqual(stale, [], "Unexercised references: " + stale.join(", "));
+}
+console.log(rendered.size, "primary viewport states checked");

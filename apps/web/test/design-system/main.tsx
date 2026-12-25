@@ -4,7 +4,7 @@ import "../../src/design-system/tokens.css";
 import "../../src/styles/tokens.css";
 import "../../src/design-system/components.css";
 import {
-  Button,
+  Action,
   Chip,
   IconButton,
   EnvironmentBadge,
@@ -15,6 +15,7 @@ import {
 import { MaterialSymbol } from "../../src/design-system/symbols.js";
 import { SegmentedButton, Switch } from "../../src/design-system/patterns.js";
 import { PatternsExample } from "../../src/design-system/examples.js";
+import { TemplateExamples } from "../../src/design-system/template-examples.js";
 import "./catalog.css";
 
 function Actions() {
@@ -25,20 +26,33 @@ function Actions() {
     <section className="ds-example-group">
       <h2>Buttons and chips</h2>
       <div className="ds-example-row">
-        {(["filled", "tonal", "outlined", "text", "danger"] as const).map(
-          (variant) => {
-            const label = variant.charAt(0).toUpperCase() + variant.slice(1);
-            return (
-              <Button
-                key={variant}
-                variant={variant}
-                onClick={() => report(label + " button pressed.")}
-              >
-                {label}
-              </Button>
-            );
-          },
-        )}
+        {(
+          [
+            "save",
+            "apply-filters",
+            "open",
+            "secondary",
+            "reset",
+            "cancel",
+            "delete",
+            "retry",
+            "refresh",
+            "close",
+            "confirm",
+          ] as const
+        ).map((intent) => {
+          const label =
+            intent.charAt(0).toUpperCase() + intent.slice(1).replace("-", " ");
+          return (
+            <Action
+              key={intent}
+              intent={intent}
+              onClick={() => report(label + " button pressed.")}
+            >
+              {label}
+            </Action>
+          );
+        })}
         <IconButton
           aria-label="Favorite project"
           aria-pressed={favorite}
@@ -46,10 +60,12 @@ function Actions() {
         >
           <MaterialSymbol size={24} name={favorite ? "star_filled" : "star"} />
         </IconButton>
-        <Button disabled>Disabled</Button>
-        <Button disabled aria-busy="true">
+        <Action intent="save" disabled>
+          Disabled
+        </Action>
+        <Action intent="save" disabled aria-busy="true">
           Saving…
-        </Button>
+        </Action>
       </div>
       <output>{action}</output>
       <div className="ds-example-row">
@@ -145,6 +161,7 @@ function Catalog() {
       <main className={touch ? "ds-touch" : ""}>
         <Actions />
         <Badges />
+        <TemplateExamples />
         <PatternsExample />
       </main>
     </>

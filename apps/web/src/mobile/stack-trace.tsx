@@ -1,3 +1,4 @@
+import { Chip, NativeButton } from "../design-system/controls.js";
 import { useState } from "react";
 import type { NormalizedFrame } from "../api/client.js";
 import { supplied } from "../components/stack-trace.js";
@@ -81,15 +82,14 @@ function Frame({
   return (
     <div className="sb-frame">
       {expandable ? (
-        <button
-          type="button"
+        <NativeButton
           className="sb-frame-row"
           aria-expanded={expanded}
           onClick={() => setExpanded(!expanded)}
         >
           {row}
           <Glyph name={expanded ? "up" : "down"} size={16} />
-        </button>
+        </NativeButton>
       ) : (
         <div className="sb-frame-row">{row}</div>
       )}
@@ -128,9 +128,8 @@ function Libraries({
   return (
     <>
       {!full && (
-        <button
+        <NativeButton
           className="sb-library-group"
-          type="button"
           aria-expanded={open}
           onClick={() => setOpen(!open)}
         >
@@ -140,7 +139,7 @@ function Libraries({
           </span>{" "}
           {count} library {count === 1 ? "frame" : "frames"}
           <Glyph name={open ? "up" : "down"} size={16} />
-        </button>
+        </NativeButton>
       )}
       {(full || open) &&
         frames.map((frame, offset) => (
@@ -207,20 +206,12 @@ export function MobileStackTrace({ frames }: { frames: Frames }) {
               {frames.length} {frames.length === 1 ? "frame" : "frames"}
             </span>
             <div role="group" aria-label="Stack trace view">
-              <button
-                type="button"
-                aria-pressed={!full}
-                onClick={() => setFull(false)}
-              >
+              <Chip selected={!full} onClick={() => setFull(false)}>
                 In-app
-              </button>
-              <button
-                type="button"
-                aria-pressed={full}
-                onClick={() => setFull(true)}
-              >
+              </Chip>
+              <Chip selected={full} onClick={() => setFull(true)}>
                 All
-              </button>
+              </Chip>
             </div>
           </>
         )}
@@ -232,9 +223,8 @@ export function MobileStackTrace({ frames }: { frames: Frames }) {
       )}
       {full ? rows : rows.reverse()}
       {!full && remaining > 0 && (
-        <button
+        <NativeButton
           className="sb-more-frames"
-          type="button"
           aria-expanded={showAll}
           onClick={() => setShowAll(!showAll)}
         >
@@ -244,7 +234,7 @@ export function MobileStackTrace({ frames }: { frames: Frames }) {
               remaining +
               (remaining === 1 ? " frame" : " frames")}
           <Glyph name={showAll ? "up" : "down"} size={16} />
-        </button>
+        </NativeButton>
       )}
     </section>
   );

@@ -9,31 +9,31 @@ dialog.sb-sheet {
   overflow: hidden;
   padding: 0 0 env(safe-area-inset-bottom);
   border: none;
-  border-radius: 22px 22px 0 0;
-  background: var(--sb-panel);
+  border-radius: var(--sys-shape-xl) var(--sys-shape-xl) 0 0;
+  background: var(--sys-color-surface);
   color: var(--sb-fg);
   margin: auto auto 0;
   text-align: left;
   overflow-wrap: anywhere;
   font-size: var(--sb-body);
-  font-weight: 500;
+  font-weight: var(--sys-weight-medium);
 }
 .sb-sheet[open] {
   display: flex;
   flex-direction: column;
 }
 .sb-sheet::backdrop {
-  background: rgb(9 27 28 / 40%);
+  background: var(--sys-color-scrim);
 }
 .sb-sheet::before {
   content: "";
   height: 4px;
   width: 39px;
-  background: light-dark(#cbd6d5, #56706f);
-  border-radius: 8px;
+  background: var(--sys-color-outline);
+  border-radius: var(--sys-shape-sm);
   flex: none;
   align-self: center;
-  margin: 9px 0;
+  margin: var(--sys-space-2) 0;
 }
 .sb-sheet-head {
   display: flex;
@@ -41,43 +41,44 @@ dialog.sb-sheet {
   min-height: 50px;
   flex: none;
   justify-content: space-between;
-  margin: 0 8px 10px 18px;
+  margin: 0 var(--sys-space-2) var(--sys-space-2) var(--sys-space-4);
 }
 .sb-sheet .sb-sheet-head h2 {
   margin: 0;
-  font-size: 1.25rem;
-  font-weight: 710;
-  line-height: 1.35;
-  letter-spacing: -0.03em;
+  font-size: var(--sys-size-title-large);
+  font-weight: var(--sys-weight-bold);
+  line-height: var(--sys-leading-compact);
+  letter-spacing: var(--sys-tracking-screen);
   outline: none;
 }
-.sb-sheet-head button.sb-icon {
+.sb-sheet-head button.ds-icon-button {
   color: var(--sb-fg);
 }
 .sb-sheet-body {
   overflow: auto;
   overscroll-behavior: contain;
   min-height: 0;
-  padding: 0 16px;
+  padding: 0 var(--space-card-padding);
 }
 .sb-sheet-body:last-child {
-  padding-bottom: 16px;
+  padding-bottom: var(--sys-space-4);
 }
 .sb-sheet-foot {
-  border-top: 1px solid #e5ecec;
+  border-top: 1px solid var(--sb-rule);
   flex: none;
-  padding: 12px 16px 16px;
+  padding: var(--sys-space-3) var(--space-card-padding)
+    var(--space-card-padding);
 }
 @media (max-height: 380px) {
   .sb-sheet-head {
-    margin-bottom: 2px;
-    min-height: 44px;
+    margin-bottom: var(--sys-space-optical);
+    min-height: var(--sys-touch);
   }
   .sb-sheet::before {
-    margin: 4px 0;
+    margin: var(--sys-space-1) 0;
   }
   .sb-sheet-foot {
-    padding-block: 6px;
+    padding-block: var(--sys-space-1);
   }
 }
 @media (max-height: 22rem) {

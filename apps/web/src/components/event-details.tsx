@@ -1,4 +1,8 @@
-import { EnvironmentBadge } from "../design-system/index.js";
+import {
+  Action,
+  EnvironmentBadge,
+  IconButton,
+} from "../design-system/controls.js";
 import { eligibleDelivery } from "./retry-delivery-dialog.js";
 import { useState, useRef } from "react";
 import type {
@@ -82,13 +86,13 @@ export function EventDetails({
               This event is unavailable in the retained history for this issue.
             </p>
             {page?.latestId ? (
-              <button
+              <Action
+                intent="open"
                 type="button"
-                className="button"
                 onClick={() => select(null, "all")}
               >
                 Open latest retained occurrence
-              </button>
+              </Action>
             ) : null}
           </div>
         ) : problem ? (
@@ -98,9 +102,9 @@ export function EventDetails({
               : problem === "changed"
                 ? "The group changed while loading its history."
                 : "Occurrence details could not be loaded."}
-            <button className="button" type="button" onClick={retry}>
+            <Action intent="retry" type="button" onClick={retry}>
               Try again
-            </button>
+            </Action>
           </div>
         ) : empty ? (
           <div>
@@ -110,13 +114,13 @@ export function EventDetails({
                 : "No retained evidence"}
             </h2>
             {page.retainedCount ? (
-              <button
-                className="button"
+              <Action
+                intent="secondary"
                 type="button"
                 onClick={() => select(null, "all")}
               >
                 All events
-              </button>
+              </Action>
             ) : (
               <p>
                 Issue metadata remains available, but every occurrence has
@@ -139,17 +143,17 @@ export function EventDetails({
               ) : null}
               {page.matchingCount !== page.retainedCount ? (
                 page.mode === "matching" ? (
-                  <button
+                  <Action
+                    intent="secondary"
                     type="button"
-                    className="button"
                     onClick={() => select(page.selectedId, "all")}
                   >
                     All events
-                  </button>
+                  </Action>
                 ) : (
-                  <button
+                  <Action
+                    intent="secondary"
                     type="button"
-                    className="button"
                     disabled={!page.matchingCount}
                     onClick={() =>
                       select(
@@ -159,52 +163,52 @@ export function EventDetails({
                     }
                   >
                     Return to matches
-                  </button>
+                  </Action>
                 )
               ) : null}
               <div className="event-stepper">
-                <button
+                <Action
+                  intent="secondary"
                   type="button"
-                  className="button"
                   disabled={!page.newerId}
                   onClick={() => choose(page.latestId)}
                 >
                   Latest
-                </button>
-                <button
+                </Action>
+                <Action
+                  intent="secondary"
                   type="button"
-                  className="button"
                   disabled={!page.newerId}
                   onClick={() => choose(page.newerId)}
                 >
                   Newer
-                </button>
-                <button
+                </Action>
+                <Action
+                  intent="secondary"
                   type="button"
-                  className="button"
                   disabled={!page.olderId}
                   onClick={() => choose(page.olderId)}
                 >
                   Older
-                </button>
-                <button
+                </Action>
+                <Action
+                  intent="secondary"
                   type="button"
-                  className="button"
                   disabled={!page.olderId}
                   onClick={() => choose(page.firstId)}
                 >
                   First
-                </button>
-                <button
+                </Action>
+                <Action
+                  intent="secondary"
                   type="button"
-                  className="button"
                   ref={trigger}
                   disabled={!event}
                   onClick={() => setOpen(true)}
                   aria-haspopup="dialog"
                 >
                   History
-                </button>
+                </Action>
               </div>
             </div>
             {event ? (
@@ -225,15 +229,14 @@ export function EventDetails({
                 <span>
                   <b>Release</b> {event.release ?? "Not supplied"}
                 </span>
-                <button
+                <IconButton
                   type="button"
-                  className="icon-button"
                   aria-label={copyLabel}
                   title={copyLabel}
                   onClick={() => void copy()}
                 >
                   <Icon name="copy" size={16} />
-                </button>
+                </IconButton>
                 <DownloadLink
                   className="icon-button"
                   label={"Download occurrence from " + event.occurredAt}
@@ -395,15 +398,15 @@ function EventEvidence({
           </ol>
         )}
         {breadcrumbs.length <= BREADCRUMB_PREVIEW ? null : (
-          <button
-            className="button button-quiet show-more"
+          <Action
+            intent="secondary"
             type="button"
             onClick={() => setShowAllBreadcrumbs((value) => !value)}
           >
             {showAllBreadcrumbs
               ? "Show less"
               : `Show ${String(breadcrumbs.length - BREADCRUMB_PREVIEW)} more`}
-          </button>
+          </Action>
         )}
       </section>
 
@@ -477,8 +480,8 @@ function DeliveryList({
             <p className="notice notice-error">{delivery.lastError}</p>
           )}
           {eligibleDelivery(delivery) ? (
-            <button
-              className="button"
+            <Action
+              intent="retry"
               type="button"
               disabled={readOnly || retryingDelivery === delivery.id}
               onKeyDown={(event) => {
@@ -491,7 +494,7 @@ function DeliveryList({
               {retryingDelivery === delivery.id
                 ? "Checking delivery…"
                 : "Retry delivery"}
-            </button>
+            </Action>
           ) : null}
           {delivery.redrives.some((item) => item.state === "pending") ? (
             <p>Retry pending</p>

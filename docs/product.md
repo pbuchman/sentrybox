@@ -9,37 +9,47 @@ without losing the example that prompted the decision.
 
 ## Connect an application
 
-Start with the [standalone guide](examples/standalone/README.md) or an existing operator
-account. Give the application the DSN for the intended project and environment. The
-dashboard creates staging projects when enabled. The [provisioning API](specification.md#runtime-project-creation)
-also supports production with a separate grant. Adding projects should require no new
-project-specific rules at the public edge.
+Start with the [standalone guide](examples/standalone/README.md) or an existing
+operator account. If staging provisioning is enabled on the web, choose
+**New project** beside the project picker or **Create project** in an empty
+catalog. Enter a name, slug and staging provisioning token. Copy the DSN
+before closing the dialog and configure the backend for `staging`. If creation
+is unconfirmed, retry in the same tab with the same details and token. On a
+slug conflict, check the project list first. Production requires the
+[provisioning API](specification.md#runtime-project-creation) and its own grant.
+Both environments use the [same public route](decisions.md#d05--onboard-projects-through-generic-ingress-and-explicit-grants)
+without adding project-specific rules at the edge.
 
-Send a synthetic error with a recognizable event ID. Check that the operator sees the
-same ID, environment and release. An SDK acknowledgement can also mean that an
-unsupported item was discarded. Distinguish a project waiting for its first event,
-one that has received an event but has no retained matches, and an older project
-whose receipt history is unknown. A failed read must stay distinguishable from an
-empty result.
+Send a synthetic error with a recognizable event ID. An SDK acknowledgement
+can also mean an unsupported item was discarded. Use **Check again** in the
+creation dialog, then **Open project** and verify the ID, environment and
+release. **First event received** records a receipt for the project even if
+filters or retention leave the list empty. Older projects can have unknown
+receipt history. If verification fails, use **Retry** before drawing a conclusion.
 
 ## Investigate a failure
 
 Imagine a checkout error first appears in staging, then in production, then again
 after a new production release.
 
-1. Look across projects to find the affected application. Respect explicit links
-   over remembered defaults. If a selected project disappears, surface that problem
-   instead of widening the search to all projects.
+1. Start in **All projects** to find the application. An explicit web link
+   takes precedence and flags a missing project. Opening the console without
+   query parameters restores the last selection only if every selected
+   project is enabled. Otherwise it opens **All projects** if any project is
+   enabled. On Android, choose a new scope if a remembered project is missing.
 2. Expect two separate issues for the two verified environments. A new release
    alone does not split a group. Resolving staging leaves production open.
-3. Filter to a release and select an occurrence. Show its actual time, environment,
-   service, release and application frames together. Distinguish matching counts
-   from the retained group total. A missing release stays unknown.
-4. To compare releases, inspect the group's retained history. If the selected event
-   has expired, explain that loss and let the operator choose another. Never quietly
-   substitute the latest occurrence. Retention and storage pressure can shorten history.
-5. For resolution, reopening or deletion, select the single enabled project that owns the group.
-   Review the entire group's scope, including events outside the filter.
+3. Use **Filters** to narrow the list to a release. A row shows the highest
+   severity among matches and opens the latest match. Check the selected
+   occurrence's ID, time, environment, service, release and application frames.
+   A missing release stays unknown.
+4. On web, use **History** to choose an occurrence. When filters exclude
+   events, choose **All events** to compare releases and **Return to matches**
+   to resume the investigation. If the occurrence expired, **Open latest
+   retained occurrence** selects a different example explicitly.
+5. To resolve, reopen or delete from a multi-project web view, use **Work in
+   this project** in detail. Review the entire group's scope, including events
+   outside the filter. Android fixes the owning project when opening detail.
 
 The [investigation contract](specification.md#investigating-a-matching-event) defines
 selection, concurrency, exports and refresh behavior. The web service indicator
@@ -57,9 +67,22 @@ an integration that has stopped sending events.
 | Remove the group permanently | Delete its retained evidence, assignments and archived history. A subsequent matching failure starts a new issue. |
 | Assign to Dot | Confirm one email for the selected occurrence. Later repeats leave that evidence reference intact. |
 
+On web, open **Keyboard shortcuts** or press **?** when shortcuts are enabled.
+Use **Shift + click** for a range or **Select displayed issues** for the
+eligible rows in the loaded list. Unloaded pages are excluded.
+After a bulk action, expand **Issues needing attention**
+for individual results. An unconfirmed write may have succeeded. Refresh
+before trying again. Deletion cannot recall a request already in flight.
+
 A new issue or regression can trigger a signed webhook and opt-in Android alerts.
 Repeated occurrences of an open issue do not generate those transitions. Delivery
 and issue state have [separate lifecycles](specification.md#7-automation-delivery).
+For a failed webhook, open **Issue Delivery** in the owning project on the web.
+**Retry delivery** requires an enabled project, verified history and a
+dead-lettered delivery with no retry pending. Check the current destination
+and the receiver's history before choosing **Queue retry**. The destination
+may have changed and the retry can start external work again.
+If the outcome is uncertain, check delivery history before any further action.
 
 ## Move between web and Android
 
@@ -68,10 +91,28 @@ and dark themes. Make account controls, project selection and sign-in recovery
 easy to find without displacing diagnostics. On a phone, keep long project names,
 application frames and the return path to the list usable at small widths.
 
-Signed-in operators share their saved views and favorite projects between web and
-Android. Choosing production on the phone should leave the browser's staging
-selection intact. See [local and shared actions](specification.md#local-and-shared-actions)
-for conflict handling and migration of earlier browser data.
+Signed-in operators share saved views and favorite projects between web and
+Android. Choosing production on the phone leaves the browser's staging
+selection intact. On web, open **Saved views** to save or rename a view.
+Search text is omitted by default. Choose **Delete view** beside the view
+on web or under its options on Android. Review the name and scope before
+**Confirm deletion**. Cancel keeps the saved view. Deleting a shared view
+removes it from every device on that account. Deleting a browser-only view
+affects just that profile. The issues remain intact.
+
+If another device changed the library,
+review the refreshed views before choosing **Retry draft** or **Discard draft**.
+If the view to be removed changed, discard the draft and review that view again.
+See [local and shared actions](specification.md#local-and-shared-actions)
+for storage and import rules.
+
+On web, open **Appearance** in the sidebar or, when signed in, choose
+**Account menu → Settings → Preferences**. Review the scope of **Clear local
+preferences** before choosing **Confirm clearing**. This clears local settings
+and archive markers for the current data source, including saved views in
+standalone mode. Shared views, favorites and account theme remain available.
+The browser can also retain the signed-in project selection and a separate
+copy of legacy views for import, including any saved search text.
 
 On [Android Preview](android.md#triage-on-the-phone), go from a dashboard
 count to matching issues, inspect the selected occurrence and choose a
@@ -81,11 +122,10 @@ permanent issue deletion remain outside the app. The operator controls
 push enrollment and APK installation.
 Screenshots and recording are allowed. Use synthetic data for public evidence.
 
-The [Material 3 pilot](decisions.md#d16--share-material-3-across-both-clients)
-covers the Issues investigation on both clients. Read the environment and
-severity labels alongside the issue status. A production warning can still
-belong to an open issue, and assigning it to Dot leaves that status unchanged.
-Desktop rows and phone cards present the same distinctions.
+The [shared interface](design-system.md) distinguishes environment, severity,
+status and assignment. In detail the web header shows the group's highest
+retained severity. Android shows the selected event's level when available.
+Both can be correct if the same group contains warnings and errors.
 
 ## Assign an issue to Dot
 
@@ -94,9 +134,12 @@ Desktop rows and phone cards present the same distinctions.
 The [configured owner](examples/intexuraos-home-dev/runbooks/operations.md#configure-dot)
 uses one recipient across projects. Google sign-in alone leaves Gmail disconnected.
 
-1. Open **Settings → Dot integration** on the web or use [Android settings](android.md#connect-gmail).
-   Check the sender, choose **Connect Gmail** and grant separate send access
-   in the browser. SentryBox cannot read your mailbox.
+1. Open **Account menu → Settings → Dot integration** on the web or use
+   [Android settings](android.md#connect-gmail).
+   Check the sender and choose **Connect Gmail**. From the private console,
+   sign in to the public settings page with the same account and choose
+   **Connect Gmail** there. Grant separate send access in the browser.
+   SentryBox cannot read your mailbox.
 2. Return to **Dot integration**. Enter the full **Dot email address** ending in
    `@dotmail.com`. Verify the destination yourself. The format check cannot
    establish who controls the mailbox. Choose **Save and enable Dot**.

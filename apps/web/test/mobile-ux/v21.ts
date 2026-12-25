@@ -14,6 +14,8 @@ export const v21Scenarios = [
   "V21-list",
   "V21-assigned",
   "V21-history",
+  "V21-notifications",
+  "V21-updates",
 ];
 export const v21Now = Date.parse("2026-12-25T23:52:05.087Z");
 export const v21Projects = [

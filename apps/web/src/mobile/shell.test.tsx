@@ -57,7 +57,7 @@ function showShell(
   };
   setup?.(scenario);
   render(<MobileShell {...scenario} />);
-  return { account, back: () => act(() => goBack?.()) };
+  return { account, api: scenario.api, back: () => act(() => goBack?.()) };
 }
 
 function openTab(name: string) {
@@ -75,7 +75,7 @@ it("shows the single project name only in the scope control", async () => {
   await screen.findByRole("region", { name: "Event trend" });
   const control = screen.getByRole("button", { name: "Librus Calendar PROD" });
   expect(
-    within(screen.getByRole("banner")).getByRole("button", { name: "Refresh" }),
+    within(control.closest("header")!).getByRole("button", { name: "Refresh" }),
   ).toBeTruthy();
   expect(screen.getAllByText("Librus Calendar")).toEqual([
     within(control).getByText("Librus Calendar"),
@@ -614,6 +614,106 @@ it.each([
   },
 );
 
+async function openIssueFromList(id: number) {
+  const shell = showShell("V21-list", (scenario) => {
+    writeScope(scenario.profile.accountKey, {
+      active: { kind: "all" },
+      lastSingle: null,
+      lastSet: [],
+    });
+  });
+  openTab("Issues");
+  await screen.findByText("#" + id);
+  fireEvent.click(card(id).getByRole("button", { name: new RegExp("#" + id) }));
+  await screen.findByRole("button", { name: "Issue actions" });
+  return shell;
+}
+
+it("restores keyboard focus to the opened issue after returning from detail", async () => {
+  const { back } = await openIssueFromList(319);
+  back();
+  await screen.findByText("#319");
+  expect(document.activeElement).toBe(
+    card(319).getByRole("button", { name: /generateTitle/u }),
+  );
+});
+
+it.each([
+  [319, 318],
+  [318, 319],
+])("returns to the adjacent issue after hiding #%i", async (id, adjacent) => {
+  const { back } = await openIssueFromList(id);
+  openTab("Issue actions");
+  openTab("Hide on this device");
+  back();
+  back();
+  await screen.findByText("#" + adjacent);
+  expect(screen.queryByText("#" + id)).toBeNull();
+  expect(document.activeElement).toBe(
+    card(adjacent).getByRole("button", { name: new RegExp("#" + adjacent) }),
+  );
+});
+
+it("focuses the list heading if the return read fails", async () => {
+  const { back, api } = await openIssueFromList(319);
+  vi.spyOn(api, "operatorIssues").mockRejectedValue(new Error("offline"));
+  back();
+  await screen.findByText(/Issues unavailable/u);
+  expect(document.activeElement).toBe(
+    screen.getByRole("heading", { name: "Open issues" }),
+  );
+});
+
+it("preserves keyboard focus moved while the list is loading", async () => {
+  const pending = Promise.withResolvers<void>();
+  const { back, api } = await openIssueFromList(319);
+  const list = api.operatorIssues;
+  vi.spyOn(api, "operatorIssues").mockImplementation(async (...args) => {
+    await pending.promise;
+    return list(...args);
+  });
+  back();
+  const filters = screen.getByRole("button", { name: "Filters" });
+  filters.focus();
+  await act(async () => pending.resolve());
+  await screen.findByText("#319");
+  expect(document.activeElement).toBe(filters);
+});
+
+it("dismisses Delete view before the options sheet or navigation on Android Back", async () => {
+  const { back } = showShell();
+  openTab("Views");
+  fireEvent.click(
+    await screen.findByRole("button", {
+      name: "View options for Explicit project",
+    }),
+  );
+  openTab("Delete view");
+  expect(screen.getByText("Delete saved view?")).toBeTruthy();
+  back();
+  expect(screen.queryByText("Delete saved view?")).toBeNull();
+  expect(screen.getByText("View options")).toBeTruthy();
+  back();
+  expect(screen.queryByRole("dialog")).toBeNull();
+  expect(screen.getByText("Explicit project")).toBeTruthy();
+});
+
+it("dismisses the shared status prompt before the action sheet on Android Back", async () => {
+  const { back, api } = await openIssueFromList(319);
+  const mutate = vi.spyOn(api, "mutateIssue");
+  openTab("Issue actions");
+  const trigger = screen.getByRole("button", { name: "Mark as Resolved" });
+  trigger.focus();
+  fireEvent.click(trigger);
+  expect(screen.getByText("Confirm shared status change")).toBeTruthy();
+  back();
+  expect(screen.queryByText("Confirm shared status change")).toBeNull();
+  expect(document.activeElement).toBe(trigger);
+  back();
+  expect(screen.queryByRole("dialog")).toBeNull();
+  expect(mutate).not.toHaveBeenCalled();
+});
+
 it("drops a hidden marker after a confirmed resolution and invalidates the dashboard count", async () => {
   const { account, back } = showShell("V21-list", ({ profile }) =>
     writeScope(profile.accountKey, {
@@ -639,6 +739,10 @@ it("drops a hidden marker after a confirmed resolution and invalidates the dashb
   back();
   back();
   expect(screen.getByRole("navigation").querySelector("b")).toBeNull();
+  await screen.findByText("#318");
+  expect(document.activeElement).toBe(
+    card(318).getByRole("button", { name: /#318/u }),
+  );
   openTab("Settings");
   expect(await screen.findByText("0 hidden issues")).toBeTruthy();
   openTab("Issues");
@@ -650,11 +754,23 @@ it("drops a hidden marker after a confirmed resolution and invalidates the dashb
   await screen.findByText("#319");
   fireEvent.click(card(319).getByRole("button", { name: /generateTitle/u }));
   fireEvent.click(await screen.findByRole("button", { name: "Issue actions" }));
-  openTab("Reopen");
+  const reopen = screen.getByRole("button", { name: "Reopen" });
+  reopen.focus();
+  fireEvent.click(reopen);
+  openTab("Cancel");
+  expect(document.activeElement).toBe(reopen);
+  fireEvent.click(reopen);
+  back();
+  expect(document.activeElement).toBe(reopen);
+  fireEvent.click(reopen);
   openTab("Confirm reopen");
   await screen.findByRole("button", { name: "Mark as Resolved" });
   back();
   back();
+  await screen.findByText("No matching issues.");
+  expect(document.activeElement).toBe(
+    screen.getByRole("heading", { name: "Resolved (0)" }),
+  );
   openTab("Settings");
   openTab("Issues");
   expect(await screen.findByText("#319")).toBeTruthy();

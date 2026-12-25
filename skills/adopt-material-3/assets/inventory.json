@@ -1,0 +1,38 @@
+{
+  "clients": {
+    "web": {
+      "sources": ["web/pages/**/*.tsx"],
+      "templates": { "Collection": "web/ui/Collection.tsx" }
+    },
+    "android": {
+      "sources": ["app/src/main/java/**/*Screen.kt"],
+      "templates": {
+        "Collection": "app/src/main/java/example/ui/Collection.kt"
+      }
+    }
+  },
+  "views": [
+    {
+      "client": "web",
+      "id": "jobs",
+      "entry": "/jobs",
+      "source": "web/pages/Jobs.tsx",
+      "template": "Collection",
+      "recovery": "Retry preserves the active filter. Back restores the selected row.",
+      "test": "web/tests/jobs.spec.ts",
+      "journey": "open filtered job",
+      "stage": "mapped"
+    },
+    {
+      "client": "android",
+      "id": "jobs",
+      "entry": "Jobs tab",
+      "source": "app/src/main/java/example/JobsScreen.kt",
+      "template": "Collection",
+      "recovery": "Back closes the sheet first, then returns to the selected job.",
+      "test": "app/src/androidTest/java/example/JobsTest.kt",
+      "journey": "openFilteredJob",
+      "stage": "mapped"
+    }
+  ]
+}

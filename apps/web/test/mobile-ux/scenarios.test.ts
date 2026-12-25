@@ -311,3 +311,37 @@ it("keeps V21 assignments and resolutions local to one running scenario", async 
   ).api.getOperatorIssue(319, signal);
   expect(assigned.dot?.status).toBe("assigned");
 });
+
+it("offers synthetic notification choices but never enrolls a device", async () => {
+  const ordinary = createScenario("V21", now);
+  expect((await ordinary.native.pushStatus()).configured).toBe(false);
+  const { native, request } = createScenario("V21-notifications", now);
+  expect(await native.pushStatus()).toMatchObject({
+    configured: true,
+    registered: false,
+    optedIn: false,
+  });
+  const path = "/api/mobile/subscriptions";
+  expect(await (await request(path)).json()).toMatchObject({
+    enabled: true,
+    selected: [],
+    available: expect.arrayContaining([{ project: "C", environment: "prod" }]),
+  });
+  await expect(request(path, { method: "PUT" })).rejects.toThrow(
+    "Unavailable in offline QA",
+  );
+  expect(() => native.configurePush({ enabled: true })).toThrow(
+    "Unavailable in offline QA",
+  );
+});
+
+it("offers an offline update preview without downloading or installing", async () => {
+  const { native } = createScenario("V21-updates", now);
+  expect(await native.checkUpdate({ manual: false })).toMatchObject({
+    configured: true,
+    currentVersion: "0.1.5",
+    candidate: { version: "0.1.6", versionCode: 7, size: 2_097_152 },
+  });
+  expect(() => native.downloadUpdate()).toThrow("Unavailable in offline QA");
+  expect(() => native.installUpdate()).toThrow("Unavailable in offline QA");
+});

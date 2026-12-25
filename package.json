@@ -8,7 +8,8 @@
     "node": ">=22.22.2 <23"
   },
   "scripts": {
-    "design:check": "node --test scripts/design/*.test.mjs && node scripts/design/check.mjs",
+    "design:sync": "node scripts/design/sync.mjs --write",
+    "design:check": "node --test scripts/design/*.test.mjs && node scripts/design/sync.mjs && node scripts/design/check.mjs && node scripts/design/structure.mjs",
     "test:a11y": "node scripts/ui/check.mjs a11y",
     "test:visual": "node scripts/ui/check.mjs visual",
     "test:ui": "pnpm design:check && node scripts/ui/check.mjs all",
@@ -32,6 +33,7 @@
     "node-gyp": "13.2.0",
     "playwright": "1.66.1",
     "pngjs": "7.0.0",
+    "postcss": "8.5.35",
     "prettier": "3.10.2",
     "stylelint": "18.3.0",
     "typescript": "6.0.3",

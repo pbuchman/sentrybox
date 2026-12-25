@@ -71,6 +71,67 @@
   --sys-space-6: 24px;
   --sys-space-7: 28px;
   --sys-space-8: 32px;
+  --sys-space-9: 36px;
+  --sys-space-10: 40px;
+  --sys-space-12: 48px;
+  --sys-space-14: 56px;
+  --sys-space-16: 64px;
+  --sys-space-hairline: 1px;
+  --sys-space-optical: 2px;
+  --space-icon-label: var(--sys-space-2);
+  --space-title-description: var(--sys-space-1);
+  --space-card-gap: var(--sys-space-3);
+  --space-card-padding: var(--sys-space-4);
+  --space-screen-padding: var(--sys-space-4);
+  --space-section-gap: var(--sys-space-6);
+  --space-group-gap: var(--sys-space-8);
+  --space-fields: var(--sys-space-4);
+  --sys-weight-regular: 400;
+  --sys-weight-medium: 500;
+  --sys-weight-action: 600;
+  --sys-weight-strong: 650;
+  --sys-weight-bold: 700;
+  --sys-leading-tight: 1.15;
+  --sys-leading-title: 1.25;
+  --sys-leading-compact: 1.35;
+  --sys-leading-body: 1.5;
+  --sys-tracking-screen: -0.03125rem;
+  --sys-tracking-section: -0.015625rem;
+  --sys-tracking-card: -0.0125rem;
+  --sys-tracking-label: 0.04em;
+  --sys-control-compact: 32px;
+  --sys-control-regular: 40px;
+  --sys-nav-height: max(64px, 4rem);
+  --sys-nav-height-wrapped: max(96px, 4rem);
+  --sys-clearance-selection: 96px;
+  --sys-motion-progress: 1s;
+  --sys-motion-pulse: 1.2s;
+  --sys-ease-progress: linear;
+  --sys-ease-pulse: ease-in-out;
+  --sys-state-hover: inset 0 0 0 100vmax var(--sys-color-hover);
+  --sys-size-section: 1.125rem;
+  --type-screen-title: var(--sys-weight-bold)
+    var(--sys-size-headline-small)/2rem var(--sys-font-interface);
+  --type-section-title: var(--sys-weight-strong) var(--sys-size-section)/1.5rem
+    var(--sys-font-interface);
+  --type-card-title: var(--sys-weight-strong)
+    var(--sys-size-title-medium)/1.375rem var(--sys-font-interface);
+  --type-body: var(--sys-weight-regular) var(--sys-size-body-medium)/1.25rem
+    var(--sys-font-interface);
+  --type-supporting: var(--sys-weight-medium) var(--sys-size-body-small)/1rem
+    var(--sys-font-interface);
+  --type-action: var(--sys-weight-action) var(--sys-size-label-large)/1.25rem
+    var(--sys-font-interface);
+  --type-badge: var(--sys-weight-strong) var(--sys-size-label-small)/1rem
+    var(--sys-font-interface);
+  --type-code: var(--sys-weight-regular) var(--sys-size-body-compact)/1.25rem
+    var(--sys-font-code);
+  --sys-provider-google-label: light-dark(#1f1f1f, #e3e3e3);
+  --sys-provider-google-fill: light-dark(#fff, #131314);
+  --sys-provider-google-outline: light-dark(#747775, #8e918f);
+  --type-provider-google:
+    var(--sys-weight-medium) var(--sys-size-label-large)/1.25rem "Google Sans",
+    system-ui, sans-serif;
   --sys-shape-none: 0px;
   --sys-shape-xs: 4px;
   --sys-shape-sm: 8px;
@@ -89,5 +150,7 @@
   :root {
     --sys-motion-fast: 0ms;
     --sys-motion-standard: 0ms;
+    --sys-motion-progress: 0ms;
+    --sys-motion-pulse: 0ms;
   }
 }

@@ -4,7 +4,7 @@
   display: flex;
   align-items: center;
   flex-wrap: wrap;
-  gap: 0 8px;
+  gap: 0 var(--space-icon-label);
   color: var(--sb-subtle);
   font-size: var(--sb-meta);
 }
@@ -26,7 +26,7 @@
   border: none;
   min-height: var(--sys-touch);
   font-size: var(--sys-size-label-large);
-  font-weight: 570;
+  font-weight: var(--sys-weight-action);
 }
 .sb-tool-row span,
 .sb-triage-chips button span {
@@ -37,7 +37,7 @@
   min-height: 32px;
   min-width: var(--sys-touch);
   border-radius: var(--sys-shape-sm);
-  padding: 0 10px;
+  padding: 0 var(--sys-space-2);
   border: 1px solid var(--sb-control-border);
 }
 .sb-tool-row button[data-filtered="true"] span,
@@ -65,18 +65,19 @@
   margin-block: var(--sys-space-2) var(--sys-space-1);
 }
 .sb-list-info h1 {
+  line-height: var(--sys-leading-title);
   margin: 0;
   font-size: var(--sys-size-title-large);
-  letter-spacing: -0.025em;
+  letter-spacing: var(--sys-tracking-screen);
   color: var(--sb-fg);
-  font-weight: 625;
+  font-weight: var(--sys-weight-strong);
 }
 .sb-period-sheet p,
 .sb-query-sheet p,
 .sb-save-sheet p {
   font-size: var(--sys-size-body-small);
   color: var(--sb-subtle);
-  margin: 0 0 10px;
+  margin: 0 0 var(--sys-space-2);
 }
 .sb-period-sheet .sb-period-option,
 .sb-period-sheet summary,
@@ -84,13 +85,13 @@
 .sb-hidden-choice {
   display: flex;
   align-items: center;
-  gap: 8px;
+  gap: var(--space-icon-label);
   min-height: 52px;
   width: 100%;
   font-size: var(--sys-size-body-medium);
-  font-weight: 575;
+  font-weight: var(--sys-weight-action);
   text-align: start;
-  padding: 4px 10px;
+  padding: var(--sys-space-1) var(--sys-space-2);
   border: none;
   cursor: pointer;
 }
@@ -129,17 +130,17 @@
 .sb-hidden-choice {
   padding-inline: 0;
   font-size: var(--sb-body);
-  font-weight: 650;
+  font-weight: var(--sys-weight-strong);
 }
 .sb-query-sheet summary span {
   color: var(--sb-subtle);
-  font-weight: 500;
+  font-weight: var(--sys-weight-medium);
   font-size: var(--sys-size-body-small);
   text-align: right;
 }
 .sb-sheet:is(.sb-query-sheet, .sb-period-sheet, .sb-save-sheet) .sb-sheet-foot {
   display: flex;
-  gap: 10px;
+  gap: var(--space-icon-label);
 }
 .sb-sheet:is(.sb-query-sheet, .sb-period-sheet, .sb-save-sheet)
   .sb-sheet-foot
@@ -155,12 +156,12 @@
   align-items: center;
   flex-wrap: wrap;
   gap: var(--sys-space-2);
-  padding: 6px 0;
+  padding: var(--sys-space-1) 0;
 }
 .sb-choices strong {
   width: 100%;
   margin-bottom: 0;
-  font-weight: 655;
+  font-weight: var(--sys-weight-strong);
 }
 .sb-choices button.ds-chip {
   padding: var(--sys-space-1) var(--sys-space-2);
@@ -174,7 +175,7 @@
   display: none;
 }
 .sb-query-sheet details,
-.sb-query-sheet .sb-query-input {
+.sb-query-sheet .ds-field {
   border-top: 1px solid var(--sb-rule);
 }
 .sb-hidden-choice {
@@ -222,66 +223,21 @@
 .sb-query-sheet .sb-sheet-body {
   scroll-padding-block: var(--sys-space-4);
 }
-.sb-query-input,
-.sb-save-sheet label {
-  display: block;
-  font-weight: 655;
-}
-.sb-query-input {
-  padding: 10px 0;
-}
-.sb-query-input input,
-.sb-view-input {
-  display: flex;
-  align-items: center;
-  width: 100%;
-  padding-inline: 12px;
-  min-height: var(--sys-touch);
-  background: var(--sb-panel);
-  border: 1px solid var(--sb-control-border);
-  border-radius: var(--sys-shape-xs);
-  margin-top: 5px;
-  color: var(--sb-fg);
-  font-size: var(--sys-size-body-large);
-  font-weight: 500;
+.sb-query-sheet .ds-field,
+.sb-period-sheet .ds-field {
+  padding-block: var(--space-icon-label);
 }
 .sb-view-input {
-  margin-bottom: 8px;
-  padding-right: 0;
+  position: relative;
+  margin-bottom: var(--space-icon-label);
 }
-.sb-view-input:focus-within {
-  border-color: var(--sb-accent);
-  box-shadow: 0 0 0 2px var(--sb-wash);
+.sb-view-input:has(button) input {
+  padding-inline-end: var(--sys-touch);
 }
-.sb-view-input input {
-  width: 100%;
-  padding: 0;
-  border: 0;
-  background: transparent;
-  caret-color: var(--sb-accent);
-  color: inherit;
-  min-width: 0;
-  min-height: var(--sys-touch);
-}
-.sb-mobile .sb-view-input input:focus-visible {
-  outline: none;
-}
-.sb-view-input button.sb-quiet {
-  display: grid;
-  place-items: center;
-  padding: 0;
-  border: 0;
-  color: var(--sb-subtle);
-}
-.sb-view-input svg {
-  border-radius: 50%;
-  border: 1px solid currentColor;
-}
-.sb-save-sheet .sb-include-text {
-  display: flex;
-  align-items: center;
-  gap: 6px;
-  min-height: var(--sys-touch);
+.sb-view-input button.ds-icon-button {
+  position: absolute;
+  inset-inline-end: 0;
+  bottom: 0;
 }
 .sb-sheet p[role="alert"] {
   color: var(--sb-danger);

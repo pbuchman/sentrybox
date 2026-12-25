@@ -1,4 +1,5 @@
-import { Button } from "../design-system/index.js";
+import { ConfirmationDialog } from "../design-system/templates.js";
+import { Action, NativeButton } from "../design-system/controls.js";
 import { Glyph } from "./glyph.js";
 import { useEffect, useRef, useState } from "react";
 import type { IssueMutationResult, OperatorApi } from "../api/client.js";
@@ -106,7 +107,7 @@ export function IssueActions({
   }, [open]);
   async function send() {
     const session = lifetime.current;
-    if (!session || checking.current || disabled || !dialog) return;
+    if (!open || !session || checking.current || disabled || !dialog) return;
     if (dialog.validator !== group.groupValidator || dialog.action !== action) {
       setDialog(null);
       setMessage("The group changed. Review it before confirming again.");
@@ -219,20 +220,20 @@ export function IssueActions({
   return (
     <section className="sb-management" aria-label="Issue management">
       <div className="sb-action-list">
-        <button
-          type="button"
+        <NativeButton
           className="sb-quiet"
-          disabled={disabled || !!dialog}
+          disabled={disabled}
+          aria-haspopup="dialog"
           onClick={() => {
+            if (dialog) return;
             setMessage("");
             setDialog({ action, validator: group.groupValidator });
           }}
         >
           <Glyph name={action === "resolve" ? "check" : "refresh"} />
           {action === "resolve" ? "Mark as Resolved" : "Reopen"}
-        </button>
-        <button
-          type="button"
+        </NativeButton>
+        <NativeButton
           className="sb-quiet"
           disabled={
             busy ||
@@ -252,16 +253,15 @@ export function IssueActions({
         >
           <Glyph name={hidden ? "refresh" : "hide"} />
           {hidden ? "Restore on this device" : "Hide on this device"}
-        </button>
+        </NativeButton>
         {uncertain && (
-          <button
-            type="button"
-            className="sb-quiet"
+          <Action
+            intent="refresh"
             disabled={!online || busy}
             onClick={() => void checkStatus()}
           >
             Check current status
-          </button>
+          </Action>
         )}
       </div>
       {online && !allowed && (
@@ -274,30 +274,20 @@ export function IssueActions({
         </p>
       )}
       {!online && <p>No connection: shared status cannot be changed.</p>}
-      {dialog && (
-        <div role="alertdialog" aria-label="Confirm shared status change">
+      {open && dialog && (
+        <ConfirmationDialog
+          title="Confirm shared status change"
+          confirmLabel={"Confirm " + dialog.action}
+          onConfirm={() => void send()}
+          busy={disabled}
+          onClose={() => setDialog(null)}
+        >
           <p>
             {dialog.action === "resolve" ? "Resolve" : "Reopen"} the entire
             group #{issue.id} in {issue.project.name} · {event?.environment}?
             All {issue.occurrenceCount} occurrences are included.
           </p>
-          <div className="sb-actions">
-            <Button
-              type="button"
-              disabled={disabled}
-              onClick={() => void send()}
-            >
-              Confirm {dialog.action}
-            </Button>
-            <Button
-              variant="outlined"
-              type="button"
-              onClick={() => setDialog(null)}
-            >
-              Cancel
-            </Button>
-          </div>
-        </div>
+        </ConfirmationDialog>
       )}
       {message && <p aria-live="polite">{message}</p>}
     </section>

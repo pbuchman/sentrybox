@@ -1,3 +1,4 @@
+import { Action } from "../design-system/controls.js";
 import { useLayoutEffect, useRef, useState, type ReactNode } from "react";
 import { outsideFilterNotice } from "../issue-query.js";
 
@@ -111,24 +112,24 @@ export function IssueSelectionToolbar({
   const archiveActions = (
     <>
       {archivable > 0 ? (
-        <button
+        <Action
+          intent="secondary"
           type="button"
-          className="button"
           disabled={disabled}
           onClick={() => toggleArchive(true)}
         >
           Archive here
-        </button>
+        </Action>
       ) : null}
       {restorable > 0 ? (
-        <button
+        <Action
+          intent="secondary"
           type="button"
-          className="button"
           disabled={disabled}
           onClick={() => toggleArchive(false)}
         >
           Unarchive
-        </button>
+        </Action>
       ) : null}
     </>
   );
@@ -220,9 +221,9 @@ export function IssueSelectionToolbar({
                   " match"}
             </span>
           </span>
-          <button
+          <Action
+            intent="reset"
             type="button"
-            className="button issue-clear-selection"
             aria-label="Clear selection"
             title="Clear selection"
             disabled={disabled}
@@ -232,11 +233,11 @@ export function IssueSelectionToolbar({
             }}
           >
             <span aria-hidden="true">×</span> <span>Clear selection</span>
-          </button>
+          </Action>
           {inMenu ? null : archiveActions}
-          <button
+          <Action
+            intent="confirm"
             type="button"
-            className="button button-primary"
             disabled={disabled || resolvable === 0}
             onKeyDown={(e) => {
               if (e.repeat) e.preventDefault();
@@ -251,7 +252,7 @@ export function IssueSelectionToolbar({
               {" "}
               {resolvable === 1 ? "issue" : "issues"}
             </span>
-          </button>
+          </Action>
           {selected > resolvable || inMenu ? (
             <details
               ref={menu}
@@ -280,8 +281,8 @@ export function IssueSelectionToolbar({
                       {outsideFilterNotice(reopenOutsideCount)}{" "}
                       {String(resolvable)} already open will be skipped.
                     </p>
-                    <button
-                      className="button"
+                    <Action
+                      intent="secondary"
                       type="button"
                       disabled={disabled}
                       onKeyDown={(e) => {
@@ -294,16 +295,16 @@ export function IssueSelectionToolbar({
                       }}
                     >
                       Reopen {issueCount(selected - resolvable)}
-                    </button>
+                    </Action>
                   </>
                 ) : null}
               </div>
             </details>
           ) : null}
-          <button
+          <Action
+            intent="delete"
             type="button"
             aria-label={"Delete " + issueCount(selected)}
-            className="button button-danger"
             disabled={disabled}
             onClick={onDelete}
             data-issue-delete
@@ -313,7 +314,7 @@ export function IssueSelectionToolbar({
               {" "}
               {selected === 1 ? "issue" : "issues"}
             </span>
-          </button>
+          </Action>
           {refreshNotice}
         </div>
       ) : null}

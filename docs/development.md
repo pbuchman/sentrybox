@@ -42,17 +42,25 @@ without causing live effects. Update the documentation again after review fixes.
 
 ## Changing the interface
 
-1. Read the [design system](design-system.md). Run `pnpm dev:web:fixtures`
-   and open `/test/design-system/` on the printed origin to inspect the
-   component catalog. Reuse an existing component and its semantic tokens.
-2. For a missing state or variant, extend the shared component, document its
-   use, add the example to the catalog and test its behavior. Explain any
-   exception in the design system with its scope, reason and verification.
-   Keep the catalog and synthetic records out of production builds.
-3. Run the [UI checks](testing.md#verify-the-user-experience). Include
-   before and after evidence from the affected clients and themes in review.
-   Inspect every changed visual reference alongside its previous version.
-   Never let CI accept new reference images automatically.
+Start at the [design system](design-system.md). Follow the procedure for
+[adding a view](design-system/workflow.md#add-a-view),
+[changing a view](design-system/workflow.md#change-a-view) or
+[extending a shared component](design-system/workflow.md#extend-the-system).
+Use the [finish checklist](design-system/workflow.md#finish-the-change).
+Include before and after evidence from affected clients and themes in review.
+Never let CI accept visual references automatically. A fresh contributor
+must be able to apply a changed rule from the repository alone.
+
+### Transfer this process to another application
+
+The [portable Material 3 skill](../skills/adopt-material-3/SKILL.md) includes
+the migration sequence, platform adapters, a worked example and a starter
+inventory with an optional checker. Give the entire directory to a contributor
+in the target project. Start with its product and platform constraints.
+SentryBox uses its own [screen registry](design-system/screens.md) and
+source checks. Keep the example inventory out of this project's runtime.
+When changing the skill, exercise it in an isolated target without access
+to chat history and run the [skill checks](testing.md#select-checks).
 
 ## Documentation impact
 

@@ -33,10 +33,6 @@ export function comparisonText(previous: number | null): string {
     : previous + " in previous 24h";
 }
 
-export function openIssueText(open: number): string {
-  return open + (open === 1 ? " open issue" : " open issues");
-}
-
 export function eventPeriodText(events: number): string {
   return events + (events === 1 ? " event" : " events") + " in last 24h";
 }

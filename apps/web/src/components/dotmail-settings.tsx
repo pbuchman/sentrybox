@@ -1,3 +1,7 @@
+import { SettingsSwitch, FormActions } from "../design-system/templates.js";
+import { TextField } from "../design-system/patterns.js";
+import { MaterialSymbol } from "../design-system/symbols.js";
+import { Action } from "../design-system/controls.js";
 import {
   useEffectEvent,
   useId,
@@ -69,27 +73,10 @@ function Settings({
     <>
       <div className="dot-connection">
         <h3 aria-live="polite">
-          <svg
-            width="18"
-            height="18"
-            viewBox="0 0 20 20"
-            fill="none"
-            aria-hidden="true"
-          >
-            <circle
-              cx="10"
-              cy="10"
-              r="9"
-              fill={connected ? "var(--resolved, #167551)" : "currentColor"}
-            />
-            <path
-              d={connected ? "m5.9 10 2.8 2.8 5.6-5.6" : "M6 10h8"}
-              stroke="#fff"
-              strokeWidth="1.9"
-              strokeLinecap="round"
-              strokeLinejoin="round"
-            />
-          </svg>
+          <MaterialSymbol
+            name={connected ? "check_circle" : "error"}
+            size={18}
+          />
           {connected ? "Gmail connected" : "Gmail disconnected"}
         </h3>
         {!connected && !native && !owner?.api.canConnect ? (
@@ -102,14 +89,14 @@ function Settings({
             Connect Gmail
           </a>
         ) : (
-          <button
+          <Action
+            intent={connected ? "secondary" : "confirm"}
             type="button"
-            className={connected ? "button" : "button button-primary"}
             disabled={busy}
             onClick={() => change(connected ? "disconnect" : "connect")}
           >
             {connected ? "Disconnect" : "Connect Gmail"}
-          </button>
+          </Action>
         )}
       </div>
       {first ? (
@@ -130,15 +117,15 @@ function Settings({
           <dd>
             <bdi>{c.recipient}</bdi>
             {!editing && connected && (
-              <button
-                className="dot-change"
+              <Action
+                intent="secondary"
                 type="button"
                 ref={edit}
                 disabled={busy}
                 onClick={() => setEditing(true)}
               >
                 Change
-              </button>
+              </Action>
             )}
           </dd>
           <dt>Last email sent</dt>
@@ -176,8 +163,8 @@ function Settings({
             change({ recipient, enabled: first || enabled });
           }}
         >
-          <label htmlFor={id}>Dot email address</label>
-          <input
+          <TextField
+            label="Dot email address"
             id={id}
             ref={field}
             type="email"
@@ -201,10 +188,10 @@ function Settings({
               Enter your Dot email ending in @dotmail.com.
             </div>
           )}
-          <div className="dot-choices">
+          <FormActions>
             {editing && (
-              <button
-                className="button"
+              <Action
+                intent="cancel"
                 type="button"
                 disabled={busy}
                 onClick={() => {
@@ -215,45 +202,29 @@ function Settings({
                 }}
               >
                 Cancel
-              </button>
+              </Action>
             )}
-            <button
-              type="submit"
-              className="button button-primary"
-              disabled={busy || !connected}
-            >
+            <Action intent="save" type="submit" disabled={busy || !connected}>
               {first ? "Save and enable Dot" : "Save address"}
-            </button>
-          </div>
+            </Action>
+          </FormActions>
         </form>
       )}
       {!first && (
-        <button
-          type="button"
-          className="dot-toggle"
-          role="switch"
-          aria-checked={enabled}
-          aria-labelledby={id + "-label"}
-          aria-describedby={id + "-hint"}
+        <SettingsSwitch
+          title="Let me assign issues to Dot"
+          description={
+            connected
+              ? "Email Dot when I confirm an assignment."
+              : "Connect Gmail to assign issues to Dot."
+          }
+          checked={enabled}
           disabled={busy || !allowed || editing}
-          onClick={() => {
+          onChange={(checked) => {
             if (c.recipient)
-              change({ recipient: c.recipient, enabled: !enabled });
+              change({ recipient: c.recipient, enabled: checked });
           }}
-        >
-          <span>
-            <strong id={id + "-label"}>Let me assign issues to Dot</strong>
-            <span id={id + "-hint"}>
-              {!connected
-                ? "Connect Gmail to assign issues to Dot."
-                : "Email Dot when I confirm an assignment."}
-            </span>
-          </span>
-          <span aria-hidden="true">
-            {enabled ? "On" : "Off"}
-            <span className="dot-track" />
-          </span>
-        </button>
+        />
       )}
     </>
   );

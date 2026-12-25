@@ -518,7 +518,8 @@ async function dashboard(
 function unsupported(): never {
   throw new Error("Unavailable in offline QA");
 }
-function nativePort(): MobileBridge {
+function nativePort(id: string): MobileBridge {
+  const notifications = id === "V21-notifications";
   const native =
     typeof window !== "undefined" && "Capacitor" in window
       ? mobileBridge()
@@ -528,15 +529,22 @@ function nativePort(): MobileBridge {
       event === "back" && native
         ? native.addListener(event, handler)
         : { remove: async () => {} },
-    checkUpdate: async () => ({
-      currentVersion: "QA",
-      configured: false,
-      candidate: null,
-    }),
+    checkUpdate: async () =>
+      id === "V21-updates"
+        ? {
+            currentVersion: "0.1.5",
+            configured: true,
+            candidate: { version: "0.1.6", versionCode: 7, size: 2_097_152 },
+          }
+        : {
+            currentVersion: "QA",
+            configured: false,
+            candidate: null,
+          },
     pushStatus: async () => ({
-      configured: false,
-      supported: false,
-      allowed: false,
+      configured: notifications,
+      supported: notifications,
+      allowed: notifications,
       optedIn: false,
       registered: false,
     }),
@@ -559,6 +567,7 @@ function nativePort(): MobileBridge {
 export function createScenario(id: string, now: number): OperatorContext {
   const accountKey = accountFor(id);
   const design = v21Scenarios.includes(id);
+  const notifications = id === "V21-notifications";
   const t = design ? v21Now : floorMinute(now);
   // A resumed drilldown can still carry the original dashboard's asOf.
   const seededMinute =
@@ -737,7 +746,7 @@ export function createScenario(id: string, now: number): OperatorContext {
         await mail.connect(state!.bindingVersion);
       },
     }),
-    native: nativePort(),
+    native: nativePort(id),
     online: true,
     lastReadAt: design ? t : now,
     signOut: async () => unsupported(),
@@ -756,7 +765,17 @@ export function createScenario(id: string, now: number): OperatorContext {
         url === "/api/mobile/subscriptions" &&
         (!options?.method || options.method === "GET")
       )
-        return Response.json({ enabled: false, available: [], selected: [] });
+        return Response.json({
+          enabled: notifications,
+          available: notifications
+            ? [
+                { project: "C", environment: "prod" },
+                { project: "C", environment: "staging" },
+                { project: "E", environment: "dev" },
+              ]
+            : [],
+          selected: [],
+        });
       return unsupported();
     },
     library: {

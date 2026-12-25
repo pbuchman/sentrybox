@@ -1,3 +1,4 @@
+import { Action } from "../design-system/controls.js";
 import { useId, useLayoutEffect, useRef } from "react";
 import type { KeyboardEvent as ReactKeyboardEvent } from "react";
 import { outsideFilterNotice } from "../issue-query.js";
@@ -93,20 +94,20 @@ export function ConfirmDeleteDialog({
           arrive. This operation has no undo.
         </p>
         <div className="dialog-actions">
-          <button
+          <Action
+            intent="cancel"
             ref={cancel}
-            className="button"
             type="button"
             disabled={pending}
             onClick={onCancel}
           >
             Cancel
-          </button>
-          <button
+          </Action>
+          <Action
+            intent="delete"
             onKeyDown={(event) => {
               if (event.repeat) event.preventDefault();
             }}
-            className="button button-danger"
             type="button"
             disabled={pending}
             onClick={(e) => {
@@ -118,7 +119,7 @@ export function ConfirmDeleteDialog({
               : batch !== undefined
                 ? `Delete ${issueLabel} permanently`
                 : `Delete ${String(eventCount)} ${eventCount === 1 ? "event" : "events"} permanently`}
-          </button>
+          </Action>
         </div>
       </section>
     </div>

@@ -1,3 +1,5 @@
+import console from "node:console";
+import process from "node:process";
 import { execFileSync } from "node:child_process";
 import { readFileSync, lstatSync } from "node:fs";
 import { dirname, join } from "node:path";
@@ -20,7 +22,18 @@ const chapters = [
   "android",
   "history",
 ].map((name) => `docs/${name}.md`);
+const designGuides = [
+  "components",
+  "patterns",
+  "templates",
+  "screens",
+  "tokens",
+  "workflow",
+].map((name) => "docs/design-system/" + name + ".md");
 const navigation = [
+  ...designGuides,
+  "scripts/ui/README.md",
+  "skills/adopt-material-3/SKILL.md",
   ...chapters,
   compatibility,
   skill,
@@ -92,7 +105,7 @@ function links(text, errors, file) {
   // A linked image has two destinations. Strip the inner image first.
   for (let pass = 0; pass < 2; pass++) {
     remaining = remaining.replace(
-      /(?<!\\)\[[^\[\]\n]*(?:\n(?![ \t]*\n)[^\[\]\n]*)*\]\(\s*(?:<([^>\n]+)>|((?:[^\s()]|\([^\s()]*\))+))(?:\s+[^)]*)?\)/g,
+      /(?<!\\)\[[^[\]\n]*(?:\n(?![ \t]*\n)[^[\]\n]*)*\]\(\s*(?:<([^>\n]+)>|((?:[^\s()]|\([^\s()]*\))+))(?:\s+[^)]*)?\)/g,
       (_, wrapped, plain) => {
         targets.push(wrapped ?? plain);
         return "label";
@@ -100,7 +113,7 @@ function links(text, errors, file) {
     );
   }
   for (const [, label, ref] of remaining.matchAll(
-    /(?<!\\)\[([^\[\]\n]+(?:\n(?![ \t]*\n)[^\[\]\n]*)*)\](?:\[([^\]\n]*)\])?/g,
+    /(?<!\\)\[([^[\]\n]+(?:\n(?![ \t]*\n)[^[\]\n]*)*)\](?:\[([^\]\n]*)\])?/g,
   )) {
     const target = definitions.get(key(ref || label));
     if (target) targets.push(target);
@@ -183,8 +196,20 @@ const areas = {
   domain: ["product", "specification", "decisions", "testing"],
   protocol: ["specification", compatibility, "testing"],
   server: ["architecture", "specification", "operations", "testing"],
-  web: ["product", "design-system", "specification", "testing"],
-  android: ["product", "design-system", "android", "testing"],
+  web: [
+    "product",
+    "design-system",
+    "docs/design-system/",
+    "specification",
+    "testing",
+  ],
+  android: [
+    "product",
+    "design-system",
+    "docs/design-system/",
+    "android",
+    "testing",
+  ],
   dot: ["product", "specification", skill, "testing"],
   operations: ["operations", "docs/examples/", "architecture"],
   tooling: ["development", "testing", "CONTRIBUTING.md"],
@@ -192,7 +217,12 @@ const areas = {
 };
 
 function affected(file) {
-  if (file === "AGENTS.md") return ["agents"];
+  if (
+    file === "AGENTS.md" ||
+    file === "test/skills/test_material_inventory.py" ||
+    file.startsWith("skills/adopt-material-3/")
+  )
+    return ["agents"];
   if (file.startsWith("docs/examples/") && !file.endsWith(".md"))
     return ["operations"];
   if (
@@ -215,10 +245,11 @@ function affected(file) {
     area = "android";
   if (/^(?:deploy\/|scripts\/admin\/|Dockerfile$)/.test(file))
     area = "operations";
-  const affectedAreas = /^apps\/web\/(?:src|test)\/design-system\//.test(file)
-    ? ["web", "android"]
-    : [area];
-  if (/(?:^|[\/_])dot(?:mail|Routes|[-_.])/i.test(file))
+  const affectedAreas =
+    /^apps\/web\/(?:src|test)\/(?:design-system|screens)\//.test(file)
+      ? ["web", "android"]
+      : [area];
+  if (/(?:^|[/_])dot(?:mail|Routes|[-_.])/i.test(file))
     affectedAreas.push("dot");
   return affectedAreas;
 }

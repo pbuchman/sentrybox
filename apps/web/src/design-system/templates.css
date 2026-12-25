@@ -1,0 +1,254 @@
+/* A screen can live inside a narrow panel even on a wide console. */
+.ds-screen {
+  container: screen / inline-size;
+  display: grid;
+  grid-template-columns: repeat(12, minmax(0, 1fr));
+  row-gap: var(--space-section-gap);
+  align-content: start;
+  padding: var(--space-screen-padding);
+  color: var(--sys-color-on-surface);
+  font: var(--type-body);
+  overflow-wrap: anywhere;
+  min-inline-size: 0;
+}
+.sb-screen > .ds-screen {
+  padding: 0;
+}
+.ds-screen > * {
+  grid-column: 1 / -1;
+  min-inline-size: 0;
+}
+.ds-screen > [data-slot="header"],
+.ds-screen [data-slot="actions"],
+.ds-screen > [data-slot="filters"],
+.ds-form-actions {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: var(--space-icon-label);
+}
+.ds-screen > [data-slot="header"] > [data-slot="title"] {
+  flex: 1 1 auto;
+  min-inline-size: 0;
+}
+.ds-screen > [data-slot="header"] h1,
+.ds-settings-section > h2,
+.ds-form-section > legend,
+.ds-screen [data-slot="title"] > p,
+.ds-settings-section > p,
+.ds-form-section > p,
+.ds-screen > [data-slot="content"] > :is(h2, h3, p, pre) {
+  margin: 0;
+}
+.ds-screen > [data-slot="header"] h1 {
+  font: var(--type-screen-title);
+  letter-spacing: var(--sys-tracking-screen);
+}
+.ds-settings-section > h2,
+.ds-form-section > legend,
+.ds-screen > [data-slot="content"] > h2 {
+  font: var(--type-section-title);
+  letter-spacing: var(--sys-tracking-section);
+}
+.ds-screen > [data-slot="content"] > h3,
+.ds-setting-name {
+  font: var(--type-card-title);
+  letter-spacing: var(--sys-tracking-card);
+}
+.ds-screen [data-slot="title"] > p,
+.ds-settings-section > p,
+.ds-form-section > p,
+.ds-setting-description {
+  color: var(--sys-color-on-surface-variant);
+  font: var(--type-supporting);
+  margin-block-start: var(--space-title-description);
+}
+.ds-screen > [data-slot="content"],
+.ds-screen > [data-slot="metrics"],
+.ds-screen[data-screen="form"] > [data-slot="content"] > form,
+.ds-sheet-body,
+.ds-form-section {
+  display: grid;
+  min-inline-size: 0;
+  grid-template-columns: minmax(0, 1fr);
+  gap: var(--space-card-gap);
+  align-content: start;
+}
+.ds-screen > [data-slot="metrics"] {
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 10rem), 1fr));
+  gap: var(--space-card-gap);
+}
+.ds-screen > [data-slot="metrics"] > * {
+  padding: var(--space-card-padding);
+  background: var(--sys-color-surface-container);
+  border-radius: var(--sys-shape-md);
+  font: var(--type-card-title);
+  letter-spacing: var(--sys-tracking-card);
+}
+.ds-screen[data-screen="diagnostic"] :is(pre, code) {
+  font: var(--type-code);
+  max-inline-size: 100%;
+  overflow: auto;
+}
+.ds-screen[data-screen="authentication"],
+.ds-screen[data-screen="form"] {
+  margin-inline: auto;
+  inline-size: 100%;
+  box-sizing: border-box;
+  max-inline-size: 42rem;
+}
+.ds-screen[data-screen="authentication"] {
+  max-inline-size: 30rem;
+}
+.ds-screen[data-screen="settings"] > [data-slot="content"] {
+  gap: var(--space-group-gap);
+}
+.ds-screen > [data-slot="status"],
+.ds-sheet-body {
+  font: var(--type-body);
+}
+
+.ds-settings-section,
+.ds-form-section {
+  min-inline-size: 0;
+  margin: 0;
+  padding: var(--space-card-padding);
+  background: var(--sys-color-surface-container-low);
+  border: 1px solid var(--sys-color-outline-variant);
+  border-radius: var(--sys-shape-lg);
+}
+.ds-form-section {
+  gap: var(--space-fields);
+}
+.ds-settings-section > :is(h2, p) + :not(p) {
+  margin-block-start: var(--space-icon-label);
+}
+.ds-settings-row {
+  display: flex;
+  align-items: center;
+  gap: var(--space-icon-label);
+  min-inline-size: 0;
+  min-block-size: var(--sys-touch);
+  padding-block: var(--space-icon-label);
+  font: var(--type-body);
+  overflow-wrap: anywhere;
+}
+.ds-settings-row + .ds-settings-row {
+  border-block-start: 1px solid var(--sys-color-outline-variant);
+}
+div.ds-settings-row {
+  flex-wrap: wrap;
+}
+.ds-setting-copy {
+  display: grid;
+  flex: 1;
+  min-inline-size: 0;
+}
+div.ds-settings-row > .ds-setting-copy {
+  flex-basis: min(100%, 12rem);
+}
+button.ds-settings-row {
+  inline-size: 100%;
+  border: 0;
+  padding-inline: 0;
+  text-align: start;
+  color: var(--sys-color-on-surface);
+  background: transparent;
+  font: var(--type-action);
+  cursor: pointer;
+}
+button.ds-settings-row:focus-visible {
+  outline: 2px solid var(--sys-color-primary);
+  outline-offset: 2px;
+}
+button.ds-settings-row:enabled:hover {
+  background: var(--sys-color-hover);
+}
+button.ds-settings-row:enabled:active {
+  background: var(--sys-color-pressed);
+}
+button.ds-settings-row:disabled {
+  opacity: 0.6;
+  cursor: default;
+}
+button.ds-settings-row > svg {
+  color: var(--sys-color-primary);
+  flex: none;
+}
+.ds-settings-row > [aria-hidden] {
+  display: flex;
+  flex: none;
+  align-items: center;
+  color: var(--sys-color-on-surface-variant);
+  font: var(--type-badge);
+}
+.ds-sheet-body {
+  margin-block-start: var(--space-icon-label);
+  gap: var(--space-fields);
+}
+.ds-sheet-body[data-sheet="action"] {
+  gap: var(--space-icon-label);
+}
+.ds-sheet-body[data-sheet="action"] > button {
+  justify-content: start;
+}
+.ds-form-actions {
+  justify-content: flex-end;
+  margin-block-start: var(--space-icon-label);
+}
+/* Keep the consequence readable without scrolling either action out of view. */
+.ds-dialog[open]:has(> .ds-confirm-message) {
+  display: flex;
+  flex-direction: column;
+}
+.ds-dialog:has(> .ds-confirm-message) > :is(header, .ds-form-actions) {
+  flex: none;
+}
+.ds-dialog:has(> .ds-confirm-message) > header h2 {
+  font: var(--type-section-title);
+  letter-spacing: var(--sys-tracking-section);
+}
+.ds-confirm-message {
+  min-block-size: min(1.25rem, 15dvh);
+  overflow: auto;
+  font: var(--type-body);
+  margin-block-start: var(--space-card-gap);
+  overscroll-behavior: contain;
+}
+.ds-dialog .ds-confirm-message > p {
+  margin: 0;
+  color: inherit;
+  font: inherit;
+}
+.ds-dialog .ds-confirm-message > p + p {
+  margin-block-start: var(--space-icon-label);
+}
+.ds-confirm-message:focus-visible {
+  outline: 2px solid var(--sys-color-primary);
+  outline-offset: 2px;
+}
+@container screen (max-width: 13rem) {
+  .ds-settings-row.ds-choice {
+    flex-wrap: wrap;
+    justify-content: flex-end;
+  }
+  .ds-settings-row.ds-choice > .ds-setting-copy {
+    flex-basis: 100%;
+  }
+}
+@container screen (min-width: 48rem) {
+  .ds-screen > [data-slot="content"]:has(+ aside) {
+    grid-column: 1 / 9;
+  }
+  .ds-screen > aside {
+    grid-column: 9 / -1;
+    padding-inline-start: var(--space-section-gap);
+  }
+  .ds-screen > [data-slot="navigation"] {
+    grid-column: 1 / 5;
+    padding-inline-end: var(--space-section-gap);
+  }
+  .ds-screen > [data-slot="navigation"] + [data-slot="content"] {
+    grid-column: 5 / -1;
+  }
+}

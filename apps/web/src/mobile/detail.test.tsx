@@ -70,7 +70,11 @@ it("retains the exact log without inferring counts and opens the selected occurr
   expect(screen.getByRole("button", { name: "Manage group" })).toBeTruthy();
   const open = () =>
     fireEvent.click(screen.getByRole("button", { name: /Open in web/u }));
-  fireEvent.click(screen.getByRole("button", { name: "Open in Sentry web" }));
+  fireEvent.click(
+    within(screen.getByRole("dialog")).getByRole("button", {
+      name: "Open in web",
+    }),
+  );
   expect(openWeb).toHaveBeenLastCalledWith(target);
   const timeline = () =>
     fireEvent.click(screen.getByRole("button", { name: /View timeline/u }));
@@ -244,22 +248,46 @@ it.each(["resolve", "hide"] as const)(
   "opens %s from a swipe without acting, and discards a dismissed confirmation",
   async (openAction) => {
     const { mutateIssue, archive } = await swipe(openAction);
-    expect(screen.queryByRole("alertdialog")).toBeNull();
-    fireEvent.click(screen.getByRole("button", { name: "Mark as Resolved" }));
-    expect(screen.getByRole("alertdialog")).toBeTruthy();
+    const confirmation = { name: "Confirm shared status change" };
+    expect(screen.queryByRole("dialog", confirmation)).toBeNull();
+    const trigger = screen.getByRole("button", { name: "Mark as Resolved" });
+    trigger.focus();
+    fireEvent.click(trigger);
+    const dialog = screen.getByRole("dialog", confirmation);
+    const buttons = within(dialog).getAllByRole("button");
+    expect(buttons.map((button) => button.textContent)).toEqual([
+      "Cancel",
+      "Confirm resolve",
+    ]);
+    fireEvent.click(buttons[0]!);
+    expect(document.activeElement).toBe(trigger);
+    fireEvent.click(trigger);
+    fireEvent(
+      screen.getByRole("dialog", confirmation),
+      new Event("cancel", { cancelable: true }),
+    );
+    expect(screen.queryByRole("dialog", confirmation)).toBeNull();
+    expect(document.activeElement).toBe(trigger);
     fireEvent.click(screen.getByRole("button", { name: "Close" }));
     fireEvent.click(screen.getByRole("button", { name: "Issue actions" }));
-    expect(screen.queryByRole("alertdialog")).toBeNull();
+    expect(screen.queryByRole("dialog", confirmation)).toBeNull();
     expect(mutateIssue).not.toHaveBeenCalled();
     expect(archive).not.toHaveBeenCalled();
   },
 );
 
-it("keeps an uncertain result blocked when the action sheet is reopened", async () => {
+it("keeps pending and uncertain requests blocked when the action sheet is reopened", async () => {
   const { mutateIssue } = await swipe("resolve");
-  mutateIssue.mockResolvedValueOnce("unknown");
+  const request = Promise.withResolvers<"unknown">();
+  mutateIssue.mockReturnValueOnce(request.promise);
   fireEvent.click(screen.getByRole("button", { name: "Mark as Resolved" }));
   fireEvent.click(screen.getByRole("button", { name: "Confirm resolve" }));
+  fireEvent.click(screen.getByRole("button", { name: "Close" }));
+  fireEvent.click(screen.getByRole("button", { name: "Issue actions" }));
+  expect(
+    screen.getByRole("button", { name: "Mark as Resolved" }),
+  ).toHaveProperty("disabled", true);
+  request.resolve("unknown");
   await screen.findByRole("button", { name: "Check current status" });
   fireEvent.click(screen.getByRole("button", { name: "Close" }));
   fireEvent.click(screen.getByRole("button", { name: "Issue actions" }));

@@ -1,0 +1,6 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Generated from apps/web/src/design-system/tokens.css by pnpm design:sync. -->
+<resources>
+    <color name="sb_surface">#101514</color>
+    <color name="sb_on_surface">#e0e8e5</color>
+</resources>

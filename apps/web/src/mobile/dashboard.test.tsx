@@ -109,7 +109,11 @@ it("home_opens_exact_scope", async () => {
     ["1 Reopened", "attention", "regressed"],
     ["2 open issues All time", "dashboardOpen", "1"],
     ["4 Events", "activity", "received"],
-    [/4 events in last 24h Previous 24h unavailable/u, "activity", "received"],
+    [
+      /Event trend \(24h\) 4 events Previous 24h unavailable/u,
+      "activity",
+      "received",
+    ],
     ["All issues by frequency", "sort", "events-desc"],
   ] as const) {
     fireEvent.click(screen.getByRole("button", { name }));
@@ -460,9 +464,7 @@ it("dashboard_accessible_heading_and_refresh", async () => {
       .classList.contains("sb-visually-hidden"),
   ).toBe(false);
   expect(refresh.parentElement?.textContent).toContain("Updated");
-  expect(refresh.closest(".sb-section-heading")?.textContent).toMatch(
-    /Dashboard/u,
-  );
+  expect(refresh.closest("header")?.textContent).toMatch(/Dashboard/u);
   expect(screen.queryAllByRole("button", { name: "" })).toHaveLength(0);
   const daily = screen.getByRole("group", { name: "Last 24 hours" });
   const metrics = within(daily).getAllByRole("button");
@@ -513,7 +515,9 @@ it("keeps the project's name and the event's environment distinct", async () => 
   );
   const card = await priority.findByRole("button", { name: /#309/u });
   expect(within(card).getByText("PROD")).toBeTruthy();
-  expect(within(card).getByText("Env: staging")).toBeTruthy();
+  expect(within(card).getByText("staging").parentElement?.textContent).toBe(
+    "Env: staging",
+  );
   fireEvent.click(card);
   expect(navigate).toHaveBeenCalledWith({
     kind: "detail",
@@ -602,7 +606,7 @@ it("ignores an earlier project's late dashboard after changing selection", async
   ).toBeNull();
   expect(screen.queryByText(/Sign-in failed/u)).toBeNull();
   expect(
-    screen.getByRole("button", { name: /^Event trend: 1 event in last 24h/u }),
+    screen.getByRole("button", { name: /^Event trend \(24h\) 1 event /u }),
   ).toBeTruthy();
 });
 

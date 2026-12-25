@@ -1,6 +1,12 @@
+import { DashboardScreen as DashboardLayout } from "../design-system/templates.js";
+import {
+  Action,
+  NativeButton,
+  EnvironmentBadge,
+} from "../design-system/controls.js";
 import { RefreshButton } from "./refresh.js";
 import { ProjectName } from "./project-name.js";
-import { Environment } from "./environment.js";
+
 import { Glyph } from "./glyph.js";
 import { IssueCard, issueDestination } from "./issue-card.js";
 import {
@@ -23,7 +29,6 @@ import {
   comparisonText,
   eventPeriodText,
   issueGroupKey,
-  openIssueText,
   rankSections,
   summarize,
   utcText,
@@ -138,15 +143,13 @@ function Overview({
 }) {
   return (
     <div className="sb-overview" aria-hidden={!total || undefined}>
-      <button
+      <NativeButton
         className="sb-open-total"
-        type="button"
         disabled={!total}
-        aria-label={total ? openIssueText(total.open) + " All time" : undefined}
         onClick={() => openMetric?.("open")}
       >
-        <b>{total ? total.open : <SkeletonBar width={21} height={27} />}</b>
-        {total?.open === 1 ? "Open issue" : "Open issues"}
+        <b>{total ? total.open : <SkeletonBar width={21} height={27} />}</b>{" "}
+        {total?.open === 1 ? "open issue" : "open issues"}{" "}
         <span className="sb-open-scope">
           {total ? (
             <>
@@ -156,25 +159,21 @@ function Overview({
             <SkeletonBar width={76} height={27} />
           )}
         </span>
-      </button>
+      </NativeButton>
       <div className="sb-period">Last 24 hours</div>
       <div className="sb-totals" role="group" aria-label="Last 24 hours">
         {dailyMetrics.map(([metric, label]) => (
-          <button
-            type="button"
+          <NativeButton
             key={metric}
             disabled={!total}
-            aria-label={
-              metric === "events" && total?.events === 1 ? "1 event" : undefined
-            }
             onClick={() => openMetric?.(metric)}
           >
             <b>
               {total ? total[metric] : <SkeletonBar width={23} height={21} />}
             </b>{" "}
-            {label}
+            {metric === "events" && total?.events === 1 ? "event" : label}
             {total && <Glyph name="next" size={16} />}
-          </button>
+          </NativeButton>
         ))}
       </div>
       {!total ? (
@@ -206,16 +205,12 @@ function Trend({
   const previous = total?.previousEvents ?? null;
   const change = previous === null || !total ? null : total.events - previous;
   return (
-    <button
-      type="button"
+    <NativeButton
       className="sb-quiet sb-event-trend"
       disabled={!total}
-      aria-label={
+      aria-description={
         total
-          ? "Event trend: " +
-            eventPeriodText(total.events) +
-            " " +
-            comparisonText(previous)
+          ? eventPeriodText(total.events) + " " + comparisonText(previous)
           : undefined
       }
       onClick={onClick}
@@ -225,13 +220,13 @@ function Trend({
           Event trend <span>(24h)</span>
         </b>
         <Glyph name="next" size={18} />
-      </span>
+      </span>{" "}
       <span className="sb-trend-metrics">
         {total ? (
           <>
             <b>
               {total.events} {total.events === 1 ? "event" : "events"}
-            </b>
+            </b>{" "}
             <span className="sb-delta">
               {change === null
                 ? comparisonText(previous)
@@ -278,12 +273,12 @@ function Trend({
         </svg>
       ) : (
         <SkeletonBar width="100%" height={56} />
-      )}
+      )}{" "}
       <span className="sb-trend-axis">
         {board ? (
           <>
-            <time dateTime={board.from}>{current ? "24h ago" : "Start"}</time>
-            <span>{current ? "12h ago" : "+12h"}</span>
+            <time dateTime={board.from}>{current ? "24h ago" : "Start"}</time>{" "}
+            <span>{current ? "12h ago" : "+12h"}</span>{" "}
             <time dateTime={board.asOf}>{current ? "Now" : "End"}</time>
           </>
         ) : (
@@ -294,46 +289,47 @@ function Trend({
           </>
         )}
       </span>
-    </button>
+    </NativeButton>
   );
 }
 
 export function DashboardSkeleton({ single = false }: { single?: boolean }) {
   return (
-    <section
-      className="sb-dashboard"
-      aria-busy="true"
+    <DashboardLayout
+      title="Dashboard"
+      busy
       aria-label="Loading dashboard"
-    >
-      <div className="sb-section-heading">
-        <h1>Dashboard</h1>
+      actions={
         <div className="sb-refresh-status">
           <SkeletonBar width={100} />
           <RefreshButton busy refresh={() => undefined} />
         </div>
-      </div>
-      <Overview />
-      <div aria-hidden="true">
-        <Trend />
-        {!single && (
-          <>
-            <h2 className="sb-projects-heading">Projects</h2>
-            <div className="sb-projects-overview">
-              <div className="sb-project-summary">
-                <span>
-                  <SkeletonBar width={158} height={14} />
-                  <SkeletonBar width={184} height={11} />
-                </span>
-                <SkeletonBar width={60} height={22} />
+      }
+    >
+      <div className="sb-dashboard">
+        <Overview />
+        <div aria-hidden="true">
+          <Trend />
+          {!single && (
+            <>
+              <h2 className="sb-projects-heading">Projects</h2>
+              <div className="sb-projects-overview">
+                <div className="sb-project-summary">
+                  <span>
+                    <SkeletonBar width={158} height={14} />
+                    <SkeletonBar width={184} height={11} />
+                  </span>
+                  <SkeletonBar width={60} height={22} />
+                </div>
+                <div className="sb-show-quiet">
+                  <SkeletonBar width={204} height={13} />
+                </div>
               </div>
-              <div className="sb-show-quiet">
-                <SkeletonBar width={204} height={13} />
-              </div>
-            </div>
-          </>
-        )}
+            </>
+          )}
+        </div>
       </div>
-    </section>
+    </DashboardLayout>
   );
 }
 
@@ -423,15 +419,14 @@ export function DashboardScreen({
     return <DashboardSkeleton single={scope.kind === "single"} />;
   if (!data)
     return (
-      <section {...interaction}>
-        <h1>Dashboard</h1>
+      <DashboardLayout title="Dashboard" {...interaction}>
         <div role="alert">
           <p>Dashboard unavailable. No numbers could be verified.</p>
-          <button type="button" onClick={() => void result.refresh()}>
+          <Action intent="retry" onClick={() => void result.refresh()}>
             Retry
-          </button>
+          </Action>
         </div>
-      </section>
+      </DashboardLayout>
     );
   const { board, health, states } = data;
   const chosen = projects.filter(
@@ -471,24 +466,22 @@ export function DashboardScreen({
       ? "Recent activity · other issues"
       : "Recent activity";
   const byFrequency = (
-    <button
+    <NativeButton
       className="sb-quiet sb-dashboard-link"
-      type="button"
       onClick={() =>
         navigate(drilldown(scope, board, "events", undefined, "events-desc"))
       }
     >
       All issues by frequency <Glyph name="next" size={16} />
-    </button>
+    </NativeButton>
   );
   const activity = (
-    <button
+    <NativeButton
       className="sb-quiet sb-dashboard-link"
-      type="button"
       onClick={() => navigate(drilldown(scope, board, "events"))}
     >
       Activity <Glyph name="next" size={16} />
-    </button>
+    </NativeButton>
   );
   const summaries = chosen
     .map((project) => {
@@ -508,12 +501,11 @@ export function DashboardScreen({
       {rows.map((bucket) => (
         <section className="sb-env" key={bucket.environment}>
           <h3>
-            <Environment name={bucket.environment} />
+            <EnvironmentBadge name={bucket.environment} />
           </h3>
           <div>
             {metrics.map(([metric, label]) => (
-              <button
-                type="button"
+              <NativeButton
                 className="sb-quiet"
                 key={metric}
                 aria-label={`${bucket.project} ${bucket.environment} ${label} ${bucket[metric]}`}
@@ -525,7 +517,7 @@ export function DashboardScreen({
                   <b>{bucket[metric]}</b> {label}
                 </span>
                 <Glyph name="next" size={14} />
-              </button>
+              </NativeButton>
             ))}
           </div>
         </section>
@@ -539,10 +531,9 @@ export function DashboardScreen({
     events,
     previousEvents,
   }: (typeof summaries)[number]) => (
-    <button
+    <NativeButton
       className="sb-quiet sb-project-summary"
       key={project.id}
-      type="button"
       onClick={() =>
         navigate(
           drilldown({ kind: "single", slug: project.slug }, board, "open"),
@@ -560,12 +551,13 @@ export function DashboardScreen({
         {open} open
       </span>
       <Glyph name="next" size={18} />
-    </button>
+    </NativeButton>
   );
   return (
-    <section {...interaction} className="sb-dashboard">
-      <div className="sb-section-heading">
-        <h1>Dashboard</h1>
+    <DashboardLayout
+      title="Dashboard"
+      {...interaction}
+      actions={
         <div className="sb-refresh-status">
           <span className="sb-freshness" role="status">
             {result.busy ? (
@@ -584,199 +576,206 @@ export function DashboardScreen({
             refresh={() => void result.refresh()}
           />
         </div>
-      </div>
-      {result.failed && (
-        <p role="alert">
-          Connection unavailable. Showing data from {utcText(board.asOf)}.
-        </p>
-      )}
-      {!result.failed &&
-        (!health ? (
-          <p role="status">Ingest status unknown.</p>
-        ) : !health.ingest.accepting ? (
-          <p role="alert">SentryBox is not accepting new events.</p>
-        ) : null)}
-      {singleIngestState && (
-        <p role="status">{ingestText(singleIngestState)}</p>
-      )}
-      <Overview
-        total={total}
-        openMetric={(metric) => navigate(drilldown(scope, board, metric))}
-      />
-      {!!priority?.length && (
-        <section className="sb-dash-ranking" aria-label={priorityHeading}>
-          <h2>{priorityHeading}</h2>
-
-          {(priority.length > 2 ||
-            total.created + total.regressed > priority.length) && (
-            <p className="sb-subtle">Up to 5 open issues · production first</p>
-          )}
-          <RankedIssues {...common} items={priority} />
-        </section>
-      )}
-      {(priority === null || frequent === null) && (
-        <p className="sb-subtle">Ranking unavailable on this server.</p>
-      )}
-      <section aria-label="Event trend">
-        <Trend
-          board={board}
-          total={total}
-          current={!result.failed && ageText(board.asOf, nowMs) === "just now"}
-          onClick={() => navigate(drilldown(scope, board, "events"))}
-        />
-      </section>
-      {!single && (
-        <section aria-label="Projects">
-          <h2 className="sb-projects-heading">Projects</h2>
-          <div className="sb-projects-overview">
-            {summaries.filter((row) => row.open > 0).map(summary)}
-            {!!quiet.length && (
-              <details>
-                <summary className="sb-show-quiet">
-                  <span className="sb-more">
-                    Show {quiet.length} quiet{" "}
-                    {quiet.length === 1 ? "project" : "projects"} (0 open)
-                  </span>
-                  <span className="sb-less">
-                    Hide quiet {quiet.length === 1 ? "project" : "projects"}
-                  </span>
-                  <Glyph name="down" size={16} />
-                </summary>
-                {quiet.map(summary)}
-              </details>
-            )}
-          </div>
-        </section>
-      )}
-      <section aria-label="Environments" className="sb-dash-diagnostics">
-        <details className="sb-environments">
-          <summary>
-            Environments <Glyph name="down" size={16} />
-          </summary>
-          {single
-            ? renderEnvironments(board.rows)
-            : summaries.map(({ project, rows }) => {
-                const state = states.get(project.slug);
-                return (
-                  <details key={project.id}>
-                    <summary>
-                      <ProjectName name={project.name} />
-                      <Glyph name="down" size={16} />
-                    </summary>
-                    {state && <p>{ingestText(state)}</p>}
-                    {renderEnvironments(rows)}
-                  </details>
-                );
-              })}
-        </details>
-        <details className="sb-exact-times">
-          <summary>
-            Exact times (UTC) <Glyph name="down" size={16} />
-          </summary>
-          <p>
-            {comparisonText(total.previousEvents)} · Dashboard as of{" "}
-            <time dateTime={board.asOf}>{utcText(board.asOf)}</time>
+      }
+    >
+      <div className="sb-dashboard">
+        {result.failed && (
+          <p role="alert">
+            Connection unavailable. Showing data from {utcText(board.asOf)}.
           </p>
-          {exactReceipts.length > 0 && (
-            <>
-              <h3>Last received by displayed issue</h3>
-              {exactReceipts.map((issue) => (
-                <button
-                  key={issueGroupKey(issue)}
-                  type="button"
-                  className="sb-quiet sb-receipt"
-                  onClick={() => navigate(issueDestination(issue))}
-                >
-                  <span>
-                    <time dateTime={issue.lastMatchingAt}>
-                      {utcText(issue.lastMatchingAt)}
-                    </time>{" "}
-                    · #{issue.id}
-                  </span>
-                  <strong>{cardTitle(issue.title)}</strong>
-                  {!single && (
-                    <ProjectName
-                      name={
-                        chosen.find((project) => project.slug === issue.project)
-                          ?.name ?? issue.project
-                      }
-                      compact
-                    />
-                  )}
-                  <Glyph name="next" size={16} />
-                </button>
-              ))}
-            </>
-          )}
-          {total.events > 0 && (
-            <>
-              <h3>Events by hour · non-empty intervals</h3>
-              <dl>
-                {board.bins.map((events, index) => {
-                  if (!events) return null;
-                  const start = Date.parse(board.from) + index * 3_600_000;
-                  const end = new Date(start + 3_600_000);
+        )}
+        {!result.failed &&
+          (!health ? (
+            <p role="status">Ingest status unknown.</p>
+          ) : !health.ingest.accepting ? (
+            <p role="alert">SentryBox is not accepting new events.</p>
+          ) : null)}
+        {singleIngestState && (
+          <p role="status">{ingestText(singleIngestState)}</p>
+        )}
+        <Overview
+          total={total}
+          openMetric={(metric) => navigate(drilldown(scope, board, metric))}
+        />
+        {!!priority?.length && (
+          <section className="sb-dash-ranking" aria-label={priorityHeading}>
+            <h2>{priorityHeading}</h2>
+
+            {(priority.length > 2 ||
+              total.created + total.regressed > priority.length) && (
+              <p className="sb-subtle">
+                Up to 5 open issues · production first
+              </p>
+            )}
+            <RankedIssues {...common} items={priority} />
+          </section>
+        )}
+        {(priority === null || frequent === null) && (
+          <p className="sb-subtle">Ranking unavailable on this server.</p>
+        )}
+        <section aria-label="Event trend">
+          <Trend
+            board={board}
+            total={total}
+            current={
+              !result.failed && ageText(board.asOf, nowMs) === "just now"
+            }
+            onClick={() => navigate(drilldown(scope, board, "events"))}
+          />
+        </section>
+        {!single && (
+          <section aria-label="Projects">
+            <h2 className="sb-projects-heading">Projects</h2>
+            <div className="sb-projects-overview">
+              {summaries.filter((row) => row.open > 0).map(summary)}
+              {!!quiet.length && (
+                <details>
+                  <summary className="sb-show-quiet">
+                    <span className="sb-more">
+                      Show {quiet.length} quiet{" "}
+                      {quiet.length === 1 ? "project" : "projects"} (0 open)
+                    </span>
+                    <span className="sb-less">
+                      Hide quiet {quiet.length === 1 ? "project" : "projects"}
+                    </span>
+                    <Glyph name="down" size={16} />
+                  </summary>
+                  {quiet.map(summary)}
+                </details>
+              )}
+            </div>
+          </section>
+        )}
+        <section aria-label="Environments" className="sb-dash-diagnostics">
+          <details className="sb-environments">
+            <summary>
+              Environments <Glyph name="down" size={16} />
+            </summary>
+            {single
+              ? renderEnvironments(board.rows)
+              : summaries.map(({ project, rows }) => {
+                  const state = states.get(project.slug);
                   return (
-                    <div key={index}>
-                      <dt>
-                        {new Date(start)
-                          .toISOString()
-                          .slice(5, 16)
-                          .replace("T", " ")}
-                        –{end.toISOString().slice(11, 16)} UTC
-                      </dt>
-                      <dd>
-                        {events} {events === 1 ? "event" : "events"}
-                      </dd>
-                    </div>
+                    <details key={project.id}>
+                      <summary>
+                        <ProjectName name={project.name} />
+                        <Glyph name="down" size={16} />
+                      </summary>
+                      {state && <p>{ingestText(state)}</p>}
+                      {renderEnvironments(rows)}
+                    </details>
                   );
                 })}
-              </dl>
-            </>
-          )}
-        </details>
-        <details>
-          <summary>
-            About these numbers <Glyph name="down" size={16} />
-          </summary>
-          <p>
-            <b>Open</b> includes unresolved groups across all time.
-          </p>
-          <p>
-            <b>New and Reopened</b> cover issues that opened or reopened during
-            the last 24 hours and are still open.
-          </p>
-          <p>
-            <b>Events</b> include occurrences from resolved issues. Zero events
-            does not establish service health.
-          </p>
-          <p>
-            <b>Previous 24h</b> immediately precedes the displayed window.
-          </p>
-        </details>
-      </section>
-      {frequent?.length ? (
-        <section className="sb-dash-ranking" aria-label={frequentHeading}>
-          <div className="sb-section-heading">
-            <h2>{frequentHeading}</h2>
-            {byFrequency}
-          </div>
-          <RankedIssues {...common} items={frequent} />
+          </details>
+          <details className="sb-exact-times">
+            <summary>
+              Exact times (UTC) <Glyph name="down" size={16} />
+            </summary>
+            <p>
+              {comparisonText(total.previousEvents)} · Dashboard as of{" "}
+              <time dateTime={board.asOf}>{utcText(board.asOf)}</time>
+            </p>
+            {exactReceipts.length > 0 && (
+              <>
+                <h3>Last received by displayed issue</h3>
+                {exactReceipts.map((issue) => (
+                  <NativeButton
+                    key={issueGroupKey(issue)}
+                    className="sb-quiet sb-receipt"
+                    onClick={() => navigate(issueDestination(issue))}
+                  >
+                    <span>
+                      <time dateTime={issue.lastMatchingAt}>
+                        {utcText(issue.lastMatchingAt)}
+                      </time>{" "}
+                      · #{issue.id}
+                    </span>
+                    <strong>{cardTitle(issue.title)}</strong>
+                    {!single && (
+                      <ProjectName
+                        name={
+                          chosen.find(
+                            (project) => project.slug === issue.project,
+                          )?.name ?? issue.project
+                        }
+                        compact
+                      />
+                    )}
+                    <Glyph name="next" size={16} />
+                  </NativeButton>
+                ))}
+              </>
+            )}
+            {total.events > 0 && (
+              <>
+                <h3>Events by hour · non-empty intervals</h3>
+                <dl>
+                  {board.bins.map((events, index) => {
+                    if (!events) return null;
+                    const start = Date.parse(board.from) + index * 3_600_000;
+                    const end = new Date(start + 3_600_000);
+                    return (
+                      <div key={index}>
+                        <dt>
+                          {new Date(start)
+                            .toISOString()
+                            .slice(5, 16)
+                            .replace("T", " ")}
+                          –{end.toISOString().slice(11, 16)} UTC
+                        </dt>
+                        <dd>
+                          {events} {events === 1 ? "event" : "events"}
+                        </dd>
+                      </div>
+                    );
+                  })}
+                </dl>
+              </>
+            )}
+          </details>
+          <details>
+            <summary>
+              About these numbers <Glyph name="down" size={16} />
+            </summary>
+            <p>
+              <b>Open</b> includes unresolved groups across all time.
+            </p>
+            <p>
+              <b>New and Reopened</b> cover issues that opened or reopened
+              during the last 24 hours and are still open.
+            </p>
+            <p>
+              <b>Events</b> include occurrences from resolved issues. Zero
+              events does not establish service health.
+            </p>
+            <p>
+              <b>Previous 24h</b> immediately precedes the displayed window.
+            </p>
+          </details>
         </section>
-      ) : (
-        byFrequency
-      )}
-      {recent.length ? (
-        <section className="sb-dash-ranking" aria-label={recentHeading}>
-          <div className="sb-section-heading">
-            <h2>{recentHeading}</h2>
-            {activity}
-          </div>
-          <RankedIssues {...common} items={recent} />
-        </section>
-      ) : (
-        activity
-      )}
-    </section>
+        {frequent?.length ? (
+          <section className="sb-dash-ranking" aria-label={frequentHeading}>
+            <div className="sb-section-heading">
+              <h2>{frequentHeading}</h2>
+              {byFrequency}
+            </div>
+            <RankedIssues {...common} items={frequent} />
+          </section>
+        ) : (
+          byFrequency
+        )}
+        {recent.length ? (
+          <section className="sb-dash-ranking" aria-label={recentHeading}>
+            <div className="sb-section-heading">
+              <h2>{recentHeading}</h2>
+              {activity}
+            </div>
+            <RankedIssues {...common} items={recent} />
+          </section>
+        ) : (
+          activity
+        )}
+      </div>
+    </DashboardLayout>
   );
 }

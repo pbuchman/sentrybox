@@ -1,3 +1,4 @@
+import { IconButton } from "../design-system/controls.js";
 import {
   useId,
   useLayoutEffect,
@@ -53,6 +54,8 @@ export function Sheet({
       className={"sb-sheet " + className}
       aria-labelledby={id}
       onCancel={(event) => {
+        // React bubbles Cancel from the nested status confirmation.
+        if (event.target !== event.currentTarget) return;
         event.preventDefault();
         onClose();
       }}
@@ -71,14 +74,9 @@ export function Sheet({
         <h2 tabIndex={-1} id={id}>
           {title}
         </h2>
-        <button
-          className="sb-quiet sb-icon"
-          type="button"
-          aria-label="Close"
-          onClick={onClose}
-        >
+        <IconButton aria-label="Close" onClick={onClose}>
           <Glyph name="close" />
-        </button>
+        </IconButton>
       </header>
       <div ref={bodyRef} className="sb-sheet-body">
         {children}

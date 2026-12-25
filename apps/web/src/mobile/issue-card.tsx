@@ -1,7 +1,13 @@
+import {
+  EnvironmentBadge,
+  IssueStatus,
+  NativeButton,
+  SeverityBadge,
+} from "../design-system/controls.js";
 import { MobileDot } from "./dot.js";
 import type { ProjectEntry } from "../api/project-contract.js";
 import { ageText, cardTitle, type Highlight } from "./dashboard-model.js";
-import { Environment } from "./environment.js";
+
 import { Glyph } from "./glyph.js";
 import type { MobileRoute } from "./navigation.js";
 import { ProjectName } from "./project-name.js";
@@ -36,30 +42,25 @@ export function IssueCard({
 }) {
   return (
     <>
-      <button
-        type="button"
+      <NativeButton
         className="sb-quiet sb-issue-card"
         onClick={() => navigate(issueDestination(issue))}
       >
         <span className="sb-issue-card-content">
           <span className="sb-issue-card-meta">
-            <span className="sb-level" data-level={issue.matchingLevel}>
-              {issue.matchingLevel}
-            </span>
+            <SeverityBadge level={issue.matchingLevel} />
             <b>#{issue.id}</b>
             <b className={issue.cause ? "sb-visually-hidden" : undefined}>
               {issue.status === "resolved" ? "Resolved" : "Open"}
             </b>
-            {issue.cause && (
-              <b className="sb-issue-card-cause">{causeLabel[issue.cause]}</b>
-            )}
+            {issue.cause && <IssueStatus label={causeLabel[issue.cause]} />}
           </span>
           <b className="sb-issue-card-title">{cardTitle(issue.title)}</b>
           {projectName !== null && <ProjectName compact name={projectName} />}
           <span className="sb-issue-card-meta">
             <span>{issue.service || "Unknown service"}</span>
             <span>
-              Env: <Environment name={issue.environment} />
+              Env: <EnvironmentBadge name={issue.environment} />
             </span>
             {hidden && <b>Hidden here</b>}
           </span>
@@ -80,7 +81,7 @@ export function IssueCard({
           </span>
         </span>
         <Glyph name="next" size={18} />
-      </button>
+      </NativeButton>
       {refreshDot && project && (
         <MobileDot
           project={issue.row?.project ?? project}

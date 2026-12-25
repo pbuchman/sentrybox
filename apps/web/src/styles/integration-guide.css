@@ -1,38 +1,37 @@
 .first-project {
   grid-template-columns: minmax(0, 34rem);
-  padding-inline: clamp(0px, 3vw, 2rem);
+  padding-inline: var(--space-card-padding);
 }
 
 .integration-steps {
   display: flex;
   flex-wrap: wrap;
-  gap: 0.3rem 0.5rem;
-  margin: 0.65rem 0 1rem;
+  gap: var(--space-title-description) var(--space-icon-label);
+  margin: var(--sys-space-3) 0 var(--sys-space-4);
   padding: 0;
   list-style: none;
   color: var(--sys-color-on-primary-container);
-  font-size: 0.8rem;
-  font-weight: 600;
+  font: var(--type-action);
 }
 
 .integration-steps li + li::before {
   content: "→";
-  padding-right: 0.5rem;
+  padding-right: var(--sys-space-2);
   color: var(--muted);
 }
 
 .integration-disclosure {
   min-width: 0;
   max-width: 34rem;
-  margin: 0.75rem auto;
+  margin: var(--sys-space-3) auto;
 }
 
 .integration-instructions {
   display: grid;
   grid-template-columns: minmax(0, 1fr);
-  gap: 0.65rem;
+  gap: var(--space-card-gap);
   min-width: 0;
-  padding-top: 0.75rem;
+  padding-top: var(--sys-space-3);
   text-align: left;
 }
 
@@ -43,27 +42,26 @@
 }
 
 .integration-instructions pre {
-  padding: 0.75rem;
+  padding: var(--sys-space-3);
   border-radius: var(--radius);
   background: var(--surface-subtle);
   white-space: pre-wrap;
-  font-size: 0.8rem;
-  line-height: 1.5;
+  font: var(--type-code);
 }
 
 .integration-check {
   display: flex;
-  gap: 0.5rem;
+  gap: var(--space-icon-label);
   flex-wrap: wrap;
   align-items: center;
   justify-content: space-between;
-  padding: 0.75rem;
+  padding: var(--sys-space-3);
   border-radius: var(--radius);
   background: var(--sys-color-primary-container);
 }
 
 .integration-check p:first-child {
-  font-weight: 600;
+  font-weight: var(--sys-weight-action);
 }
 
 .project-create-result {
@@ -71,8 +69,8 @@
 }
 
 @media (max-width: 760px), (any-pointer: coarse) {
-  .first-project .button,
-  .integration-disclosure .button {
+  .first-project .ds-button,
+  .integration-disclosure .ds-button {
     min-height: 44px;
   }
 }

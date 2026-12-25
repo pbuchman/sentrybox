@@ -8,7 +8,7 @@ import {
 import type { SavedView } from "../preferences.js";
 
 export type LibraryPatch = Partial<Pick<Library, "views" | "favourites">>;
-const same = (a: SavedView, b: SavedView) =>
+export const sameView = (a: SavedView, b: SavedView) =>
   a.name === b.name && a.params === b.params && a.includeText === b.includeText;
 export interface LibraryDraft {
   base: Library;
@@ -33,18 +33,28 @@ export function applyLibraryDraft(
           ),
         ];
   if (!patch.views) return { ...current, favourites };
-  const views = current.views.filter(
-    (view) =>
-      !base.views.some((candidate) => candidate.name === view.name) ||
-      patch.views!.some((candidate) => candidate.name === view.name),
-  );
+  const views = current.views.filter((view) => {
+    const original = base.views.find(
+      (candidate) => candidate.name === view.name,
+    );
+    if (
+      !original ||
+      patch.views!.some((candidate) => candidate.name === view.name)
+    )
+      return true;
+    if (!sameView(original, view))
+      throw new Error(
+        "This view changed on another device. Discard the draft and review the current view before removing it.",
+      );
+    return false;
+  });
   for (const view of patch.views) {
-    if (base.views.some((original) => same(original, view))) continue;
+    if (base.views.some((original) => sameView(original, view))) continue;
     const existing = views.findIndex(
       (candidate) => candidate.name === view.name,
     );
     if (existing < 0) views.push(view);
-    else if (!same(views[existing]!, view)) {
+    else if (!sameView(views[existing]!, view)) {
       if (!base.views.some((before) => before.name === view.name))
         throw new Error(
           "A view with this name already exists. Choose another name or discard the draft.",

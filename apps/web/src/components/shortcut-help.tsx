@@ -1,3 +1,5 @@
+import { Checkbox } from "../design-system/patterns.js";
+import { Action, NativeButton } from "../design-system/controls.js";
 import { useEffect, useRef, type RefObject } from "react";
 import { usePreferences } from "../preferences.js";
 
@@ -42,7 +44,7 @@ export function ShortcutHelp({
   return (
     <>
       {dialogRef ? null : (
-        <button
+        <NativeButton
           type="button"
           className="rail-tool shortcuts-trigger"
           aria-label="Keyboard shortcuts"
@@ -52,7 +54,7 @@ export function ShortcutHelp({
         >
           <kbd aria-hidden="true">?</kbd>
           <span>Keyboard shortcuts</span>
-        </button>
+        </NativeButton>
       )}
       <dialog
         ref={ref}
@@ -61,13 +63,13 @@ export function ShortcutHelp({
       >
         <div className="dialog-heading">
           <h2 id="shortcuts-title">Keyboard shortcuts</h2>
-          <button
-            className="button"
+          <Action
+            intent="close"
             type="button"
             onClick={() => ref.current?.close()}
           >
             Close
-          </button>
+          </Action>
         </div>
         <dl>
           {[
@@ -87,14 +89,11 @@ export function ShortcutHelp({
             </div>
           ))}
         </dl>
-        <label>
-          <input
-            type="checkbox"
-            checked={prefs.shortcuts}
-            onChange={(e) => change({ shortcuts: e.target.checked })}
-          />
-          Enable single-key shortcuts
-        </label>
+        <Checkbox
+          label="Enable single-key shortcuts"
+          checked={prefs.shortcuts}
+          onChange={(e) => change({ shortcuts: e.target.checked })}
+        />
       </dialog>
     </>
   );

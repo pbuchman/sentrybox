@@ -1,50 +1,81 @@
-import type { ComponentProps } from "react";
+import type { ComponentProps, ReactNode } from "react";
 type ActionProps = ComponentProps<"button">;
-export function Button({
-  variant = "filled",
-  className = "",
-  type = "button",
+type ControlProps = Omit<ActionProps, "className" | "style">;
+
+const actionVariants = {
+  save: "filled",
+  "apply-filters": "filled",
+  confirm: "filled",
+  retry: "filled",
+  open: "outlined",
+  secondary: "tonal",
+  cancel: "text",
+  close: "text",
+  reset: "text",
+  refresh: "text",
+  delete: "danger",
+} as const;
+
+export type ActionIntent = keyof typeof actionVariants;
+export function Action({
+  intent,
+  children,
   ...props
-}: ActionProps & {
-  variant?: "filled" | "tonal" | "text" | "outlined" | "danger";
+}: Omit<ControlProps, "children"> & {
+  intent: ActionIntent;
+  children: ReactNode;
 }) {
   return (
-    <button
-      type={type}
-      className={`ds-button ${className}`}
-      data-variant={variant}
+    <NativeButton
       {...props}
-    />
+      className="ds-button"
+      data-variant={actionVariants[intent]}
+      data-intent={intent}
+    >
+      {children}
+    </NativeButton>
   );
 }
+
+/** Internal press target for composite controls with their own interaction model. */
+export function NativeButton({ type = "button", ...props }: ActionProps) {
+  return <button type={type} {...props} />;
+}
+
 export function IconButton({
-  className = "",
   type = "button",
   ...props
-}: ActionProps) {
-  return (
-    <button type={type} className={`ds-icon-button ${className}`} {...props} />
-  );
+}: ControlProps & { "aria-label": string }) {
+  return <button type={type} className="ds-icon-button" {...props} />;
 }
 export function Chip({
   selected,
-  className = "",
   type = "button",
   ...props
-}: ActionProps & { selected?: boolean }) {
+}: ControlProps & { selected?: boolean }) {
   return (
     <button
       type={type}
-      className={`ds-chip ${className}`}
+      className="ds-chip"
       aria-pressed={selected}
       {...props}
     />
   );
 }
-type BadgeProps = Omit<ComponentProps<"span">, "children">;
+type BadgeProps = Omit<
+  ComponentProps<"span">,
+  "children" | "style" | "className"
+>;
+export function ProjectSuffix({ text }: { text: string }) {
+  return (
+    <span className="ds-badge ds-project-suffix" data-tone="neutral">
+      {text}
+    </span>
+  );
+}
+
 export function EnvironmentBadge({
   name,
-  className = "",
   ...props
 }: BadgeProps & { name: string }) {
   const value = name.toLowerCase();
@@ -58,7 +89,7 @@ export function EnvironmentBadge({
           : "neutral";
   return (
     <span
-      className={`ds-badge ds-environment ${className}`}
+      className="ds-badge ds-environment"
       data-tone={tone}
       title={name}
       {...props}
@@ -69,7 +100,6 @@ export function EnvironmentBadge({
 }
 export function SeverityBadge({
   level,
-  className = "",
   ...props
 }: BadgeProps & { level: string | undefined | null }) {
   if (!level) return null;
@@ -81,17 +111,13 @@ export function SeverityBadge({
         ? value
         : "neutral";
   return (
-    <span
-      className={`ds-badge ds-severity ${className}`}
-      data-tone={tone}
-      {...props}
-    >
+    <span className="ds-badge ds-severity" data-tone={tone} {...props}>
       {level}
     </span>
   );
 }
 type LabelProps = BadgeProps & { label: string };
-export function IssueStatus({ label, className = "", ...props }: LabelProps) {
+export function IssueStatus({ label, ...props }: LabelProps) {
   const value = label.toLowerCase();
   const tone =
     value === "resolved"
@@ -104,18 +130,14 @@ export function IssueStatus({ label, className = "", ...props }: LabelProps) {
             ? "primary"
             : "neutral";
   return (
-    <span
-      className={`ds-badge ds-status ${className}`}
-      data-tone={tone}
-      {...props}
-    >
+    <span className="ds-badge ds-status" data-tone={tone} {...props}>
       {label}
     </span>
   );
 }
-export function DotStatus({ label, className = "", ...props }: LabelProps) {
+export function DotStatus({ label, ...props }: LabelProps) {
   return (
-    <span className={`ds-badge ds-dot ${className}`} data-tone="dev" {...props}>
+    <span className="ds-badge ds-dot" data-tone="dev" {...props}>
       {label}
     </span>
   );

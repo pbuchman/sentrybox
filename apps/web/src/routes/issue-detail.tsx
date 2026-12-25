@@ -1,4 +1,10 @@
-import { Button, IssueStatus, SeverityBadge } from "../design-system/index.js";
+import { DetailScreen } from "../design-system/templates.js";
+import {
+  Action,
+  IssueStatus,
+  NativeButton,
+  SeverityBadge,
+} from "../design-system/controls.js";
 import {
   RetryDeliveryDialog,
   eligibleDelivery,
@@ -194,9 +200,9 @@ export function IssueDetail(props: IssueDetailProps) {
           Check the issue link
         </h1>
         <p>{linkProblem}</p>
-        <button type="button" className="button" onClick={exit}>
+        <Action intent="secondary" type="button" onClick={exit}>
           {backLabel}
-        </button>
+        </Action>
       </main>,
     );
   }
@@ -217,8 +223,8 @@ export function IssueDetail(props: IssueDetailProps) {
         </p>
         {notice ? <p>{notice.message}</p> : null}
         {!missing ? (
-          <button
-            className="button button-primary"
+          <Action
+            intent="retry"
             type="button"
             onClick={() => {
               if (!scope.items) projectNavigation.onRetry();
@@ -226,11 +232,11 @@ export function IssueDetail(props: IssueDetailProps) {
             }}
           >
             Try again
-          </button>
+          </Action>
         ) : null}
-        <button type="button" className="button" onClick={exit}>
+        <Action intent="secondary" type="button" onClick={exit}>
           {backLabel}
-        </button>
+        </Action>
       </main>,
     );
   }
@@ -246,9 +252,9 @@ export function IssueDetail(props: IssueDetailProps) {
         <h1 ref={detailHeadingRef} tabIndex={-1}>
           Issue outside this project selection
         </h1>
-        <button type="button" className="button" onClick={exit}>
+        <Action intent="secondary" type="button" onClick={exit}>
           {backLabel}
-        </button>
+        </Action>
       </main>,
     );
   return shell(
@@ -638,8 +644,8 @@ function VerifiedIssue({
               ? " · " + selected.name
               : null}
             {selected?.enabled && !projectNavigation.unavailable ? (
-              <button
-                className="button"
+              <Action
+                intent="open"
                 type="button"
                 onClick={() => {
                   const next = new URLSearchParams(params);
@@ -657,16 +663,16 @@ function VerifiedIssue({
                 }}
               >
                 Work in this project
-              </button>
+              </Action>
             ) : null}
             {projectNavigation.unavailable ? (
-              <button
+              <Action
+                intent="retry"
                 type="button"
-                className="button"
                 onClick={projectNavigation.onRetry}
               >
                 Retry
-              </button>
+              </Action>
             ) : null}
           </div>
         ) : null}
@@ -676,9 +682,9 @@ function VerifiedIssue({
           </p>
         ) : null}
         <nav className="detail-breadcrumbs" aria-label="Breadcrumb">
-          <button type="button" onClick={navigateList}>
+          <Action intent="secondary" type="button" onClick={navigateList}>
             <Icon name="back" size={18} /> Issues
-          </button>
+          </Action>
           <span aria-hidden="true">/</span>
           <span title={state.issue.project.name}>
             {state.issue.project.slug}
@@ -692,185 +698,191 @@ function VerifiedIssue({
             <SeverityBadge level={severityLabel(state.issue.highestLevel)} />
           </div>
         </nav>
-        <header className="issue-detail-header">
-          <div className="detail-title-block">
-            <h1
-              ref={(el) => {
-                heading.current = el;
-                headingRef(el);
-              }}
-              tabIndex={-1}
-            >
-              {state.issue.title}
-            </h1>
-            <DotAssignment
-              detail={state.dot ?? null}
-              target={
-                mail &&
-                allowDot &&
-                !batchGate.busy &&
-                occurrence.settled &&
-                occurrence.event &&
-                validValidator(validator) &&
-                issue.status === "unresolved"
-                  ? {
-                      issueId,
-                      projectId: Number(issue.project.id),
-                      projectName: issue.project.name,
-                      eventId: occurrence.event.eventId,
-                      environment: occurrence.event.environment,
-                      validator,
-                      bindingVersion: mail.connection.bindingVersion,
-                    }
-                  : null
-              }
-              verifyProject={async (signal) => {
-                const current = await currentOwner(api, issue.project, signal);
-                if (!signal.aborted && !current) projectNavigation.onRetry();
-                return current;
-              }}
-              onChange={() => reload("assigned")}
-            />
-            <div className="detail-totals">
-              <button
-                type="button"
-                className="stack-jump"
-                disabled={!occurrence.event}
-                onClick={() => {
-                  const stack = document.getElementById("stack-evidence");
-                  stack?.focus({ preventScroll: true });
-                  stack?.scrollIntoView?.({ block: "nearest" });
+        <DetailScreen title={null} aria-labelledby="issue-heading">
+          <header className="issue-detail-header">
+            <div className="detail-title-block">
+              <h1
+                id="issue-heading"
+                ref={(el) => {
+                  heading.current = el;
+                  headingRef(el);
                 }}
+                tabIndex={-1}
               >
-                Jump to stack
-              </button>
-              <dl className="detail-summary">
-                <div>
-                  <dt>Retained events</dt>
-                  <dd>{String(state.issue.occurrenceCount)}</dd>
-                </div>
-                <div>
-                  <dt>First seen</dt>
-                  <dd>
-                    <TimeValue value={state.issue.firstSeen} precise />
-                  </dd>
-                </div>
-                <div>
-                  <dt>Last seen</dt>
-                  <dd>
-                    <TimeValue value={state.issue.lastSeen} precise />
-                  </dd>
-                </div>
-              </dl>
-            </div>
-          </div>
-          <div
-            className="detail-actions"
-            aria-label="Issue actions"
-            onKeyDown={(e) => {
-              if (e.repeat && (e.key === "Enter" || e.key === " "))
-                e.preventDefault();
-            }}
-          >
-            {issue.status === "unresolved" ? (
-              <Button
-                variant="filled"
-                className="resolve-action"
-                type="button"
-                disabled={blocked}
-                aria-describedby="group-impact"
-                onClick={(e) => {
-                  if (e.detail < 2) void mutate("resolve");
+                {state.issue.title}
+              </h1>
+              <DotAssignment
+                detail={state.dot ?? null}
+                target={
+                  mail &&
+                  allowDot &&
+                  !batchGate.busy &&
+                  occurrence.settled &&
+                  occurrence.event &&
+                  validValidator(validator) &&
+                  issue.status === "unresolved"
+                    ? {
+                        issueId,
+                        projectId: Number(issue.project.id),
+                        projectName: issue.project.name,
+                        eventId: occurrence.event.eventId,
+                        environment: occurrence.event.environment,
+                        validator,
+                        bindingVersion: mail.connection.bindingVersion,
+                      }
+                    : null
+                }
+                verifyProject={async (signal) => {
+                  const current = await currentOwner(
+                    api,
+                    issue.project,
+                    signal,
+                  );
+                  if (!signal.aborted && !current) projectNavigation.onRetry();
+                  return current;
                 }}
-              >
-                {pendingAction === "resolve" ? "Resolving…" : "Resolve"}
-              </Button>
-            ) : null}
-            <details className="action-menu" ref={menu}>
-              <summary
-                className="icon-button"
-                aria-label="More issue actions"
-                ref={menuTrigger}
-              >
-                <Icon name="more" size={20} />
-              </summary>
-              <div className="action-menu-panel">
-                {issue.status === "resolved" ? (
-                  <button
-                    type="button"
-                    disabled={blocked}
-                    aria-describedby="group-impact"
-                    onClick={(e) => {
-                      if (e.detail < 2) void mutate("reopen");
-                    }}
-                  >
-                    Reopen
-                  </button>
-                ) : (
-                  <button
-                    type="button"
-                    disabled={blocked}
-                    onClick={archiveHere}
-                  >
-                    {archived ? "Unarchive" : "Archive here"}
-                  </button>
-                )}
-                <DownloadLink source={api.issueDownload(issueId)}>
-                  <Icon name="download" size={17} /> Download issue
-                </DownloadLink>
-                <button
-                  className="permanent"
+                onChange={() => reload("assigned")}
+              />
+              <div className="detail-totals">
+                <Action
+                  intent="secondary"
                   type="button"
-                  disabled={blocked}
+                  disabled={!occurrence.event}
                   onClick={() => {
-                    if (!blocked && validator) {
-                      closeMenu();
-                      setDeleteVersion(validator);
-                    }
+                    const stack = document.getElementById("stack-evidence");
+                    stack?.focus({ preventScroll: true });
+                    stack?.scrollIntoView?.({ block: "nearest" });
                   }}
                 >
-                  <Icon name="error" size={17} /> Delete permanently
-                </button>
+                  Jump to stack
+                </Action>
+                <dl className="detail-summary">
+                  <div>
+                    <dt>Retained events</dt>
+                    <dd>{String(state.issue.occurrenceCount)}</dd>
+                  </div>
+                  <div>
+                    <dt>First seen</dt>
+                    <dd>
+                      <TimeValue value={state.issue.firstSeen} precise />
+                    </dd>
+                  </div>
+                  <div>
+                    <dt>Last seen</dt>
+                    <dd>
+                      <TimeValue value={state.issue.lastSeen} precise />
+                    </dd>
+                  </div>
+                </dl>
               </div>
-            </details>
-          </div>
-        </header>
-        {!readOnly ? (
-          <div id="group-impact" className="group-impact">
-            {issue.status === "unresolved" ? "Resolve" : "Reopen"} affects{" "}
-            {issue.occurrenceCount === 1
-              ? "the only event"
-              : `all ${String(issue.occurrenceCount)} events`}{" "}
-            in this group.
-            {outsideCount > 0 &&
-              ` ${String(outsideCount)} ${outsideCount === 1 ? "event does" : "events do"} not match the filters.`}
-          </div>
-        ) : null}
-        {notice ? (
-          <p className="action-feedback" role="status">
-            {notice.message}
-          </p>
-        ) : null}
-        {feedback === null ? null : (
-          <p className="action-feedback" role="status">
-            {feedback}
-          </p>
-        )}
-        {actionError === null ? null : (
-          <p className="notice notice-error" role="alert">
-            {actionError}
-          </p>
-        )}
-        <EventDetails
-          api={api}
-          issue={state.issue}
-          state={occurrence}
-          retry={() => reload()}
-          onChoose={focusHeading}
-          onRetryDelivery={(delivery) => reviewDelivery(delivery, false)}
-          retryingDelivery={retryingDelivery}
-          readOnly={deliveryBlocked}
-        />
+            </div>
+            <div
+              className="detail-actions"
+              aria-label="Issue actions"
+              onKeyDown={(e) => {
+                if (e.repeat && (e.key === "Enter" || e.key === " "))
+                  e.preventDefault();
+              }}
+            >
+              {issue.status === "unresolved" ? (
+                <Action
+                  intent="confirm"
+                  type="button"
+                  disabled={blocked}
+                  aria-describedby="group-impact"
+                  onClick={(e) => {
+                    if (e.detail < 2) void mutate("resolve");
+                  }}
+                >
+                  {pendingAction === "resolve" ? "Resolving…" : "Resolve"}
+                </Action>
+              ) : null}
+              <details className="action-menu" ref={menu}>
+                <summary
+                  className="icon-button"
+                  aria-label="More issue actions"
+                  ref={menuTrigger}
+                >
+                  <Icon name="more" size={20} />
+                </summary>
+                <div className="action-menu-panel">
+                  {issue.status === "resolved" ? (
+                    <NativeButton
+                      type="button"
+                      disabled={blocked}
+                      aria-describedby="group-impact"
+                      onClick={(e) => {
+                        if (e.detail < 2) void mutate("reopen");
+                      }}
+                    >
+                      Reopen
+                    </NativeButton>
+                  ) : (
+                    <NativeButton
+                      type="button"
+                      disabled={blocked}
+                      onClick={archiveHere}
+                    >
+                      {archived ? "Unarchive" : "Archive here"}
+                    </NativeButton>
+                  )}
+                  <DownloadLink source={api.issueDownload(issueId)}>
+                    <Icon name="download" size={17} /> Download issue
+                  </DownloadLink>
+                  <NativeButton
+                    className="permanent"
+                    type="button"
+                    disabled={blocked}
+                    onClick={() => {
+                      if (!blocked && validator) {
+                        closeMenu();
+                        setDeleteVersion(validator);
+                      }
+                    }}
+                  >
+                    <Icon name="error" size={17} /> Delete permanently
+                  </NativeButton>
+                </div>
+              </details>
+            </div>
+          </header>
+          {!readOnly ? (
+            <div id="group-impact" className="group-impact">
+              {issue.status === "unresolved" ? "Resolve" : "Reopen"} affects{" "}
+              {issue.occurrenceCount === 1
+                ? "the only event"
+                : `all ${String(issue.occurrenceCount)} events`}{" "}
+              in this group.
+              {outsideCount > 0 &&
+                ` ${String(outsideCount)} ${outsideCount === 1 ? "event does" : "events do"} not match the filters.`}
+            </div>
+          ) : null}
+          {notice ? (
+            <p className="action-feedback" role="status">
+              {notice.message}
+            </p>
+          ) : null}
+          {feedback === null ? null : (
+            <p className="action-feedback" role="status">
+              {feedback}
+            </p>
+          )}
+          {actionError === null ? null : (
+            <p className="notice notice-error" role="alert">
+              {actionError}
+            </p>
+          )}
+          <EventDetails
+            api={api}
+            issue={state.issue}
+            state={occurrence}
+            retry={() => reload()}
+            onChoose={focusHeading}
+            onRetryDelivery={(delivery) => reviewDelivery(delivery, false)}
+            retryingDelivery={retryingDelivery}
+            readOnly={deliveryBlocked}
+          />
+        </DetailScreen>
       </main>
       {prompt && canReviewDelivery ? (
         <RetryDeliveryDialog

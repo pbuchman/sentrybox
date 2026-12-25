@@ -1,0 +1,9 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Generated from apps/web/src/design-system/tokens.css by pnpm design:sync. -->
+<resources>
+    <color name="sb_surface">#f7faf9</color>
+    <color name="sb_on_surface">#17201e</color>
+    <dimen name="sb_screen_padding">16dp</dimen>
+    <dimen name="sb_body_size">14sp</dimen>
+    <dimen name="sb_body_line_height">20sp</dimen>
+</resources>

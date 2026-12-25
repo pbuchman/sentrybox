@@ -1,3 +1,4 @@
+import { Action } from "../design-system/controls.js";
 import { Entry, boundedCheck, connectionMessage } from "./entry.js";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { createLibraryPort, type LibraryPort } from "../api/library.js";
@@ -231,14 +232,14 @@ export function AccountGate({
     return (
       <div onPointerDown={recordActivity} onKeyDown={recordActivity}>
         {!online && (
-          <p className="sb-connection" role="status">
+          <p className="sb-connection ds-touch" role="status">
             Connection unavailable.{" "}
             {lastReadAt === null
               ? "No recent data."
               : `Last verified response ${new Date(lastReadAt).toLocaleTimeString()}.`}{" "}
-            <button type="button" onClick={() => void validate()}>
+            <Action intent="retry" onClick={() => void validate()}>
               Retry
-            </button>
+            </Action>
           </p>
         )}
         {renderOperator({
@@ -288,17 +289,17 @@ export function AccountGate({
     >
       {state.kind === "signed-out" &&
         (pending ? (
-          <button type="button" onClick={() => void cancelLogin()}>
+          <Action intent="cancel" onClick={() => void cancelLogin()}>
             Cancel sign-in
-          </button>
+          </Action>
         ) : (
-          <button
-            type="button"
+          <Action
+            intent="confirm"
             disabled={authBusy}
             onClick={() => void signIn()}
           >
             {authBusy ? "Opening browser…" : "Sign in with Google"}
-          </button>
+          </Action>
         ))}
     </Entry>
   );

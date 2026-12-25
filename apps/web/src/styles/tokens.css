@@ -74,13 +74,6 @@
   --radius-small: var(--sys-shape-xs);
   --radius: var(--sys-shape-sm);
   --radius-large: var(--sys-shape-lg);
-  --space-1: var(--sys-space-1);
-  --space-2: var(--sys-space-2);
-  --space-3: var(--sys-space-3);
-  --space-4: var(--sys-space-4);
-  --space-5: var(--sys-space-5);
-  --space-6: var(--sys-space-6);
-  --space-7: var(--sys-space-8);
   color: var(--ink);
   font-family: var(--font-interface);
   font-synthesis: none;

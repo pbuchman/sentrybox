@@ -1,3 +1,4 @@
+import process from "node:process";
 import assert from "node:assert/strict";
 import { execFileSync, spawnSync } from "node:child_process";
 import {
@@ -11,7 +12,7 @@ import {
 import { tmpdir } from "node:os";
 import { dirname, join, relative } from "node:path";
 import { test } from "node:test";
-import { fileURLToPath } from "node:url";
+import { fileURLToPath, URL } from "node:url";
 import { dependencyOnly, impact, required, structure } from "./check-docs.mjs";
 
 const map = "docs/README.md";
@@ -158,6 +159,7 @@ test("path mapping accounts for shared clients, Dot assignments and unclassified
     ["packages/protocol/src/main.ts", ["protocol"]],
     ["apps/web/src/mobile/shell.tsx", ["android"]],
     ["apps/web/src/design-system/tokens.css", ["web", "android"]],
+    ["apps/web/src/screens/alerts.tsx", ["web", "android"]],
     ["apps/web/test/design-system/main.tsx", ["web", "android"]],
     ["apps/web/src/design-system/dot-status.tsx", ["web", "android", "dot"]],
     ["apps/server/src/dotmail/assign.ts", ["server", "dot"]],
@@ -179,6 +181,9 @@ test("path mapping accounts for shared clients, Dot assignments and unclassified
     ["scripts/updates/publish.mjs", ["android"]],
     [".github/workflows/ci.yml", ["tooling"]],
     ["new-tool.sh", ["tooling"]],
+    ["skills/adopt-material-3/SKILL.md", ["agents"]],
+    ["skills/adopt-material-3/scripts/check_inventory.py", ["agents"]],
+    ["test/skills/test_material_inventory.py", ["agents"]],
   ]) {
     assert.deepEqual(
       impact(changes(path), "").map((line) => line.split(":")[0]),
@@ -250,7 +255,7 @@ test("CI retains its single quality job and rechecks edited PR descriptions", ()
     "utf8",
   );
   assert.match(yaml, /pull_request:\s+types: \[.*edited.*\]/);
-  assert.deepEqual(yaml.split("jobs:\n")[1].match(/^  [\w-]+:/gm), [
+  assert.deepEqual(yaml.split("jobs:\n")[1].match(/^ {2}[\w-]+:/gm), [
     "  quality:",
   ]);
   assert.match(yaml, /fetch-depth: 0/);

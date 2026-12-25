@@ -1,7 +1,7 @@
 // Dev catalog only. Keep the scenarios out of the public entry point.
 import { useState } from "react";
 import { MaterialSymbol } from "./symbols.js";
-import { Button } from "./controls.js";
+import { Action } from "./controls.js";
 import {
   TextField,
   Checkbox,
@@ -73,20 +73,22 @@ export function PatternsExample() {
       <section className="ds-example-group">
         <h2>Menus and dialogs</h2>
         <div className="ds-example-row">
-          <Button onClick={() => show("dialog")}>Inspect event</Button>
-          <Button variant="outlined" onClick={() => show("sheet")}>
+          <Action intent="open" onClick={() => show("dialog")}>
+            Inspect event
+          </Action>
+          <Action intent="open" onClick={() => show("sheet")}>
             Filters
-          </Button>
+          </Action>
           <Menu label="View options">
-            <Button variant="text" onClick={() => setFeedback("View opened.")}>
+            <Action intent="open" onClick={() => setFeedback("View opened.")}>
               Open view
-            </Button>
-            <Button variant="text" onClick={() => setFeedback("View saved.")}>
+            </Action>
+            <Action intent="save" onClick={() => setFeedback("View saved.")}>
               Save view
-            </Button>
+            </Action>
           </Menu>
           <TooltipButton
-            variant="tonal"
+            intent="refresh"
             tip="Refreshes this view only."
             onClick={() => setFeedback("View refreshed.")}
           >

@@ -10,7 +10,7 @@ on your own installation.
 | --- | --- |
 | [Protocol samples](../../packages/protocol/src/envelope.test.ts) | The parser reads saved Node 8.55.0 and React 8.55.0 Envelopes and mixed-item samples. |
 | [Local ingest tests](../../apps/server/src/ingest/route.test.ts) | The server accepts the saved Node Envelope, returns its event ID and stores the event under the expected project. Separate requests cover authentication, CORS, limits and failure responses. |
-| [Client examples](../examples/standalone/README.md#generate-a-dsn-and-send-an-error) | The standalone guide uses `@sentry/node@10.69.0`. The [Python example](../examples/standalone/send-error.py) sends an Envelope with the standard library. The test suite does not run live SDK transports or a browser. |
+| [Client examples](../examples/standalone/README.md#generate-a-dsn-and-send-an-error) | The standalone guide uses `@sentry/node@10.69.0`. The [Python example](../examples/standalone/send-error.py) sends an Envelope with the standard library. The [browser checks](../testing.md#verify-the-user-experience) exercise the operator UI with synthetic data. Live SDK transport remains a separate integration check. |
 | [Private API tests](../../apps/server/src/sentry-api/compatibility.test.ts) | Local requests exercise the five read routes and worker project isolation. SentryBox neither ships nor tests an external MCP server. |
 
 ### Envelope and response

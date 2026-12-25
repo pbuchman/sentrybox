@@ -1,4 +1,10 @@
-import { Button, Chip } from "../design-system/index.js";
+import { Checkbox, TextField } from "../design-system/patterns.js";
+import {
+  Chip,
+  Action,
+  IconButton,
+  NativeButton,
+} from "../design-system/controls.js";
 import { useId, useRef, useState } from "react";
 import type { Facets } from "../api/client.js";
 import {
@@ -61,8 +67,7 @@ export function TimeRange({ params, close, apply }: FilterProps) {
   function option([value, label]: readonly [string, string]) {
     const active = current === value;
     return (
-      <button
-        type="button"
+      <NativeButton
         className="sb-quiet sb-period-option"
         key={value}
         aria-pressed={active}
@@ -70,7 +75,7 @@ export function TimeRange({ params, close, apply }: FilterProps) {
       >
         {value === "all" ? "All time" : label}
         {active && <Glyph name="check" size={18} />}
-      </button>
+      </NativeButton>
     );
   }
   const short = ["24h", "7d", "30d", "all"];
@@ -81,9 +86,9 @@ export function TimeRange({ params, close, apply }: FilterProps) {
       className="sb-period-sheet"
       footer={
         custom ? (
-          <Button type="submit" form={id}>
+          <Action intent="apply-filters" type="submit" form={id}>
             Apply range
-          </Button>
+          </Action>
         ) : undefined
       }
     >
@@ -108,14 +113,13 @@ export function TimeRange({ params, close, apply }: FilterProps) {
           }}
         >
           {["from", "to"].map((key) => (
-            <label key={key} className="sb-query-input">
-              {key === "from" ? "From UTC" : "To UTC"}
-              <input
-                name={key}
-                defaultValue={params.get(key) ?? ""}
-                placeholder="2026-12-22T12:00:00.000Z"
-              />
-            </label>
+            <TextField
+              key={key}
+              label={key === "from" ? "From UTC" : "To UTC"}
+              name={key}
+              defaultValue={params.get(key) ?? ""}
+              placeholder="2026-12-22T12:00:00.000Z"
+            />
           ))}
           {error && <p role="alert">{error}</p>}
         </form>
@@ -228,12 +232,12 @@ export function IssueFilters({
       className="sb-query-sheet"
       footer={
         <>
-          <Button type="button" variant="text" onClick={reset}>
+          <Action intent="reset" onClick={reset}>
             Reset
-          </Button>
-          <Button type="submit" form={formId}>
+          </Action>
+          <Action intent="apply-filters" type="submit" form={formId}>
             Apply filters
-          </Button>
+          </Action>
         </>
       }
     >
@@ -258,15 +262,13 @@ export function IssueFilters({
         {facet("level", "Level")}
         {facet("service", "Service")}
         {facet("release", "Release")}
-        <label className="sb-query-input">
-          Search
-          <input
-            type="search"
-            value={draft.get("query") ?? ""}
-            maxLength={1024}
-            onChange={(event) => update("query", event.target.value)}
-          />
-        </label>
+        <TextField
+          label="Search"
+          type="search"
+          value={draft.get("query") ?? ""}
+          maxLength={1024}
+          onChange={(event) => update("query", event.target.value)}
+        />
         {metric && metric !== "open" && (
           <p>Changing status leaves the dashboard snapshot.</p>
         )}
@@ -330,9 +332,14 @@ export function SaveView({
       className="sb-save-sheet"
       onClose={close}
       footer={
-        <Button form={id} type="submit" disabled={!online || !name.trim()}>
+        <Action
+          intent="save"
+          form={id}
+          type="submit"
+          disabled={!online || !name.trim()}
+        >
           Save view
-        </Button>
+        </Action>
       }
     >
       <form
@@ -342,9 +349,9 @@ export function SaveView({
           setError(save(name.trim(), includeText));
         }}
       >
-        <label htmlFor={id + "-name"}>View name</label>
         <div className="sb-view-input">
-          <input
+          <TextField
+            label="View name"
             autoFocus
             data-initial-focus
             ref={input}
@@ -358,9 +365,7 @@ export function SaveView({
             }}
           />
           {name && (
-            <button
-              type="button"
-              className="sb-quiet"
+            <IconButton
               aria-label="Clear view name"
               onClick={() => {
                 setError(null);
@@ -369,19 +374,16 @@ export function SaveView({
               }}
             >
               <Glyph name="close" size={15} />
-            </button>
+            </IconButton>
           )}
         </div>
         <p>{summary}</p>
         {hasSearch && (
-          <label className="sb-include-text">
-            <input
-              type="checkbox"
-              checked={includeText}
-              onChange={(event) => setIncludeText(event.target.checked)}
-            />{" "}
-            Include search text
-          </label>
+          <Checkbox
+            label="Include search text"
+            checked={includeText}
+            onChange={(event) => setIncludeText(event.target.checked)}
+          />
         )}
         {error && <p role="alert">{error}</p>}
       </form>

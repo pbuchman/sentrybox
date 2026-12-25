@@ -132,7 +132,7 @@
 .ds-navigation > a[aria-current="page"] {
   color: var(--sys-color-on-primary-container);
   background: var(--sys-color-primary-container);
-  font-weight: 650;
+  font-weight: var(--sys-weight-strong);
 }
 .ds-field input:focus-visible,
 .ds-choice input:focus-visible,
@@ -268,7 +268,7 @@
 .ds-navigation > a:hover,
 .ds-menu summary:hover,
 .ds-choice:not(:has(:disabled)):hover {
-  box-shadow: inset 0 0 0 100vmax var(--sys-color-hover);
+  box-shadow: var(--sys-state-hover);
 }
 .ds-error {
   background: var(--sys-color-error-container);
@@ -302,21 +302,4 @@
   padding: var(--sys-space-2);
   margin: 0;
   min-inline-size: 0;
-}
-.ds-example-group {
-  margin-block: var(--sys-space-6);
-  display: grid;
-  min-inline-size: 0;
-  grid-template-columns: minmax(0, 1fr);
-  gap: var(--sys-space-3);
-}
-.ds-example-group > :is(h2, p, pre),
-.ds-example-group h3 {
-  margin: 0;
-}
-.ds-example-row {
-  display: flex;
-  align-items: center;
-  gap: var(--sys-space-3);
-  flex-wrap: wrap;
 }

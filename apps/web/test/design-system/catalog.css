@@ -77,3 +77,30 @@ output {
     grid-template-columns: minmax(0, 1fr);
   }
 }
+.ds-example-group {
+  margin-block: var(--sys-space-6);
+  display: grid;
+  min-inline-size: 0;
+  grid-template-columns: minmax(0, 1fr);
+  gap: var(--sys-space-3);
+}
+.ds-example-group > :is(h2, p, pre),
+.ds-example-group h3 {
+  margin: 0;
+}
+.ds-example-row {
+  display: flex;
+  align-items: center;
+  gap: var(--sys-space-3);
+  flex-wrap: wrap;
+}
+#templates > .ds-field select {
+  font: var(--type-body);
+  min-block-size: var(--sys-touch);
+  min-inline-size: 0;
+  padding-inline: var(--space-icon-label);
+  border: 1px solid var(--sys-color-outline);
+  border-radius: var(--sys-shape-xs);
+  color: var(--sys-color-on-surface);
+  background: var(--sys-color-surface);
+}

@@ -7,10 +7,13 @@ import {
   type ComponentProps,
   type ReactNode,
 } from "react";
-import { Button } from "./controls.js";
+import { Action } from "./controls.js";
 import "./patterns.css";
 
-type Field = Omit<ComponentProps<"input">, "type" | "children"> & {
+type Field = Omit<
+  ComponentProps<"input">,
+  "type" | "children" | "style" | "className"
+> & {
   label: string;
 };
 
@@ -48,16 +51,24 @@ export function TextField({
   );
 }
 
-function Choice({ label, ...props }: Field & { type: "checkbox" | "radio" }) {
+type ChoiceProps = Omit<Field, "label"> & {
+  label: NonNullable<ReactNode>;
+  trailing?: ReactNode;
+};
+function Choice({
+  label,
+  trailing,
+  ...props
+}: ChoiceProps & { type: "checkbox" | "radio" }) {
   return (
     <label className="ds-choice">
       <input {...props} />
-      <span>{label}</span>
+      <span>{label}</span> {trailing}
     </label>
   );
 }
 
-export function Checkbox(props: Field) {
+export function Checkbox(props: ChoiceProps) {
   return <Choice {...props} type="checkbox" />;
 }
 
@@ -65,7 +76,7 @@ export function Switch(props: Field) {
   return <Choice {...props} type="checkbox" role="switch" />;
 }
 
-export function Radio(props: Field & { name: string }) {
+export function Radio(props: ChoiceProps & { name: string }) {
   return <Choice {...props} type="radio" />;
 }
 
@@ -109,7 +120,13 @@ export function Dialog({
   onClose,
   children,
   placement = "center",
-}: Panel & { placement?: "center" | "bottom" }) {
+  footerDismiss = false,
+  descriptionId,
+}: Panel & {
+  placement?: "center" | "bottom";
+  footerDismiss?: boolean;
+  descriptionId?: string;
+}) {
   const titleId = useId();
   const dialog = useRef<HTMLDialogElement>(null);
   useLayoutEffect(() => {
@@ -117,6 +134,9 @@ export function Dialog({
     const trigger = document.activeElement;
     if (node.showModal) node.showModal();
     else node.open = true;
+    node
+      .querySelector<HTMLElement>("[data-initial-focus]")
+      ?.focus({ preventScroll: true });
     return () => {
       node.close?.();
       if (trigger instanceof HTMLElement && trigger.isConnected)
@@ -128,6 +148,7 @@ export function Dialog({
       className="ds-dialog"
       data-placement={placement}
       aria-labelledby={titleId}
+      aria-describedby={descriptionId}
       ref={dialog}
       onCancel={(event) => {
         event.preventDefault();
@@ -136,9 +157,11 @@ export function Dialog({
     >
       <header>
         <h2 id={titleId}>{title}</h2>
-        <Button variant="text" onClick={onClose}>
-          Close
-        </Button>
+        {!footerDismiss && (
+          <Action intent="close" onClick={onClose}>
+            Close
+          </Action>
+        )}
       </header>
       {children}
     </dialog>
@@ -190,7 +213,7 @@ export function Menu({ label, children }: Content & { label: string }) {
 export function TooltipButton({
   tip,
   ...props
-}: ComponentProps<typeof Button> & { tip: string }) {
+}: ComponentProps<typeof Action> & { tip: string }) {
   const id = useId();
   const [open, show] = useState(false);
   useEffect(() => {
@@ -217,7 +240,7 @@ export function TooltipButton({
         if (!event.currentTarget.matches(":hover")) show(false);
       }}
     >
-      <Button
+      <Action
         {...props}
         aria-describedby={[props["aria-describedby"], id]
           .filter(Boolean)

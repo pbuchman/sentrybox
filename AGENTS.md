@@ -21,10 +21,18 @@ and [testing](docs/testing.md) to choose evidence.
 - Keep the implementation proportional. Delegate independent work with an
   explicit outcome, file scope and verification criteria. The lead integrates
   the result and owns documentation, tests and final verification.
-- Before changing UI, read the [design system](docs/design-system.md) and
-  follow the [UI workflow](docs/development.md#changing-the-interface).
-  Check both clients for shared changes. Preserve the owner's
-  [visual review points](docs/decisions.md#d16--share-material-3-across-both-clients).
+- For every UI change start with the [design system](docs/design-system.md)
+  and [screen inventory](docs/design-system/screens.md). Follow the
+  [new view, edit or component procedure](docs/design-system/workflow.md).
+  Reuse the named template, slots, semantic actions, state and focus rules.
+  Keep visual decisions in the shared system. Never style a new screen
+  locally. Apply a missing rule to the shared layer and its catalog first.
+- Run the [UI checks](docs/testing.md#verify-the-user-experience), inspect
+  both clients, update the screen and scenario inventory and refresh
+  affected README images. For rule changes verify the instructions with
+  [two independent contributors](docs/testing.md#verify-the-guide-with-a-fresh-contributor)
+  who have only the repository. Follow the
+  [owner's review decision](docs/decisions.md#d16--share-material-3-across-both-clients).
 
 ## Protect the product
 

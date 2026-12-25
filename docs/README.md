@@ -28,11 +28,15 @@ workflow without connecting an application.
 | `dot` | Owner settings, email, exact evidence and skill verification | [Product](product.md), [Dot contract](specification.md#dot-assignments), [events skill](../skills/sentrybox-events/SKILL.md), [testing](testing.md) |
 | `operations` | Deployment, executable examples, administration and recovery | [Operations](operations.md), [standalone](examples/standalone/README.md), [Home Dev runbooks](examples/intexuraos-home-dev/README.md), [architecture](architecture.md) |
 | `tooling` | CI, dependencies and contributor workflow | [Development](development.md), [testing](testing.md), [contributing](../CONTRIBUTING.md) |
-| `agents` | Changes to [agent instructions](../AGENTS.md) | [Development](development.md) |
+| `agents` | [Agent instructions](../AGENTS.md) and the [portable Material 3 migration skill](../skills/adopt-material-3/SKILL.md) | [Development](development.md) |
 
-Shared UI changes affect both `web` and `android`. Use the
-[design audit](design-audit.md) for the starting point and the
-[UI workflow](development.md#changing-the-interface) for new changes.
+Shared UI changes affect both `web` and `android`. Read the
+[design system](design-system.md) and [change procedure](design-system/workflow.md).
+Match the [screen inventory](design-system/screens.md), [templates](design-system/templates.md),
+[patterns](design-system/patterns.md) and [components](design-system/components.md).
+Use the [token reference](design-system/tokens.md) for shared implementation.
+The [design audit](design-audit.md) records the starting point. Check
+[rendered journeys](../scripts/ui/README.md) for current synthetic coverage.
 
 For a Dot change that touches the server and both clients, follow all
 four relevant rows. Check how a human selects the event, how the server

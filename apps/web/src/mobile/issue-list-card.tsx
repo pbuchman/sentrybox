@@ -1,3 +1,4 @@
+import { NativeButton } from "../design-system/controls.js";
 import { useId, useRef } from "react";
 import type { OperatorRow } from "../api/operator-contract.js";
 import { ageText, cardTitle } from "./dashboard-model.js";
@@ -60,18 +61,14 @@ export function IssueListCard({
       }}
     >
       {action && (
-        <button
-          type="button"
-          className="sb-list-shortcut"
-          onClick={() => open(action)}
-        >
+        <NativeButton className="sb-list-shortcut" onClick={() => open(action)}>
           <Glyph name={action === "resolve" ? "check" : "hide"} size={23} />
           {action === "resolve" ? "Resolve" : "Hide"}
-        </button>
+        </NativeButton>
       )}
       <div className="sb-list-surface">
-        <button
-          type="button"
+        <NativeButton
+          id={"mobile-issue-" + row.id}
           className="sb-quiet sb-list-main"
           aria-describedby={foot}
           onPointerDown={(event) => {
@@ -114,10 +111,7 @@ export function IssueListCard({
           <span className="sb-list-meta">
             <SeverityBadge level={row.matchingLevel} />
             <span className="sb-list-id">#{row.id}</span>
-            <EnvironmentBadge
-              className="sb-list-env"
-              name={row.source.environment}
-            />
+            <EnvironmentBadge name={row.source.environment} />
             <time
               dateTime={row.lastMatchingAt}
               aria-label={
@@ -138,7 +132,7 @@ export function IssueListCard({
             </bdi>
           )}
           <strong>{cardTitle(row.source.title || row.title)}</strong>
-        </button>
+        </NativeButton>
         <span className="sb-list-stats" id={foot}>
           <span>{row.source.service ?? "Unknown service"}</span>
           {" · "}

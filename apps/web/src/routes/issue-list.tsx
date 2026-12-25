@@ -1,3 +1,6 @@
+import { CollectionScreen } from "../design-system/templates.js";
+import { MaterialSymbol } from "../design-system/symbols.js";
+import { Action, IconButton } from "../design-system/controls.js";
 import { DotAssignment } from "../components/dot-assignment.js";
 import { useActiveMail, useDotRefresh } from "../components/dotmail-context.js";
 import { validValidator, type OperatorRow } from "../api/operator-contract.js";
@@ -792,25 +795,25 @@ export function IssueList({
       {signal.offline
         ? "Offline. Results may be stale."
         : "Refresh unavailable. Results may be stale."}{" "}
-      <button
+      <Action
+        intent="retry"
         type="button"
-        className="button"
         disabled={signal.offline || paused}
         onClick={() => void signal.check()}
       >
         Retry
-      </button>
+      </Action>
     </p>
   ) : signal.updates ? (
     <div role="status" className="queue-signal">
-      <button
-        className="button"
+      <Action
+        intent="refresh"
         type="button"
         disabled={interactionDisabled || editing}
         onClick={manualRefresh}
       >
         Updates available
-      </button>
+      </Action>
     </div>
   ) : null;
 
@@ -883,13 +886,13 @@ export function IssueList({
               <div className="scope-note" role="status">
                 {context.reason}{" "}
                 {projectNavigation.unavailable ? (
-                  <button
-                    className="button"
+                  <Action
+                    intent="retry"
                     type="button"
                     onClick={projectNavigation.onRetry}
                   >
                     Retry
-                  </button>
+                  </Action>
                 ) : null}
               </div>
             ) : null}
@@ -912,7 +915,7 @@ export function IssueList({
                   </span>
                 ) : null}
               </p>
-              <h1 ref={headingRef} tabIndex={-1}>
+              <h1 id="issues-heading" ref={headingRef} tabIndex={-1}>
                 Issues
               </h1>
               {state && visible.length > 0 ? (
@@ -921,8 +924,7 @@ export function IssueList({
                 </p>
               ) : null}
               <div className="queue-refresh">
-                <button
-                  className="button"
+                <IconButton
                   title="Refresh issues"
                   type="button"
                   disabled={!state || !!queue.busy || batchGate.busy || editing}
@@ -930,18 +932,8 @@ export function IssueList({
                   aria-busy={refreshing}
                   onClick={manualRefresh}
                 >
-                  <svg
-                    width="16"
-                    height="16"
-                    viewBox="0 0 24 24"
-                    fill="none"
-                    stroke="currentColor"
-                    strokeWidth="1.8"
-                    aria-hidden="true"
-                  >
-                    <path d="M20 4v6h-6M4 20v-6h6M20 10a8.5 8.5 0 0 0-15-3M4 14a8.5 8.5 0 0 0 15 3" />
-                  </svg>
-                </button>
+                  <MaterialSymbol name="refresh" size={18} />
+                </IconButton>
                 <select
                   aria-label="Automatic refresh"
                   title="Automatic refresh"
@@ -965,274 +957,286 @@ export function IssueList({
             {drilldown && (
               <p role="status">
                 Dashboard filter: {drilldown}. Includes locally hidden groups.{" "}
-                <button type="button" className="button" onClick={clearFilters}>
+                <Action intent="reset" type="button" onClick={clearFilters}>
                   Leave dashboard filter
-                </button>
+                </Action>
               </p>
             )}
-            <FilterBar
-              projects={projects}
-              bounds={state ? { from: state.from, to: state.to } : undefined}
-              onEditing={setEditing}
-              onSwitch={(slug, id) =>
-                onNavigate(
-                  "/?" +
-                    consoleQuery(
-                      new URLSearchParams({
-                        project: slug,
-                        status: "all",
-                        issueId: id,
-                      }),
-                    ),
-                )
-              }
-              facets={state?.facets ?? EMPTY_FACETS}
-              filters={filters}
-              onApply={applyFilters}
-              onClear={clearFilters}
-            />
-            {notice ? (
-              <p role="status" className="action-feedback">
-                {notice}
-              </p>
-            ) : null}
-            <IssueBatchFeedback
-              summaryRef={summaryRef}
-              feedback={feedback}
-              progress={
-                progress === null
-                  ? null
-                  : `${progressLabels[progress.action]}: ${String(progress.completed)} of ${String(progress.total)} processed.`
-              }
-              refreshFailed={
-                refreshFailed && (visible.length > 0 || feedback !== null)
-              }
-              onRefresh={() => void refreshResults()}
-            />
-            {batchGate.busy && progress === null ? (
-              <p role="status">Waiting for the previous batch to finish.</p>
-            ) : null}
-            {confirmation !== null && projectName !== null ? (
-              <ConfirmDeleteDialog
-                owner={activeProjectSlug ?? ""}
-                outsideCount={outsideCount(confirmation)}
-                eventCount={confirmation.reduce(
-                  (sum, target) => sum + target.occurrenceCount,
-                  0,
-                )}
-                batch={{ count: confirmation.length, project: projectName }}
-                pending={progress !== null}
-                onCancel={cancelConfirmation}
-                onConfirm={() => void startBatch("delete")}
-              />
-            ) : null}
-            {archiveFailure ? (
-              <p role="alert">
-                {archiveFailure === "unverified"
-                  ? archiveCheckWarning
-                  : "Archive not saved. Check browser storage and try again."}
-              </p>
-            ) : null}
-            {hiddenCount > 0 ? (
-              <p className="archive-note">
-                Hidden on this browser. Events and notifications continue.
-              </p>
-            ) : null}
-            {!visible.length && !queryProblem && !(refreshFailed && feedback)
-              ? empty
-              : null}
-            {state !== null && visible.length > 0 ? (
-              <div
-                role={mobile ? "region" : "table"}
-                className={"issue-results" + (readOnly ? " read-only" : "")}
-                aria-label="Issues"
-                aria-describedby="result-count"
-              >
-                <IssueSelectionToolbar
-                  mobile={mobile}
-                  refreshNotice={dockNotice ? refreshNotice : null}
-                  readOnly={readOnly}
-                  dateLabel={
-                    (filters.get("sort")?.startsWith("first-")
-                      ? "First seen"
-                      : "Last seen") +
-                    (loaded.some(
-                      (item) => item.matchingCount !== item.occurrenceCount,
-                    )
-                      ? " · matching"
-                      : "")
+            <CollectionScreen
+              title={null}
+              aria-labelledby="issues-heading"
+              filters={
+                <FilterBar
+                  projects={projects}
+                  bounds={
+                    state ? { from: state.from, to: state.to } : undefined
                   }
-                  displayed={eligible.length}
-                  selected={targets.length}
-                  resolvable={resolvable}
-                  showDot={!!mail}
-                  reopenOutsideCount={outsideCount(
-                    targets.filter((row) => row.status === "resolved"),
-                  )}
-                  archivable={
-                    targets.filter(
-                      (row) =>
-                        row.status === "unresolved" &&
-                        !archive.has(archiveKey(row)),
-                    ).length
-                  }
-                  restorable={
-                    targets.filter(
-                      (row) =>
-                        row.status === "unresolved" &&
-                        archive.has(archiveKey(row)),
-                    ).length
-                  }
-                  onArchive={setArchive}
-                  disabled={interactionDisabled}
-                  onToggleAll={() =>
-                    setSelected(
-                      targets.length === eligible.length
-                        ? new Map()
-                        : new Map(eligible.map((item) => [item.id, item])),
+                  onEditing={setEditing}
+                  onSwitch={(slug, id) =>
+                    onNavigate(
+                      "/?" +
+                        consoleQuery(
+                          new URLSearchParams({
+                            project: slug,
+                            status: "all",
+                            issueId: id,
+                          }),
+                        ),
                     )
                   }
-                  onClear={() => setSelected(new Map())}
-                  onResolve={() => void startBatch("resolve")}
-                  onReopen={() => void startBatch("reopen")}
-                  matchingCount={targets.reduce(
-                    (sum, row) => sum + row.matchingCount,
-                    0,
-                  )}
-                  eventCount={targets.reduce(
-                    (sum, row) => sum + row.occurrenceCount,
-                    0,
-                  )}
-                  onDelete={() => setConfirmation(targets)}
+                  facets={state?.facets ?? EMPTY_FACETS}
+                  filters={filters}
+                  onApply={applyFilters}
+                  onClear={clearFilters}
                 />
-                {visible.map((issue) => (
-                  <IssueRow
-                    key={issue.id}
-                    issue={issue}
-                    variant={mobile ? "card" : "table"}
-                    selection={selectionFor(issue)}
-                    dot={
-                      mail && (
-                        <DotAssignment
-                          detail={issue.dot ?? null}
-                          target={
-                            issue.status === "unresolved" &&
-                            !unknown.has(issue.id) &&
-                            validValidator(issue.validator) &&
-                            canAssignDot(
-                              context,
-                              issue.project,
-                              !editing &&
-                                !queryProblem &&
-                                !interactionDisabled &&
-                                !loadingMore,
-                              preview,
-                            )
-                              ? {
-                                  projectId: Number(issue.project.id),
-                                  projectName: issue.project.name,
-                                  issueId: issue.id,
-                                  environment: issue.source.environment,
-                                  eventId: issue.matchingEventId,
-                                  validator: issue.validator,
-                                  bindingVersion:
-                                    mail.connection.bindingVersion,
-                                }
-                              : null
-                          }
-                          verifyProject={async (signal) => {
-                            const current = await currentOwner(
-                              api,
-                              issue.project,
-                              signal,
-                            );
-                            if (!signal.aborted && !current)
-                              projectNavigation.onRetry();
-                            return current;
-                          }}
-                          onChange={() => {
-                            const point = anchorFor(issue.id);
-                            if (point)
-                              pendingPoint.current = {
-                                point,
-                                focus: "assignment",
-                              };
-                            void refresh(state);
-                          }}
-                        />
+              }
+            >
+              {notice ? (
+                <p role="status" className="action-feedback">
+                  {notice}
+                </p>
+              ) : null}
+              <IssueBatchFeedback
+                summaryRef={summaryRef}
+                feedback={feedback}
+                progress={
+                  progress === null
+                    ? null
+                    : `${progressLabels[progress.action]}: ${String(progress.completed)} of ${String(progress.total)} processed.`
+                }
+                refreshFailed={
+                  refreshFailed && (visible.length > 0 || feedback !== null)
+                }
+                onRefresh={() => void refreshResults()}
+              />
+              {batchGate.busy && progress === null ? (
+                <p role="status">Waiting for the previous batch to finish.</p>
+              ) : null}
+              {confirmation !== null && projectName !== null ? (
+                <ConfirmDeleteDialog
+                  owner={activeProjectSlug ?? ""}
+                  outsideCount={outsideCount(confirmation)}
+                  eventCount={confirmation.reduce(
+                    (sum, target) => sum + target.occurrenceCount,
+                    0,
+                  )}
+                  batch={{ count: confirmation.length, project: projectName }}
+                  pending={progress !== null}
+                  onCancel={cancelConfirmation}
+                  onConfirm={() => void startBatch("delete")}
+                />
+              ) : null}
+              {archiveFailure ? (
+                <p role="alert">
+                  {archiveFailure === "unverified"
+                    ? archiveCheckWarning
+                    : "Archive not saved. Check browser storage and try again."}
+                </p>
+              ) : null}
+              {hiddenCount > 0 ? (
+                <p className="archive-note">
+                  Hidden on this browser. Events and notifications continue.
+                </p>
+              ) : null}
+              {!visible.length && !queryProblem && !(refreshFailed && feedback)
+                ? empty
+                : null}
+              {state !== null && visible.length > 0 ? (
+                <div
+                  role={mobile ? "region" : "table"}
+                  className={"issue-results" + (readOnly ? " read-only" : "")}
+                  aria-label="Issues"
+                  aria-describedby="result-count"
+                >
+                  <IssueSelectionToolbar
+                    mobile={mobile}
+                    refreshNotice={dockNotice ? refreshNotice : null}
+                    readOnly={readOnly}
+                    dateLabel={
+                      (filters.get("sort")?.startsWith("first-")
+                        ? "First seen"
+                        : "Last seen") +
+                      (loaded.some(
+                        (item) => item.matchingCount !== item.occurrenceCount,
+                      )
+                        ? " · matching"
+                        : "")
+                    }
+                    displayed={eligible.length}
+                    selected={targets.length}
+                    resolvable={resolvable}
+                    showDot={!!mail}
+                    reopenOutsideCount={outsideCount(
+                      targets.filter((row) => row.status === "resolved"),
+                    )}
+                    archivable={
+                      targets.filter(
+                        (row) =>
+                          row.status === "unresolved" &&
+                          !archive.has(archiveKey(row)),
+                      ).length
+                    }
+                    restorable={
+                      targets.filter(
+                        (row) =>
+                          row.status === "unresolved" &&
+                          archive.has(archiveKey(row)),
+                      ).length
+                    }
+                    onArchive={setArchive}
+                    disabled={interactionDisabled}
+                    onToggleAll={() =>
+                      setSelected(
+                        targets.length === eligible.length
+                          ? new Map()
+                          : new Map(eligible.map((item) => [item.id, item])),
                       )
                     }
-                    filters={detailFilters}
-                    onNavigate={(path) => visit(path, issue.id)}
-                    onPreview={openPreview}
-                    onLeave={leavePreview}
-                    archived={archive.has(archiveKey(issue))}
-                    chartFrom={state.chartFrom}
-                    chartTo={state.chartTo}
-                    serverTime={
-                      source === "fixture"
-                        ? state.first.serverTime
-                        : (signal.serverTime ?? state.serverTime)
+                    onClear={() => setSelected(new Map())}
+                    onResolve={() => void startBatch("resolve")}
+                    onReopen={() => void startBatch("reopen")}
+                    matchingCount={targets.reduce(
+                      (sum, row) => sum + row.matchingCount,
+                      0,
+                    )}
+                    eventCount={targets.reduce(
+                      (sum, row) => sum + row.occurrenceCount,
+                      0,
+                    )}
+                    onDelete={() => setConfirmation(targets)}
+                  />
+                  {visible.map((issue) => (
+                    <IssueRow
+                      key={issue.id}
+                      issue={issue}
+                      variant={mobile ? "card" : "table"}
+                      selection={selectionFor(issue)}
+                      dot={
+                        mail && (
+                          <DotAssignment
+                            detail={issue.dot ?? null}
+                            target={
+                              issue.status === "unresolved" &&
+                              !unknown.has(issue.id) &&
+                              validValidator(issue.validator) &&
+                              canAssignDot(
+                                context,
+                                issue.project,
+                                !editing &&
+                                  !queryProblem &&
+                                  !interactionDisabled &&
+                                  !loadingMore,
+                                preview,
+                              )
+                                ? {
+                                    projectId: Number(issue.project.id),
+                                    projectName: issue.project.name,
+                                    issueId: issue.id,
+                                    environment: issue.source.environment,
+                                    eventId: issue.matchingEventId,
+                                    validator: issue.validator,
+                                    bindingVersion:
+                                      mail.connection.bindingVersion,
+                                  }
+                                : null
+                            }
+                            verifyProject={async (signal) => {
+                              const current = await currentOwner(
+                                api,
+                                issue.project,
+                                signal,
+                              );
+                              if (!signal.aborted && !current)
+                                projectNavigation.onRetry();
+                              return current;
+                            }}
+                            onChange={() => {
+                              const point = anchorFor(issue.id);
+                              if (point)
+                                pendingPoint.current = {
+                                  point,
+                                  focus: "assignment",
+                                };
+                              void refresh(state);
+                            }}
+                          />
+                        )
+                      }
+                      filters={detailFilters}
+                      onNavigate={(path) => visit(path, issue.id)}
+                      onPreview={openPreview}
+                      onLeave={leavePreview}
+                      archived={archive.has(archiveKey(issue))}
+                      chartFrom={state.chartFrom}
+                      chartTo={state.chartTo}
+                      serverTime={
+                        source === "fixture"
+                          ? state.first.serverTime
+                          : (signal.serverTime ?? state.serverTime)
+                      }
+                    />
+                  ))}
+                  {peek && visible.includes(peek.row) ? (
+                    <QuickLook
+                      key={String(peek.row.id) + peek.row.matchingEventId}
+                      api={api}
+                      row={peek.row}
+                      anchor={peek.anchor}
+                      dismiss={dismissPreview}
+                      hold={holdPreview}
+                      leave={leavePreview}
+                    />
+                  ) : null}
+                </div>
+              ) : null}
+              {queue.failure === "restart" ? (
+                <div className="pagination-error" role="alert">
+                  <p>
+                    These results have changed. Restart to load the current
+                    queue.
+                  </p>
+                  <Action
+                    intent="reset"
+                    disabled={interactionDisabled}
+                    type="button"
+                    onClick={() => {
+                      setSelected(new Map());
+                      setConfirmation(null);
+                      void queue.restart();
+                    }}
+                  >
+                    Restart
+                  </Action>
+                </div>
+              ) : loadMoreError ? (
+                <div className="pagination-error" role="alert">
+                  <p>
+                    More issues could not be loaded. Current results remain
+                    available.
+                  </p>
+                  <Action
+                    intent="retry"
+                    type="button"
+                    onClick={() => void loadMore()}
+                  >
+                    Try again
+                  </Action>
+                </div>
+              ) : !visible.length || !state?.nextCursor ? null : (
+                <div className="pagination">
+                  <Action
+                    intent="secondary"
+                    type="button"
+                    disabled={
+                      loadingMore || interactionDisabled || refreshFailed
                     }
-                  />
-                ))}
-                {peek && visible.includes(peek.row) ? (
-                  <QuickLook
-                    key={String(peek.row.id) + peek.row.matchingEventId}
-                    api={api}
-                    row={peek.row}
-                    anchor={peek.anchor}
-                    dismiss={dismissPreview}
-                    hold={holdPreview}
-                    leave={leavePreview}
-                  />
-                ) : null}
-              </div>
-            ) : null}
-            {queue.failure === "restart" ? (
-              <div className="pagination-error" role="alert">
-                <p>
-                  These results have changed. Restart to load the current queue.
-                </p>
-                <button
-                  className="button"
-                  disabled={interactionDisabled}
-                  type="button"
-                  onClick={() => {
-                    setSelected(new Map());
-                    setConfirmation(null);
-                    void queue.restart();
-                  }}
-                >
-                  Restart
-                </button>
-              </div>
-            ) : loadMoreError ? (
-              <div className="pagination-error" role="alert">
-                <p>
-                  More issues could not be loaded. Current results remain
-                  available.
-                </p>
-                <button
-                  className="button"
-                  type="button"
-                  onClick={() => void loadMore()}
-                >
-                  Try again
-                </button>
-              </div>
-            ) : !visible.length || !state?.nextCursor ? null : (
-              <div className="pagination">
-                <button
-                  className="button"
-                  type="button"
-                  disabled={loadingMore || interactionDisabled || refreshFailed}
-                  onClick={() => void loadMore()}
-                >
-                  {loadingMore ? "Loading…" : "Load more"}
-                </button>
-              </div>
-            )}
+                    onClick={() => void loadMore()}
+                  >
+                    {loadingMore ? "Loading…" : "Load more"}
+                  </Action>
+                </div>
+              )}
+            </CollectionScreen>
             {mobile && !dockNotice ? refreshNotice : null}
           </>
         )}

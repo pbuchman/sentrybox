@@ -1,3 +1,4 @@
+import { Action, IconButton, NativeButton } from "../design-system/controls.js";
 import { dashboardFilter } from "../issue-query.js";
 import { DotScope } from "./dot.js";
 import { DotmailProvider } from "../components/dotmail-context.js";
@@ -106,8 +107,13 @@ function Shell(props: ShellProps) {
     source: MobileRoute;
     pinned: MobileRoute;
   } | null>(null);
-  const trail = useRef<ReturnPoint[]>([]);
+  const trail = useRef<(ReturnPoint & { rowIndex?: number })[]>([]);
   const restore = useRef(0);
+  const returnFocus = useRef<{
+    route: MobileRoute;
+    issueId: number;
+    rowIndex: number | undefined;
+  } | null>(null);
   const [refreshSlot, setRefreshSlot] = useState<HTMLSpanElement | null>(null);
   const header = useRef<HTMLElement>(null);
   const [webSlot, setWebSlot] = useState<HTMLSpanElement | null>(null);
@@ -175,9 +181,14 @@ function Shell(props: ShellProps) {
     restore.current = 0;
     setRoute({ kind });
   }
-  function navigate(next: MobileRoute, returnOverride?: MobileRoute) {
+  function navigate(
+    next: MobileRoute,
+    returnOverride?: MobileRoute,
+    rowIndex?: number,
+  ) {
     trail.current.push({
       route: returnOverride ?? pinnedRoute(),
+      ...(rowIndex !== undefined && { rowIndex }),
       scroll: window.scrollY,
     });
     restore.current = 0;
@@ -264,6 +275,7 @@ function Shell(props: ShellProps) {
   function back() {
     const dialog =
       document.querySelector("dialog.dot-confirm[open]") ??
+      document.querySelector("dialog.ds-dialog[open]") ??
       document.querySelector("dialog.sb-sheet[open]");
     if (dialog) {
       dialog.dispatchEvent(new Event("cancel", { cancelable: true }));
@@ -276,6 +288,14 @@ function Shell(props: ShellProps) {
     const previous = trail.current.pop();
     if (previous) {
       restore.current = previous.scroll;
+      returnFocus.current =
+        route.kind === "detail" && previous.route.kind === "issues"
+          ? {
+              route: previous.route,
+              issueId: route.issueId,
+              rowIndex: previous.rowIndex,
+            }
+          : null;
       setRoute(previous.route);
     } else if (route.kind !== "dashboard") setRoute({ ...home });
     else void props.native.exitToBackground?.();
@@ -299,6 +319,28 @@ function Shell(props: ShellProps) {
   const onListLoaded = useCallback(
     (pinned: MobileRoute) => {
       listPosition.current = { source: route, pinned };
+      const target = returnFocus.current;
+      returnFocus.current = null;
+      if (target?.route === route) {
+        // Never undo a manual move while the retained list was loading.
+        if (document.activeElement !== document.body) {
+          restore.current = 0;
+          return;
+        }
+        const rows =
+          document.querySelectorAll<HTMLButtonElement>(".sb-list-main");
+        const adjacent =
+          target.rowIndex === undefined
+            ? null
+            : rows[Math.min(target.rowIndex, rows.length - 1)];
+        const row =
+          document.getElementById("mobile-issue-" + target.issueId) ?? adjacent;
+        if (row) row.focus({ preventScroll: true });
+        else {
+          restore.current = 0;
+          document.getElementById("mobile-issues-heading")?.focus();
+        }
+      }
       onLoaded();
     },
     [route, onLoaded],
@@ -355,12 +397,7 @@ function Shell(props: ShellProps) {
   const navigation = useRef<HTMLElement>(null);
   useLayoutEffect(() => {
     const bar = navigation.current;
-    if (
-      !bar ||
-      route.kind !== "issues" ||
-      typeof ResizeObserver === "undefined"
-    )
-      return;
+    if (!bar || typeof ResizeObserver === "undefined") return;
     const labels = Array.from(
       bar.querySelectorAll<HTMLElement>(".sb-tab-label"),
     );
@@ -371,12 +408,22 @@ function Shell(props: ShellProps) {
         widest + 6 > bar.clientWidth / labels.length,
       );
     };
-    const observer = new ResizeObserver(measure);
+    // Wrapping changes the dimensions of the observed bar and labels.
+    // Finish delivering this batch of sizes before changing their layout.
+    let frame: number | null = null;
+    const observer = new ResizeObserver(() => {
+      if (frame !== null) return;
+      frame = requestAnimationFrame(() => {
+        frame = null;
+        measure();
+      });
+    });
     observer.observe(bar);
     labels.forEach((label) => observer.observe(label));
     measure();
     return () => {
       observer.disconnect();
+      if (frame !== null) cancelAnimationFrame(frame);
       bar.removeAttribute("data-wrap");
     };
   }, [route.kind]);
@@ -389,14 +436,9 @@ function Shell(props: ShellProps) {
       <header ref={header} className="sb-top">
         {route.kind === "detail" ? (
           <>
-            <button
-              type="button"
-              className="sb-quiet sb-icon sb-back"
-              aria-label="Back"
-              onClick={back}
-            >
+            <IconButton aria-label="Back" onClick={back}>
               <Glyph name="back" />
-            </button>
+            </IconButton>
             <div className="sb-detail-title">
               <b>Issue #{route.issueId}</b>
               <small>
@@ -411,14 +453,13 @@ function Shell(props: ShellProps) {
         ) : route.kind === "views" ? (
           <>
             <h1>Saved views</h1>
-            <button
-              type="button"
-              className="sb-new-view"
+            <Action
+              intent="secondary"
               onClick={() => navigate({ kind: "issues", openFilters: true })}
             >
               <Glyph name="plus" size={16} />
               New view
-            </button>
+            </Action>
           </>
         ) : (
           <ScopeButton
@@ -437,30 +478,29 @@ function Shell(props: ShellProps) {
         {alerts.message && (
           <p role="status">
             {alerts.message}{" "}
-            <button type="button" className="sb-quiet" onClick={alerts.retry}>
+            <Action intent="retry" onClick={alerts.retry}>
               Retry alert
-            </button>
+            </Action>
           </p>
         )}
         {library.problem && (
           <div role="status" className="sb-card">
             <p>{library.problem}</p>
-            <button
-              type="button"
+            <Action
+              intent="retry"
               disabled={!online || library.busy}
               onClick={library.retry}
             >
               {library.draft ? "Retry draft" : "Refresh"}
-            </button>
+            </Action>
             {library.draft && (
-              <button
-                type="button"
-                className="sb-quiet"
+              <Action
+                intent="delete"
                 disabled={library.busy}
                 onClick={library.discard}
               >
                 Discard draft
-              </button>
+              </Action>
             )}
           </div>
         )}
@@ -501,12 +541,12 @@ function Shell(props: ShellProps) {
           catalogue.unavailable ? (
             <div role="status">
               <p>Projects unavailable.</p>
-              <button
-                type="button"
+              <Action
+                intent="open"
                 onClick={(event) => openPanel(event.currentTarget)}
               >
                 Choose projects
-              </button>
+              </Action>
             </div>
           ) : route.kind === "dashboard" ? (
             <RefreshSlot value={refreshSlot}>
@@ -518,12 +558,12 @@ function Shell(props: ShellProps) {
         ) : !scope || !available ? (
           <div>
             <p role="alert">The project selection is unavailable.</p>
-            <button
-              type="button"
+            <Action
+              intent="open"
               onClick={(event) => openPanel(event.currentTarget)}
             >
               Choose projects
-            </button>
+            </Action>
           </div>
         ) : route.kind === "dashboard" ? (
           <RefreshSlot value={refreshSlot}>
@@ -606,8 +646,7 @@ function Shell(props: ShellProps) {
       {route.kind !== "detail" && (
         <nav ref={navigation} aria-label="Screens" className="sb-nav">
           {tabs.map((kind) => (
-            <button
-              type="button"
+            <NativeButton
               key={kind}
               aria-current={route.kind === kind ? "page" : undefined}
               onClick={() => switchTab(kind)}
@@ -621,7 +660,7 @@ function Shell(props: ShellProps) {
               <span className="sb-tab-label">
                 {kind[0]!.toUpperCase() + kind.slice(1)}
               </span>
-            </button>
+            </NativeButton>
           ))}
         </nav>
       )}

@@ -1,15 +1,21 @@
 package com.sentrybox.mobile
 
 import android.content.Intent
+import android.content.res.Configuration
 import android.os.Bundle
 import android.webkit.WebView
+import android.widget.ScrollView
 import android.widget.TextView
-import android.view.Gravity
 import androidx.activity.OnBackPressedCallback
+import androidx.activity.enableEdgeToEdge
+import androidx.core.view.ViewCompat
+import androidx.core.view.WindowCompat
+import androidx.core.view.WindowInsetsCompat
+import androidx.core.widget.TextViewCompat
 import com.getcapacitor.BridgeActivity
 import java.util.concurrent.atomic.AtomicReference
 
-class MainActivity : BridgeActivity() {
+open class MainActivity : BridgeActivity() {
     internal var alertReceived=false
     internal val loginCallback = AtomicReference<String?>(null)
 
@@ -25,13 +31,8 @@ class MainActivity : BridgeActivity() {
         capture(intent)
         super.onCreate(savedInstanceState)
         if (bridge == null) {
-            val inset = (resources.displayMetrics.density * 24).toInt()
-            setContentView(TextView(this).apply {
-                setPadding(inset, inset, inset, inset)
-                gravity = Gravity.CENTER
-                textSize = 18f
-                setText(R.string.update_webview)
-            })
+            enableEdgeToEdge()
+            showWebViewUpdate()
             return
         }
         onBackPressedDispatcher.addCallback(this, object : OnBackPressedCallback(true) {
@@ -40,6 +41,37 @@ class MainActivity : BridgeActivity() {
                 if (operator == null) moveTaskToBack(true) else operator.deliverBack()
             }
         })
+    }
+
+    private fun showWebViewUpdate() {
+        window.setBackgroundDrawableResource(R.color.sb_surface)
+        setContentView(R.layout.update_webview)
+        // Resolve the line height after inflation so it uses the final scaled text metrics.
+        val message = findViewById<TextView>(R.id.webview_message)
+        TextViewCompat.setLineHeight(message, resources.getDimensionPixelSize(R.dimen.sb_body_line_height))
+        val scroll = findViewById<ScrollView>(R.id.webview_recovery)
+        ViewCompat.setOnApplyWindowInsetsListener(scroll) { view, insets ->
+            val safe = insets.getInsets(
+                WindowInsetsCompat.Type.systemBars() or WindowInsetsCompat.Type.displayCutout()
+            )
+            view.setPadding(safe.left, safe.top, safe.right, safe.bottom)
+            insets
+        }
+        // A live theme change replaces the content after the window received its insets.
+        ViewCompat.requestApplyInsets(scroll)
+    }
+
+    override fun onConfigurationChanged(newConfig: Configuration) {
+        super.onConfigurationChanged(newConfig)
+        if (bridge == null) showWebViewUpdate()
+        // Capacitor reapplies the icon style resolved at launch on every configuration change.
+        // Both bars use the Android window background, independent of the WebView theme.
+        val light = (newConfig.uiMode and Configuration.UI_MODE_NIGHT_MASK) !=
+            Configuration.UI_MODE_NIGHT_YES
+        WindowCompat.getInsetsController(window, window.decorView).apply {
+            isAppearanceLightStatusBars = light
+            isAppearanceLightNavigationBars = light
+        }
     }
 
     override fun onNewIntent(intent: Intent) {

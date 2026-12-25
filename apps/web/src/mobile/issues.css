@@ -16,7 +16,7 @@
   display: flex;
   flex-wrap: wrap;
   align-items: center;
-  gap: 4px 8px;
+  gap: var(--space-title-description) var(--space-icon-label);
   padding: var(--sys-space-3) var(--sys-space-4) var(--sys-space-2);
   background: var(--sb-panel);
   border: 1px solid var(--sb-rule);
@@ -28,7 +28,7 @@
   border: none;
   text-align: left;
   min-width: 0;
-  font-weight: 505;
+  font-weight: var(--sys-weight-medium);
   touch-action: pan-y pinch-zoom;
 }
 .sb-list-main::after {
@@ -39,8 +39,8 @@
 .sb-list-main strong {
   display: block;
   font-size: var(--sys-size-title-medium);
-  letter-spacing: -0.02em;
-  line-height: 1.35;
+  letter-spacing: var(--sys-tracking-section);
+  line-height: var(--sys-leading-compact);
   margin-top: var(--sys-space-1);
 }
 .sb-list-project {
@@ -58,7 +58,7 @@
   color: var(--sb-subtle);
   font-variant-numeric: tabular-nums;
 }
-.sb-list-env {
+.sb-list-meta .ds-environment {
   max-width: 100%;
   white-space: normal;
 }
@@ -70,12 +70,12 @@
   color: var(--sb-subtle);
   padding-block: var(--sys-space-2);
   font-size: var(--sys-size-body-small);
-  letter-spacing: -0.02em;
+  letter-spacing: var(--sys-tracking-section);
   min-width: 0;
 }
 .sb-list-stats b {
   color: var(--sb-fg);
-  font-weight: 630;
+  font-weight: var(--sys-weight-strong);
 }
 /* The stretched issue button stops at the independent assignment control. */
 .sb-list-dot {
@@ -100,12 +100,12 @@
   background: var(--sys-color-surface-container);
 }
 .sb-list-row[data-reveal="resolve"] {
-  margin-right: -16px;
+  margin-right: calc(var(--sys-space-4) * -1);
   border-radius: var(--sys-shape-lg) 0 0 var(--sys-shape-lg);
   background: var(--sb-action);
 }
 .sb-list-row[data-reveal="hide"] {
-  margin-left: -16px;
+  margin-left: calc(var(--sys-space-4) * -1);
   border-radius: 0 var(--sys-shape-lg) var(--sys-shape-lg) 0;
   background: var(--sb-subtle);
 }
@@ -124,7 +124,7 @@
   flex-direction: column;
   align-items: center;
   justify-content: center;
-  gap: 6px;
+  gap: var(--space-title-description);
   width: 89px;
   background: transparent;
   color: var(--sb-on-action);
@@ -137,110 +137,4 @@
   left: auto;
   right: 0;
   color: var(--sb-panel);
-}
-.sb-level {
-  text-transform: capitalize;
-  font-weight: 600;
-}
-.sb-level[data-level="warn"] {
-  color: var(--sys-color-warning);
-}
-.sb-level[data-level="error"],
-.sb-level[data-level="fatal"] {
-  color: var(--sb-danger);
-}
-/* Keep shared shell changes local to issue routes during migration. */
-body:has(.sb-shell:is([data-screen="issues"], [data-screen="detail"])) {
-  --sb-title: var(--sys-size-headline-small);
-  --sb-body: var(--sys-size-body-medium);
-  --sb-meta: var(--sys-size-label-medium);
-  --sb-bg: var(--sys-color-surface);
-  --sb-panel: light-dark(
-    var(--sys-color-surface-container-lowest),
-    var(--sys-color-surface-container)
-  );
-  --sb-fg: var(--sys-color-on-surface);
-  --sb-subtle: var(--sys-color-on-surface-variant);
-  --sb-muted: var(--sys-color-on-surface-variant);
-  --sb-rule: var(--sys-color-outline-variant);
-  --sb-control-border: var(--sys-color-outline);
-  --sb-accent: var(--sys-color-primary);
-  --sb-action: var(--sys-color-primary);
-  --sb-on-action: var(--sys-color-on-primary);
-  --sb-wash: var(--sys-color-primary-container);
-  --sb-danger: var(--sys-color-on-error-container);
-  --sb-error-bg: var(--sys-color-error-container);
-}
-.sb-shell:is([data-screen="issues"], [data-screen="detail"]) {
-  & .sb-project-mode button.sb-quiet,
-  & :is(button, input:not([type="checkbox"]), summary) {
-    min-height: var(--sys-touch);
-    min-width: var(--sys-touch);
-  }
-  & .sb-top .sb-scope-label {
-    color: var(--sys-color-on-primary-container);
-  }
-  & .sb-scope-pill {
-    border: 0;
-    border-radius: var(--sys-shape-full);
-    min-height: 40px;
-  }
-  & .sb-nav {
-    background: var(--sys-color-surface-container);
-  }
-  & .sb-nav button[aria-current] {
-    color: var(--sys-color-on-primary-container);
-  }
-  & .sb-nav .sb-tab-icon {
-    height: 32px;
-    width: min(64px, 100%);
-    border-radius: var(--sys-shape-full);
-  }
-  & .sb-nav .sb-tab-icon b {
-    color: var(--sys-color-on-error);
-    background: var(--sys-color-error);
-  }
-  & .sb-nav button {
-    font-size: var(--sys-size-label-medium);
-  }
-  & .sb-sheet {
-    border-radius: var(--sys-shape-xl) var(--sys-shape-xl) 0 0;
-    background: var(--sys-color-surface);
-  }
-  & .sb-sheet::before {
-    background: var(--sys-color-outline);
-  }
-  & .sb-sheet::backdrop {
-    background: var(--sys-color-scrim);
-  }
-  & .sb-sheet-foot {
-    border-color: var(--sb-rule);
-  }
-}
-
-/* Android text scaling can change the label width at a fixed viewport. */
-.sb-shell[data-screen="issues"] .sb-tab-label {
-  white-space: nowrap;
-}
-html:has(.sb-nav[data-wrap]) {
-  --sb-nav-height: calc(max(96px, 4rem) + env(safe-area-inset-bottom));
-}
-.sb-shell[data-screen="issues"] .sb-nav[data-wrap] {
-  flex-wrap: wrap;
-  & button {
-    flex: 1 1 50%;
-    flex-direction: row;
-    gap: var(--sys-space-1);
-  }
-  & .sb-tab-icon {
-    width: 24px;
-  }
-  & .sb-tab-icon:has(b) {
-    display: flex;
-    width: auto;
-    gap: var(--sys-space-1);
-  }
-  & .sb-tab-icon b {
-    position: static;
-  }
 }
