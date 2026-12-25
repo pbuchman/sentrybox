@@ -112,6 +112,7 @@ export function createMobileTransport(
         throw new TypeError("Unsupported mobile request headers");
       req.signal.throwIfAborted();
       const body = req.body ? await req.text() : null;
+      req.signal.throwIfAborted();
       if (current !== epoch || (req.method !== "GET" && !navigator.onLine))
         throw abort();
       let reply: MobileReply;

@@ -1,3 +1,4 @@
+import { MobileDot } from "./dot.js";
 import { RefreshButton } from "./refresh.js";
 import { ProjectName } from "./project-name.js";
 import { Environment } from "./environment.js";
@@ -542,6 +543,23 @@ export function IssuesScreen({
               </small>
               <Glyph name="next" size={16} />
             </button>
+            {result.dotReady && !panel && (
+              <MobileDot
+                project={row.project}
+                issueId={row.id}
+                detail={row.dot}
+                selection={
+                  row.status === "unresolved"
+                    ? {
+                        eventId: row.matchingEventId,
+                        validator: row.validator,
+                        environment: row.source.environment,
+                      }
+                    : null
+                }
+                onChange={result.refreshAfterChange}
+              />
+            )}
           </li>
         ))}
       </ul>

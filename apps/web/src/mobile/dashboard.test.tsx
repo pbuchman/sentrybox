@@ -9,6 +9,7 @@ import {
 } from "@testing-library/react";
 import { afterEach, expect, it, vi } from "vitest";
 import { parseDashboard, type Dashboard } from "../api/dashboard.js";
+import { MobileShell } from "./shell.js";
 import { createScenario } from "../../test/mobile-ux/scenarios.js";
 import { DashboardScreen } from "./dashboard.js";
 import { DetailScreen } from "./detail.js";
@@ -785,4 +786,24 @@ it("shows one legacy notice while retaining recent activity", async () => {
   expect(
     recent.getAllByRole("button", { name: /#\d+/u }).length,
   ).toBeGreaterThan(0);
+});
+
+it("shows Dot on the verified dashboard card and hides it when Off", async () => {
+  const context = createScenario("S7", Date.UTC(2026, 11, 23));
+  const mail = context.api.dotmail!;
+  render(<MobileShell {...context} />);
+  const recent = within(
+    await screen.findByRole("region", { name: "Recent activity" }),
+  );
+  const first = within(
+    recent.getByRole("button", { name: /#41.*TypeError/u }).closest("li")!,
+  );
+  fireEvent.click(await first.findByRole("button", { name: "Assign to Dot" }));
+  fireEvent.click(screen.getByRole("button", { name: "Yes" }));
+  await first.findByText("Dot · Assigned");
+  expect(first.queryByRole("button", { name: "Assign to Dot" })).toBeNull();
+  await mail.update(3, { recipient: "qa@dotmail.com", enabled: false });
+  await act(async () => window.dispatchEvent(new Event("focus")));
+  expect(screen.queryByText("Dot · Assigned")).toBeNull();
+  expect(screen.queryByRole("button", { name: "Assign to Dot" })).toBeNull();
 });

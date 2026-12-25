@@ -1,3 +1,4 @@
+import { DotScope } from "./dot.js";
 import { DotmailProvider, useDotmail } from "../components/dotmail-context.js";
 import { DotmailSettings } from "../components/dotmail-settings.js";
 import { RefreshSlot } from "./refresh.js";
@@ -5,6 +6,7 @@ import { Glyph } from "./glyph.js";
 import {
   useCallback,
   useEffect,
+  useEffectEvent,
   useLayoutEffect,
   useRef,
   useState,
@@ -96,7 +98,7 @@ function Shell(props: ShellProps) {
   const [device, setDevice] = useState(() => readScope(account));
   const [panel, setPanel] = useState<Panel>(null);
   const [route, setRoute] = useState<MobileRoute>(
-    props.resumeDot ? { kind: "settings" } : home,
+    props.resumeDot ? { kind: "settings", expandDot: true } : home,
   );
   const [message, setMessage] = useState("");
   const [confirmAll, setConfirmAll] = useState(false);
@@ -248,6 +250,11 @@ function Shell(props: ShellProps) {
     setPanel(panel === "menu-projects" ? "menu" : null);
   }
   function back() {
+    const confirmation = document.querySelector("dialog.dot-confirm[open]");
+    if (confirmation) {
+      confirmation.dispatchEvent(new Event("cancel", { cancelable: true }));
+      return;
+    }
     if (panel !== null) {
       backPanel();
       return;
@@ -319,7 +326,7 @@ function Shell(props: ShellProps) {
       setMessage("This device could not save the theme.");
     }
   }
-  return (
+  const content = (
     <div className="sb-mobile sb-shell">
       <header ref={header} className="sb-top">
         {route.kind !== "dashboard" && (
@@ -390,7 +397,7 @@ function Shell(props: ShellProps) {
           <section className="sb-settings">
             <h1>Settings</h1>
             <div className="sb-settings-list">
-              <MobileDotSettings expanded={!!props.resumeDot} />
+              <MobileDotSettings expanded={!!route.expandDot} />
               <Notifications
                 native={props.native}
                 fetch={props.request}
@@ -684,10 +691,29 @@ function Shell(props: ShellProps) {
       )}
     </div>
   );
+  return (
+    <DotScope
+      value={{
+        api,
+        scope: {
+          scope,
+          items,
+          owner,
+          reason: null,
+          unavailable: catalogue.unavailable,
+        },
+        retry: catalogue.retry,
+      }}
+    >
+      {content}
+    </DotScope>
+  );
 }
 
 function MobileDotSettings({ expanded }: { expanded: boolean }) {
   const state = useDotmail();
+  const enter = useEffectEvent(() => state?.refresh());
+  useLayoutEffect(() => enter(), []);
   if (!state?.owner) return null;
   return (
     <details open={expanded}>

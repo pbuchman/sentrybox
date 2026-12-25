@@ -2,7 +2,7 @@ export type MobileRoute =
   | { kind: "dashboard" }
   | { kind: "issues"; params?: string; depth?: number }
   | { kind: "views" }
-  | { kind: "settings" }
+  | { kind: "settings"; expandDot?: boolean }
   | {
       kind: "detail";
       project: string;

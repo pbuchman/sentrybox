@@ -52,3 +52,53 @@
   border-radius: 0.25rem;
   font-weight: 700;
 }
+
+/* The issue link and its assignment are sibling buttons in one card. */
+.sb-mobile :is(.sb-triage-results, .sb-recent) li:has(> .sb-dot:not(:empty)) {
+  border-radius: 0.75rem;
+  background: var(--sb-panel);
+  border: 1px solid var(--sb-rule);
+}
+.sb-mobile
+  :is(.sb-triage-results, .sb-recent)
+  li:has(> .sb-dot:not(:empty))
+  > button.sb-quiet {
+  border: 0;
+  padding-bottom: 0.5rem;
+}
+.sb-mobile .sb-dot:not(:empty) {
+  display: grid;
+  gap: 0.5rem;
+  padding: 0 0.75rem 0.75rem;
+}
+.sb-mobile .sb-investigation .sb-dot:not(:empty) {
+  padding: 0.65rem 0 0;
+}
+.sb-mobile .sb-dot .button.dot-assign {
+  min-height: 48px;
+  font-size: var(--sb-meta);
+}
+.sb-mobile .dot-assigned,
+.sb-mobile .dot-assign:hover {
+  background: color-mix(in srgb, var(--sb-accent) 10%, var(--sb-panel));
+}
+.sb-mobile .dot-connection {
+  flex-wrap: wrap;
+  margin-top: 0.5rem;
+}
+.sb-mobile .dotmail .button:not(.button-primary),
+body:has(.sb-mobile) .dot-confirm .button {
+  background: var(--sb-panel);
+  border: 1px solid var(--sb-control-border);
+  color: var(--sb-fg);
+}
+body:has(.sb-mobile) .dot-confirm .button {
+  min-height: 48px;
+  font-family: inherit;
+  font-weight: 650;
+}
+body:has(.sb-mobile) .dot-confirm .button-primary {
+  background: var(--sb-action);
+  border-color: var(--sb-action);
+  color: var(--sb-on-action);
+}

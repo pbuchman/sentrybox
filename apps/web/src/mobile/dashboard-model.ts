@@ -1,3 +1,4 @@
+import type { OperatorRow } from "../api/operator-contract.js";
 import type {
   Dashboard,
   DashboardBucket,
@@ -73,7 +74,10 @@ export function ageText(
   return Math.floor(minutes / 1440) + "d ago";
 }
 
-export type Highlight = DashboardIssue & { cause?: "created" | "regressed" };
+export type Highlight = DashboardIssue & {
+  row?: OperatorRow;
+  cause?: "created" | "regressed";
+};
 
 export function cardTitle(title: string): string {
   return title.trim()
@@ -110,6 +114,7 @@ export function rankSections(board: Dashboard): {
     : null;
   const recent = claim(
     board.recent.map((row): Highlight => ({
+      row,
       id: row.id,
       project: row.project.slug,
       generation: row.generation,

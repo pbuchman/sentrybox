@@ -9,6 +9,7 @@ import {
 } from "@testing-library/react";
 import { afterEach, expect, it, vi } from "vitest";
 import type { Library } from "../api/library.js";
+import { createFixtureApi } from "../api/fixture-api.js";
 import { createApiClient } from "../api/client.js";
 import type { ProjectCatalogue } from "../api/project-contract.js";
 import { createScenario } from "../../test/mobile-ux/scenarios.js";
@@ -333,4 +334,193 @@ it("opens Dot integration settings through the native browser without passing a 
   fireEvent.click(await screen.findByRole("button", { name: "Connect Gmail" }));
   expect(open).toHaveBeenCalledExactlyOnceWith();
   expect(get.mock.calls.every(([, init]) => init?.method === "GET")).toBe(true);
+});
+
+async function dotShell(single = false) {
+  const api = createFixtureApi();
+  const mail = api.dotmail!;
+  await mail.connect(1);
+  await mail.update(2, { recipient: "qa@dotmail.com", enabled: true });
+  const assign = vi.spyOn(mail, "assignDot");
+  const shell = showShell("S3", (context) => {
+    context.api = api;
+    writeScope(context.profile.accountKey, {
+      active: single ? { kind: "single", slug: "intexuraos" } : { kind: "all" },
+      lastSingle: "intexuraos",
+      lastSet: [],
+    });
+  });
+  openMenuScreen("Issues");
+  await screen.findByText("#41");
+  return { ...shell, api, mail, assign };
+}
+
+function card(id: number) {
+  return within(screen.getByText("#" + id).closest("li")!);
+}
+const assignButton = { name: "Assign to Dot" };
+async function draft(id: number) {
+  fireEvent.click(await card(id).findByRole("button", assignButton));
+  const field = screen.getByLabelText(/Instructions.*optional/u);
+  fireEvent.change(field, { target: { value: "  Check the last request  " } });
+}
+
+it.each([false, true])(
+  "confirms only the matching row in Issues (single %s)",
+  async (single) => {
+    const { back, assign } = await dotShell(single);
+    await draft(45);
+    expect(
+      screen.getByRole("dialog", {
+        name: "Assign IntexuraOS #45 to Dot by email?",
+      }),
+    ).toBeTruthy();
+    expect(document.activeElement).toBe(
+      screen.getByRole("button", { name: "No" }),
+    );
+    back();
+    expect(screen.queryByRole("dialog")).toBeNull();
+    expect(assign).not.toHaveBeenCalled();
+    expect(document.activeElement).toBe(
+      card(45).getByRole("button", assignButton),
+    );
+    const id = single ? 41 : 51;
+    await draft(id);
+    expect(
+      screen.getByRole("dialog", {
+        name: single
+          ? "Assign IntexuraOS #41 to Dot by email?"
+          : "Assign Billing Portal #51 to Dot by email?",
+      }),
+    ).toBeTruthy();
+    fireEvent.click(screen.getByRole("button", { name: "Yes" }));
+    await card(id).findByText("Dot · Assigned");
+    expect(assign).toHaveBeenCalledExactlyOnceWith(
+      id,
+      expect.stringMatching(/^"[\w-]{43}"$/u),
+      {
+        id: expect.any(String),
+        projectId: single ? 1 : 2,
+        environment: "production",
+        eventId: single ? "fixture-41-0" : "fixture-51-0",
+        bindingVersion: 3,
+        instructions: "Check the last request",
+      },
+    );
+    expect(card(id).queryByRole("button", assignButton)).toBeNull();
+    expect(card(45).getByRole("button", assignButton)).toBeTruthy();
+    expect(screen.queryByText("Check the last request")).toBeNull();
+    fireEvent.click(card(id).getByRole("button"));
+    await screen.findByText("Instructions for Dot");
+    expect(screen.getByText("Check the last request")).toBeTruthy();
+    expect(screen.queryByRole("button", assignButton)).toBeNull();
+  },
+);
+
+it("uses the chosen detail occurrence and discards old instructions before showing a new address", async () => {
+  const { mail, assign, api } = await dotShell();
+  fireEvent.click(card(41).getByRole("button", { name: /TypeError/u }));
+  fireEvent.click(
+    await screen.findByRole("button", { name: /Event ID: fixture-41-1$/u }),
+  );
+  await screen.findByRole("button", { name: /Selected.*fixture-41-1$/u });
+  fireEvent.click(await screen.findByRole("button", assignButton));
+  fireEvent.change(screen.getByLabelText(/Instructions.*optional/u), {
+    target: { value: "Trace the retry" },
+  });
+  fireEvent.click(screen.getByRole("button", { name: "Yes" }));
+  await screen.findByText("Trace the retry");
+  expect(assign).toHaveBeenCalledExactlyOnceWith(
+    41,
+    expect.any(String),
+    expect.objectContaining({
+      eventId: "fixture-41-1",
+      instructions: "Trace the retry",
+    }),
+  );
+  await mail.update(3, { recipient: "another@dotmail.com", enabled: true });
+  const read = api.getOperatorIssue;
+  const paused = Promise.withResolvers<void>();
+  api.getOperatorIssue = async (...args) => {
+    await paused.promise;
+    return read(...args);
+  };
+  await act(async () => window.dispatchEvent(new Event("focus")));
+  expect(screen.queryByText("Trace the retry")).toBeNull();
+  await act(async () => paused.resolve());
+  await screen.findByText("Dot · Assigned");
+  expect(screen.queryByText("Instructions for Dot")).toBeNull();
+  await mail.update(4, "disconnect");
+  await act(async () => window.dispatchEvent(new Event("focus")));
+  expect(screen.queryByText("Dot · Assigned")).toBeNull();
+  expect(screen.queryByRole("button", assignButton)).toBeNull();
+});
+
+it("drops a draft when settings change or the project becomes unavailable", async () => {
+  const { api, mail, assign } = await dotShell();
+  await draft(45);
+  await mail.update(3, { recipient: "qa@dotmail.com", enabled: false });
+  await act(async () => window.dispatchEvent(new Event("focus")));
+  expect(screen.queryByRole("dialog")).toBeNull();
+  expect(screen.queryByRole("button", assignButton)).toBeNull();
+  await mail.update(4, { recipient: "qa@dotmail.com", enabled: true });
+  await act(async () => window.dispatchEvent(new Event("focus")));
+  await draft(45);
+  api.listProjects = async () => ({ items: [], canCreate: false });
+  await act(async () =>
+    fireEvent.click(screen.getByRole("button", { name: "Yes" })),
+  );
+  expect(screen.queryByRole("dialog")).toBeNull();
+  expect(screen.queryByRole("button", assignButton)).toBeNull();
+  expect(assign).not.toHaveBeenCalled();
+});
+
+it("recovers an unavailable first owner read upon entering settings", async () => {
+  const api = createFixtureApi();
+  vi.spyOn(api.dotmail!, "status").mockRejectedValueOnce(new Error("lost"));
+  showShell("S3", (context) => {
+    context.api.dotmail = api.dotmail!;
+  });
+  await screen.findByRole("region", { name: "Event trend" });
+  openMenuScreen("Account and settings");
+  fireEvent.click(await screen.findByText("Dot integration"));
+  expect(
+    await screen.findByRole("button", { name: "Connect Gmail" }),
+  ).toBeTruthy();
+  expect(screen.queryByRole("switch")).toBeNull();
+});
+
+it("enables Dot without sending from the first-use mobile fixture", async () => {
+  const scenario = createScenario("S7-first", Date.UTC(2026, 11, 23));
+  const assign = vi.spyOn(scenario.api.dotmail!, "assignDot");
+  render(<MobileShell {...scenario} />);
+  openMenuScreen("Account and settings");
+  fireEvent.click(await screen.findByText("Dot integration"));
+  fireEvent.click(await screen.findByRole("button", { name: "Connect Gmail" }));
+  await screen.findByRole("heading", { name: "Gmail connected" });
+  fireEvent.change(screen.getByLabelText("Dot email address"), {
+    target: { value: "new@dotmail.com" },
+  });
+  fireEvent.click(screen.getByRole("button", { name: "Save and enable Dot" }));
+  expect((await screen.findByRole("switch")).getAttribute("aria-checked")).toBe(
+    "true",
+  );
+  expect(screen.getByText("new@dotmail.com")).toBeTruthy();
+  expect(assign).not.toHaveBeenCalled();
+});
+
+it("verifies the project on a WebView without AbortSignal.any", async () => {
+  const { assign } = await dotShell();
+  await draft(45);
+  vi.stubGlobal(
+    "AbortSignal",
+    Object.create(AbortSignal, { any: { value: undefined } }),
+  );
+  try {
+    fireEvent.click(screen.getByRole("button", { name: "Yes" }));
+    await card(45).findByText("Dot · Assigned");
+    expect(assign).toHaveBeenCalledTimes(1);
+  } finally {
+    vi.unstubAllGlobals();
+  }
 });

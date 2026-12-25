@@ -1,3 +1,5 @@
+import { MobileDot } from "./dot.js";
+import { verifiedOccurrence } from "./issue-actions.js";
 import { RefreshButton } from "./refresh.js";
 import { Environment } from "./environment.js";
 import { useCallback, useState, useRef, useId, type ReactNode } from "react";
@@ -170,6 +172,23 @@ export function DetailScreen({
       )}
       {history.membership === "outside" && (
         <p role="status">This occurrence is outside the current filters.</p>
+      )}
+      {resource.dotReady && (
+        <MobileDot
+          project={issue.project}
+          issueId={issue.id}
+          detail={data.group.dot}
+          selection={
+            issue.status === "unresolved" && event && verifiedOccurrence(data)
+              ? {
+                  eventId: event.eventId,
+                  environment: event.environment,
+                  validator: data.group.groupValidator,
+                }
+              : null
+          }
+          onChange={resource.refreshAfterChange}
+        />
       )}
       <div className="sb-actions sb-detail-tools">
         <button

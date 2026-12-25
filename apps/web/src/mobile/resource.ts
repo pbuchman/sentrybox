@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useRef, useState } from "react";
+import { useDotRefresh, useDotmail } from "../components/dotmail-context.js";
 import { createReadLane } from "./navigation.js";
 interface View<T> {
   key: string;
@@ -18,6 +19,8 @@ export function useMobileResource<T>(
     busy: false,
     checked: null,
   });
+  const access = useDotmail();
+  const [dotReady, setDotReady] = useState(false);
   const lane = useRef(createReadLane());
   const busy = useRef(false);
   const run = useCallback(
@@ -32,7 +35,8 @@ export function useMobileResource<T>(
       setSnapshot((old) => ({ ...update(old), busy: true }));
       try {
         const value = await task(flight.signal);
-        if (flight.current())
+        if (flight.current()) {
+          if (task === load) setDotReady(true);
           setSnapshot({
             key,
             value,
@@ -40,6 +44,7 @@ export function useMobileResource<T>(
             busy: false,
             checked: Date.now(),
           });
+        }
       } catch {
         if (flight.current())
           setSnapshot((old) => ({ ...update(old), failed: true, busy: false }));
@@ -73,19 +78,27 @@ export function useMobileResource<T>(
       document.removeEventListener("visibilitychange", visibility);
     };
   }, [run]);
+  function refreshAfterChange() {
+    if (activeRun.current !== run) return;
+    // A prior read, including a poll or page, can predate the decision or
+    // grant. Keep diagnostics visible but suppress Dot until a full read.
+    setDotReady(false);
+    lane.current.cancel();
+    busy.current = false;
+    void run();
+  }
+  useDotRefresh(refreshAfterChange);
   return {
     value: snapshot.key === key ? snapshot.value : null,
+    dotReady: snapshot.key === key && !snapshot.failed && dotReady,
     failed: snapshot.key === key && snapshot.failed,
     busy: snapshot.key !== key || snapshot.busy,
     lastChecked: snapshot.key === key ? snapshot.checked : null,
-    refresh: run,
-    refreshAfterChange() {
-      if (activeRun.current !== run) return;
-      // A periodic read already in flight can predate the mutation.
-      lane.current.cancel();
-      busy.current = false;
-      void run();
+    refresh(task?: typeof load) {
+      if (!task) access?.refresh();
+      return run(task);
     },
+    refreshAfterChange,
   };
 }
 export function usePullRefresh(refresh: () => void) {

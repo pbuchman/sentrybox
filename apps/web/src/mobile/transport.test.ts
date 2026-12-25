@@ -93,3 +93,20 @@ it("keeps If-Match on mobile mail decisions and refuses to queue offline writes"
     offline.mockRestore();
   }
 });
+
+it("drops an aborted decision even when suspension races with body serialization", async () => {
+  const request = vi
+    .fn<MobileBridge["request"]>()
+    .mockResolvedValue({ status: 200, body: "{}", headers: {} });
+  const transport = createMobileTransport({ request }, vi.fn());
+  transport.activate("A");
+  const controller = new AbortController();
+  const result = transport.fetch("/api/issues/41/dot", {
+    method: "POST",
+    body: "{}",
+    signal: controller.signal,
+  });
+  controller.abort();
+  await expect(result).rejects.toMatchObject({ name: "AbortError" });
+  expect(request).not.toHaveBeenCalled();
+});

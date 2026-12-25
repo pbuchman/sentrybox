@@ -60,6 +60,7 @@ export function drilldown(
   return { kind: "issues", params: params.toString() };
 }
 function RankedIssues({
+  refreshDot,
   nowMs,
   items,
   projects,
@@ -67,6 +68,7 @@ function RankedIssues({
   archive,
   navigate,
 }: {
+  refreshDot: (() => void) | null;
   nowMs: number;
   items: readonly Highlight[];
   projects: readonly ProjectEntry[];
@@ -84,6 +86,8 @@ function RankedIssues({
           <li key={issueGroupKey(issue)}>
             <IssueCard
               issue={issue}
+              project={project}
+              refreshDot={refreshDot}
               projectName={
                 showProject ? (project?.name ?? issue.project) : null
               }
@@ -216,6 +220,7 @@ export function DashboardScreen({
   const { priority, frequent, recent } = rankSections(board);
   const single = scope.kind === "single";
   const common = {
+    refreshDot: result.dotReady ? result.refreshAfterChange : null,
     nowMs,
     projects: chosen,
     showProject: !single,
