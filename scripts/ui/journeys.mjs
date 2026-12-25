@@ -123,17 +123,30 @@ async function workspace({ page, origin, check, width }) {
       .evaluate((el) => el.matches(":focus")),
   );
   await button("Settings").click();
-  await section("Dot integration").getByText("Gmail connected").waitFor();
+  const dot = section("Dot integration");
+  await dot.getByText("Gmail connected").waitFor();
   await check("settings");
   await section("Notifications").click();
   await page.getByText(/Push is not configured/).waitFor();
   await center(section("Notifications"));
   await check("notifications");
   await section("Notifications").click();
-  await section("Dot integration").click();
+  // Measure the native disclosure before the asynchronous toggle event.
+  assert.equal(
+    await dot.evaluate((summary) => {
+      summary.click();
+      return summary.innerText.trim();
+    }),
+    "Dot integration",
+    "Opening Dot must not repeat the connection label for a frame",
+  );
+  const connection = page.getByText("Gmail connected", { exact: true });
+  assert.equal(await connection.filter({ visible: true }).count(), 1);
   await center(button("Change"));
   await check("dot-settings");
-  await section("Dot integration").click();
+  await dot.click();
+  await dot.getByText("Gmail connected").waitFor();
+  assert.equal(await connection.filter({ visible: true }).count(), 1);
   await section("Updates").click();
   await center(
     page.getByText("Preview updates are not configured in this build."),

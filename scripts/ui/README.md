@@ -48,6 +48,10 @@ scroll it and Tab must return focus to **Cancel**. The Android fixture
 then confirms deletion and checks focus on a surviving view. The web
 fixture cancels deletion and verifies that the view remains available.
 
+The workspace journey checks the Dot summary immediately upon opening,
+before the browser dispatches its asynchronous toggle event. The connection
+status must be visible exactly once in both positions.
+
 The runner blocks external requests and API calls. Android uses the
 [offline scenarios](../../apps/web/test/mobile-ux/scenarios.ts).
 `V21-notifications` offers choices without enrollment or saving.

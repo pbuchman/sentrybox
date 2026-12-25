@@ -164,7 +164,6 @@ export function Settings({
 }
 
 function MobileDotSettings({ expanded }: { expanded: boolean }) {
-  const [open, setOpen] = useState(expanded);
   const state = useDotmail();
   const enter = useEffectEvent(() => state?.refresh());
   useLayoutEffect(() => enter(), []);
@@ -172,26 +171,22 @@ function MobileDotSettings({ expanded }: { expanded: boolean }) {
   const resume = useRef(expanded);
   useLayoutEffect(() => {
     if (resume.current && section.current) {
+      section.current.open = true;
       section.current.scrollIntoView?.({ block: "start" });
       resume.current = false;
     }
   }, [state?.owner]);
   if (!state?.owner) return null;
   return (
-    <details
-      ref={section}
-      open={open}
-      onToggle={(event) => setOpen(event.currentTarget.open)}
-    >
+    <details ref={section} className="sb-dot-settings">
       <summary>
         <SettingTitle
           icon="mail"
           title="Dot integration"
           description={
-            !open &&
-            (state.owner.connection.connected
+            state.owner.connection.connected
               ? "Gmail connected"
-              : "Gmail disconnected")
+              : "Gmail disconnected"
           }
         />
       </summary>

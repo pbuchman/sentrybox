@@ -485,6 +485,19 @@ it("recovers an unavailable first owner read upon entering settings", async () =
   expect(screen.queryByRole("switch")).toBeNull();
 });
 
+it("resumes Dot once and preserves a manual collapse on refresh", async () => {
+  const scenario = createScenario("S7-first", Date.UTC(2026, 11, 23));
+  const view = render(<MobileShell {...scenario} resumeDot />);
+  const title = await screen.findByText("Dot integration");
+  const section = title.closest("details")!;
+  expect(section.open).toBe(true);
+  fireEvent.click(title);
+  view.rerender(<MobileShell {...scenario} resumeDot />);
+  await act(async () => window.dispatchEvent(new Event("focus")));
+  expect(section.open).toBe(false);
+  expect(section.isConnected).toBe(true);
+});
+
 it("enables Dot without sending from the first-use mobile fixture", async () => {
   const scenario = createScenario("S7-first", Date.UTC(2026, 11, 23));
   const assign = vi.spyOn(scenario.api.dotmail!, "assignDot");
@@ -493,7 +506,8 @@ it("enables Dot without sending from the first-use mobile fixture", async () => 
   fireEvent.click(await screen.findByText("Dot integration"));
   fireEvent.click(await screen.findByRole("button", { name: "Connect Gmail" }));
   await screen.findByRole("heading", { name: "Gmail connected" });
-  expect(screen.getAllByText("Gmail connected")).toHaveLength(1);
+  const panel = screen.getByRole("region", { name: "Dot integration" });
+  expect(within(panel).getAllByText("Gmail connected")).toHaveLength(1);
   fireEvent.change(screen.getByLabelText("Dot email address"), {
     target: { value: "new@dotmail.com" },
   });

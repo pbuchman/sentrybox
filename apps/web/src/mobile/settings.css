@@ -105,6 +105,10 @@
 .sb-settings-list details[open] > summary::after {
   transform: rotate(45deg);
 }
+/* The expanded section has its own status. Switch both in the same frame. */
+.sb-dot-settings[open] > summary small {
+  display: none;
+}
 .sb-setting-title {
   display: flex;
   align-items: center;

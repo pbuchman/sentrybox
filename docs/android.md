@@ -98,7 +98,9 @@ host. **About** identifies the installed APK by version and build code.
 The host comes from the configured operator origin and the version from
 the installed build, independently of any update offer. The instance and
 relative time display are read-only. Scroll for Dot integration when
-available, notification preferences, theme and Preview updates.
+available, notification preferences, theme and Preview updates. The Dot row
+shows the Gmail connection status when closed. Expand the row to see the
+same status with the available actions.
 
 The theme setting controls the content inside SentryBox. The status and
 navigation bars follow Android appearance, including when you switch
