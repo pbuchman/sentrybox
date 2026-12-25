@@ -63,13 +63,18 @@ export function reserveDecision(
 
 export function finishDecision(
   db: ErrorHubDatabase,
-  id: string,
+  {
+    id,
+    issueId,
+    generation,
+  }: Pick<DotDecision, "id" | "issueId" | "generation">,
   outcome: "accepted" | "rejected" | "unknown",
   sentAt: string | null,
 ): void {
-  // A single atomic statement cannot reverse a confirmed result.
+  // Deletion frees the UUID while Gmail may still be answering. Only the
+  // originating issue generation can receive that outstanding result.
   db.prepare(
     `UPDATE dot_assignments SET outcome=?, sent_at=?
-    WHERE id=? AND outcome='unknown'`,
-  ).run(outcome, sentAt, id);
+    WHERE id=? AND issue_id=? AND generation=? AND outcome='unknown'`,
+  ).run(outcome, sentAt, id, issueId, generation);
 }

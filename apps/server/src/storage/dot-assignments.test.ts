@@ -159,20 +159,35 @@ it("deduplicates across devices without scheduling work and compares the entire 
 it("keeps an uncertain result locked and permits a fresh decision for a new generation", () => {
   const db = upgrade();
   reserveDecision(db, input);
-  finishDecision(db, input.id, "unknown", null);
+  finishDecision(db, input, "unknown", null);
   expect(reserveDecision(db, next)).toBe("conflict");
   db.exec("UPDATE issues SET generation=2");
   expect(reserveDecision(db, { ...next, generation: 2 })).toBe("new");
 });
 
+it("finalizes only the original issue and generation of a decision", () => {
+  const db = upgrade();
+  expect(reserveDecision(db, input)).toBe("new");
+  for (const mismatch of [{ issueId: 2 }, { generation: 2 }]) {
+    finishDecision(db, { ...input, ...mismatch }, "accepted", later);
+    expect(
+      db.prepare("SELECT outcome,sent_at FROM dot_assignments").get(),
+    ).toEqual({ outcome: "unknown", sent_at: null });
+  }
+  finishDecision(db, input, "rejected", null);
+  expect(db.prepare("SELECT outcome FROM dot_assignments").pluck().get()).toBe(
+    "rejected",
+  );
+});
+
 it("requires a fresh UUID after rejection and never overwrites acceptance", () => {
   const db = upgrade();
   reserveDecision(db, input);
-  finishDecision(db, input.id, "rejected", null);
+  finishDecision(db, input, "rejected", null);
   expect(reserveDecision(db, input)).toBe("duplicate");
   expect(reserveDecision(db, next)).toBe("new");
-  finishDecision(db, next.id, "accepted", later);
-  finishDecision(db, next.id, "rejected", null);
+  finishDecision(db, next, "accepted", later);
+  finishDecision(db, next, "rejected", null);
   expect(
     db
       .prepare("SELECT outcome, sent_at FROM dot_assignments WHERE id=?")
@@ -186,7 +201,7 @@ it("refuses expired evidence but preserves an existing decision across retention
   expect(reserveDecision(db, input)).toBe("new");
   db.exec("DELETE FROM events");
   expect(reserveDecision(db, input)).toBe("duplicate");
-  finishDecision(db, input.id, "rejected", null);
+  finishDecision(db, input, "rejected", null);
   expect(reserveDecision(db, next)).toBe("conflict");
 });
 

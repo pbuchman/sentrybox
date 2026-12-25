@@ -135,7 +135,12 @@ export function createDotAssignments(
     const outcome = result.kind;
     const sentAt = outcome === "accepted" ? now().toISOString() : null;
     try {
-      finishDecision(db, id, outcome, sentAt);
+      finishDecision(
+        db,
+        { id, issueId, generation: prepare.notice.generation },
+        outcome,
+        sentAt,
+      );
     } catch {
       // Never offer another confirmation after an uncertain local write.
       return { id, outcome: "unknown", sentAt: null };

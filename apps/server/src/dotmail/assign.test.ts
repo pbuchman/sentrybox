@@ -22,6 +22,7 @@ let store: ReturnType<typeof createDotStore>;
 let binding: DotBinding;
 let input: AssignInput;
 let group: SeedGroup;
+let otherGroup: SeedGroup;
 let issueId: number;
 let ifMatch: string;
 
@@ -56,6 +57,7 @@ beforeEach(() => {
   )!;
   binding = store.savePreferences(connected, f.recipient, true)!;
   group = facts.groups[0]!;
+  otherGroup = facts.groups[1]!;
   issueId = facts.webhookId;
   ifMatch = issueValidator(db, issueId)!;
   input = {
@@ -142,6 +144,67 @@ it("blocks another confirmation from a second connection during Gmail and after 
   expect(service().lastSentAt(binding)).toBeNull();
   expect(f.provider.sent).toHaveLength(1);
 });
+
+it.each([
+  { first: "original", originalAccepted: true },
+  { first: "replacement", originalAccepted: true },
+  { first: "original", originalAccepted: false },
+  { first: "replacement", originalAccepted: false },
+])(
+  "isolates a reused UUID after deletion when $first answers first and original accepted is $originalAccepted",
+  async ({ first, originalAccepted }) => {
+    const originalStarted = Promise.withResolvers<void>();
+    const replacementStarted = Promise.withResolvers<void>();
+    const originalReply = Promise.withResolvers<Response>();
+    const replacementReply = Promise.withResolvers<Response>();
+    f.provider.submit = () => {
+      originalStarted.resolve();
+      return originalReply.promise;
+    };
+    const original = confirm();
+    await originalStarted.promise;
+    expect(new IssueRepository(db).delete(issueId)).toBe(true);
+    const assignReplacement = () =>
+      service().assignIssue(
+        otherGroup.id,
+        issueValidator(db, otherGroup.id)!,
+        { ...input, eventId: otherGroup.events[0]!.id },
+        binding.ownerKey,
+      );
+    f.provider.submit = () => {
+      replacementStarted.resolve();
+      return replacementReply.promise;
+    };
+    const replacement = assignReplacement();
+    await replacementStarted.promise;
+    const reply = (accepted: boolean) =>
+      accepted
+        ? Response.json({ id: "ok" })
+        : Response.json({}, { status: 400 });
+    if (first === "original") {
+      originalReply.resolve(reply(originalAccepted));
+      await original;
+      expect.soft(await assignReplacement()).toEqual(unknown);
+      replacementReply.resolve(reply(!originalAccepted));
+    } else {
+      replacementReply.resolve(reply(!originalAccepted));
+      await replacement;
+      originalReply.resolve(reply(originalAccepted));
+    }
+    expect((await original).outcome).toBe(
+      originalAccepted ? "accepted" : "rejected",
+    );
+    const expected = {
+      id,
+      outcome: originalAccepted ? "rejected" : "accepted",
+      sentAt: originalAccepted ? null : seedClock.toISOString(),
+    };
+    expect(await replacement).toEqual(expected);
+    expect(await assignReplacement()).toEqual(expected);
+    expect(service().lastSentAt(binding)).toBe(expected.sentAt);
+    expect(f.provider.sent).toHaveLength(2);
+  },
+);
 
 it("leaves an unknown decision if local recording fails after Gmail accepts", async () => {
   db.exec(
