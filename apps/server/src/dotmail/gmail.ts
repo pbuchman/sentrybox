@@ -2,10 +2,12 @@ import { randomBytes } from "node:crypto";
 import { z } from "zod";
 import { INTERNET_ORIGIN } from "../config.js";
 import {
+  createDotStore,
   createGrantStore,
   gmailId,
   matches,
   type Binding,
+  type DotBinding,
   type BindingRef,
   type GoogleConfig,
   type Attempt,
@@ -51,7 +53,7 @@ function subjectHeader(subject: string) {
     .join("\r\n ");
 }
 
-function mime(b: Binding, mail: RenderedMail) {
+function mime(b: Binding | DotBinding, mail: RenderedMail) {
   const boundary = randomBytes(24).toString("hex");
   function part(type: string, content: string) {
     return [
@@ -104,11 +106,12 @@ export function createGmail(
   request: typeof fetch = fetch,
 ) {
   const store = createGrantStore(config);
+  const direct = createDotStore(config);
   function invalidate(
-    ref: Binding,
+    ref: Binding | DotBinding,
     reason: "grant_lost" | "api_disabled" | "access_denied",
   ): SendOutcome {
-    const result = store.invalidate(ref, reason);
+    const result = direct.invalidate(ref, reason);
     return {
       kind: "rejected",
       reason: result === "unavailable" ? "grant_store_unavailable" : reason,
@@ -119,7 +122,7 @@ export function createGmail(
     body: string,
     token: string,
     signal: AbortSignal,
-    b: Binding,
+    b: Binding | DotBinding,
   ): Promise<SendOutcome> {
     // Exactly one POST. Once it starts, transport and server failures are ambiguous.
     try {
@@ -217,6 +220,40 @@ export function createGmail(
 
   return {
     ...createConsent(config, request),
+    async sendDirect(
+      mail: RenderedMail,
+      ref: BindingRef,
+      preflight: () => boolean,
+    ): Promise<SendOutcome> {
+      const stopped = { kind: "rejected", reason: "unavailable" } as const;
+      const b = direct.current();
+      if (!matches(b, ref) || !b.enabled || !b.grant || !b.recipient)
+        return stopped;
+      const body = mime(b, mail);
+      const deadline = AbortSignal.timeout(15000);
+      const identity = await refreshSender(config, request, b, deadline);
+      if (identity.kind === "grant_lost") return invalidate(b, "grant_lost");
+      if (identity.kind !== "verified") return stopped;
+      try {
+        if (deadline.aborted || preflight() !== true) return stopped;
+        const current = direct.current();
+        if (
+          !matches(current, b) ||
+          !current.enabled ||
+          !current.grant ||
+          current.recipient !== b.recipient ||
+          current.grantId !== b.grantId ||
+          deadline.aborted
+        )
+          return stopped;
+      } catch {
+        return stopped;
+      }
+      const result = await submit(body, identity.token, deadline, b);
+      return result.kind === "limited"
+        ? { kind: "rejected", reason: "refused" }
+        : result;
+    },
     sendNotice(
       mail: RenderedMail,
       signal: AbortSignal,

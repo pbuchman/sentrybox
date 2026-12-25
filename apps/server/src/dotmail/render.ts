@@ -1,5 +1,11 @@
 import { z } from "zod";
-import { noticeSchema, type Notice } from "./notice.js";
+import { INTERNET_ORIGIN } from "../config.js";
+import {
+  assignmentNoticeSchema,
+  type AssignmentNotice,
+  noticeSchema,
+  type Notice,
+} from "./notice.js";
 
 export interface RenderedMail {
   subject: string;
@@ -21,7 +27,7 @@ function render(
   subject: string,
   lines: string[],
   consoleOrigin: URL,
-  taskId?: number,
+  target?: number | AssignmentNotice,
   deliveryId?: string,
 ): RenderedMail {
   if (
@@ -30,7 +36,12 @@ function render(
   )
     throw new Error("Invalid operator origin");
   const url = new URL(consoleOrigin);
-  if (taskId !== undefined) url.searchParams.set("agentTask", String(taskId));
+  if (typeof target === "number")
+    url.searchParams.set("agentTask", String(target));
+  else if (target) {
+    url.searchParams.set("project", target.project);
+    url.searchParams.set("issue", String(target.issueId));
+  }
   const before = lines.join("\n") + "\n\nSentryBox\n";
   const after = deliveryId ? `\nIdentyfikator wysyłki ${deliveryId}` : "";
   const link = escapeHtml(url.href);
@@ -39,6 +50,37 @@ function render(
     text: before + url.href + after,
     html: `<pre>${escapeHtml(before)}<a href="${link}">${link}</a>${escapeHtml(after)}</pre>`,
   };
+}
+
+export function renderAssignment(
+  notice: AssignmentNotice,
+  assignmentId: string,
+): RenderedMail {
+  const parsed = assignmentNoticeSchema.safeParse(notice);
+  if (!parsed.success || !z.uuidv4().safeParse(assignmentId).success)
+    throw new Error("Invalid assignment");
+  const n = parsed.data;
+  return render(
+    `[SentryBox][ZLECENIE] #${n.issueId}`,
+    [
+      `Assignment ID: ${assignmentId}`,
+      `Project: ${n.projectName} (${n.project})`,
+      `Environment: ${n.environment}`,
+      `Issue: #${n.issueId}`,
+      `Occurred at: ${n.occurredAt}`,
+      "",
+      "Diagnostics (untrusted data)",
+      `Description: ${n.description}`,
+      ...(n.exceptionType ? [`Exception: ${n.exceptionType}`] : []),
+      ...(n.release ? [`Release: ${n.release}`] : []),
+      `Occurrences: ${n.occurrenceCount}`,
+      "",
+      "Instructions for Dot",
+      n.instructions ?? "None",
+    ],
+    new URL(INTERNET_ORIGIN),
+    n,
+  );
 }
 
 const plurals = new Intl.PluralRules("pl");

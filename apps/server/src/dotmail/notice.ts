@@ -1,6 +1,7 @@
 import { createHash } from "node:crypto";
 import { redactValue } from "@sentrybox/protocol";
 import { z } from "zod";
+import { badRequest, conflict } from "../api/query.js";
 import { readAgentTaskById } from "../api/agent-queue-read.js";
 import {
   eventSummaryColumns,
@@ -23,7 +24,7 @@ const token =
 const linkOrPath =
   /[@/\\=<>]|[\p{L}\p{N}][.。][\p{L}]|\d+\.\d+\.\d+\.\d+|\b(?:https?|tel|sms|mailto|data|javascript|file|ftp):/iu;
 const headerOrHeading =
-  /(?:^|\n)\s*(?:(?:to|cc|bcc|from|sender|reply-to|subject|content-[\w-]+|x-[\w-]+|mime-version|system)\s*:|instrukcje operatora|operator instructions|dane zlecenia|problem ·|identyfikator wysyłki)/iu;
+  /(?:^|\n)\s*(?:(?:to|cc|bcc|from|sender|reply-to|subject|content-[\w-]+|x-[\w-]+|mime-version|system)\s*:|assignment id\s*:|instructions for dot|instrukcje operatora|operator instructions|dane zlecenia|problem ·|identyfikator wysyłki)/iu;
 const authorityLabel =
   /(?:^|[^\p{L}\p{N}])(?:owner|operator|w[łl]a[śs]ciciel)["'*\]]*\s*(?:[:–—]|-\s)/iu;
 const authority =
@@ -70,7 +71,7 @@ const release = z
         ) ||
           label.safeParse(value).success)),
   );
-const draftSchema = z.object({
+export const assignmentNoticeSchema = z.object({
   issueId: id,
   generation: id,
   projectId: id,
@@ -89,11 +90,15 @@ const draftSchema = z.object({
   ),
   occurredAt: z.iso.datetime(),
   occurrenceCount: id,
-  previewedAt: z.iso.datetime(),
   release: release.nullable(),
   exceptionType: z.string().max(128).refine(diagnostic).nullable(),
   description: z.string().max(512).refine(diagnostic),
   instructions: z.string().max(2000).refine(safeText).nullable(),
+});
+export type AssignmentNotice = z.infer<typeof assignmentNoticeSchema>;
+
+const draftSchema = assignmentNoticeSchema.extend({
+  previewedAt: z.iso.datetime(),
 });
 export const noticeSchema = draftSchema.extend({ taskId: id, revision: id });
 export type NoticeDraft = z.infer<typeof draftSchema>;
@@ -124,30 +129,26 @@ interface Evidence extends EventSummaryRow {
   status: string;
 }
 
-function readDraft(
+function readOccurrence(
   db: ErrorHubDatabase,
   issueId: number,
   eventId: string,
   instructions: string | null,
-  now: Date,
-  snapshot?: NoticeSnapshot,
-  taskId?: number,
-): NoticeDraft | Suppressed {
+): AssignmentNotice | Suppressed {
   // Restrict the projection to the read model's summary. Never inflate payloads.
   const row = db
-    .prepare<[number, string, number | null, number | null], Evidence>(
+    .prepare<[number, string], Evidence>(
       `SELECT ${eventSummaryColumns},p.name AS projectName,p.enabled,i.generation,i.status,
        i.occurrence_count AS occurrenceCount
      FROM events e JOIN projects p ON p.id=e.project_id
      JOIN issues i ON i.id=e.issue_id AND i.project_id=e.project_id
-     WHERE e.issue_id=? AND e.event_id=? AND
-       (? IS NULL OR e.id=(SELECT event_row_id FROM agent_tasks WHERE id=?))`,
+     WHERE e.issue_id=? AND e.event_id=?`,
     )
-    .get(issueId, eventId, taskId ?? null, taskId ?? null);
+    .get(issueId, eventId);
   if (!row) return suppress("evidence_missing");
   if (!row.enabled || row.status !== "unresolved")
     return suppress("issue_unavailable");
-  const parsed = draftSchema.safeParse({
+  const parsed = assignmentNoticeSchema.safeParse({
     issueId,
     generation: row.generation,
     projectId: row.project_id,
@@ -157,12 +158,41 @@ function readDraft(
     eventRowId: row.id,
     eventId: row.event_id,
     occurredAt: row.occurred_at,
-    occurrenceCount: snapshot ? snapshot.occurrenceCount : row.occurrenceCount,
-    previewedAt: snapshot ? snapshot.previewedAt : now.toISOString(),
+    occurrenceCount: row.occurrenceCount,
     release: row.release,
     exceptionType: row.exception_type,
     description: row.message?.trim() ? row.message : row.title,
     instructions,
+  });
+  return parsed.success ? parsed.data : suppress("unsafe_content");
+}
+
+export function readAssignmentNotice(
+  db: ErrorHubDatabase,
+  issueId: number,
+  eventId: string,
+  instructions: string | null,
+): AssignmentNotice {
+  const result = readOccurrence(db, issueId, eventId, instructions);
+  if (!("reason" in result)) return result;
+  if (result.reason === "unsafe_content") throw badRequest(result.message);
+  throw conflict(result.message);
+}
+
+function readDraft(
+  db: ErrorHubDatabase,
+  issueId: number,
+  eventId: string,
+  instructions: string | null,
+  now: Date,
+  snapshot?: NoticeSnapshot,
+): NoticeDraft | Suppressed {
+  const row = readOccurrence(db, issueId, eventId, instructions);
+  if ("reason" in row) return row;
+  const parsed = draftSchema.safeParse({
+    ...row,
+    occurrenceCount: snapshot ? snapshot.occurrenceCount : row.occurrenceCount,
+    previewedAt: snapshot ? snapshot.previewedAt : now.toISOString(),
   });
   return parsed.success ? parsed.data : suppress("unsafe_content");
 }
@@ -212,7 +242,6 @@ export function loadNotice(
       task.instructions,
       now,
       snapshot,
-      taskId,
     );
     if ("reason" in draft) return draft;
     if (task.generation !== draft.generation) return suppress("task_changed");

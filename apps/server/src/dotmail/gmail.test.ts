@@ -1,3 +1,4 @@
+import { createDotStore } from "./grants.js";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { mailFixture, SEND_SCOPE } from "../../test/dotmail.fixture.js";
 import { INTERNET_ORIGIN } from "../config.js";
@@ -311,3 +312,33 @@ it("fails closed on unavailable sender evidence and rechecks the claim after the
   ).toMatchObject({ kind: "held" });
   expect(f.provider.sent).toHaveLength(0);
 });
+
+it.each([
+  [429, {}, "rejected"],
+  [401, {}, "rejected"],
+  [
+    403,
+    { error: { errors: [{ reason: "userRateLimitExceeded" }] } },
+    "rejected",
+  ],
+  [200, {}, "unknown"],
+  [503, {}, "unknown"],
+  [200, { id: "ok" }, "accepted"],
+] as const)(
+  "sends direct mail exactly once for Gmail %i %o",
+  async (status, data, kind) => {
+    const store = createDotStore(f.config);
+    const connected = store.setConsent(
+      store.current()!,
+      f.provider.refreshToken,
+    )!;
+    const b = store.savePreferences(connected, "new@dotmail.com", true)!;
+    f.provider.submit = async () => Response.json(data, { status });
+    expect(
+      await createGmail(f.config, f.request).sendDirect(mail, b, () => true),
+    ).toMatchObject({ kind });
+    expect(f.provider.sent).toHaveLength(1);
+    expect(f.provider.sent[0]).toContain("To: new@dotmail.com\r\n");
+    expect(store.current()!.enabled).toBe(status !== 401);
+  },
+);
