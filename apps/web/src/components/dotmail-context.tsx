@@ -1,5 +1,6 @@
 import {
   createContext,
+  useCallback,
   useEffectEvent,
   useContext,
   useLayoutEffect,
@@ -33,6 +34,7 @@ interface Access extends State {
   notice: Notice | null;
   report: (value: Notice) => void;
   refresh(): void;
+  recheck(signal: AbortSignal): Promise<void>;
   change(command: SettingsChange | "connect"): void;
 }
 const Context = createContext<Access | null>(null);
@@ -64,6 +66,28 @@ export function useDotRefresh(reload: () => void) {
   }, [mail]);
 }
 
+// This optional check must not hold diagnostics open indefinitely. Abort the
+// fetch and release the reader even if a transport ignores cancellation.
+async function checkGrant(api: DotmailApi, signal: AbortSignal) {
+  const request = new AbortController();
+  const cancel = () => request.abort();
+  signal.addEventListener("abort", cancel, { once: true });
+  const timer = window.setTimeout(cancel, 4000);
+  try {
+    const stopped = new Promise<null>((resolve) =>
+      request.signal.addEventListener("abort", () => resolve(null), {
+        once: true,
+      }),
+    );
+    return await Promise.race([api.status(request.signal), stopped]);
+  } catch {
+    return null;
+  } finally {
+    window.clearTimeout(timer);
+    signal.removeEventListener("abort", cancel);
+  }
+}
+
 export function DotmailProvider({
   api,
   online = true,
@@ -87,8 +111,43 @@ export function DotmailProvider({
   } | null>(null);
   const scope = useRef(api);
   const owner = state.owner?.api === api ? state.owner : null;
+  const revision = useRef(0);
+  // A routine issue read must not unmount an unchanged confirmation. Only
+  // publish a different grant, and never overwrite a later focus/read/write.
+  const recheck = useCallback(
+    async (signal: AbortSignal) => {
+      if (
+        !api ||
+        !online ||
+        scope.current !== api ||
+        current.current ||
+        signal.aborted
+      )
+        return;
+      const read = ++revision.current;
+      const connection = await checkGrant(api, signal);
+      if (signal.aborted || revision.current !== read || scope.current !== api)
+        return;
+      setState((previous) => {
+        const prior = previous.owner?.connection;
+        if (!connection) return prior ? { ...previous, owner: null } : previous;
+        if (
+          prior &&
+          prior.sender === connection.sender &&
+          prior.recipient === connection.recipient &&
+          prior.connected === connection.connected &&
+          prior.enabled === connection.enabled &&
+          prior.bindingVersion === connection.bindingVersion
+        )
+          return previous;
+        return { busy: false, owner: { api, connection }, problem: null };
+      });
+    },
+    [api, online],
+  );
   async function run(command?: SettingsChange | "connect") {
     if (!api || !online || current.current || scope.current !== api) return;
+    revision.current++;
     const request = new AbortController();
     current.current = { controller: request, writing: !!command };
     const { signal } = request;
@@ -166,6 +225,7 @@ export function DotmailProvider({
               notice,
               report,
               refresh: () => void run(),
+              recheck,
               change: (command) => void run(command),
             }
           : null

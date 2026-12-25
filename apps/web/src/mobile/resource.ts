@@ -19,7 +19,7 @@ export function useMobileResource<T>(
     busy: false,
     checked: null,
   });
-  const access = useDotmail();
+  const recheck = useDotmail()?.recheck;
   const [dotReady, setDotReady] = useState(false);
   const lane = useRef(createReadLane());
   const busy = useRef(false);
@@ -35,6 +35,7 @@ export function useMobileResource<T>(
       setSnapshot((old) => ({ ...update(old), busy: true }));
       try {
         const value = await task(flight.signal);
+        await recheck?.(flight.signal);
         if (flight.current()) {
           if (task === load) setDotReady(true);
           setSnapshot({
@@ -52,7 +53,7 @@ export function useMobileResource<T>(
         if (flight.current()) busy.current = false;
       }
     },
-    [key, load],
+    [key, load, recheck],
   );
   const activeRun = useRef<typeof run | null>(null);
   useEffect(() => {
@@ -94,10 +95,7 @@ export function useMobileResource<T>(
     failed: snapshot.key === key && snapshot.failed,
     busy: snapshot.key !== key || snapshot.busy,
     lastChecked: snapshot.key === key ? snapshot.checked : null,
-    refresh(task?: typeof load) {
-      if (!task) access?.refresh();
-      return run(task);
-    },
+    refresh: run,
     refreshAfterChange,
   };
 }

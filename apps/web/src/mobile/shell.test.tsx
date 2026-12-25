@@ -6,6 +6,7 @@ import {
   render,
   screen,
   within,
+  waitFor,
 } from "@testing-library/react";
 import { afterEach, expect, it, vi } from "vitest";
 import type { Library } from "../api/library.js";
@@ -498,6 +499,7 @@ it("enables Dot without sending from the first-use mobile fixture", async () => 
   fireEvent.click(await screen.findByText("Dot integration"));
   fireEvent.click(await screen.findByRole("button", { name: "Connect Gmail" }));
   await screen.findByRole("heading", { name: "Gmail connected" });
+  expect(screen.getAllByText("Gmail connected")).toHaveLength(1);
   fireEvent.change(screen.getByLabelText("Dot email address"), {
     target: { value: "new@dotmail.com" },
   });
@@ -522,5 +524,35 @@ it("verifies the project on a WebView without AbortSignal.any", async () => {
     expect(assign).toHaveBeenCalledTimes(1);
   } finally {
     vi.unstubAllGlobals();
+  }
+});
+
+it("keeps a draft on an unchanged issue refresh and removes all Dot controls on Off without focus", async () => {
+  vi.useFakeTimers({ toFake: ["setInterval", "clearInterval"] });
+  try {
+    const { mail, assign } = await dotShell();
+    await draft(41);
+    fireEvent.click(screen.getByRole("button", { name: "Yes" }));
+    await card(41).findByText("Dot · Assigned");
+    await draft(45);
+    await act(async () => vi.advanceTimersByTimeAsync(30_000));
+    await waitFor(() =>
+      expect(
+        screen.getByRole<HTMLButtonElement>("button", { name: "Refresh" })
+          .disabled,
+      ).toBe(false),
+    );
+    expect(
+      screen.getByLabelText<HTMLTextAreaElement>(/Instructions.*optional/u)
+        .value,
+    ).toContain("Check the last request");
+    await mail.update(3, { recipient: "qa@dotmail.com", enabled: false });
+    await act(async () => vi.advanceTimersByTimeAsync(30_000));
+    await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+    expect(screen.queryByText("Dot · Assigned")).toBeNull();
+    expect(screen.queryByRole("button", assignButton)).toBeNull();
+    expect(assign).toHaveBeenCalledTimes(1);
+  } finally {
+    vi.useRealTimers();
   }
 });

@@ -369,3 +369,72 @@ it("never retargets a stale Yes after an external address change", async () => {
   await screen.findByText("Dot · Assigned");
   expect(calls.map((c) => c.body.bindingVersion)).toEqual([7, 8]);
 });
+
+it("keeps a draft across unchanged automatic refreshes and removes the Dot column on Off without focus", async () => {
+  const { state, calls } = open();
+  const trigger = await rowButton();
+  const interval = screen.getByRole("combobox", { name: "Automatic refresh" });
+  fireEvent.change(interval, { target: { value: "0" } });
+  vi.useFakeTimers({ toFake: ["setInterval", "clearInterval"] });
+  try {
+    fireEvent.change(interval, { target: { value: "15" } });
+    fireEvent.click(trigger);
+    const field = screen.getByLabelText<HTMLTextAreaElement>(
+      "Instructions (optional)",
+    );
+    fireEvent.change(field, { target: { value: "Retain the draft" } });
+    await act(async () => vi.advanceTimersByTimeAsync(15_000));
+    expect(screen.getByLabelText("Instructions (optional)")).toBe(field);
+    expect(field.value).toBe("Retain the draft");
+    state.enabled = false;
+    await act(async () => vi.advanceTimersByTimeAsync(15_000));
+    await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+    expect(screen.queryByRole("columnheader", { name: "Dot" })).toBeNull();
+    expect(calls).toHaveLength(0);
+  } finally {
+    vi.useRealTimers();
+  }
+});
+
+it("reauthorizes a manual list refresh without focus", async () => {
+  const { state } = open();
+  await rowButton();
+  state.enabled = false;
+  fireEvent.click(button("Refresh issues"));
+  await waitFor(() =>
+    expect(screen.queryByRole("columnheader", { name: "Dot" })).toBeNull(),
+  );
+});
+it("reauthorizes the chosen detail occurrence without focus", async () => {
+  const { state } = open("scope=all&issue=41");
+  await screen.findByRole("button", { name: "Assign to Dot" });
+  state.enabled = false;
+  fireEvent.click(button("Older"));
+  await screen.findByLabelText("Selected occurrence metadata");
+  expect(screen.queryByRole("button", { name: "Assign to Dot" })).toBeNull();
+});
+
+it("releases a normal Issues refresh and withholds Dot if the grant check hangs", async () => {
+  const { operator } = open();
+  await rowButton();
+  const started = Promise.withResolvers<AbortSignal>();
+  const delayed = Promise.withResolvers<typeof owner>();
+  vi.spyOn(operator.dotmail, "status").mockImplementationOnce((signal) => {
+    started.resolve(signal);
+    return delayed.promise;
+  });
+  vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+  try {
+    fireEvent.click(button("Refresh issues"));
+    const signal = await started.promise;
+    await act(async () => vi.advanceTimersByTimeAsync(4000));
+    expect(button("Refresh issues").disabled).toBe(false);
+    expect(screen.getByRole("link", { name: /^intexuraos#41 ·/ })).toBeTruthy();
+    expect(signal.aborted).toBe(true);
+    expect(screen.queryByRole("columnheader", { name: "Dot" })).toBeNull();
+    await act(async () => delayed.resolve(owner));
+    expect(screen.queryByRole("columnheader", { name: "Dot" })).toBeNull();
+  } finally {
+    vi.useRealTimers();
+  }
+});

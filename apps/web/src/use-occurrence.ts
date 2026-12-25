@@ -1,3 +1,4 @@
+import { useDotmail } from "./components/dotmail-context.js";
 import { useLayoutEffect, useRef, useState } from "react";
 import {
   ApiRequestError,
@@ -80,6 +81,7 @@ export function useOccurrence(
   query: URLSearchParams,
   anchor: string | null,
 ) {
+  const recheck = useDotmail()?.recheck;
   const [selection, setSelection] = useState<Selection>(() => {
     const asOf: unknown = query.get("asOf") ?? history.state?.asOf;
     return {
@@ -104,6 +106,7 @@ export function useOccurrence(
         new URLSearchParams(params),
         signal,
       );
+      await recheck?.(signal);
       if (signal.aborted) return;
       if (!consistent(issue, groupValidator, response)) {
         publish({ for: selection, problem: "changed" });
@@ -161,7 +164,7 @@ export function useOccurrence(
       paging.current?.abort();
       paging.current = null;
     };
-  }, [api, groupValidator, issue, params, selection]);
+  }, [api, groupValidator, issue, params, selection, recheck]);
 
   function select(id: string | null, mode: Mode) {
     if (!page) return;
@@ -186,6 +189,7 @@ export function useOccurrence(
         query,
         controller.signal,
       );
+      await recheck?.(controller.signal);
       if (controller.signal.aborted) return;
       if (
         !consistent(issue, groupValidator, result) ||

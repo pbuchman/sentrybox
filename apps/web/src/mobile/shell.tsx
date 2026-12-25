@@ -711,20 +711,25 @@ function Shell(props: ShellProps) {
 }
 
 function MobileDotSettings({ expanded }: { expanded: boolean }) {
+  const [open, setOpen] = useState(expanded);
   const state = useDotmail();
   const enter = useEffectEvent(() => state?.refresh());
   useLayoutEffect(() => enter(), []);
   if (!state?.owner) return null;
   return (
-    <details open={expanded}>
+    <details
+      open={open}
+      onToggle={(event) => setOpen(event.currentTarget.open)}
+    >
       <summary>
         <SettingTitle
           icon="mail"
           title="Dot integration"
           description={
-            state.owner.connection.connected
+            !open &&
+            (state.owner.connection.connected
               ? "Gmail connected"
-              : "Gmail disconnected"
+              : "Gmail disconnected")
           }
         />
       </summary>
