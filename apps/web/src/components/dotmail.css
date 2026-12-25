@@ -4,7 +4,7 @@
 .dot-assigned,
 .dot-unknown,
 .dot-assign {
-  --dot-accent: var(--sb-accent, var(--blue, #5145a6));
+  --dot-accent: var(--sys-color-primary);
   --dot-ink: var(--sb-fg, var(--ink, #18212f));
   --dot-sub: var(--sb-subtle, var(--muted, #515e73));
   --dot-panel: var(--sb-panel, var(--surface, #fff));
@@ -197,17 +197,17 @@
   background: var(--dot-panel);
   padding: 22px;
   border: none;
-  border-radius: 9px;
-  box-shadow: 0 12px 36px #16122938;
+  border-radius: var(--sys-shape-xl);
+  box-shadow: var(--sys-elevation-3);
   max-height: calc(100dvh - 32px);
   overflow: auto;
 }
 .dot-confirm::backdrop {
-  background: rgb(12 10 32 / 42%);
+  background: var(--sys-color-scrim);
 }
 .dot-confirm h2 {
   margin: 0 0 20px;
-  font-size: 17.5px;
+  font-size: var(--sys-size-title-medium);
   font-weight: 710;
   line-height: 1.38;
   letter-spacing: -0.018em;
@@ -229,14 +229,14 @@
 }
 .dot-confirm .button {
   min-width: 84px;
-  font-size: 14px;
+  font-size: var(--sys-size-body-medium);
 }
 .button.dot-assign {
   width: fit-content;
-  color: var(--blue-deep, var(--dot-accent));
+  color: var(--sys-color-on-primary-container);
   border: 1px solid color-mix(in srgb, var(--dot-accent) 30%, var(--dot-panel));
-  border-radius: 6px;
-  font-size: 13px;
+  border-radius: var(--sys-shape-full);
+  font-size: var(--sys-size-body-compact);
   font-weight: 660;
   min-height: 34px;
   background: color-mix(in srgb, var(--dot-accent) 4%, var(--dot-panel));
@@ -244,7 +244,7 @@
   padding: 0 12px;
 }
 .button.dot-assign:hover {
-  background: var(--blue-subtle, #f0efff);
+  background: var(--sys-color-primary-container);
   border-color: var(--dot-accent);
 }
 .dot-assigned {
@@ -252,18 +252,18 @@
   align-items: center;
   width: fit-content;
   padding: 4px 8px;
-  border-radius: 5px;
-  font-size: 12px;
+  border-radius: var(--sys-shape-sm);
+  font-size: var(--sys-size-label-medium);
   font-weight: 645;
-  color: var(--blue-deep, var(--dot-accent));
-  background: var(--blue-subtle, #f0efff);
+  color: var(--sys-color-on-primary-container);
+  background: var(--sys-color-primary-container);
 }
 .dot-note {
   grid-column: 1/-1;
   background: var(--surface-subtle, var(--dot-panel));
   border-inline-start: 3px solid var(--dot-accent);
   padding: 12px;
-  font-size: 14px;
+  font-size: var(--sys-size-body-medium);
 }
 .dot-note p {
   white-space: pre-wrap;

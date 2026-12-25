@@ -10,7 +10,7 @@
   margin: 0.65rem 0 1rem;
   padding: 0;
   list-style: none;
-  color: var(--blue-deep);
+  color: var(--sys-color-on-primary-container);
   font-size: 0.8rem;
   font-weight: 600;
 }
@@ -59,7 +59,7 @@
   justify-content: space-between;
   padding: 0.75rem;
   border-radius: var(--radius);
-  background: var(--blue-subtle);
+  background: var(--sys-color-primary-container);
 }
 
 .integration-check p:first-child {

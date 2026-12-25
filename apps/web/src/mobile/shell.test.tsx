@@ -594,7 +594,7 @@ it.each([
     const save = vi.spyOn(scenario.library, "saveLibrary");
     render(<MobileShell {...scenario} />);
     fireEvent.click(await screen.findByRole("button", { name }));
-    openTab("All projects");
+    openTab("All projects, 6 projects");
     fireEvent.click(
       within(screen.getByRole("dialog")).getByRole("button", {
         name: "Librus Calendar PROD",

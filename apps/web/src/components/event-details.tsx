@@ -1,3 +1,4 @@
+import { EnvironmentBadge } from "../design-system/index.js";
 import { eligibleDelivery } from "./retry-delivery-dialog.js";
 import { useState, useRef } from "react";
 import type {
@@ -218,7 +219,8 @@ export function EventDetails({
                   <b>Service</b> {event.service ?? "Not supplied"}
                 </span>
                 <span>
-                  <b>Environment</b> {event.environment}
+                  <b>Environment</b>{" "}
+                  <EnvironmentBadge name={event.environment} />
                 </span>
                 <span>
                   <b>Release</b> {event.release ?? "Not supplied"}

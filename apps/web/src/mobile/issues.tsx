@@ -282,6 +282,15 @@ export function IssuesScreen({
   return (
     <section className="sb-triage" {...(panel ? {} : interaction)}>
       <RefreshButton busy={result.busy} refresh={() => void result.refresh()} />
+      <div className="sb-list-info">
+        <h1 aria-label={heading + count}>{label}</h1>
+        {timestamp && (
+          <time dateTime={timestamp}>
+            {metric && metric !== "open" ? "Through" : "Updated"}{" "}
+            {ageText(timestamp, now)}
+          </time>
+        )}
+      </div>
       <div className="sb-tool-row">
         <button
           type="button"
@@ -292,6 +301,18 @@ export function IssuesScreen({
         >
           <span>
             {periodLabel}
+            <Glyph name="down" size={16} />
+          </span>
+        </button>
+        <button
+          type="button"
+          className="sb-quiet sb-status-trigger"
+          aria-label={"Status: " + statusLabel}
+          aria-haspopup="dialog"
+          onClick={() => show("filters")}
+        >
+          <span>
+            {statusLabel}
             <Glyph name="down" size={16} />
           </span>
         </button>
@@ -321,17 +342,6 @@ export function IssuesScreen({
         </button>
       </div>
       <div className="sb-triage-chips">
-        <button
-          type="button"
-          className="sb-quiet"
-          aria-haspopup="dialog"
-          onClick={() => show("filters")}
-        >
-          <span>
-            Status: {statusLabel}
-            <Glyph name="down" size={16} />
-          </span>
-        </button>
         {metric && (
           <button
             type="button"
@@ -359,16 +369,6 @@ export function IssuesScreen({
           {params.get("from")} – {params.get("to")}
         </small>
       )}
-      <div className="sb-list-info">
-        <h1 aria-label={heading + count}>{label}</h1>
-        {timestamp && (
-          <time dateTime={timestamp}>
-            {" "}
-            · {metric && metric !== "open" ? "Through" : "Updated"}{" "}
-            {ageText(timestamp, now)}
-          </time>
-        )}
-      </div>
       {panel === "time" && (
         <TimeRange params={params} close={close} apply={apply} />
       )}

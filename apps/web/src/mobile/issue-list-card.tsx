@@ -2,7 +2,11 @@ import { useId, useRef } from "react";
 import type { OperatorRow } from "../api/operator-contract.js";
 import { ageText, cardTitle } from "./dashboard-model.js";
 import { MobileDot } from "./dot.js";
-import { Environment } from "./environment.js";
+import {
+  EnvironmentBadge,
+  SeverityBadge,
+  IssueStatus,
+} from "../design-system/index.js";
 import { Glyph } from "./glyph.js";
 
 export type Swipe = "resolve" | "hide";
@@ -108,31 +112,12 @@ export function IssueListCard({
           }}
         >
           <span className="sb-list-meta">
-            <span className="sb-list-level" data-level={row.matchingLevel}>
-              {row.matchingLevel}
-            </span>
-            <span>·</span>
+            <SeverityBadge level={row.matchingLevel} />
             <span className="sb-list-id">#{row.id}</span>
-            {!single && (
-              <>
-                <span>·</span>
-                <bdi title={projectName}>
-                  {label}
-                  {label !== projectName && (
-                    <span className="sb-visually-hidden">
-                      {projectName.slice(label.length)}
-                    </span>
-                  )}
-                </bdi>
-              </>
-            )}
-            <span
+            <EnvironmentBadge
               className="sb-list-env"
-              data-env={environment}
-              title={row.source.environment}
-            >
-              <Environment name={row.source.environment} />
-            </span>
+              name={row.source.environment}
+            />
             <time
               dateTime={row.lastMatchingAt}
               aria-label={
@@ -142,6 +127,16 @@ export function IssueListCard({
               {ageText(row.lastMatchingAt, now)}
             </time>
           </span>
+          {!single && (
+            <bdi className="sb-list-project" title={projectName}>
+              {label}
+              {label !== projectName && (
+                <span className="sb-visually-hidden">
+                  {projectName.slice(label.length)}
+                </span>
+              )}
+            </bdi>
+          )}
           <strong>{cardTitle(row.source.title || row.title)}</strong>
         </button>
         <span className="sb-list-stats" id={foot}>
@@ -155,7 +150,7 @@ export function IssueListCard({
           </b>
           {period && " · " + period}
           {state && " · "}
-          {state && <b>{state}</b>}
+          {state && <IssueStatus label={state} />}
           {hidden && " · Hidden here"}
         </span>
         {refreshDot && (

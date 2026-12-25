@@ -9,6 +9,8 @@ const skill = "skills/sentrybox-events/SKILL.md";
 const compatibility = "docs/reference/sentry-compatibility.md";
 const chapters = [
   "product",
+  "design-system",
+  "design-audit",
   "architecture",
   "specification",
   "decisions",
@@ -181,8 +183,8 @@ const areas = {
   domain: ["product", "specification", "decisions", "testing"],
   protocol: ["specification", compatibility, "testing"],
   server: ["architecture", "specification", "operations", "testing"],
-  web: ["product", "specification", "testing"],
-  android: ["product", "android", "testing"],
+  web: ["product", "design-system", "specification", "testing"],
+  android: ["product", "design-system", "android", "testing"],
   dot: ["product", "specification", skill, "testing"],
   operations: ["operations", "docs/examples/", "architecture"],
   tooling: ["development", "testing", "CONTRIBUTING.md"],
@@ -213,9 +215,12 @@ function affected(file) {
     area = "android";
   if (/^(?:deploy\/|scripts\/admin\/|Dockerfile$)/.test(file))
     area = "operations";
-  return /(?:^|[\/_])dot(?:mail|Routes|[-_.])/i.test(file)
-    ? [area, "dot"]
+  const affectedAreas = /^apps\/web\/(?:src|test)\/design-system\//.test(file)
+    ? ["web", "android"]
     : [area];
+  if (/(?:^|[\/_])dot(?:mail|Routes|[-_.])/i.test(file))
+    affectedAreas.push("dot");
+  return affectedAreas;
 }
 
 // Filter boilerplate only. Reviewers assess whether the remaining detail

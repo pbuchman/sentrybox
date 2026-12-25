@@ -6,3 +6,6 @@ pnpm-lock.yaml
 apps/web/dist-mobile/
 apps/mobile/www/
 apps/mobile/android/
+
+# Local Playwright artifacts
+apps/web/test-results/

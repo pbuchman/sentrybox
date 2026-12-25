@@ -1,0 +1,178 @@
+apps/server/src/auth/login.ts | .google | background: light-dark(white, #131314)
+apps/server/src/auth/login.ts | .google | border-color: light-dark(#747775, #8e918f)
+apps/server/src/auth/login.ts | .google | color: light-dark(#1f1f1f, #e3e3e3)
+apps/server/src/auth/login.ts | .google | font: 500 .875rem/1.25rem "Google Sans", system-ui, sans-serif
+apps/server/src/auth/login.ts | .pattern | mask-image: linear-gradient(to right, transparent, black)
+apps/server/src/auth/login.ts | :root | --accent: light-dark(#5145a6, #b7acff)
+apps/server/src/auth/login.ts | :root | background: light-dark(#f7f8fa, #13151d)
+apps/server/src/auth/login.ts | :root | color: light-dark(#18212f, #f1f2f7)
+apps/server/src/auth/login.ts | a | border-radius: 5px
+apps/server/src/auth/login.ts | a | color: light-dark(white, #201e32)
+apps/server/src/auth/login.ts | a | font-size: .9375rem
+apps/server/src/auth/login.ts | a:hover | box-shadow: 0 2px 8px rgb(10 12 28 / 15%)
+apps/server/src/auth/login.ts | h1 | font-size: 1.5rem
+apps/server/src/auth/login.ts | header | background: #29263d
+apps/server/src/auth/login.ts | header | border-radius: 5px 5px 0 0
+apps/server/src/auth/login.ts | header | color: white
+apps/server/src/auth/login.ts | header | font-size: 1.25rem
+apps/server/src/auth/login.ts | main | background: light-dark(white, #1b1e29)
+apps/server/src/auth/login.ts | main | border-radius: 6px
+apps/server/src/auth/login.ts | main | border: 1px solid light-dark(#e1e5eb, #343847)
+apps/server/src/auth/login.ts | main | box-shadow: 0 12px 32px rgb(10 12 28 / 10%)
+apps/server/src/auth/login.ts | p | color: light-dark(#515e73, #bbc1d3)
+apps/web/index.html | :root | background: light-dark(#f7f8fa, #13151d)
+apps/web/src/components/dotmail-settings.tsx | JSX | fill: var(--resolved, #167551)
+apps/web/src/components/dotmail-settings.tsx | JSX | stroke: #fff
+apps/web/src/components/dotmail.css | .dot-connection .button | font-size: 13px
+apps/web/src/components/dotmail.css | .dot-connection h3 | font-size: 15px
+apps/web/src/components/dotmail.css | .dot-toggle .dot-track | background: #69738a
+apps/web/src/components/dotmail.css | .dot-toggle .dot-track | border-radius: 20px
+apps/web/src/components/dotmail.css | .dot-toggle > span > span, .dot-toggle > span:last-child | font-size: 13px
+apps/web/src/components/dotmail.css | .dot-toggle strong | font-size: 14px
+apps/web/src/components/dotmail.css | .dot-track::after | background: #fff
+apps/web/src/components/dotmail.css | .dot-track::after | box-shadow: 0 1px 3px #10162e3d
+apps/web/src/components/dotmail.css | .dotmail .button, .dot-confirm .button | border-radius: 7px
+apps/web/src/components/dotmail.css | .dotmail .dot-change | font-size: 13px
+apps/web/src/components/dotmail.css | .dotmail [role="alert"], .dot-unknown | color: var(--error-deep, light-dark(#963807, #ffbe9f))
+apps/web/src/components/dotmail.css | .dotmail [role="alert"], .dot-unknown | font-size: 13px
+apps/web/src/components/dotmail.css | .dotmail form label, .dot-confirm label | font-size: 14px
+apps/web/src/components/dotmail.css | .dotmail input, .dot-confirm textarea | border-radius: 7px
+apps/web/src/components/dotmail.css | .dotmail input, .dot-confirm textarea | border: 1px solid var(--border-strong, #919eb4)
+apps/web/src/components/dotmail.css | .dotmail input[aria-invalid="true"] | border-color: var(--error, #b52d37)
+apps/web/src/components/dotmail.css | .dotmail p, .dotmail dl | font-size: 13.5px
+apps/web/src/components/dotmail.css | .dotmail, .dot-confirm, .dot-note, .dot-assigned, .dot-unknown, .dot-assign | --dot-ink: var(--sb-fg, var(--ink, #18212f))
+apps/web/src/components/dotmail.css | .dotmail, .dot-confirm, .dot-note, .dot-assigned, .dot-unknown, .dot-assign | --dot-panel: var(--sb-panel, var(--surface, #fff))
+apps/web/src/components/dotmail.css | .dotmail, .dot-confirm, .dot-note, .dot-assigned, .dot-unknown, .dot-assign | --dot-rule: var(--sb-rule, var(--border, #e1e5eb))
+apps/web/src/components/dotmail.css | .dotmail, .dot-confirm, .dot-note, .dot-assigned, .dot-unknown, .dot-assign | --dot-sub: var(--sb-subtle, var(--muted, #515e73))
+apps/web/src/components/dotmail.css | @media (max-width: 760px), (any-pointer: coarse) | .dotmail input, .dot-confirm textarea | font-size: 16px
+apps/web/src/mobile/dashboard.css | .sb-dashboard .sb-dash-skeleton | background: linear-gradient( 105deg, light-dark(#e5ecec, var(--sb-rule)) 27%, var(--sb-bg) 45%, light-dark(#e5ecec, var(--sb-rule)) 63% )
+apps/web/src/mobile/dashboard.css | .sb-dashboard .sb-dash-skeleton | border-radius: 5px
+apps/web/src/mobile/dashboard.css | .sb-dashboard .sb-refresh-status | font-size: 0.75rem
+apps/web/src/mobile/dashboard.css | .sb-dashboard :is(.sb-open-scope, .sb-quiet-day, .sb-delta) | color: light-dark(#0a584e, var(--sb-accent))
+apps/web/src/mobile/dashboard.css | .sb-dashboard :is(.sb-overview, .sb-projects-overview), .sb-mobile .sb-dashboard button.sb-event-trend | border-radius: 12px
+apps/web/src/mobile/dashboard.css | .sb-delta | border-radius: 16px
+apps/web/src/mobile/dashboard.css | .sb-delta | font-size: 0.71875rem
+apps/web/src/mobile/dashboard.css | .sb-mobile .sb-dashboard .sb-project-summary | font-size: 0.90625rem
+apps/web/src/mobile/dashboard.css | .sb-mobile .sb-dashboard .sb-projects-overview .sb-show-quiet | font-size: 0.8125rem
+apps/web/src/mobile/dashboard.css | .sb-mobile .sb-dashboard .sb-totals button | border-radius: 8px
+apps/web/src/mobile/dashboard.css | .sb-mobile .sb-dashboard .sb-totals button | font-size: 0.78125rem
+apps/web/src/mobile/dashboard.css | .sb-mobile .sb-dashboard button.sb-issue-card | border-radius: 0.75rem
+apps/web/src/mobile/dashboard.css | .sb-mobile .sb-dashboard button.sb-open-total | font-size: 1.0625rem
+apps/web/src/mobile/dashboard.css | .sb-mobile .sb-dashboard h2.sb-projects-heading | font-size: 1.125rem
+apps/web/src/mobile/dashboard.css | .sb-mobile .sb-issue-card-meta > .sb-issue-card-cause | border-radius: 0.25rem
+apps/web/src/mobile/dashboard.css | .sb-mobile .sb-screen .sb-dashboard h1 | font-size: 1.5rem
+apps/web/src/mobile/dashboard.css | .sb-open-scope | border-radius: 16px
+apps/web/src/mobile/dashboard.css | .sb-open-scope | font-size: 0.75rem
+apps/web/src/mobile/dashboard.css | .sb-open-total b | font-size: 1.75rem
+apps/web/src/mobile/dashboard.css | .sb-period | font-size: 0.6875rem
+apps/web/src/mobile/dashboard.css | .sb-project-numbers | font-size: 0.75rem
+apps/web/src/mobile/dashboard.css | .sb-project-open | border-radius: 18px
+apps/web/src/mobile/dashboard.css | .sb-project-open | font-size: 0.75rem
+apps/web/src/mobile/dashboard.css | .sb-quiet-day | border-radius: 7px
+apps/web/src/mobile/dashboard.css | .sb-quiet-day | font-size: 0.75rem
+apps/web/src/mobile/dashboard.css | .sb-totals b | font-size: 1.375rem
+apps/web/src/mobile/dashboard.css | .sb-trend-axis | font-size: 0.6875rem
+apps/web/src/mobile/dashboard.css | .sb-trend-heading b span | font-size: 0.875rem
+apps/web/src/mobile/dashboard.css | .sb-trend-heading b | font-size: 1rem
+apps/web/src/mobile/dashboard.css | .sb-trend-metrics b | font-size: 1.25rem
+apps/web/src/mobile/mark.tsx | JSX | fill: #08243a
+apps/web/src/mobile/mark.tsx | JSX | fill: #fff
+apps/web/src/mobile/mark.tsx | JSX | stroke: #55f1ca
+apps/web/src/mobile/mobile.css | .dot-confirm button[type="submit"]:disabled::before | border-radius: 100%
+apps/web/src/mobile/mobile.css | .sb-card | border-radius: 12px
+apps/web/src/mobile/mobile.css | .sb-detail-title b | font-size: 1.0625rem
+apps/web/src/mobile/mobile.css | .sb-entry-icon | border-radius: 16px
+apps/web/src/mobile/mobile.css | .sb-entry-icon[data-error="true"] | color: light-dark(#a03c18, #ffad87)
+apps/web/src/mobile/mobile.css | .sb-entry-menu .sb-card | box-shadow: 0 10px 24px #08172120
+apps/web/src/mobile/mobile.css | .sb-entry-menu button[aria-expanded] | font-size: 1.5rem
+apps/web/src/mobile/mobile.css | .sb-kicker | font-size: 0.8rem
+apps/web/src/mobile/mobile.css | .sb-mobile .sb-dot .dot-assign, .sb-mobile .sb-dot .dot-assigned | border-radius: 20px
+apps/web/src/mobile/mobile.css | .sb-mobile .sb-dot .dot-assign, .sb-mobile .sb-dot .dot-assigned | font-size: 0.75rem
+apps/web/src/mobile/mobile.css | .sb-mobile .sb-dot .dot-assigned | background: light-dark(#edf2f2, #203846)
+apps/web/src/mobile/mobile.css | .sb-mobile :where(button) | border-radius: 10px
+apps/web/src/mobile/mobile.css | .sb-nav button | font-size: 0.72rem
+apps/web/src/mobile/mobile.css | .sb-shell .sb-production | background: light-dark(#fdecce, #44331e)
+apps/web/src/mobile/mobile.css | .sb-shell .sb-production | border-radius: 5px
+apps/web/src/mobile/mobile.css | .sb-shell .sb-production | color: light-dark(#8a4b08, #ffc185)
+apps/web/src/mobile/mobile.css | .sb-tab-icon b | background: #c93b2b
+apps/web/src/mobile/mobile.css | .sb-tab-icon b | border-radius: 12px
+apps/web/src/mobile/mobile.css | .sb-tab-icon b | color: white
+apps/web/src/mobile/mobile.css | .sb-tab-icon b | font-size: 0.625rem
+apps/web/src/mobile/mobile.css | .sb-tab-icon | border-radius: 20px
+apps/web/src/mobile/mobile.css | :root | --sb-accent: light-dark(#0d6e61, #5af1cc)
+apps/web/src/mobile/mobile.css | :root | --sb-bg: light-dark(#f4f7f7, #081721)
+apps/web/src/mobile/mobile.css | :root | --sb-body: 0.875rem
+apps/web/src/mobile/mobile.css | :root | --sb-control-border: light-dark(#b8d8d3, #486963)
+apps/web/src/mobile/mobile.css | :root | --sb-danger: light-dark(#c93b2b, #ff998d)
+apps/web/src/mobile/mobile.css | :root | --sb-error-bg: light-dark(#feeceb, #4a282b)
+apps/web/src/mobile/mobile.css | :root | --sb-fg: light-dark(#111827, #ecf6fb)
+apps/web/src/mobile/mobile.css | :root | --sb-meta: 0.75rem
+apps/web/src/mobile/mobile.css | :root | --sb-muted: light-dark(#8a9695, #91a8b7)
+apps/web/src/mobile/mobile.css | :root | --sb-on-action: light-dark(white, #052421)
+apps/web/src/mobile/mobile.css | :root | --sb-panel: light-dark(#fff, #102634)
+apps/web/src/mobile/mobile.css | :root | --sb-rule: light-dark(#dce5e5, #324953)
+apps/web/src/mobile/mobile.css | :root | --sb-subtle: light-dark(#5f6c6b, #a7bfcd)
+apps/web/src/mobile/mobile.css | :root | --sb-title: 1.5rem
+apps/web/src/mobile/mobile.css | :root | --sb-wash: light-dark(#e6f2f0, #153c3b)
+apps/web/src/mobile/project-picker.css | .sb-mobile .sb-top .sb-scope-label | color: light-dark(#0a584e, var(--sb-accent))
+apps/web/src/mobile/project-picker.css | .sb-picker .sb-apply-projects | border-radius: 10px
+apps/web/src/mobile/project-picker.css | .sb-picker .sb-apply-projects | font-size: 0.9375rem
+apps/web/src/mobile/project-picker.css | .sb-picker .sb-apply-projects:disabled | background: light-dark(#e5eaea, var(--sb-bg))
+apps/web/src/mobile/project-picker.css | .sb-picker .sb-picker-help > button.sb-quiet[aria-pressed="false"] | font-size: 0.8125rem
+apps/web/src/mobile/project-picker.css | .sb-picker .sb-project-mode button.sb-quiet | border-radius: 11px
+apps/web/src/mobile/project-picker.css | .sb-picker button.sb-all-projects | border-radius: 10px
+apps/web/src/mobile/project-picker.css | .sb-picker button.sb-project-item[aria-pressed="true"] | color: light-dark(#0a584e, var(--sb-accent))
+apps/web/src/mobile/project-picker.css | .sb-picker section h3 | font-size: 0.6875rem
+apps/web/src/mobile/project-picker.css | .sb-picker-notice | font-size: 0.8125rem
+apps/web/src/mobile/project-picker.css | .sb-project-list li + li | border-top: 1px solid light-dark(#e8eeee, var(--sb-rule))
+apps/web/src/mobile/project-picker.css | .sb-project-mode | background: light-dark(#edf2f2, var(--sb-bg))
+apps/web/src/mobile/project-picker.css | .sb-project-mode | border-radius: 11px
+apps/web/src/mobile/project-picker.css | .sb-project-name .sb-project-suffix | border-radius: 5px
+apps/web/src/mobile/project-picker.css | .sb-project-name .sb-project-suffix | font-size: 0.6875rem
+apps/web/src/mobile/project-picker.css | .sb-project-search | border-radius: 10px
+apps/web/src/mobile/project-picker.css | .sb-project-suffix[data-suffix="DEV"] | background: light-dark(#ede9fe, #283961)
+apps/web/src/mobile/project-picker.css | .sb-project-suffix[data-suffix="DEV"] | color: light-dark(#4c1d95, #c8d6ff)
+apps/web/src/mobile/project-picker.css | .sb-project-suffix[data-suffix="PROD"] | background: light-dark(#fdecce, #4b321c)
+apps/web/src/mobile/project-picker.css | .sb-project-suffix[data-suffix="PROD"] | color: light-dark(#8a4b08, #ffd597)
+apps/web/src/mobile/project-picker.css | .sb-scope-pill | border-radius: 20px
+apps/web/src/mobile/project-picker.css | .sb-scope-pill | border: 1px solid light-dark(#b8d8d3, var(--sb-rule))
+apps/web/src/mobile/project-picker.css | @media (forced-colors: none) | .sb-project-item input[type="checkbox"] | border-radius: 5px
+apps/web/src/mobile/project-picker.css | @media (forced-colors: none) | .sb-project-item input[type="checkbox"] | border: 1px solid #95a7a5
+apps/web/src/mobile/settings.css | .sb-avatar | font-size: 1.0625rem
+apps/web/src/mobile/settings.css | .sb-env-choice label | border-radius: 0.85rem
+apps/web/src/mobile/settings.css | .sb-env-choice | font-size: 0.875rem
+apps/web/src/mobile/settings.css | .sb-instance | font-size: 0.8125rem
+apps/web/src/mobile/settings.css | .sb-notification-save > span | font-size: 0.8rem
+apps/web/src/mobile/settings.css | .sb-notification-save.is-pending | box-shadow: 0 -6px 12px #08243a0d
+apps/web/src/mobile/settings.css | .sb-pref small | font-size: 0.75rem
+apps/web/src/mobile/settings.css | .sb-pref-value | font-size: 0.8125rem
+apps/web/src/mobile/settings.css | .sb-profile > div > bdi | font-size: 0.9375rem
+apps/web/src/mobile/settings.css | .sb-setting-title small, .sb-settings-list p | font-size: 0.875rem
+apps/web/src/mobile/settings.css | .sb-settings .sb-pref | font-size: 0.875rem
+apps/web/src/mobile/settings.css | .sb-settings h2 | font-size: 1rem
+apps/web/src/mobile/settings.css | .sb-settings-list .sb-actions button.sb-quiet, .sb-settings-list .sb-subscriptions button.sb-quiet | font-size: 0.9rem
+apps/web/src/mobile/settings.css | .sb-settings-list | border-radius: 12px
+apps/web/src/mobile/settings.css | .sb-signout button.sb-quiet | font-size: 0.84375rem
+apps/web/src/mobile/settings.css | .sb-theme-choice button[aria-pressed] | font-size: 0.9rem
+apps/web/src/mobile/settings.css | .sb-theme-choice div | border-radius: 0.85rem
+apps/web/src/mobile/sheet.css | .sb-sheet .sb-sheet-head h2 | font-size: 1.25rem
+apps/web/src/mobile/sheet.css | .sb-sheet-foot | border-top: 1px solid #e5ecec
+apps/web/src/mobile/sheet.css | .sb-sheet::backdrop | background: rgb(9 27 28 / 40%)
+apps/web/src/mobile/sheet.css | .sb-sheet::before | background: light-dark(#cbd6d5, #56706f)
+apps/web/src/mobile/sheet.css | .sb-sheet::before | border-radius: 8px
+apps/web/src/mobile/sheet.css | dialog.sb-sheet | border-radius: 22px 22px 0 0
+apps/web/src/mobile/updates.css | .sb-preview-info span | font-size: 0.875rem
+apps/web/src/mobile/updates.css | .sb-preview-notice .sb-preview-info | font-size: 0.875rem
+apps/web/src/mobile/updates.css | .sb-preview-notice button | font-size: 0.875rem
+apps/web/src/mobile/updates.css | .sb-preview-notice p | font-size: 0.875rem
+apps/web/src/mobile/updates.css | .sb-preview-notice | border-radius: 1rem
+apps/web/src/mobile/views.css | .sb-saved-view strong | font-size: 1rem
+apps/web/src/mobile/views.css | .sb-top .sb-new-view | border-radius: 999px
+apps/web/src/mobile/views.css | .sb-view-menu .sb-sheet-body button | font-size: 0.9375rem
+apps/web/src/mobile/views.css | .sb-view-tags span | border-radius: 999px
+apps/web/src/mobile/views.css | .sb-view-tags span | color: light-dark(#0a584e, var(--sb-accent))
+apps/web/src/mobile/views.css | .sb-views .sb-view-refresh | font-size: 0.8125rem
+apps/web/src/styles/account-settings.css | .account-settings:has(.dotmail) nav .button | border-radius: 8px
+apps/web/src/styles/account-settings.css | @media (max-width: 394px) | .account-settings:has(.dotmail) nav .button | font-size: 12px
+apps/web/src/styles/integration-guide.css | .integration-instructions pre | font-size: 0.8rem
+apps/web/src/styles/integration-guide.css | .integration-steps | font-size: 0.8rem

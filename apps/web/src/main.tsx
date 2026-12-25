@@ -1,3 +1,5 @@
+import "./design-system/tokens.css";
+import "./design-system/components.css";
 const root = document.getElementById("root");
 if (root === null) throw new Error("SentryBox root element is missing");
 

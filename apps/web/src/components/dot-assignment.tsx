@@ -1,3 +1,4 @@
+import { DotStatus } from "../design-system/index.js";
 import { useId, useLayoutEffect, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 import {
@@ -35,9 +36,11 @@ export function DotAssignment(props: Props) {
     return (
       <>
         {detail.status === "assigned" ? (
-          <span className="dot-assigned">
-            {props.assignedLabel ?? "Dot · Assigned"}
-          </span>
+          props.assignedLabel ? (
+            <span className="dot-assigned">{props.assignedLabel}</span>
+          ) : (
+            <DotStatus label="Dot · Assigned" />
+          )
         ) : (
           <span role="alert" className="dot-unknown">
             {unknown}

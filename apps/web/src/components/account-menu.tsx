@@ -58,9 +58,7 @@ export function AccountMenu() {
           <button
             className="account-trigger"
             type="button"
-            aria-label="Account menu"
             aria-haspopup="dialog"
-            aria-describedby="account-name"
             title="Account menu"
             onClick={(event) => {
               event.currentTarget.focus({ preventScroll: true });
@@ -69,6 +67,7 @@ export function AccountMenu() {
               else panel.open = true;
             }}
           >
+            <span className="sr-only">Account menu</span>{" "}
             <Avatar key={account.viewer?.picture} viewer={account.viewer} />
             <span id="account-name">
               {account.viewer?.name ?? account.viewer?.email ?? "Account"}

@@ -149,7 +149,7 @@ describe("project-first issue list", () => {
     ).not.toBeNull();
 
     await userEvent.click(
-      screen.getByRole("button", { name: "Billing Portal" }),
+      screen.getByRole("button", { name: /^Billing Portal\b/ }),
     );
 
     await waitFor(() =>
@@ -186,6 +186,7 @@ describe("project-first issue list", () => {
       expect(query?.get("level")).toBe("warn");
     });
     expect(window.location.search).toContain("level=warn");
+    expect(screen.getByRole("button", { name: "Filters 1" })).toBeTruthy();
     expect(screen.getByRole("button", { name: /warn/i })).not.toBeNull();
     expect(
       await screen.findByRole("link", {
@@ -458,7 +459,7 @@ describe("T12 empty queue and recovery", () => {
       expect(screen.getByText(/missing/)).toBeTruthy();
       if (empty) {
         await userEvent.click(button("Refresh projects"));
-        await screen.findByRole("button", { name: "IntexuraOS" });
+        await screen.findByRole("button", { name: /^IntexuraOS\b/ });
       }
       await userEvent.click(button("Choose projects"));
       const dialog = within(
@@ -628,7 +629,7 @@ describe("T12 empty queue and recovery", () => {
     render(<App api={api} />);
     await expectState("Checking integration…", "status");
     await userEvent.click(
-      screen.getByRole("button", { name: "Billing Portal" }),
+      screen.getByRole("button", { name: /^Billing Portal\b/ }),
     );
     await expectState(retention);
     expect(ingestState.mock.calls.map(([id]) => id)).toEqual(["1", "2"]);
@@ -677,7 +678,7 @@ describe("T12 empty queue and recovery", () => {
     await expectState("Unable to load issues", "alert");
     const count = () =>
       screen
-        .getByRole("button", { name: "IntexuraOS" })
+        .getByRole("button", { name: /^IntexuraOS\b/ })
         .querySelector(".project-count")?.textContent;
     expect(count()).toBe("—");
     await userEvent.click(button("Retry"));
@@ -718,7 +719,7 @@ describe("T12 empty queue and recovery", () => {
         .mockResolvedValue({ intexuraos: count });
       const badge = () =>
         screen
-          .getByRole("button", { name: "IntexuraOS" })
+          .getByRole("button", { name: /^IntexuraOS\b/ })
           .querySelector(".project-count")?.textContent;
       window.history.replaceState(
         {},
@@ -780,7 +781,7 @@ describe("T12 empty queue and recovery", () => {
     expect(operatorIssues).toHaveBeenCalledTimes(4);
     const signal = operatorIssues.mock.calls[3]![1];
     await userEvent.click(
-      screen.getByRole("button", { name: "Billing Portal" }),
+      screen.getByRole("button", { name: /^Billing Portal\b/ }),
     );
     await expectState(waiting);
     expect(signal.aborted).toBe(true);
@@ -936,7 +937,9 @@ describe("explicit project scopes", () => {
     expect(
       screen.queryByRole("checkbox", { name: /Select issue 41/ }),
     ).toBeNull();
-    await userEvent.click(screen.getByRole("button", { name: "IntexuraOS" }));
+    await userEvent.click(
+      screen.getByRole("button", { name: /^IntexuraOS\b/ }),
+    );
     await waitFor(() =>
       expect(
         new URLSearchParams(window.location.search).getAll("project"),
@@ -1102,7 +1105,9 @@ describe("pending text and applied filters", () => {
       vi.useFakeTimers();
       fireEvent.change(input, { target: { value: "absent-needle" } });
       await act(() => vi.advanceTimersByTimeAsync(ms));
-      fireEvent.click(screen.getByRole("button", { name: "Billing Portal" }));
+      fireEvent.click(
+        screen.getByRole("button", { name: /^Billing Portal\b/ }),
+      );
       await act(() => vi.advanceTimersByTimeAsync(700));
       vi.useRealTimers();
       await screen.findByRole("link", { name: /Invoice export failed/ });

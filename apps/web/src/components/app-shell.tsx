@@ -104,7 +104,7 @@ export function AppShell({
             title={prefs.expanded ? "Collapse navigation" : "Expand navigation"}
             onClick={() => change({ expanded: !prefs.expanded })}
           >
-            <Icon name="panel" size={18} />
+            <Icon name={prefs.expanded ? "panel-close" : "panel"} size={18} />
           </button>
         </div>
         <nav className="project-navigation" aria-label="Projects">
@@ -140,13 +140,20 @@ export function AppShell({
             <button
               type="button"
               className="all-projects"
-              aria-label="All projects"
               aria-description={countDescription(total)}
               aria-current={state.scope?.kind === "all" ? "page" : undefined}
               onClick={() => apply({ kind: "all" })}
             >
               <Icon name="box" size={18} />
-              <span>All{!mobile && prefs.expanded ? " projects" : ""}</span>
+              <span>
+                {mobile || !prefs.expanded ? (
+                  <>
+                    All <span className="sr-only">projects</span>
+                  </>
+                ) : (
+                  "All projects"
+                )}
+              </span>{" "}
               <span className="project-count">{total ?? "—"}</span>
             </button>
           ) : null}
@@ -194,11 +201,8 @@ export function AppShell({
                         active ? "project-link is-active" : "project-link"
                       }
                       type="button"
-                      aria-label={name}
                       title={title}
-                      aria-description={
-                        p.slug + " · " + countDescription(count)
-                      }
+                      aria-description={countDescription(count)}
                       aria-current={active ? "page" : undefined}
                       onMouseEnter={(e) => showHint(e.currentTarget)}
                       onFocus={(e) => showHint(e.currentTarget)}
@@ -212,10 +216,12 @@ export function AppShell({
                       <span className="project-avatar" aria-hidden="true">
                         {marks[index]}
                       </span>
-                      <span className="project-name">
-                        <span>{name}</span>
+                      <span
+                        className={prefs.expanded ? "project-name" : "sr-only"}
+                      >
+                        <span>{name}</span>{" "}
                         {name === p.slug ? null : <small>{p.slug}</small>}
-                      </span>
+                      </span>{" "}
                       <span className="project-count">{count ?? "—"}</span>
                     </button>
                     {hint?.title === title ? (

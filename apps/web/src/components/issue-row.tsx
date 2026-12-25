@@ -1,3 +1,4 @@
+import { EnvironmentBadge, IssueStatus } from "../design-system/index.js";
 import { useRef, useState, type MouseEvent as ReactMouseEvent } from "react";
 import type { OperatorRow } from "../api/operator-contract.js";
 import { consoleQuery } from "../issue-query.js";
@@ -172,69 +173,67 @@ export function IssueRow({
             />
           )}
         </span>
-        <a
-          href={path}
-          className="issue-table-link"
-          aria-label={name + " · " + label + " · " + text}
-          aria-description={"Environment: " + source.environment}
-          onClick={navigate}
-          onPointerMove={(e) => {
-            // Removing a preview can fire pointerenter on the row underneath
-            // without any mouse movement. Start the delay on the first move.
-            if (e.pointerType !== "mouse" || hoverRequested.current) return;
-            hoverRequested.current = true;
-            onPreview({
-              row: issue,
-              anchor: e.currentTarget,
-              explicit: false,
-            });
-          }}
-          onPointerLeave={() => {
-            hoverRequested.current = false;
-            onLeave();
-          }}
-          onFocus={(e) => {
-            if (e.currentTarget.matches(":focus-visible"))
-              onPreview({
-                row: issue,
-                anchor: e.currentTarget,
-                explicit: false,
-              });
-          }}
-          onBlur={onLeave}
-        >
-          <span className="issue-title-line">
-            <span className="issue-title">{text}</span>
+        <div className="issue-summary">
+          <div className="issue-title-line">
+            <a
+              href={path}
+              className="issue-table-link"
+              aria-label={name + " · " + label + " · " + text}
+              aria-description={"Environment: " + source.environment}
+              onClick={navigate}
+              onPointerMove={(e) => {
+                // Removing a preview can fire pointerenter on the row underneath
+                // without any mouse movement. Start the delay on the first move.
+                if (e.pointerType !== "mouse" || hoverRequested.current) return;
+                hoverRequested.current = true;
+                onPreview({
+                  row: issue,
+                  anchor: e.currentTarget,
+                  explicit: false,
+                });
+              }}
+              onPointerLeave={() => {
+                hoverRequested.current = false;
+                onLeave();
+              }}
+              onFocus={(e) => {
+                if (e.currentTarget.matches(":focus-visible"))
+                  onPreview({
+                    row: issue,
+                    anchor: e.currentTarget,
+                    explicit: false,
+                  });
+              }}
+              onBlur={onLeave}
+            >
+              <span className="issue-title">{text}</span>
+            </a>
             {state ? (
-              <span
-                className={
-                  "queue-state state-" + state.toLowerCase().split(" ")[0]
-                }
-                title={statusHint}
-              >
+              <span className="queue-state" title={statusHint}>
                 {filters.get("status") === "all" &&
                 issue.status === "unresolved" &&
                 state !== "Open" ? (
                   <span>Open · </span>
                 ) : null}
-                {state}
+                <IssueStatus label={state} />
                 {statusHint ? (
                   <span className="sr-only">. {statusHint}</span>
                 ) : null}
               </span>
             ) : null}
-          </span>
+          </div>
           <span className="queue-source">
             <span className="queue-id">{name}</span>
             <span className="queue-service">{label}</span>
-            <span className="queue-environment" title={source.environment}>
-              {source.environment}
-            </span>
+            <EnvironmentBadge
+              className="queue-environment"
+              name={source.environment}
+            />
             {source.culprit ? (
               <span className="queue-culprit">{source.culprit}</span>
             ) : null}
           </span>
-        </a>
+        </div>
       </div>
       <span className="queue-chart" role={cell}>
         <Activity bins={issue.bins} from={chartFrom} to={chartTo} />

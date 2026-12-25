@@ -14,87 +14,53 @@
   gap: 8px;
   flex-wrap: wrap;
 }
-.sb-event-level,
-.sb-detail-state,
+.sb-investigation .sb-card {
+  border-radius: var(--sys-shape-lg);
+}
 .sb-latest {
   display: inline-flex;
   align-items: center;
   min-height: 22px;
-  border-radius: 20px;
-  padding: 2px 8px;
-  text-transform: capitalize;
-  font-weight: 650;
-  color: var(--sb-subtle);
-  background: var(--sb-rule);
-}
-.sb-event-level::before {
-  content: "";
-  width: 6px;
-  height: 6px;
-  border-radius: 50%;
-  background: currentColor;
-  margin-right: 5px;
-}
-.sb-event-level:is([data-level="error"], [data-level="fatal"]),
-.sb-investigation .sb-level[data-level="error"] {
-  color: var(--sb-danger);
-  background: var(--sb-error-bg);
-}
-.sb-detail-state[data-open="true"],
-.sb-latest {
+  border-radius: var(--sys-shape-full);
+  font-weight: 600;
+  color: var(--sys-color-on-primary-container);
   background: var(--sb-wash);
-  color: light-dark(#0a584e, var(--sb-accent));
-}
-.sb-investigation .sb-production,
-.sb-investigation [data-environment="dev"] {
-  font-size: 0.6875rem;
-  line-height: 1.55;
-}
-.sb-investigation [data-environment="dev"] {
-  color: light-dark(#4c1d95, #d1b3ff);
-  background: light-dark(#ede9fe, #382354);
-  font-weight: 650;
-  border-radius: 5px;
-  padding: 2px 6px;
 }
 .sb-investigation h1 {
-  margin: 4px 0 3px;
-  font-size: 1.1875rem;
+  margin: var(--sys-space-2) 0 var(--sys-space-1);
+  font-size: var(--sys-size-title-large);
   letter-spacing: -0.03em;
 }
 .sb-detail-meta {
-  font-size: 0.78125rem;
+  font-size: var(--sys-size-body-small);
 }
 .sb-detail-cta {
   display: grid;
-  grid-auto-flow: column;
-  grid-auto-columns: minmax(0, 1fr);
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 9.5rem), 1fr));
   align-items: start;
-  gap: 10px;
-  margin: 10px 0;
+  gap: var(--sys-space-2);
+  margin: var(--sys-space-4) 0;
 }
 .sb-detail-cta .sb-actions-open {
   display: flex;
   align-items: center;
   justify-content: center;
   gap: 7px;
-  min-height: 46px;
-  color: var(--sb-accent);
-  background: var(--sb-panel);
-  border-color: currentColor;
+  min-height: var(--sys-touch);
+  border-radius: var(--sys-shape-full);
   padding: 5px 6px;
 }
 .sb-investigation .sb-card h2 {
   margin: 0;
-  font-size: 1rem;
+  font-size: var(--sys-size-title-medium);
   letter-spacing: -0.025em;
 }
 .sb-investigation .sb-message-card,
 .sb-investigation .sb-occurrence {
-  margin-top: 10px;
+  margin-top: var(--sys-space-3);
 }
 .sb-investigation .sb-message-card {
-  border-inline-start: 3px solid var(--sb-accent);
+  background: var(--sys-color-surface-container);
 }
 .sb-message-card .sb-detail-message {
   margin: 0;
@@ -103,22 +69,22 @@
   margin-top: 12px;
 }
 .sb-investigation .sb-occurrence {
-  padding: 0 15px;
+  padding: 0 var(--sys-space-4);
 }
 .sb-occurrence header {
   display: flex;
   align-items: center;
   gap: 8px;
   flex-wrap: wrap;
-  min-height: 49px;
+  min-height: 56px;
   border-bottom: 1px solid var(--sb-rule);
   margin: 0 -6px 2px 0;
 }
 .sb-investigation .sb-occurrence h2 {
-  font-size: 0.875rem;
+  font-size: var(--sys-size-title-small);
 }
 .sb-latest {
-  font-size: 0.6875rem;
+  font-size: var(--sys-size-label-small);
   padding: 3px 7px;
 }
 .sb-occurrence header div {
@@ -133,16 +99,17 @@
   border: none;
   color: var(--sb-accent);
   opacity: 1;
+  background: transparent;
 }
 .sb-occurrence header button::after {
   content: "";
   position: absolute;
   inset: 5px;
-  border-radius: 8px;
+  border-radius: var(--sys-shape-sm);
   border: 1px solid var(--sb-control-border);
 }
 .sb-occurrence header button:disabled::after {
-  border-color: light-dark(#e2e8e8, var(--sb-rule));
+  border-color: var(--sb-rule);
 }
 .sb-occurrence header button:disabled svg {
   opacity: 0.35;
@@ -152,7 +119,7 @@
 .sb-investigation .sb-data {
   display: grid;
   grid-template-columns: 38% minmax(0, 1fr);
-  font-size: 0.75rem;
+  font-size: var(--sys-size-body-small);
 }
 .sb-event-meta {
   margin: 0;
@@ -161,7 +128,7 @@
 .sb-event-meta dd {
   display: flex;
   align-items: center;
-  min-height: 24px;
+  min-height: 28px;
 }
 .sb-event-meta > :nth-last-child(-n + 2) {
   min-height: 38px;
@@ -175,14 +142,12 @@
 }
 .sb-event-meta time,
 .sb-event-meta code {
-  font:
-    450 0.71875rem/1.35 "JetBrains Mono",
-    monospace;
+  font: 450 var(--sys-size-body-small)/1.35 var(--sys-font-code);
   letter-spacing: -0.02em;
 }
 .sb-investigation details summary,
 .sb-investigation .sb-view-timeline {
-  min-height: 44px;
+  min-height: var(--sys-touch);
   width: 100%;
   display: flex;
   align-items: center;
@@ -195,7 +160,7 @@
   cursor: pointer;
   gap: 0.4rem;
   list-style: none;
-  font-size: 0.8125rem;
+  font-size: var(--sys-size-label-large);
   font-weight: 625;
 }
 .sb-investigation .sb-view-timeline {
@@ -231,8 +196,8 @@
 .sb-investigation pre {
   background: var(--sb-bg);
   padding: 10px;
-  font-size: 0.75rem;
-  border-radius: 8px;
+  font-size: var(--sys-size-body-small);
+  border-radius: var(--sys-shape-sm);
 }
 .sb-investigation .sb-request-id {
   display: flex;
@@ -250,7 +215,7 @@
   display: grid;
   gap: 4px;
   color: var(--sb-subtle);
-  font-size: 0.8125rem;
+  font-size: var(--sys-size-label-large);
 }
 .sb-timeline .sb-issue-list {
   margin-block: 10px;
@@ -270,12 +235,12 @@
   width: 100%;
   display: flex;
   align-items: center;
-  gap: 15px;
+  gap: var(--sys-space-4);
   min-height: 52px;
   font-weight: 550;
-  font-size: 0.9375rem;
+  font-size: var(--sys-size-body-large);
   background: transparent;
-  padding: 0 7px;
+  padding: 0 var(--sys-space-2);
   border: 0;
   border-radius: 0;
 }
@@ -300,7 +265,7 @@
 }
 .sb-detail-loading div {
   height: 46px;
-  border-radius: 10px;
+  border-radius: var(--sys-shape-md);
   background: var(--sb-rule);
 }
 .sb-detail-loading div:first-child {
@@ -325,5 +290,16 @@
 @keyframes sb-detail-pulse {
   to {
     opacity: 0.48;
+  }
+}
+@media (max-width: 22rem) {
+  .sb-investigation .sb-card > header {
+    padding-top: var(--sys-space-2);
+    row-gap: 0;
+  }
+}
+@media (max-width: 15rem) {
+  .sb-detail-cta {
+    grid-auto-flow: row;
   }
 }

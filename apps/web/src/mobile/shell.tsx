@@ -351,12 +351,41 @@ function Shell(props: ShellProps) {
       setMessage("This device could not save the theme.");
     }
   }
+  // Android text scaling can enlarge labels without changing CSS rem units.
+  const navigation = useRef<HTMLElement>(null);
+  useLayoutEffect(() => {
+    const bar = navigation.current;
+    if (
+      !bar ||
+      route.kind !== "issues" ||
+      typeof ResizeObserver === "undefined"
+    )
+      return;
+    const labels = Array.from(
+      bar.querySelectorAll<HTMLElement>(".sb-tab-label"),
+    );
+    const measure = () => {
+      const widest = Math.max(...labels.map((label) => label.scrollWidth));
+      bar.toggleAttribute(
+        "data-wrap",
+        widest + 6 > bar.clientWidth / labels.length,
+      );
+    };
+    const observer = new ResizeObserver(measure);
+    observer.observe(bar);
+    labels.forEach((label) => observer.observe(label));
+    measure();
+    return () => {
+      observer.disconnect();
+      bar.removeAttribute("data-wrap");
+    };
+  }, [route.kind]);
   const sameScope =
     scope &&
     ownScope &&
     scopeParams(scope).toString() === scopeParams(ownScope).toString();
   const content = (
-    <div className="sb-mobile sb-shell">
+    <div className="sb-mobile sb-shell" data-screen={route.kind}>
       <header ref={header} className="sb-top">
         {route.kind === "detail" ? (
           <>
@@ -575,7 +604,7 @@ function Shell(props: ShellProps) {
         ) : null}
       </main>
       {route.kind !== "detail" && (
-        <nav aria-label="Screens" className="sb-nav">
+        <nav ref={navigation} aria-label="Screens" className="sb-nav">
           {tabs.map((kind) => (
             <button
               type="button"
@@ -589,7 +618,9 @@ function Shell(props: ShellProps) {
                   <b aria-hidden="true">{openCount > 99 ? "99+" : openCount}</b>
                 )}
               </span>
-              {kind[0]!.toUpperCase() + kind.slice(1)}
+              <span className="sb-tab-label">
+                {kind[0]!.toUpperCase() + kind.slice(1)}
+              </span>
             </button>
           ))}
         </nav>

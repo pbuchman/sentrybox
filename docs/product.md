@@ -81,6 +81,12 @@ permanent issue deletion remain outside the app. The operator controls
 push enrollment and APK installation.
 Screenshots and recording are allowed. Use synthetic data for public evidence.
 
+The [Material 3 pilot](decisions.md#d16--share-material-3-across-both-clients)
+covers the Issues investigation on both clients. Read the environment and
+severity labels alongside the issue status. A production warning can still
+belong to an open issue, and assigning it to Dot leaves that status unchanged.
+Desktop rows and phone cards present the same distinctions.
+
 ## Assign an issue to Dot
 
 ### Set up email

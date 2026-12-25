@@ -119,6 +119,10 @@ Keep separate results for the build, emulator, physical installation,
 device behavior, public update channel and phone notification receipt.
 Mark untested cases explicitly. Check the following behavior where relevant.
 
+- For [interface changes](testing.md#compare-android-screens), check touch
+  targets, TalkBack order and labels, large text, keyboard clearance and
+  system Back on Android. Identify any fixture-only build separately from
+  the APK intended for distribution.
 - Real Workspace login, unauthorized account rejection, restart, session
   revocation and reconnection after an offline failure.
 - Correct project, issue and selected occurrence. Check cross-client changes

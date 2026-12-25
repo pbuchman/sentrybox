@@ -80,6 +80,14 @@ node --test scripts/updates/*.test.mjs
 python3 -B -m unittest discover -s test/skills
 ```
 
+Run the [UI checks](docs/testing.md#verify-the-user-experience) after the
+workspace build. They use synthetic data and a separate Chromium installation.
+
+```bash
+pnpm exec playwright install --only-shell chromium
+pnpm test:ui
+```
+
 ## Documentation
 
 - [Documentation index](docs/README.md) and [product specification](docs/specification.md)

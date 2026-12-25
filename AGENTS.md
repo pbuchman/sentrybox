@@ -21,6 +21,10 @@ and [testing](docs/testing.md) to choose evidence.
 - Keep the implementation proportional. Delegate independent work with an
   explicit outcome, file scope and verification criteria. The lead integrates
   the result and owns documentation, tests and final verification.
+- Before changing UI, read the [design system](docs/design-system.md) and
+  follow the [UI workflow](docs/development.md#changing-the-interface).
+  Check both clients for shared changes. Preserve the owner's
+  [visual review points](docs/decisions.md#d16--share-material-3-across-both-clients).
 
 ## Protect the product
 

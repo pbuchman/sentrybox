@@ -273,8 +273,8 @@
   background: var(--sb-rule);
 }
 .sb-project-favourite[aria-pressed="true"] svg {
-  fill: #eead36;
-  color: #d48c12;
+  fill: currentColor;
+  color: var(--sys-color-warning);
 }
 .sb-picker .sb-last-project {
   display: flex;

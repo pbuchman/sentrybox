@@ -4,7 +4,12 @@ import { verifiedOccurrence } from "./issue-actions.js";
 import { Glyph } from "./glyph.js";
 import { Sheet } from "./sheet.js";
 import { RefreshButton, WebButton } from "./refresh.js";
-import { Environment } from "./environment.js";
+import {
+  Button,
+  EnvironmentBadge,
+  SeverityBadge,
+  IssueStatus,
+} from "../design-system/index.js";
 import { useCallback, useEffect, useState, type ReactNode } from "react";
 import "./detail.css";
 import {
@@ -180,18 +185,11 @@ export function DetailScreen({
         refresh={() => void resource.refresh()}
       />
       <div className="sb-detail-status">
-        <span className="sb-event-level" data-level={level}>
-          {level}
-        </span>
-        <span
-          className="sb-detail-state"
-          data-open={issue.status === "unresolved"}
-        >
-          {issue.status === "unresolved" ? "Open" : "Resolved"}
-        </span>
-        <span data-environment={environment.toLowerCase()}>
-          <Environment name={environment} />
-        </span>
+        <SeverityBadge level={level} />
+        <IssueStatus
+          label={issue.status === "unresolved" ? "Open" : "Resolved"}
+        />
+        <EnvironmentBadge name={environment} />
         <span>
           {issue.occurrenceCount}{" "}
           {issue.occurrenceCount === 1 ? "event" : "events"}
@@ -239,15 +237,16 @@ export function DetailScreen({
           />
         )}
         {actions && (
-          <button
+          <Button
+            variant="outlined"
             type="button"
-            className="sb-quiet sb-actions-open"
+            className="sb-actions-open"
             aria-haspopup="dialog"
             aria-expanded={panel === "actions"}
             onClick={() => setPanel("actions")}
           >
             Issue actions <Glyph name="down" size={16} />
-          </button>
+          </Button>
         )}
       </div>
       {linkProblem && <p role="alert">Could not open the web console.</p>}

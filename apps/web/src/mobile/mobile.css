@@ -443,10 +443,10 @@ html:has(.sb-nav) {
   background: light-dark(#edf2f2, #203846);
 }
 .sb-mobile .sb-detail-cta .sb-dot :is(.dot-assign, .dot-assigned) {
-  min-height: 46px;
+  min-height: var(--sys-touch);
   width: 100%;
-  border-radius: 10px;
-  font-size: 0.875rem;
+  border-radius: var(--sys-shape-full);
+  font-size: var(--sys-size-label-large);
   padding: 0 5px;
   background: var(--sb-action);
   color: var(--sb-on-action);

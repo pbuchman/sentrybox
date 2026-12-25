@@ -9,85 +9,72 @@
   font-size: var(--sb-meta);
 }
 .sb-tool-row {
-  padding-top: 5px;
-  gap: 0 10px;
+  gap: var(--sys-space-2);
 }
 .sb-triage small,
 .sb-triage-chips > span {
   display: block;
-  margin-block: 3px;
+  margin-block: var(--sys-space-1);
   color: var(--sb-subtle);
   font-size: var(--sb-meta);
 }
 .sb-tool-row button.sb-quiet,
-.sb-triage-chips button.sb-quiet,
-.sb-choices button.sb-quiet {
+.sb-triage-chips button.sb-quiet {
   display: flex;
   align-items: center;
   padding: 0;
   border: none;
-  min-height: 46px;
-  font-size: 0.8125rem;
-}
-.sb-tool-row button:first-child {
-  margin-inline-end: auto;
+  min-height: var(--sys-touch);
+  font-size: var(--sys-size-label-large);
+  font-weight: 570;
 }
 .sb-tool-row span,
-.sb-triage-chips button span,
-.sb-choices button span {
+.sb-triage-chips button span {
   display: flex;
   align-items: center;
   justify-content: center;
-  gap: 6px;
-  min-height: 38px;
-  border-radius: 20px;
-  padding: 0 13px;
-  border: 1px solid light-dark(#c9d6d5, var(--sb-rule));
-  background: var(--sb-panel);
+  gap: var(--sys-space-1);
+  min-height: 32px;
+  min-width: var(--sys-touch);
+  border-radius: var(--sys-shape-sm);
+  padding: 0 10px;
+  border: 1px solid var(--sb-control-border);
 }
 .sb-tool-row button[data-filtered="true"] span,
-.sb-choices button[aria-pressed="true"] span {
+.sb-status-trigger span,
+.sb-triage-chips button span {
   background: var(--sb-wash);
-  color: var(--sb-accent);
-  border-color: var(--sb-control-border);
+  color: var(--sys-color-on-primary-container);
+  border-color: transparent;
+}
+.sb-tool-row .sb-save-trigger {
+  margin-inline-start: auto;
 }
 .sb-save-trigger span {
-  background: transparent;
   color: var(--sb-accent);
-  padding: 0 3px;
-  border: none;
-}
-.sb-triage-chips button span {
-  min-height: 30px;
-  font-size: 0.78125rem;
-  padding: 0 10px 0 12px;
-  background: var(--sb-wash);
-  color: light-dark(#0a584e, var(--sb-accent));
+  padding: 0;
   border: none;
 }
 .sb-triage-chips .sb-hidden-note {
-  display: flex;
-  align-items: center;
-  min-height: 30px;
-  padding: 0 10px;
-  border-radius: 16px;
+  padding: var(--sys-space-2);
+  border-radius: var(--sys-shape-sm);
   background: var(--sb-panel);
 }
 .sb-list-info {
-  min-height: 35px;
-  padding-bottom: 7px;
-  column-gap: 4px;
+  justify-content: space-between;
+  margin-block: var(--sys-space-2) var(--sys-space-1);
 }
 .sb-list-info h1 {
   margin: 0;
-  font-size: inherit;
+  font-size: var(--sys-size-title-large);
+  letter-spacing: -0.025em;
   color: var(--sb-fg);
-  font-weight: 655;
+  font-weight: 625;
 }
 .sb-period-sheet p,
 .sb-query-sheet p,
 .sb-save-sheet p {
-  font-size: 0.8125rem;
+  font-size: var(--sys-size-body-small);
   color: var(--sb-subtle);
   margin: 0 0 10px;
 }
@@ -100,7 +87,7 @@
   gap: 8px;
   min-height: 52px;
   width: 100%;
-  font-size: 0.9375rem;
+  font-size: var(--sys-size-body-medium);
   font-weight: 575;
   text-align: start;
   padding: 4px 10px;
@@ -112,8 +99,7 @@
   color: var(--sb-accent);
 }
 .sb-period-option svg,
-.sb-query-sheet summary span,
-.sb-hidden-choice input {
+.sb-query-sheet summary span {
   margin-inline-start: auto;
 }
 .sb-period-sheet summary,
@@ -148,7 +134,7 @@
 .sb-query-sheet summary span {
   color: var(--sb-subtle);
   font-weight: 500;
-  font-size: 0.8125rem;
+  font-size: var(--sys-size-body-small);
   text-align: right;
 }
 .sb-sheet:is(.sb-query-sheet, .sb-period-sheet, .sb-save-sheet) .sb-sheet-foot {
@@ -159,33 +145,30 @@
   .sb-sheet-foot
   button {
   flex: 1;
-  min-height: 48px;
+  min-height: var(--sys-touch);
 }
-.sb-query-sheet .sb-sheet-foot .sb-quiet {
-  max-width: 30%;
-  color: var(--sb-accent);
-  border-color: var(--sb-accent);
+.sb-sheet.sb-query-sheet .sb-sheet-foot .ds-button:first-child {
+  flex: 0 1 auto;
 }
 .sb-choices {
   display: flex;
   align-items: center;
   flex-wrap: wrap;
-  gap: 0 6px;
+  gap: var(--sys-space-2);
   padding: 6px 0;
 }
 .sb-choices strong {
   width: 100%;
-  margin-bottom: 2px;
+  margin-bottom: 0;
   font-weight: 655;
 }
-.sb-choices button span {
-  gap: 4px;
-  min-height: 34px;
-  padding: 0 11px;
-  font-weight: 555;
+.sb-choices button.ds-chip {
+  padding: var(--sys-space-1) var(--sys-space-2);
 }
-.sb-choices button[aria-pressed="true"] span {
-  font-weight: 660;
+.sb-choices button span {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--sys-space-1);
 }
 .sb-query-sheet details .sb-choices strong {
   display: none;
@@ -199,28 +182,45 @@
 }
 .sb-hidden-choice input {
   appearance: none;
-  display: flex;
-  align-items: center;
-  width: 44px;
-  height: 26px;
-  margin-block: 0;
-  margin-right: 0;
+  position: relative;
+  width: 52px;
+  height: var(--sys-touch);
+  margin: 0 0 0 auto;
   flex: none;
-  padding: 3px;
-  background: var(--sb-muted);
-  border-radius: 14px;
   cursor: pointer;
 }
-.sb-hidden-choice input::before {
+.sb-hidden-choice input::before,
+.sb-hidden-choice input::after {
   content: "";
-  background: white;
-  border-radius: 50%;
-  width: 20px;
-  height: 20px;
+  position: absolute;
+  border-radius: var(--sys-shape-full);
 }
-.sb-hidden-choice input:checked {
+.sb-hidden-choice input::before {
+  inset: var(--sys-space-2) 0;
+  border: 2px solid var(--sb-control-border);
+  background: var(--sys-color-surface-container-highest);
+}
+.sb-hidden-choice input::after {
+  background: var(--sb-control-border);
+  inset: var(--sys-space-4) var(--sys-space-7) var(--sys-space-4)
+    var(--sys-space-2);
+}
+.sb-hidden-choice input:checked::before {
   background: var(--sb-action);
-  justify-content: flex-end;
+  border-color: var(--sb-action);
+}
+.sb-hidden-choice input:checked::after {
+  background: var(--sb-on-action);
+  inset: var(--sys-space-3) var(--sys-space-1) var(--sys-space-3)
+    var(--sys-space-6);
+}
+@media (forced-colors: active) {
+  .sb-hidden-choice input {
+    appearance: auto;
+  }
+}
+.sb-query-sheet .sb-sheet-body {
+  scroll-padding-block: var(--sys-space-4);
 }
 .sb-query-input,
 .sb-save-sheet label {
@@ -236,13 +236,13 @@
   align-items: center;
   width: 100%;
   padding-inline: 12px;
-  min-height: 46px;
+  min-height: var(--sys-touch);
   background: var(--sb-panel);
-  border: 1px solid var(--sb-rule);
-  border-radius: 10px;
+  border: 1px solid var(--sb-control-border);
+  border-radius: var(--sys-shape-xs);
   margin-top: 5px;
   color: var(--sb-fg);
-  font-size: 1rem;
+  font-size: var(--sys-size-body-large);
   font-weight: 500;
 }
 .sb-view-input {
@@ -261,7 +261,7 @@
   caret-color: var(--sb-accent);
   color: inherit;
   min-width: 0;
-  min-height: 44px;
+  min-height: var(--sys-touch);
 }
 .sb-mobile .sb-view-input input:focus-visible {
   outline: none;
@@ -281,21 +281,22 @@
   display: flex;
   align-items: center;
   gap: 6px;
-  min-height: 44px;
+  min-height: var(--sys-touch);
 }
 .sb-sheet p[role="alert"] {
   color: var(--sb-danger);
 }
-@media (max-width: 355px) {
+@media (max-width: 375px) {
   .sb-tool-row,
   .sb-choices,
   .sb-triage-chips {
-    column-gap: 4px;
+    column-gap: var(--sys-space-1);
+  }
+  .sb-tool-row button.sb-quiet {
+    font-size: var(--sys-size-body-compact);
   }
   .sb-tool-row span,
-  .sb-triage-chips button span,
-  .sb-choices button span {
-    padding-inline: 7px;
-    gap: 4px;
+  .sb-triage-chips button span {
+    padding-inline: var(--sys-space-1);
   }
 }

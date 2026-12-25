@@ -5,6 +5,12 @@
 ## Verification
 
 <!-- Include commands and results, acceptance evidence and remaining gaps. -->
+<!--
+For UI changes, list the reused or extended components and any documented
+exception. Include pnpm test:ui results and synthetic before and after
+captures in both themes. Identify clients, viewport sizes, device checks,
+reviewed reference changes and any outstanding visual acceptance.
+-->
 
 ## Documentation impact
 

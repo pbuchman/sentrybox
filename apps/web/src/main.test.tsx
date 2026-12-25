@@ -487,7 +487,7 @@ it("aborts pending downloads, clears private data and stops late reads after a p
 
 const logoutPrompt = "Log out of SentryBox on all devices, including this one?";
 function openSessions() {
-  fireEvent.click(screen.getByRole("button", { name: "Account menu" }));
+  fireEvent.click(screen.getByRole("button", { name: /^Account menu\b/ }));
   expect(
     screen.queryByRole("button", { name: "Log out everywhere" }),
   ).toBeNull();
@@ -554,7 +554,7 @@ it.each([
     await transport.bootstrap();
     await browser(other).bootstrap();
     render(<App api={createFixtureApi()} logout={transport.logout} />);
-    fireEvent.click(screen.getByRole("button", { name: "Account menu" }));
+    fireEvent.click(screen.getByRole("button", { name: /^Account menu\b/ }));
     if (label === "Log out everywhere") {
       expect(screen.queryByRole("button", { name: label })).toBeNull();
       fireEvent.click(screen.getByRole("button", { name: "Settings" }));
@@ -627,7 +627,7 @@ it("keeps sign-out available for an explicit retry after a failed POST", async (
   const transport = browser(expired);
   await transport.bootstrap();
   render(<App api={createFixtureApi()} logout={transport.logout} />);
-  fireEvent.click(screen.getByRole("button", { name: "Account menu" }));
+  fireEvent.click(screen.getByRole("button", { name: /^Account menu\b/ }));
   fireEvent.click(screen.getByRole("button", { name: "Log out" }));
   const alert = await screen.findByRole("alert");
   expect(alert.textContent).toBe("Sign-out could not be confirmed");

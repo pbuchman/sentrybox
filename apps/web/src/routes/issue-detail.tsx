@@ -1,3 +1,4 @@
+import { Button, IssueStatus, SeverityBadge } from "../design-system/index.js";
 import {
   RetryDeliveryDialog,
   eligibleDelivery,
@@ -685,16 +686,10 @@ function VerifiedIssue({
           <span aria-hidden="true">/</span>
           <span>Issue #{String(state.issue.id)}</span>
           <div className="detail-state-line">
-            <span className={`status status-${state.issue.status}`}>
-              {state.issue.status === "resolved" ? "Resolved" : "Open"}
-            </span>
-            <span className={`severity severity-${state.issue.highestLevel}`}>
-              <Icon
-                name={state.issue.highestLevel === "warn" ? "warning" : "error"}
-                size={14}
-              />{" "}
-              {severityLabel(state.issue.highestLevel)}
-            </span>
+            <IssueStatus
+              label={state.issue.status === "resolved" ? "Resolved" : "Open"}
+            />
+            <SeverityBadge level={severityLabel(state.issue.highestLevel)} />
           </div>
         </nav>
         <header className="issue-detail-header">
@@ -778,8 +773,9 @@ function VerifiedIssue({
             }}
           >
             {issue.status === "unresolved" ? (
-              <button
-                className="button button-primary"
+              <Button
+                variant="filled"
+                className="resolve-action"
                 type="button"
                 disabled={blocked}
                 aria-describedby="group-impact"
@@ -788,7 +784,7 @@ function VerifiedIssue({
                 }}
               >
                 {pendingAction === "resolve" ? "Resolving…" : "Resolve"}
-              </button>
+              </Button>
             ) : null}
             <details className="action-menu" ref={menu}>
               <summary

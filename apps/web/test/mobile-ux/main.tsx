@@ -1,3 +1,5 @@
+import "../../src/design-system/tokens.css";
+import "../../src/design-system/components.css";
 import { createRoot } from "react-dom/client";
 import { useState } from "react";
 import "../../src/mobile/mobile.css";

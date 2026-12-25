@@ -113,7 +113,10 @@ export function ProjectPicker({
                   disabled={!canFavourite}
                   onClick={() => favourite(project.slug)}
                 >
-                  <Glyph name="star" />
+                  <Glyph
+                    name="star"
+                    filled={favourites.includes(project.slug)}
+                  />
                 </button>
               </li>
             );

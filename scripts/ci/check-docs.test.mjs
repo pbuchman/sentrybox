@@ -146,10 +146,20 @@ test("each area needs relevant docs or a scoped explanation", () => {
 });
 
 test("path mapping accounts for shared clients, Dot assignments and unclassified tooling", () => {
+  assert.deepEqual(
+    impact(
+      changes("apps/web/src/design-system/tokens.css", "docs/design-system.md"),
+      "",
+    ),
+    [],
+  );
   for (const [path, areas] of [
     ["AGENTS.md", ["agents"]],
     ["packages/protocol/src/main.ts", ["protocol"]],
     ["apps/web/src/mobile/shell.tsx", ["android"]],
+    ["apps/web/src/design-system/tokens.css", ["web", "android"]],
+    ["apps/web/test/design-system/main.tsx", ["web", "android"]],
+    ["apps/web/src/design-system/dot-status.tsx", ["web", "android", "dot"]],
     ["apps/server/src/dotmail/assign.ts", ["server", "dot"]],
     ["apps/server/src/api/dot-status.ts", ["server", "dot"]],
     ["apps/server/src/storage/dot-assignments.ts", ["server", "dot"]],

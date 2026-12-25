@@ -4,8 +4,9 @@
 
 Start with a failing example for a defect. Keep its regression test close to
 the behavior, then test the boundaries it crosses. Use synthetic records,
-temporary SQLite databases and loopback listeners. Ordinary tests need no
-container, browser installation or deployed preview. See [why the workflow
+temporary SQLite databases and loopback listeners. `pnpm test` needs no
+container, browser installation or deployed preview. The [UI checks](#verify-the-user-experience)
+use a local Chromium installation. See [why the workflow
 changed](decisions.md#d12--keep-routine-verification-lightweight).
 
 ## Select checks
@@ -19,6 +20,7 @@ Use every relevant row for a cross-component change.
 | Domain | `pnpm --filter @sentrybox/domain test` | Fingerprint and lifecycle invariants |
 | Server | `pnpm --filter @sentrybox/server test` | HTTP, auth, SQLite, migrations, retention and delivery |
 | Web and shared UI | `pnpm --filter @sentrybox/web test` | Component behavior, API clients, shared preferences and mobile scenarios |
+| Interface changes | `pnpm test:ui` | [Design rules and rendered pilot checks](#verify-the-user-experience) |
 | Administrative tools | `pnpm run test:admin` | Provisioning, permissions and safe output |
 | Events skill | `python3 -B -m unittest discover -s test/skills` | Repository mappings, evidence, Dot verification and resolution |
 | Preview catalog | `node --test scripts/updates/*.test.mjs` | Publication and artifact validation |
@@ -26,7 +28,7 @@ Use every relevant row for a cross-component change.
 | Documentation | `pnpm docs:check` and `pnpm test:docs` | Structure, links and checker behavior |
 
 `pnpm test` covers the workspace tests and administration scripts. Run skill,
-catalog and documentation checks separately. If the
+catalog, UI and documentation checks separately. If the
 [administration permission test](../scripts/admin/create-runtime-project.test.mjs)
 unexpectedly accepts its synthetic shared directory, check `umask`. A mask
 of `077` turns its requested `0755` into `0700`. Reproduce the intended
@@ -110,6 +112,28 @@ authorized.
 
 ## Verify the user experience
 
+After the workspace build, install the browser for the pinned Playwright
+version with `pnpm exec playwright install chromium`. Run `pnpm test:ui`
+from the root. The [quality job](../.github/workflows/ci.yml) runs the UI
+checks alongside the application tests. To isolate a failure, run the
+relevant check separately.
+
+| Check | What to inspect |
+| --- | --- |
+| `pnpm design:check` | Literal colors, font sizes and corner radii. Replace new literals with [design tokens](design-system.md). Retire fixed entries with `node scripts/design/check.mjs --prune` and review the deletions. |
+| `pnpm test:a11y` | Serious and critical axe violations on the two reference viewports in both themes. Check reported elements in context. |
+| `pnpm test:visual` | Chromium renders the Issues path in both themes and checks reference images, overflow, focus return and desktop density. Inspect the captures in the output directory printed by the runner. |
+
+These checks use synthetic records. The browser runner starts its own
+loopback server. Compare full-size screenshots even when the automated
+check passes. It compares average colors in tiles to tolerate font
+rasterization differences, so small defects can escape detection.
+To prepare a proposed reference change locally, run
+`node scripts/ui/check.mjs capture`. Review the generated captures against
+the previous rendering before copying only the intended `*.tiles.png`
+files into `scripts/ui/references/`. Explain each change in the PR and run
+the checks again. Preserve unresolved differences for review.
+
 Run `pnpm dev:web:fixtures` for the [synthetic demo](../README.md#try-the-console-locally).
 Inspect the rendered flow at the affected viewport. Try a long title,
 keyboard navigation, the selected occurrence and the return path. Use
@@ -123,6 +147,28 @@ delivery to a physical device and a tap opening the intended issue.
 Provider acceptance alone leaves that check open. For an update, distinguish
 a visible offer from a completed installation. Follow the [Android guide](android.md)
 for release evidence. Report unavailable hardware or permissions explicitly.
+
+### Review the Issues pilot
+
+1. Compare **All projects** on web, then select **IntexuraOS** and inspect
+   **#41**. On Android use [V21-list](#compare-android-screens) and **#319**.
+   In both clients open and dismiss Filters, inspect the issue, expand
+   stack frames, open the available actions and return to the list.
+   Verify project, filters and occurrence identity. Count the steps on the
+   starting revision from the [audit](design-audit.md) and on the candidate.
+2. Capture the list, filters, details and actions at 390 × 844 on mobile
+   and 1440 × 900 on desktop in light and dark themes. Match data, viewport
+   and scale before and after the change. Check mobile at 320 × 640,
+   430 × 932 and 768 × 1024, plus desktop at 1366 × 768 and 1920 × 1080.
+   Count fully visible rows at the same desktop size with the same records.
+3. Check long identifiers, warnings, failures and empty results. Confirm
+   that a swipe only reveals an action, cancel never sends email, and
+   dismissing a dialog restores focus. Repeat with 200% text and reduced
+   motion. Verify accessible names, reading order and reachability manually
+   with the keyboard and Android TalkBack. Record device results separately.
+4. Report results against the [design system](design-system.md), including
+   untested states, open findings and intentional differences. Present
+   the paired screenshots for [owner review](decisions.md#d16--share-material-3-across-both-clients).
 
 ### Compare Android screens
 
@@ -141,13 +187,15 @@ include hidden issues. The ordinary Issues tab can show fewer rows.
 | `V21-list`, `V21-assigned`, `V21-history` | 05–07 and long history | Open #319 before and after assignment and with 128 events. Check stack expansion, occurrence boundaries, timeline, Raw JSON and the actions sheet. Compare the component examples in place. Capture the right swipe on #319 and left swipe on assigned #318 separately, framing only the affected card. |
 | `V21` | 11, view options and 12 | Check saved filters, the separate menu target, bottom sheet and deletion prompt. Check the host, installed version, hidden issues and access to existing settings below About. |
 
+Use the V2.1 examples to check workflow coverage. For migrated controls
+apply the [design system](design-system.md) when the old styling differs.
 Place each approved PNG beside the matching capture at 390 × 844. Account
 for system bars when comparing a browser viewport with a device image.
 Record the revision, scenario, viewport, differences and any untested states.
 Repeat affected interactions at narrow widths, in dark mode and with larger
-text. Check touch areas of at least 44 × 44 CSS pixels, focus return, Back
-and scrolling. Verify the software keyboard on Android. A resized browser
-only approximates its effect.
+text. Check touch areas against the design system, focus return, Back
+and scrolling. Verify target sizes in dp and the software keyboard on
+Android. A resized browser only approximates device behavior.
 
 Use the [supported actions](android.md#triage-on-the-phone) as the boundary
 for comparison. Record unsupported mockup examples separately, including

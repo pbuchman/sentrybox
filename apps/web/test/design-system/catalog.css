@@ -1,0 +1,79 @@
+:root {
+  color-scheme: light dark;
+  background: var(--sys-color-surface);
+  font-size: 100%;
+  line-height: 1.45;
+}
+:root[data-theme="dark"] {
+  color-scheme: dark;
+}
+:root[data-theme="light"] {
+  color-scheme: light;
+}
+* {
+  box-sizing: border-box;
+}
+body {
+  max-inline-size: 62rem;
+  margin: auto;
+  padding: var(--sys-space-6) var(--sys-space-4);
+  overflow-wrap: anywhere;
+}
+.catalog-heading {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: var(--sys-space-3);
+}
+h1 {
+  display: flex;
+  align-items: center;
+  gap: var(--sys-space-2);
+  margin: 0;
+  font-size: var(--sys-size-headline-small);
+}
+h1 svg {
+  flex: none;
+  color: var(--sys-color-primary);
+}
+h2 {
+  font-size: var(--sys-size-title-medium);
+}
+h3 {
+  font-size: var(--sys-size-title-small);
+}
+main > section {
+  border-block-start: 1px solid var(--sys-color-outline-variant);
+  padding-block-start: var(--sys-space-5);
+}
+main > section > .ds-field {
+  max-inline-size: 32rem;
+}
+main > section > .ds-segments {
+  inline-size: min(100%, 32rem);
+}
+dl,
+dd {
+  margin: 0;
+}
+dl {
+  display: grid;
+  grid-template-columns: minmax(0, 9rem) minmax(0, 1fr);
+  gap: var(--sys-space-3);
+}
+dd {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--sys-space-2);
+}
+dt,
+output {
+  color: var(--sys-color-on-surface-variant);
+  font-size: var(--sys-size-body-medium);
+}
+@media (max-width: 36rem) {
+  dl {
+    grid-template-columns: minmax(0, 1fr);
+  }
+}

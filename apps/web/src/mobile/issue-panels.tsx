@@ -1,3 +1,4 @@
+import { Button, Chip } from "../design-system/index.js";
 import { useId, useRef, useState } from "react";
 import type { Facets } from "../api/client.js";
 import {
@@ -80,9 +81,9 @@ export function TimeRange({ params, close, apply }: FilterProps) {
       className="sb-period-sheet"
       footer={
         custom ? (
-          <button type="submit" form={id}>
+          <Button type="submit" form={id}>
             Apply range
-          </button>
+          </Button>
         ) : undefined
       }
     >
@@ -140,18 +141,17 @@ function Choices({
       {options.map(([value, label]) => {
         const active = selected.includes(value);
         return (
-          <button
+          <Chip
             key={value}
             type="button"
-            className="sb-quiet"
-            aria-pressed={active}
+            selected={active}
             onClick={() => choose(value)}
           >
             <span>
               {active && <Glyph name="check" size={15} />}
               {label}
             </span>
-          </button>
+          </Chip>
         );
       })}
     </div>
@@ -228,12 +228,12 @@ export function IssueFilters({
       className="sb-query-sheet"
       footer={
         <>
-          <button type="button" className="sb-quiet" onClick={reset}>
+          <Button type="button" variant="text" onClick={reset}>
             Reset
-          </button>
-          <button type="submit" form={formId}>
+          </Button>
+          <Button type="submit" form={formId}>
             Apply filters
-          </button>
+          </Button>
         </>
       }
     >
@@ -330,9 +330,9 @@ export function SaveView({
       className="sb-save-sheet"
       onClose={close}
       footer={
-        <button form={id} type="submit" disabled={!online || !name.trim()}>
+        <Button form={id} type="submit" disabled={!online || !name.trim()}>
           Save view
-        </button>
+        </Button>
       }
     >
       <form

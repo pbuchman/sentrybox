@@ -266,7 +266,9 @@ describe("batch issue list", () => {
     ).toBeNull();
     expect(screen.getByText(/reselect/i)).not.toBeNull();
     expect(mutateIssue).not.toHaveBeenCalled();
-    await userEvent.click(screen.getByRole("button", { name: "IntexuraOS" }));
+    await userEvent.click(
+      screen.getByRole("button", { name: /^IntexuraOS\b/ }),
+    );
     await screen.findByRole("checkbox", { name: /^Select displayed issues/ });
     await userEvent.click(
       screen.getByRole("checkbox", { name: /^Select displayed issues/ }),
@@ -678,9 +680,9 @@ describe("open project counts during issue writes", () => {
   });
   it("T08.1 refreshes the rail once per write with the picker closed", async () => {
     const { projectCounts, openPicker, finish } = await begin("Resolve");
-    const rail = screen.getByRole("button", { name: "IntexuraOS" });
+    const rail = screen.getByRole("button", { name: /^IntexuraOS\b/ });
     const retained = () => rail.querySelector(".project-count")?.textContent;
-    const all = screen.getByRole("button", { name: "All projects" });
+    const all = screen.getByRole("button", { name: /^All projects\b/ });
     const total = () => all.querySelector(".project-count")?.textContent;
     expect(projectCounts).toHaveBeenCalledTimes(1);
     expect(retained()).toBe("4");

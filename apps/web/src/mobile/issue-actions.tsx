@@ -1,3 +1,4 @@
+import { Button } from "../design-system/index.js";
 import { Glyph } from "./glyph.js";
 import { useEffect, useRef, useState } from "react";
 import type { IssueMutationResult, OperatorApi } from "../api/client.js";
@@ -281,20 +282,20 @@ export function IssueActions({
             All {issue.occurrenceCount} occurrences are included.
           </p>
           <div className="sb-actions">
-            <button
+            <Button
               type="button"
               disabled={disabled}
               onClick={() => void send()}
             >
               Confirm {dialog.action}
-            </button>
-            <button
+            </Button>
+            <Button
+              variant="outlined"
               type="button"
-              className="sb-quiet"
               onClick={() => setDialog(null)}
             >
               Cancel
-            </button>
+            </Button>
           </div>
         </div>
       )}

@@ -48,6 +48,12 @@ jobs:
         run: node --test scripts/updates/*.test.mjs
       - name: Run application tests
         run: pnpm test
+      - name: Verify design tokens, accessibility and rendered Issues flows
+        env:
+          DESIGN_BASE: ${{ github.event.pull_request.base.sha }}
+        run: |
+          pnpm exec playwright install --with-deps --only-shell chromium
+          pnpm test:ui
       - name: Test SentryBox events skill
         run: python3 -B -m unittest discover -s test/skills
       - name: Check production dependency licenses
@@ -55,6 +61,7 @@ jobs:
           LICENSE_REPORT: ${{ runner.temp }}/licenses.json
         run: |
           test -s LICENSE
+          test -s apps/web/public/fonts/MaterialSymbols-LICENSE.txt
           test -s apps/web/public/fonts/Atkinson-Hyperlegible-OFL.txt
           test -s apps/web/public/fonts/JetBrains-Mono-OFL.txt
           pnpm licenses list --prod --json > "$LICENSE_REPORT"

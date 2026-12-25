@@ -88,7 +88,9 @@ it("SB-R01 preserves the exact regression selection across Apply, save and a sec
   expect(screen.getByRole("button", { name: "Time range: 24h" })).toBeTruthy();
   expect(screen.getByText(/Through snapshot/u)).toBeTruthy();
   expect(screen.getByRole("button", { name: "Status: Open" })).toBeTruthy();
-  expect(screen.getByText("prod", { selector: ".sb-production" })).toBeTruthy();
+  expect(
+    screen.getByText("prod", { selector: ".ds-environment" }),
+  ).toBeTruthy();
   expect(screen.queryByText("Unrelated open group")).toBeNull();
   fireEvent.click(screen.getByRole("button", { name: "Save this view" }));
   fireEvent.change(screen.getByLabelText("View name"), {

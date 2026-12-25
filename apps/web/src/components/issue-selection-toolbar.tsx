@@ -248,6 +248,7 @@ export function IssueSelectionToolbar({
           >
             Resolve {String(resolvable)}
             <span className="issue-suffix">
+              {" "}
               {resolvable === 1 ? "issue" : "issues"}
             </span>
           </button>
@@ -309,6 +310,7 @@ export function IssueSelectionToolbar({
           >
             Delete {String(selected)}
             <span className="issue-suffix">
+              {" "}
               {selected === 1 ? "issue" : "issues"}
             </span>
           </button>

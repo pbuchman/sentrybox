@@ -40,6 +40,20 @@ Use the [local checks](../README.md#development) and the [test selection
 guide](testing.md). Verify the commands and links in edited instructions
 without causing live effects. Update the documentation again after review fixes.
 
+## Changing the interface
+
+1. Read the [design system](design-system.md). Run `pnpm dev:web:fixtures`
+   and open `/test/design-system/` on the printed origin to inspect the
+   component catalog. Reuse an existing component and its semantic tokens.
+2. For a missing state or variant, extend the shared component, document its
+   use, add the example to the catalog and test its behavior. Explain any
+   exception in the design system with its scope, reason and verification.
+   Keep the catalog and synthetic records out of production builds.
+3. Run the [UI checks](testing.md#verify-the-user-experience). Include
+   before and after evidence from the affected clients and themes in review.
+   Inspect every changed visual reference alongside its previous version.
+   Never let CI accept new reference images automatically.
+
 ## Documentation impact
 
 Use the [area matrix](README.md#change-matrix) for code, tests, process and
