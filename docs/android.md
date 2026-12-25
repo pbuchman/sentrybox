@@ -156,8 +156,9 @@ For a first installation or an upgrade from 0.1.4, download the approved APK fro
 The signed-in app checks the [Preview catalog](https://pbuchman.github.io/sentrybox/preview/index.json)
 on startup, every six hours during use, and on return to the foreground if
 the interval elapsed. **Settings → Updates → Check for an update** reads
-only metadata. **Later** dismisses the banner while keeping the offer in
-Settings.
+only metadata. The update banner shows the version and download size.
+On narrower screens the actions move together below that information.
+**Later** dismisses the banner while keeping the offer in Settings.
 
 Choose **Download and install** for the displayed version. Use **Cancel
 download** to stop a transfer. Android may request permission to install

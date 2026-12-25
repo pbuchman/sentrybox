@@ -23,7 +23,13 @@
   color: var(--sb-subtle);
   font-size: var(--sys-size-body-medium);
 }
-.sb-preview-notice progress,
+.sb-preview-notice > .sb-preview-actions {
+  margin: 0;
+  max-width: 100%;
+}
+.sb-preview-notice > .sb-preview-actions:has(progress) {
+  flex-basis: 100%;
+}
 .sb-preview-actions progress {
   accent-color: var(--sb-accent);
   width: 100%;

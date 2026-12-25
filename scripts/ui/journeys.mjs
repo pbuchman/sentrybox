@@ -141,7 +141,23 @@ async function workspace({ page, origin, check, width }) {
   await check("updates");
   await startMobile(page, origin, "V21-updates");
   await button("Download and install").waitFor();
+  const notice = page.getByRole("complementary", { name: "App update" });
   await check("update-offer");
+  if (width === 390) {
+    const info = await notice.getByText("Preview 0.1.6").boundingBox();
+    const install = await button("Download and install").boundingBox();
+    const later = await button("Later").boundingBox();
+    assert.ok(
+      install.y >= info.y + info.height,
+      "Actions must follow the version",
+    );
+    assert.equal(install.y, later.y, "Keep Preview choices together");
+  }
+  await button("Later").click();
+  await notice.waitFor({ state: "hidden" });
+  await button("Settings").click();
+  await section("Updates").click();
+  await button("Download and install").waitFor();
 }
 
 async function diagnostics({ page, origin, check }) {
