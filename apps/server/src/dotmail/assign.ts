@@ -56,6 +56,8 @@ export function createDotAssignments(
         "precondition_required",
         "If-Match is required",
       );
+    if (typeof ifMatch !== "string" || !/^"[A-Za-z0-9_-]{43}"$/u.test(ifMatch))
+      throw badRequest("Expected a single strong issue validator");
     const parsed = assignInput.safeParse(input);
     if (!parsed.success) throw badRequest("Invalid Dot assignment");
     const {
@@ -67,36 +69,55 @@ export function createDotAssignments(
       instructions,
     } = parsed.data;
     const ref = { ownerKey, bindingVersion };
-    const prepare = withIssueMatch(db, issueId, ifMatch, () => {
-      const b = store.current();
-      if (!b || b.ownerKey !== ownerKey)
-        throw new PrivateApiError(403, "forbidden", "Dot access denied");
-      if (!matches(b, ref) || !b.enabled || !b.grant || !b.recipient)
-        throw conflict("Review the current Gmail connection and Dot settings");
-      const notice = readAssignmentNotice(db, issueId, eventId, instructions);
-      if (notice.projectId !== projectId || notice.environment !== environment)
-        throw conflict(
-          "The selected occurrence does not match the issue scope",
-        );
-      const state = reserveDecision(db, {
-        ...parsed.data,
-        issueId,
-        ownerKey,
-        recipientVersion: b.recipientVersion,
-        generation: notice.generation,
-        eventRowId: notice.eventRowId,
-        createdAt: now().toISOString(),
-      });
-      if (state === "conflict")
-        throw conflict("Review the existing Dot assignment");
-      if (state === "duplicate")
-        return db
+    const prepare = db
+      .transaction(() => {
+        const b = store.current();
+        if (!b || b.ownerKey !== ownerKey)
+          throw new PrivateApiError(403, "forbidden", "Dot access denied");
+        if (!matches(b, ref) || !b.enabled || !b.grant || !b.recipient)
+          throw conflict(
+            "Review the current Gmail connection and Dot settings",
+          );
+        // A lost response can be replayed after another occurrence advances the
+        // validator. Under this write lock an existing UUID cannot become new.
+        const recorded = db
           .prepare<[string], DotResult>(
             "SELECT id, outcome, sent_at AS sentAt FROM dot_assignments WHERE id=?",
           )
-          .get(id)!;
-      return { notice, mail: renderAssignment(notice, id) };
-    });
+          .get(id);
+        const decide = () => {
+          const notice = readAssignmentNotice(
+            db,
+            issueId,
+            eventId,
+            instructions,
+          );
+          if (
+            notice.projectId !== projectId ||
+            notice.environment !== environment
+          )
+            throw conflict(
+              "The selected occurrence does not match the issue scope",
+            );
+          const state = reserveDecision(db, {
+            ...parsed.data,
+            issueId,
+            ownerKey,
+            recipientVersion: b.recipientVersion,
+            generation: notice.generation,
+            eventRowId: notice.eventRowId,
+            createdAt: now().toISOString(),
+          });
+          if (recorded && state === "duplicate") return recorded;
+          if (recorded || state !== "new")
+            throw conflict("Review the existing Dot assignment");
+          return { notice, mail: renderAssignment(notice, id) };
+        };
+        return recorded
+          ? decide()
+          : withIssueMatch(db, issueId, ifMatch, decide);
+      })
+      .immediate();
     if ("outcome" in prepare) return prepare;
 
     // The durable unknown decision already blocks a second send. No lock is

@@ -5,9 +5,11 @@ import { mailFixture } from "../../test/dotmail.fixture.js";
 import {
   seedClock,
   seedOperatorDatabase,
+  type SeedGroup,
 } from "../../test/operator-seed.fixture.js";
 import { issueValidator } from "../api/issue-validator.js";
 import { openDatabase, type ErrorHubDatabase } from "../storage/database.js";
+import { IssueRepository } from "../storage/issue-repository.js";
 import { createDotAssignments, type AssignInput } from "./assign.js";
 import { createGmail } from "./gmail.js";
 import { createDotStore, type DotBinding } from "./grants.js";
@@ -20,6 +22,7 @@ let db: ErrorHubDatabase;
 let store: ReturnType<typeof createDotStore>;
 let binding: DotBinding;
 let input: AssignInput;
+let group: SeedGroup;
 let issueId: number;
 let ifMatch: string;
 
@@ -59,6 +62,7 @@ beforeEach(() => {
     f.provider.refreshToken,
   )!;
   binding = store.savePreferences(connected, f.recipient, true)!;
+  group = facts.groups[0]!;
   issueId = facts.webhookId;
   ifMatch = issueValidator(db, issueId)!;
   input = {
@@ -294,4 +298,37 @@ it("selects only the requested project when two projects have the same title and
   expect(body).toContain("/?project=billing&issue=" + target.issueId);
   expect(body).toContain("Environment: production");
   expect(body).not.toContain("shop-api");
+});
+
+it("recovers a lost client response after another occurrence without authorizing stale changes", async () => {
+  const original = await confirm();
+  expect(original.outcome).toBe("accepted");
+  const next = new IssueRepository(db).recordOccurrence({
+    projectId: 1,
+    fingerprint: group.fingerprint,
+    event: { ...group.events[0]!, id: "another-occurrence" },
+    buildOutbox: () => {
+      throw new Error("Unexpected issue transition");
+    },
+  });
+  expect(next).toMatchObject({ issueId, generation: 1, duplicate: false });
+  expect(issueValidator(db, issueId)).not.toBe(ifMatch);
+  expect(await confirm()).toEqual(original);
+  await expect(
+    confirm({ instructions: "Replace instructions" }),
+  ).rejects.toMatchObject({ statusCode: 409 });
+  await expect(confirm({ id: otherId })).rejects.toMatchObject({
+    statusCode: 412,
+  });
+  await expect(
+    service().assignIssue(issueId, "W/" + ifMatch, input, binding.ownerKey),
+  ).rejects.toMatchObject({ statusCode: 400 });
+  await expect(
+    service().assignIssue(issueId, ifMatch, input, "another"),
+  ).rejects.toMatchObject({ statusCode: 403 });
+  binding = store.savePreferences(binding, "another@dotmail.com", true)!;
+  await expect(
+    confirm({ bindingVersion: binding.bindingVersion }),
+  ).rejects.toMatchObject({ statusCode: 409 });
+  expect(f.provider.sent).toHaveLength(1);
 });
