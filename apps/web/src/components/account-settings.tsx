@@ -1,6 +1,12 @@
 import { DotmailSettings } from "./dotmail-settings.js";
 import { useDotmail } from "./dotmail-context.js";
-import { useContext, useLayoutEffect, useRef, useState } from "react";
+import {
+  useContext,
+  useEffectEvent,
+  useLayoutEffect,
+  useRef,
+  useState,
+} from "react";
 import { usePreferences } from "../preferences.js";
 import { AccountContext } from "./account-menu.js";
 import { Icon } from "./icons.js";
@@ -10,7 +16,7 @@ const sections = {
   account: "Account",
   preferences: "Preferences",
   sessions: "Sessions",
-  django: "Django",
+  dot: "Dot integration",
 };
 export type SettingsSection = keyof typeof sections;
 
@@ -25,7 +31,10 @@ export function AccountSettings({
   const mail = useDotmail();
   const [active, setActive] = useState(section);
   const panel = useRef<HTMLDialogElement>(null);
+  const checkAccess = useEffectEvent(() => mail?.refresh());
   useLayoutEffect(() => {
+    // A failed initial check hides the Dot tab, so opening it cannot be the only retry.
+    checkAccess();
     const dialog = panel.current!;
     if (typeof dialog.showModal === "function") dialog.showModal();
     else dialog.open = true;
@@ -54,7 +63,7 @@ export function AccountSettings({
       {account ? (
         <nav aria-label="Settings sections">
           {(Object.keys(sections) as SettingsSection[])
-            .filter((key) => key !== "django" || mail?.owner)
+            .filter((key) => key !== "dot" || mail?.owner)
             .map((key) => (
               <button
                 type="button"
@@ -82,7 +91,7 @@ export function AccountSettings({
           </p>
         )
       ) : null}
-      {active === "django" && <DotmailSettings />}
+      {active === "dot" && <DotmailSettings />}
       {active === "preferences" ? <Preferences /> : null}
       {active === "sessions" && account ? (
         <Sessions onConfirm={() => void account.logout(true)} />

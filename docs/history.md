@@ -14,7 +14,8 @@ apply only to their original context.
 | December 19–20, 2026 | [Lifecycle transitions](https://github.com/pbuchman/sentrybox/pull/92), [events skill](https://github.com/pbuchman/sentrybox/pull/94) and [environment grouping](https://github.com/pbuchman/sentrybox/pull/95) | Older examples can combine environments. Review [migration 11](specification.md#6-grouping-and-issue-lifecycle) before upgrading. |
 | December 21, 2026 | [Operator authentication](https://github.com/pbuchman/sentrybox/pull/96) and [workflow simplification](https://github.com/pbuchman/sentrybox/pull/108) | The latter removed the historical archive, previous documentation checker, disposable preview and duplicate release checks. Its parent contains the retired materials. |
 | December 22, 2026 | [Provisioning cleanup](https://github.com/pbuchman/sentrybox/pull/109), [Android](https://github.com/pbuchman/sentrybox/pull/110), [Internet access](https://github.com/pbuchman/sentrybox/pull/111) and [Preview updates](https://github.com/pbuchman/sentrybox/pull/114) | Check the selected installation profile. Android Preview is a signed client distribution channel, distinct from the removed temporary server preview. |
-| December 24, 2026 | [Shared assignments](https://github.com/pbuchman/sentrybox/pull/118) and [global discovery](https://github.com/pbuchman/sentrybox/pull/119) | See [task ownership](specification.md#agent-queue) before interpreting historical automation plans. |
+| December 24, 2026 | [Shared assignments](https://github.com/pbuchman/sentrybox/pull/118) and [global discovery](https://github.com/pbuchman/sentrybox/pull/119) | The queue, claims and deferred email were superseded by direct Dot assignments. |
+| December 25, 2026 | [Direct Dot assignments](specification.md#dot-assignments) | Schema 016 archives earlier tasks and deliveries. The skill verifies one assignment from an email. |
 
 ## Look up retired material
 

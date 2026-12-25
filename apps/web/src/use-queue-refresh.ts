@@ -1,3 +1,4 @@
+import { useDotmail } from "./components/dotmail-context.js";
 import {
   useCallback,
   useEffect,
@@ -37,6 +38,7 @@ export function useQueueRefresh(
   const [offline, setOffline] = useState(() => navigator.onLine === false);
   const [status, setStatus] = useState<SignalState | null>(null);
   const flight = useRef<AbortController | null>(null);
+  const recheck = useDotmail()?.recheck;
   const first = queue.page?.first;
   const { beginEmptyPoll } = queue;
   const key = queue.applied.toString();
@@ -77,6 +79,7 @@ export function useQueueRefresh(
         operatorParams(new URLSearchParams(key)),
         controller.signal,
       );
+      await recheck?.(controller.signal);
       if (controller.signal.aborted) return;
       const updates = incoming.revision !== first.revision;
       if (replaceEmpty && (await replaceEmpty(incoming, controller.signal)))
@@ -99,7 +102,7 @@ export function useQueueRefresh(
     } finally {
       if (flight.current === controller) flight.current = null;
     }
-  }, [api, beginEmptyPoll, first, idle, key, suspended]);
+  }, [api, beginEmptyPoll, first, idle, key, suspended, recheck]);
 
   useLayoutEffect(() => {
     const resumed =

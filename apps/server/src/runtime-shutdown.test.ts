@@ -3,6 +3,10 @@ import { openSessions } from "./auth/sessions.js";
 import { mailFixture } from "../test/dotmail.fixture.js";
 import { createDotmail } from "./dotmail/routes.js";
 import { openDatabase } from "./storage/database.js";
+import {
+  seedClock,
+  seedOperatorDatabase,
+} from "../test/operator-seed.fixture.js";
 import { migrateDatabase } from "./storage/migrate.js";
 import {
   createIdempotentClose,
@@ -12,25 +16,32 @@ import {
 } from "./runtime.js";
 
 describe("bounded runtime shutdown", () => {
-  it("disarms pending mail wake-ups on the runtime abort signal before closing storage", async () => {
+  it("starts and restarts without any timer or background Gmail calls", async () => {
     vi.useFakeTimers();
     const f = mailFixture();
     const db = openDatabase(":memory:");
-    migrateDatabase(db);
-    const mail = createDotmail(db, f.config, { request: f.request });
-    const abort = new AbortController();
     try {
+      const facts = seedOperatorDatabase(db, seedClock, "queue");
+      db.prepare(
+        `INSERT INTO dot_legacy_archive VALUES('delivery',1,1,?,'{"status":"pending"}')`,
+      ).run(facts.webhookId);
+      f.provision();
+      const consent = f.store.setConsent(
+        f.store.current()!,
+        f.provider.refreshToken,
+      )!;
+      f.store.savePreferences(consent, f.recipient, true);
       const idle = vi.getTimerCount();
-      mail.start(abort.signal);
-      mail.start(abort.signal);
-      expect(vi.getTimerCount()).toBe(idle + 1);
-      abort.abort();
-      expect(vi.getTimerCount()).toBe(idle);
-      await mail.stop();
-      db.close();
-      mail.wake();
-      await vi.advanceTimersByTimeAsync(120000);
-      expect(vi.getTimerCount()).toBe(idle);
+      const request = vi.fn(f.request);
+      for (let start = 0; start < 2; start++) {
+        migrateDatabase(db);
+        const mail = createDotmail(db, f.config, { request });
+        for (const method of ["start", "wake", "stop"])
+          expect(mail).not.toHaveProperty(method);
+        await vi.advanceTimersByTimeAsync(120000);
+        expect(vi.getTimerCount()).toBe(idle);
+      }
+      expect(request).not.toHaveBeenCalled();
       expect(f.provider.sent).toHaveLength(0);
     } finally {
       if (db.open) db.close();

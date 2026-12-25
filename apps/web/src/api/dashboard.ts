@@ -1,5 +1,5 @@
-import { validAgentStatus, type AgentStatus } from "./agent-queue.js";
-import { validRow, type OperatorRow } from "./operator-contract.js";
+import type { DotSummary } from "./dotmail.js";
+import { validDot, validRow, type OperatorRow } from "./operator-contract.js";
 export interface DashboardBucket {
   project: string;
   environment: string;
@@ -11,7 +11,7 @@ export interface DashboardBucket {
 }
 
 export interface DashboardIssue {
-  agentStatus?: AgentStatus | null;
+  dot?: DotSummary;
   id: number;
   project: string;
   generation: number;
@@ -62,7 +62,7 @@ export function parseDashboard(
       list.every(
         (row) =>
           row &&
-          (row.agentStatus == null || validAgentStatus(row.agentStatus)) &&
+          validDot(row.dot) &&
           count(row.id) &&
           row.id > 0 &&
           typeof row.project === "string" &&

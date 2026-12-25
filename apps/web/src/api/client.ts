@@ -1,10 +1,4 @@
 import { createDotmailApi, type DotmailApi } from "./dotmail.js";
-import {
-  parseAgentChange,
-  parseAgentPage,
-  parseAgentTask,
-  type AgentApi,
-} from "./agent-queue.js";
 import { parseDashboard, type Dashboard } from "./dashboard.js";
 import {
   validValidator,
@@ -244,7 +238,7 @@ export type IssueMutationResult =
   "confirmed" | "missing" | "stale" | "rejected" | "unknown";
 
 export type IngestState = "unknown" | "waiting" | "received";
-export interface OperatorApi extends Partial<AgentApi> {
+export interface OperatorApi {
   dotmail?: DotmailApi;
   ingestState?(id: string, signal: AbortSignal): Promise<IngestState>;
   getDashboard(
@@ -282,7 +276,6 @@ export interface OperatorApi extends Partial<AgentApi> {
     id: number,
     eventId: string,
     signal?: AbortSignal,
-    taskId?: number,
   ): Promise<EventDetail | null>;
   getEvent(rowId: number, signal?: AbortSignal): Promise<EventDetail>;
   mutateIssue(
@@ -304,9 +297,6 @@ export function createReadOnlyApi(api: OperatorApi): OperatorApi {
   const preview = { ...api };
   delete preview.dotmail;
   delete preview.ingestState;
-  delete preview.agentQueue;
-  delete preview.getAgentTask;
-  delete preview.changeAgentTask;
   return {
     ...preview,
     async listProjects(signal) {
@@ -384,53 +374,6 @@ export function createApiClient(
   }
   return {
     ...(mode === "google" && { dotmail: createDotmailApi(fetcher) }),
-    async getAgentTask(id, signal) {
-      if (!Number.isSafeInteger(id) || id < 1)
-        throw new Error("Invalid task reference.");
-      return parseAgentTask(
-        await readOperator("agent-queue/" + String(id), signal),
-        id,
-      );
-    },
-    async agentQueue(params, signal) {
-      const query = new URLSearchParams(params);
-      return parseAgentPage(
-        await readOperator("agent-queue?" + query.toString(), signal),
-        query,
-      );
-    },
-    async changeAgentTask(id, validator, action) {
-      if (
-        action.action === "enqueue" &&
-        action.notifyDjango &&
-        !navigator.onLine
-      )
-        throw new Error("Offline");
-      if (!validValidator(validator) || !Number.isSafeInteger(id) || id < 1)
-        throw new Error("Invalid issue selection.");
-      const response = await fetcher("/api/issues/" + String(id) + "/agent", {
-        ...JSON_MUTATION_OPTIONS,
-        headers: { ...JSON_MUTATION_OPTIONS.headers, "If-Match": validator },
-        body: JSON.stringify(action),
-        cache: "no-store",
-        redirect: "error",
-        credentials: "same-origin",
-        mode: "same-origin",
-      });
-      if (
-        response.status !== 200 ||
-        response.redirected ||
-        !response.headers
-          .get("content-type")
-          ?.toLowerCase()
-          .startsWith("application/json")
-      )
-        throw new ApiRequestError(
-          response.status,
-          "Agent queue change not confirmed. Refresh before trying again.",
-        );
-      return parseAgentChange(await response.json(), id, action);
-    },
     async getDashboard(params, signal) {
       const query = new URLSearchParams(params);
       return parseDashboard(
@@ -584,13 +527,8 @@ export function createApiClient(
         signal,
       );
     },
-    async getIssueEvent(id, eventId, signal, taskId) {
+    async getIssueEvent(id, eventId, signal) {
       const query = new URLSearchParams({ eventId });
-      if (taskId !== undefined) {
-        if (!Number.isSafeInteger(taskId) || taskId < 1)
-          throw new Error("Invalid task reference.");
-        query.set("taskId", String(taskId));
-      }
       const path = `/api/issues/${String(id)}/events/by-id?${query.toString()}`;
       try {
         return await readIssueEvidence<EventDetail>(fetcher, path, signal);

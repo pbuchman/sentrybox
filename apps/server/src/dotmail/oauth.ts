@@ -1,6 +1,8 @@
 import * as oidc from "openid-client";
 import { INTERNET_ORIGIN } from "../config.js";
-import type { Binding, GoogleConfig } from "./grants.js";
+import type { DotBinding, GoogleConfig } from "./grants.js";
+
+type Sender = Pick<DotBinding, "issuer" | "sub" | "sender">;
 
 const redirect = INTERNET_ORIGIN + "/auth/google/callback";
 const issuer = "https://accounts.google.com";
@@ -80,7 +82,7 @@ export function createConsent(config: GoogleConfig, request: typeof fetch) {
     async exchange(
       callback: URL,
       transaction: Consent,
-      b: Binding,
+      b: Sender,
     ): Promise<string | null> {
       if (
         callback.origin + callback.pathname !== redirect ||
@@ -120,9 +122,7 @@ export function createConsent(config: GoogleConfig, request: typeof fetch) {
 }
 
 type RefreshResult =
-  | { kind: "verified"; token: string }
-  | { kind: "limited"; response: Response }
-  | { kind: "unavailable" | "grant_lost" };
+  { kind: "verified"; token: string } | { kind: "unavailable" | "grant_lost" };
 
 const USERINFO = "https://openidconnect.googleapis.com/v1/userinfo";
 
@@ -132,7 +132,7 @@ const USERINFO = "https://openidconnect.googleapis.com/v1/userinfo";
 export async function refreshSender(
   config: GoogleConfig,
   request: typeof fetch,
-  b: Binding,
+  b: Sender & Pick<DotBinding, "grant">,
   signal: AbortSignal,
 ): Promise<RefreshResult> {
   const lost = { kind: "grant_lost" } as const;
@@ -173,7 +173,6 @@ export async function refreshSender(
     });
     if (!response.ok) {
       void response.body?.cancel();
-      if (response.status === 429) return { kind: "limited", response };
       return response.status === 401 || response.status === 403
         ? lost
         : unavailable;
@@ -201,7 +200,6 @@ export async function refreshSender(
         : error instanceof oidc.ClientError && error.cause instanceof Response
           ? error.cause
           : null;
-    if (response?.status === 429) return { kind: "limited", response };
     if (response?.status === 401 || response?.status === 403) return lost;
     return unavailable;
   }

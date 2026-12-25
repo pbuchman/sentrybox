@@ -77,30 +77,6 @@ describe("batch runner", () => {
     }
   });
 
-  it("does not enqueue conflicting evidence for a duplicate issue", async () => {
-    const changeAgentTask = vi.fn();
-    const evidence = {
-      eventId: "event-a",
-      generation: 1,
-      environment: "production",
-    };
-    const target = { ...targets(41)[0]!, evidence };
-    for (const patch of [
-      { eventId: "event-b" },
-      { generation: 2 },
-      { environment: "staging" },
-    ]) {
-      const outcomes = await runIssueBatch(
-        { mutateIssue: vi.fn(), changeAgentTask },
-        "enqueue",
-        [target, { ...target, evidence: { ...evidence, ...patch } }],
-        () => true,
-      );
-      expect(outcomes.map(({ result }) => result)).toEqual(["not-submitted"]);
-    }
-    expect(changeAgentTask).not.toHaveBeenCalled();
-  });
-
   it("deduplicates work, caps dispatch at three and records outcomes in snapshot order", async () => {
     const { api, complete } = controlledMutation();
     const progress = vi.fn();

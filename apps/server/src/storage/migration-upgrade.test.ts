@@ -5,6 +5,8 @@ import { mkdtempSync, readdirSync, readFileSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, describe, expect, it, vi } from "vitest";
+import { mailFixture } from "../../test/dotmail.fixture.js";
+import { createDotmail } from "../dotmail/routes.js";
 import { listIssues } from "../api/read-model.js";
 import { parseFilters } from "../api/query.js";
 import { openDatabase, type ErrorHubDatabase } from "./database.js";
@@ -188,6 +190,7 @@ describe("ordered database migration upgrade", () => {
       { version: 13, name: "013_mobile_alerts" },
       { version: 14, name: "014_agent_tasks" },
       { version: 15, name: "015_agent_mail_deliveries" },
+      { version: 16, name: "016_dot_assignments" },
     ]);
     expectUpgradedHistory(database, before);
     const outbox = new OutboxRepository(database);
@@ -308,6 +311,7 @@ describe("ordered database migration upgrade", () => {
       { version: 13, name: "013_mobile_alerts" },
       { version: 14, name: "014_agent_tasks" },
       { version: 15, name: "015_agent_mail_deliveries" },
+      { version: 16, name: "016_dot_assignments" },
     ]);
     expect(
       database.prepare("SELECT * FROM webhook_outbox ORDER BY id").all(),
@@ -384,6 +388,7 @@ describe("ordered database migration upgrade", () => {
       { version: 13, name: "013_mobile_alerts" },
       { version: 14, name: "014_agent_tasks" },
       { version: 15, name: "015_agent_mail_deliveries" },
+      { version: 16, name: "016_dot_assignments" },
     ]);
     expectPrivateApiPlans(database);
     expectRetentionPlans(database);
@@ -637,27 +642,78 @@ describe("ordered database migration upgrade", () => {
       CURRENT_MIGRATION_VERSION,
     );
     expect(history()).toEqual(before);
-    expect(db.prepare("SELECT * FROM agent_tasks").all()).toEqual([]);
+    expect(db.prepare("SELECT * FROM dot_assignments").all()).toEqual([]);
     expect(db.pragma("foreign_key_check")).toEqual([]);
   });
 
-  it("upgrades v14 without approving mail for existing queued tasks", () => {
-    const db = populatedBeforeMail(14);
-    db.exec(`
-      INSERT INTO agent_tasks(project_id,environment,issue_id,generation,event_row_id,event_id,
-        requested_by,requested_at,updated_at)
-      SELECT project_id,environment,issue_id,issue_generation,id,event_id,'Operator',received_at,received_at
-      FROM events WHERE issue_generation=2;
-    `);
-    const tasks = () => db.prepare("SELECT * FROM agent_tasks").all();
-    const before = tasks();
-    expect(before).toHaveLength(1);
-    migrateDatabase(db);
-    migrateDatabase(db);
-    expect(db.pragma("user_version", { simple: true })).toBe(15);
-    expect(tasks()).toEqual(before);
-    expect(db.prepare("SELECT * FROM agent_mail_deliveries").all()).toEqual([]);
-    expect(db.pragma("foreign_key_check")).toEqual([]);
+  it.each([14, 15] as const)(
+    "archives pending work from v%i exactly once with no active assignments",
+    (version) => {
+      const db = withPendingWork(version);
+      migrateDatabase(db);
+      migrateDatabase(db);
+      expect(db.pragma("user_version", { simple: true })).toBe(16);
+      expect(
+        db
+          .prepare("SELECT name FROM sqlite_schema WHERE name LIKE '%agent_%'")
+          .all(),
+      ).toEqual([]);
+      expect(db.prepare("SELECT * FROM dot_assignments").all()).toEqual([]);
+      expect(
+        db
+          .prepare("SELECT kind FROM dot_legacy_archive ORDER BY kind")
+          .pluck()
+          .all(),
+      ).toEqual(version === 15 ? ["delivery", "task"] : ["task"]);
+      expect(db.pragma("integrity_check", { simple: true })).toBe("ok");
+      expect(db.pragma("foreign_key_check")).toEqual([]);
+    },
+  );
+
+  it("does not deliver historical mail after restoring a v15 backup and restarting", async () => {
+    const dir = mkdtempSync(join(tmpdir(), "dot-restore-"));
+    directories.push(dir);
+    const backup = join(dir, "backup.sqlite");
+    const restored = join(dir, "restored.sqlite");
+    await withPendingWork(15).backup(backup);
+    copyFileSync(backup, restored);
+
+    // Recreate the owner in a fresh session directory. No grant is restored.
+    const f = mailFixture();
+    try {
+      expect(f.store.current()).toBeNull();
+      const store = f.provisionDot();
+      const request = vi.fn(f.request);
+      for (const version of [15, 16]) {
+        const db = openDatabase(restored);
+        try {
+          expect(db.pragma("user_version", { simple: true })).toBe(version);
+          migrateDatabase(db);
+          const mail = createDotmail(db, f.config, { request });
+          expect(db.pragma("user_version", { simple: true })).toBe(16);
+          expect(store.current()).toMatchObject({
+            enabled: false,
+            grant: null,
+          });
+          expect(mail.assignments.binding()).toBeNull();
+          expect(db.prepare("SELECT * FROM dot_assignments").all()).toEqual([]);
+          expect(
+            db
+              .prepare(
+                "SELECT json_extract(history_json, '$.status') FROM dot_legacy_archive WHERE kind='delivery'",
+              )
+              .pluck()
+              .all(),
+          ).toEqual(["pending"]);
+        } finally {
+          db.close();
+        }
+      }
+      expect(request).not.toHaveBeenCalled();
+      expect(f.provider.sent).toEqual([]);
+    } finally {
+      f.close();
+    }
   });
 
   it("rolls back migration 011 if retained byte accounting disagrees", () => {
@@ -681,14 +737,33 @@ describe("ordered database migration upgrade", () => {
   });
 });
 
-function populatedBeforeMail(version: 13 | 14): ErrorHubDatabase {
+function withPendingWork(version: 14 | 15) {
+  const db = populatedBeforeMail(version);
+  db.exec(`
+      INSERT INTO agent_tasks(project_id,environment,issue_id,generation,event_row_id,event_id,
+        requested_by,requested_at,updated_at)
+      SELECT project_id,environment,issue_id,issue_generation,id,event_id,'Operator',received_at,received_at
+      FROM events WHERE issue_generation=2;
+    `);
+  if (version === 15)
+    db.exec(`
+      INSERT INTO agent_mail_deliveries(delivery_id,task_id,task_revision,owner_key,binding_version,
+        occurrence_count,previewed_at,template_version,digest,status,next_attempt_at)
+      SELECT '00000000-0000-4000-8000-000000000001',id,revision,printf('%043d',0),1,
+        1,requested_at,1,hex(zeroblob(32)),'pending',requested_at FROM agent_tasks;
+    `);
+  return db;
+}
+
+function populatedBeforeMail(version: 13 | 14 | 15): ErrorHubDatabase {
   const db = populatedVersionTen();
   db.function("environment_fingerprint_v2", environmentFingerprintV2);
   const files = [
     "011_environment_grouping",
     "012_project_ingest_state",
     "013_mobile_alerts",
-    ...(version === 14 ? ["014_agent_tasks"] : []),
+    ...(version >= 14 ? ["014_agent_tasks"] : []),
+    ...(version === 15 ? ["015_agent_mail_deliveries"] : []),
   ];
   for (const name of files) {
     const file = name + ".sql";

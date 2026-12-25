@@ -44,8 +44,8 @@ without causing live effects. Update the documentation again after review fixes.
 
 Use the [area matrix](README.md#change-matrix) for code, tests, process and
 tool changes. Update each passage that would otherwise become false. For
-example, changing the queue claim duration affects the API contract, the
-skill's renewal instructions and the claim tests. Check client wording too.
+example, changing the Dot assignment ID affects the API contract, the
+email format, the skill's verification instructions and their tests.
 For a durable decision, record the date, reason, consequences, supporting
 evidence and any previous decision it replaces. Update the current contract
 in the same change.

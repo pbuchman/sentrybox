@@ -42,7 +42,7 @@ Keep SDK intake separate. Complete Workspace offboarding. Under isolation
 let outstanding login transactions and mobile exchange codes expire (allow
 ten minutes) or clear them with a controlled runtime restart.
 
-For a departing owner or suspected compromise, also [isolate Dotmail](#recover-dotmail).
+For a departing owner or suspected compromise, also [isolate Dot](#recover-dot).
 Revoking operator sessions leaves the separate offline grant in place.
 
 Invalidate **all** browser and native sessions from an authorized host shell.
@@ -71,35 +71,36 @@ sessions directory, recover current protected configuration separately and
 require fresh login. Never restore a session store or a revoked credential.
 A host snapshot does not imply these new files are enrolled.
 
-## Recover Dotmail
+## Recover Dot
 
 The runtime owns `/sessions` (mode `0700`), including `dotmail.sqlite` and
-`dotmail.key` (mode `0600` each). The encrypted binding, offline grant and
-spent attempts persist across restarts independently of sign-out and
+`dotmail.key` (mode `0600` each). The encrypted binding and offline grant
+persist across restarts independently of sign-out and
 `scripts/admin/revoke-sessions.mjs`. Exclude the entire session area,
 authorization material and key files from event backups and configuration
-snapshots. The event checkpoint can contain delivery intents and outcomes.
+snapshots. Protect the event checkpoint separately. It can contain private
+instructions, assignment outcomes and historical records.
 
 ### Stop sending and reconcile
 
-1. As the authorized owner, select **Off**, save and verify the mode.
-   For offboarding or compromise, also choose **Disconnect Gmail** and
-   confirm local disconnection. If owner access or storage fails, have
-   the authorized operator isolate outbound delivery before any restart.
-   Keep intake and queue-only operation available.
-   Do not assume a failed write cleared access. A pending invalidation may
-   exist only in the running process.
-2. Preserve delivery and attempt records. Check the task, revision, attempt
-   and visible result against Gmail and Dotmail privately. A submitted
-   message may still arrive. Treat absent or conflicting evidence as unknown.
-   Never resubmit automatically. Verify queue-only behavior on synthetic data.
-3. For a lost grant, denied access or partial storage, check protected file
-   ownership, modes, completeness and binding identity before reconnecting.
-   Do not print contents, request credentials or reconstruct a missing file.
-   For a changed owner or recipient, require separate approval to retire
-   both files together offline after disconnecting and reconciling attempts.
-   Recheck [setup and consent](operations.md#configure-dotmail) and require
-   fresh review before any further notification.
+1. As the authorized owner, turn **Let me assign issues to Dot** Off and
+   verify the change. For offboarding or compromise, choose **Disconnect**
+   and verify local disconnection. If access or storage fails, isolate
+   outbound delivery before any restart. A failed write cannot establish
+   that access was cleared. Preserve intake where possible.
+2. For an uncertain result, preserve the decision and check Sent in Gmail
+   and receipt at the intended address privately. Match the assignment ID,
+   project, issue and time. A submitted message may still arrive. Missing
+   or conflicting evidence leaves the result unknown. Do not resubmit,
+   edit records or bypass the block on another send. SentryBox never
+   resends on startup, reconnection or re-enabling.
+3. After a definite refusal, correct the cause and review the issue,
+   occurrence and recipient again. A new send requires fresh confirmation.
+   For lost access or partial storage, check protected file ownership,
+   modes, completeness and sender identity. Never print contents or
+   reconstruct a missing file. A change of owner requires separate approval
+   to retire both files together offline after disconnecting and reconciling.
+   Follow [setup and consent](operations.md#configure-dot) again.
 
 Local disconnect leaves Google permissions in place. For a security incident
 or offboarding, have the owner assess [provider revocation](https://developers.google.com/identity/protocols/oauth2/web-server#tokenrevoke)
@@ -108,21 +109,36 @@ approval for that action and verify the effects on all affected clients.
 
 ### Restore event data with a fresh session directory
 
-Before a separately approved [checkpoint restore](#pre-deployment-snapshot),
-isolate outbound delivery. Use the empty session directory and fresh login
-[procedure above](#login-outages-and-revocation). Never pair an older event
-snapshot with a recovered or existing mail grant. Reconcile submissions
-since capture, including those missing from the restored history.
-Provision a fresh binding, obtain new consent and review each proposed
-send. Preserve uncertain results for the owner. A schema 015 database
-needs a compatible image. Never downgrade the image to undo the migration.
+A [checkpoint restore](#pre-deployment-snapshot) requires explicit approval
+for data loss. Isolate outbound delivery before opening the restored copy.
+Use the [fresh empty session directory](#login-outages-and-revocation)
+and require a new login. Never pair a restored database with an existing
+or recovered Gmail grant. An in-place grant upgrade is for normal deployment
+only.
 
-A fresh binding may reuse a historical numeric version. Approval for the
-same task and revision then conflicts even though the new owner cannot
-see the earlier result. Keep the unique constraint and history intact.
-After reconciliation and explicit approval, change mode and re-enable to
-advance the version, or deliberately create a new task revision. Review
-and confirm a fresh preview only if another send is authorized.
+For a schema 015 copy, use an image supporting schema 016. Never start the
+old sender against the restored data. Check integrity and foreign keys,
+then compare both archive counts with the source and verify no active
+assignments were imported. Restart in isolation and check that Dot remains
+unavailable or Off and sends nothing. Confirm that old clients cannot
+submit assignments. The [automated checkpoint check](#isolated-restore-validation)
+uses the checkpoint image offline and does not prove this upgrade path.
+
+For a schema 016 copy, accepted and uncertain decisions still block another
+send for the same issue generation. A fresh binding has no access to the
+earlier IDs, outcomes or instructions. Once enabled, the clients show
+**Dot · Unavailable** instead of an assignment action. The private skill
+cannot retrieve the earlier message's evidence under the new binding.
+
+Reconcile these decisions privately with the original owner using
+[the recovery steps](#stop-sending-and-reconcile). Compare the server-issued
+**Assignment ID** in the message with the protected assignment record's
+`assignment_id`. The client confirmation key `id` identifies the original
+request. Keep the block intact. Reconcile submissions since capture,
+including those absent from restored history. Keep uncertain results with
+the owner. Provision a fresh binding and obtain fresh consent only after
+reconciliation and approval. Review each new assignment separately.
+Repair forward if a previous release cannot safely open the database.
 
 ## Isolated intake recovery
 
@@ -207,7 +223,9 @@ applies to the retained checkpoint. After a failed runtime switch, a captured
 checkpoint from that attempt is also retained in `backups/failed-release/`
 until the next successful deployment or superseding failed runtime switch.
 
-To roll back, run the installed control script as root:
+Before rollback, [check Dot compatibility](../../../operations.md#dot-cutover).
+Never reactivate the previous mail sender. For an authorized compatible
+rollback, run the installed control script as root.
 
 ```bash
 sudo /opt/sentrybox-control/current/deploy/home-dev/rollback.sh

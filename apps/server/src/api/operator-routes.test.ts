@@ -86,6 +86,8 @@ it("exposes the same scoped validator and matching ID without changing legacy sh
     source: { environment: "staging", service: "whatsapp-service" },
   });
   expect(r.bins).toHaveLength(24);
+  expect(r).not.toHaveProperty("dot");
+  expect(r).not.toHaveProperty("agentStatus");
   const h = (await get(history + params)).json();
   expect(h).toMatchObject({
     selectedId: facts.lastMatchId,
@@ -171,7 +173,6 @@ it("serves a versioned operator detail without changing the legacy detail", asyn
   expect(operator.headers.etag).toBeUndefined();
   expect(operator.json()).toEqual({
     issue: legacy.json(),
-    agentTask: null,
     groupValidator: sameHistory.json().validator,
   });
   expect((await get(path + "?view=operator", worker)).statusCode).toBe(404);

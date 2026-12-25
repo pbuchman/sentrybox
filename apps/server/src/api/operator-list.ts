@@ -2,7 +2,8 @@ import {
   readOperatorAggregates,
   type OperatorAggregates,
 } from "./operator-aggregates.js";
-import { readAgentStatuses, type AgentStatus } from "./agent-queue.js";
+import { readDotSummaries, type DotSummary } from "./dot-status.js";
+import type { DotRecipient } from "../dotmail/grants.js";
 import { createHash } from "node:crypto";
 import type { ErrorHubDatabase } from "../storage/database.js";
 import { validatorFromFacts } from "./issue-validator.js";
@@ -25,7 +26,7 @@ import {
 } from "./read-model.js";
 
 export interface OperatorRowBase extends IssueListItem {
-  readonly agentStatus?: AgentStatus | null;
+  readonly dot?: DotSummary;
   readonly matchingEventId: string;
   readonly firstMatchingAt: string;
   readonly lastMatchingAt: string;
@@ -206,21 +207,22 @@ function mapRow(r: Row): OperatorRowBase {
 export function readOperatorPage(
   db: ErrorHubDatabase,
   q: OperatorQuery,
+  recipient?: DotRecipient | null,
 ): IssuePage {
   return db.transaction((): IssuePage => {
     const order = orderings[q.sort];
     const rows = pageRows(db, q, order);
     const page = rows.slice(0, q.limit);
     const last = page.at(-1);
-    const statuses = readAgentStatuses(
+    const statuses = readDotSummaries(
       db,
       page.map((row) => row.id),
-      new Date(q.serverTime),
+      recipient,
     );
-    const items = page.map((row) => ({
-      ...mapRow(row),
-      agentStatus: statuses.get(row.id) ?? null,
-    }));
+    const items = page.map((row) => {
+      const dot = statuses.get(row.id);
+      return { ...mapRow(row), ...(dot ? { dot } : {}) };
+    });
     const revision = createHash("sha256")
       .update(JSON.stringify(items))
       .digest("base64url");

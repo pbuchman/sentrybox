@@ -125,7 +125,7 @@ before resuming worker access.
 | Worker timer | Worker, separate `probe-worker` digest and `probe` ID `worker-selector` | Use distinct headers for `/health/ready` and `/health/probe-issue`. |
 | Worker client | Worker, dedicated `worker` credential | [Five project-scoped reads](../../../reference/sentry-compatibility.md#private-read-api). |
 | Monitor | Operator, `monitor` ID `monitor` in `probes/monitor.header` | Readiness and metrics. Issue a separate ID and token for each additional scraper. |
-| Mac and Home Dev skills | Operator, distinct `skill` IDs in `~/.config/sentrybox-events/token` | Projects, operator issues, detail, export, explicitly authorized resolution and agent queue reads, claims and status updates. Only operators can enqueue tasks. |
+| Mac and Home Dev skills | Operator, distinct `skill` IDs in `~/.config/sentrybox-events/token` | Projects, operator issues, detail, export, [one Dot assignment by ID](../../../specification.md#dot-assignments) and explicitly authorized resolution. Only the configured human owner can assign an issue. |
 | Vite proxy | Operator, dedicated `dev` ID | [Read-only development](../../../../CONTRIBUTING.md). |
 | SDK clients | Public, DSN | Envelope submission for one project and environment. |
 

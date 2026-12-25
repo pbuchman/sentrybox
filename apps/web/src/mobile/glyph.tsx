@@ -6,7 +6,6 @@ const paths = {
   dashboard: "M3 3h7v10H3zM14 3h7v6h-7zM3 17h7v4H3zM14 13h7v8h-7z",
   issues: "M21 12a9 9 0 1 1-18 0 9 9 0 0 1 18 0M12 7v6m0 3v.2",
   views: "M5 4q0-1 1-1h12q1 0 1 1v17l-7-5-7 5z",
-  queue: "M9 5h12M9 12h12M9 19h12M3 5h1M3 12h1M3 19h1",
   refresh: "M20 10a8 8 0 1 0-.8 6M20 4v6h-6",
   close: "m6 6 12 12M6 18 18 6",
   star: "m12 2 3 6.5 7 .9-5.2 5 1.4 7-6.2-3.5-6.2 3.5 1.4-7-5.2-5 7-.9Z",

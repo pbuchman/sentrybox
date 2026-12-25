@@ -1,4 +1,4 @@
-import { staleApproval } from "../components/dotmail-review.js";
+import { DotScope } from "./dot.js";
 import { DotmailProvider, useDotmail } from "../components/dotmail-context.js";
 import { DotmailSettings } from "../components/dotmail-settings.js";
 import { RefreshSlot } from "./refresh.js";
@@ -6,15 +6,14 @@ import { Glyph } from "./glyph.js";
 import {
   useCallback,
   useEffect,
+  useEffectEvent,
   useLayoutEffect,
-  useMemo,
   useRef,
   useState,
   type ReactNode,
 } from "react";
 import { useProjectCatalogue } from "../use-project-catalogue.js";
 import { useOperatorLibrary } from "../api/use-library.js";
-import { AgentQueueView } from "../components/agent-queue.js";
 import { ScopeButton } from "./project-name.js";
 import { scopeParams, type Scope } from "../project-scope.js";
 import type { OperatorContext } from "./account.js";
@@ -90,38 +89,7 @@ export function MobileShell(props: ShellProps) {
 
 function Shell(props: ShellProps) {
   const { profile, online } = props;
-  // A mutation may finish after Back has already loaded the old queue.
-  // Refresh that view on completion, including uncertain responses.
-  const [queueRevision, setQueueRevision] = useState(0);
-  const [queueErrors, setQueueErrors] = useState<
-    { id: number; stale: boolean }[]
-  >([]);
-  function reportQueueError(id: number, stale: boolean) {
-    setQueueErrors((errors) => [
-      ...errors.filter((entry) => entry.id !== id),
-      { id, stale },
-    ]);
-  }
-  function clearQueueError(id: number) {
-    setQueueErrors((errors) => errors.filter((entry) => entry.id !== id));
-  }
-  const api = useMemo<OperatorContext["api"]>(() => {
-    const { changeAgentTask, mutateIssue } = props.api;
-    const invalidate = () => setQueueRevision((value) => value + 1);
-    return {
-      ...props.api,
-      ...(changeAgentTask && {
-        changeAgentTask: (...args: Parameters<typeof changeAgentTask>) =>
-          changeAgentTask(...args)
-            .then((receipt) => {
-              clearQueueError(args[0]);
-              return receipt;
-            })
-            .finally(invalidate),
-      }),
-      mutateIssue: (...args) => mutateIssue(...args).finally(invalidate),
-    };
-  }, [props.api]);
+  const { api } = props;
   const account = profile.accountKey;
   const updates = usePreviewUpdates(props.native);
   const themeKey = "sentrybox.android-theme.v1." + account;
@@ -130,7 +98,7 @@ function Shell(props: ShellProps) {
   const [device, setDevice] = useState(() => readScope(account));
   const [panel, setPanel] = useState<Panel>(null);
   const [route, setRoute] = useState<MobileRoute>(
-    props.resumeDjango ? { kind: "settings" } : home,
+    props.resumeDot ? { kind: "settings", expandDot: true } : home,
   );
   const [message, setMessage] = useState("");
   const [confirmAll, setConfirmAll] = useState(false);
@@ -149,8 +117,7 @@ function Shell(props: ShellProps) {
   const items = catalogue.items ?? [];
   const ownScope = device.active;
   const explicit =
-    (route.kind === "issues" || route.kind === "queue") &&
-    route.params !== undefined
+    route.kind === "issues" && route.params !== undefined
       ? new URLSearchParams(route.params)
       : null;
   const scope: Scope | null =
@@ -191,7 +158,7 @@ function Shell(props: ShellProps) {
     closeDrawer();
     trail.current = [];
     restore.current = 0;
-    setRoute(route.kind === "queue" ? { kind: "queue" } : { ...home });
+    setRoute({ ...home });
   }
   function navigate(next: MobileRoute, returnOverride?: MobileRoute) {
     trail.current.push({
@@ -283,6 +250,11 @@ function Shell(props: ShellProps) {
     setPanel(panel === "menu-projects" ? "menu" : null);
   }
   function back() {
+    const confirmation = document.querySelector("dialog.dot-confirm[open]");
+    if (confirmation) {
+      confirmation.dispatchEvent(new Event("cancel", { cancelable: true }));
+      return;
+    }
     if (panel !== null) {
       backPanel();
       return;
@@ -354,7 +326,7 @@ function Shell(props: ShellProps) {
       setMessage("This device could not save the theme.");
     }
   }
-  return (
+  const content = (
     <div className="sb-mobile sb-shell">
       <header ref={header} className="sb-top">
         {route.kind !== "dashboard" && (
@@ -367,20 +339,18 @@ function Shell(props: ShellProps) {
             <Glyph name="back" />
           </button>
         )}
-        {route.kind !== "detail" &&
-          route.kind !== "issues" &&
-          route.kind !== "queue" && (
-            <button
-              className="sb-quiet sb-menu"
-              ref={menu}
-              type="button"
-              aria-label="Open menu"
-              aria-haspopup="dialog"
-              onClick={(event) => openPanel("menu", event.currentTarget)}
-            >
-              <Glyph name="menu" />
-            </button>
-          )}
+        {route.kind !== "detail" && route.kind !== "issues" && (
+          <button
+            className="sb-quiet sb-menu"
+            ref={menu}
+            type="button"
+            aria-label="Open menu"
+            aria-haspopup="dialog"
+            onClick={(event) => openPanel("menu", event.currentTarget)}
+          >
+            <Glyph name="menu" />
+          </button>
+        )}
         {route.kind !== "settings" && route.kind !== "views" && (
           <ScopeButton
             scope={available ? scope : null}
@@ -393,29 +363,6 @@ function Shell(props: ShellProps) {
       <main className="sb-screen">
         {route.kind !== "settings" && updates.banner}
         {message && <p role="status">{message}</p>}
-        {queueErrors.map(({ id, stale }) => (
-          <div className="sb-card" role="alert" key={id}>
-            <p>
-              {stale ? (
-                <>
-                  Issue #{id}. {staleApproval}
-                </>
-              ) : (
-                <>
-                  Queue change unconfirmed for issue #{id}. Check the current
-                  task before trying again.
-                </>
-              )}
-            </p>
-            <button
-              type="button"
-              className="sb-quiet"
-              onClick={() => clearQueueError(id)}
-            >
-              Dismiss
-            </button>
-          </div>
-        ))}
         {alerts.message && (
           <p role="status">
             {alerts.message}{" "}
@@ -450,7 +397,7 @@ function Shell(props: ShellProps) {
           <section className="sb-settings">
             <h1>Settings</h1>
             <div className="sb-settings-list">
-              <MobileDjangoSettings expanded={!!props.resumeDjango} />
+              <MobileDotSettings expanded={!!route.expandDot} />
               <Notifications
                 native={props.native}
                 fetch={props.request}
@@ -653,32 +600,6 @@ function Shell(props: ShellProps) {
               archive={archive}
             />
           </RefreshSlot>
-        ) : route.kind === "queue" ? (
-          <AgentQueueView
-            refreshKey={queueRevision}
-            api={api}
-            scope={explicit ?? scopeParams(scope)}
-            online={online}
-            {...route.page}
-            onLoaded={onLoaded}
-            onPageChange={(initialStatus, initialAfter) => {
-              listPosition.current = {
-                source: route,
-                pinned: { ...route, page: { initialStatus, initialAfter } },
-              };
-            }}
-            onOpen={(item) => {
-              if (!item.issueAvailable) return;
-              navigate({
-                kind: "detail",
-                project: item.project,
-                issueId: item.issueId,
-                ...(item.evidenceAvailable
-                  ? { eventId: item.eventId, taskId: item.id }
-                  : {}),
-              });
-            }}
-          />
         ) : route.kind === "issues" ? (
           <RefreshSlot value={refreshSlot}>
             <IssuesScreen
@@ -690,13 +611,11 @@ function Shell(props: ShellProps) {
                 )
               }
               online={online}
-              owner={owner}
               navigate={navigate}
               replace={replace}
               activateViews={library.edit}
               views={library.library.views}
               onLoaded={onListLoaded}
-              onQueueError={reportQueueError}
               depth={route.depth ?? 0}
               archive={archive}
             />
@@ -717,13 +636,10 @@ function Shell(props: ShellProps) {
                 route.project,
                 route.issueId,
                 route.eventId,
-                route.taskId,
               ])}
               api={api}
               target={route}
               singleProject={route.project}
-              canChangeAgent={(project) => online && canChange(project)}
-              onQueueError={reportQueueError}
               filters={route.filters ?? ""}
               native={props.native}
               actions={(data, refresh) => (
@@ -748,7 +664,6 @@ function Shell(props: ShellProps) {
           openProjects={() => setPanel("menu-projects")}
           back={backPanel}
           currentRoute={route.kind}
-          hasQueue={!!api.agentQueue}
           device={device}
           projects={items}
           email={profile.email}
@@ -776,21 +691,45 @@ function Shell(props: ShellProps) {
       )}
     </div>
   );
+  return (
+    <DotScope
+      value={{
+        api,
+        scope: {
+          scope,
+          items,
+          owner,
+          reason: null,
+          unavailable: catalogue.unavailable,
+        },
+        retry: catalogue.retry,
+      }}
+    >
+      {content}
+    </DotScope>
+  );
 }
 
-function MobileDjangoSettings({ expanded }: { expanded: boolean }) {
+function MobileDotSettings({ expanded }: { expanded: boolean }) {
+  const [open, setOpen] = useState(expanded);
   const state = useDotmail();
+  const enter = useEffectEvent(() => state?.refresh());
+  useLayoutEffect(() => enter(), []);
   if (!state?.owner) return null;
   return (
-    <details open={expanded}>
+    <details
+      open={open}
+      onToggle={(event) => setOpen(event.currentTarget.open)}
+    >
       <summary>
         <SettingTitle
           icon="mail"
-          title="Django"
+          title="Dot integration"
           description={
-            state.owner.connection.connected
+            !open &&
+            (state.owner.connection.connected
               ? "Gmail connected"
-              : "Gmail disconnected"
+              : "Gmail disconnected")
           }
         />
       </summary>

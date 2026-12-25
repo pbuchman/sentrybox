@@ -1,3 +1,4 @@
+import { createDotStore } from "./grants.js";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { mailFixture, SEND_SCOPE } from "../../test/dotmail.fixture.js";
 import { INTERNET_ORIGIN } from "../config.js";
@@ -11,28 +12,21 @@ beforeEach(() => {
 afterEach(() => f.close());
 
 const mail = {
-  subject: "[SentryBox][ZLECENIE] demo · #42 · r1",
+  subject: "[SentryBox][ZLECENIE] #42",
   text: "Żółć\n" + "test ".repeat(100),
   html: "<p>Łódź</p>",
 };
-const signal = new AbortController().signal;
-const attempt = {
-  deliveryId: "9824a6bc-a8dc-4d06-b0a2-bc7695d5303f",
-  attempt: 1,
-};
 function active() {
-  const initial = f.store.current()!;
-  const b = f.store.change(initial, (b) => {
-    b.mode = "active";
-    b.grant = f.provider.refreshToken;
-    b.bindingVersion++;
-  })!;
+  const connected = f.store.setConsent(
+    f.store.current()!,
+    f.provider.refreshToken,
+  )!;
+  const b = f.store.savePreferences(connected, f.recipient, true)!;
   const gmail = createGmail(f.config, f.request);
   return {
     b,
     gmail,
-    send: (preflight = () => true) =>
-      gmail.sendNotice(mail, signal, { ...b, ...attempt }, preflight),
+    send: (preflight = () => true) => gmail.sendDirect(mail, b, preflight),
   };
 }
 async function authorize() {
@@ -98,13 +92,9 @@ it("authorizes sending separately with a signed, verified Workspace identity", a
   expect(await (await authorize()).grant()).toBeNull();
 });
 
-it("sends one multipart message to the protected address and spends its attempt", async () => {
+it("sends one multipart message to the protected address", async () => {
   const { send } = active();
   expect(await send()).toEqual({ kind: "accepted", id: "test1234" });
-  expect(await send()).toMatchObject({
-    kind: "unknown",
-    reason: "attempt_spent",
-  });
   expect(f.provider.sent).toHaveLength(1);
   const raw = f.provider.sent[0]!;
   expect(raw).toContain(
@@ -132,7 +122,7 @@ it.each([
     { kind: "rejected", reason: "api_disabled" },
   ],
   [403, {}, { kind: "rejected", reason: "access_denied" }],
-  [429, {}, { kind: "limited", retryAfterMs: 9000 }],
+  [429, {}, { kind: "rejected", reason: "refused" }],
   [400, {}, { kind: "rejected", reason: "refused" }],
   [200, {}, { kind: "unknown" }],
   [200, { id: "raw token or error" }, { kind: "unknown" }],
@@ -146,7 +136,7 @@ it.each([
     expect(await send()).toMatchObject(outcome);
     expect(f.provider.sent).toHaveLength(1);
     if (status === 401 || status === 403)
-      expect(f.store.current()).toMatchObject({ grant: null, mode: "off" });
+      expect(f.store.current()).toMatchObject({ grant: null, enabled: false });
   },
 );
 
@@ -158,16 +148,12 @@ it("treats a lost response as ambiguous and rejects a revoked grant before sendi
   expect(await send()).toEqual({ kind: "unknown", reason: "uncertain" });
   f.provider.refresh = async () =>
     Response.json({ error: "invalid_grant" }, { status: 400 });
-  expect(
-    await gmail.sendNotice(
-      mail,
-      signal,
-      { ...b, ...attempt, attempt: 2 },
-      () => true,
-    ),
-  ).toMatchObject({ kind: "rejected", reason: "grant_lost" });
+  expect(await gmail.sendDirect(mail, b, () => true)).toMatchObject({
+    kind: "rejected",
+    reason: "grant_lost",
+  });
   expect(f.store.current()).toMatchObject({
-    mode: "off",
+    enabled: false,
     grant: null,
     bindingVersion: b.bindingVersion + 1,
   });
@@ -184,85 +170,44 @@ it("reconnect never replays old approvals and preflight follows token refresh", 
   };
   const check = vi.fn(() => !refreshed);
   const submit = vi.spyOn(f.provider, "submit");
-  expect(await send(check)).toMatchObject({ kind: "held" });
+  expect(await send(check)).toMatchObject({ kind: "rejected" });
   expect(check).toHaveBeenCalled();
   f.provider.refresh = async () => {
-    const off = f.store.change(b, (v) => {
-      v.mode = "off";
-      v.bindingVersion++;
-    })!;
-    f.store.change(off, (v) => {
-      v.mode = "active";
-      v.bindingVersion++;
-    });
+    const off = f.store.savePreferences(b, f.recipient, false)!;
+    f.store.savePreferences(off, f.recipient, true);
     return refresh();
   };
-  expect(
-    await gmail.sendNotice(
-      mail,
-      signal,
-      { ...b, ...attempt, attempt: 2 },
-      () => true,
-    ),
-  ).toMatchObject({ kind: "held" });
+  expect(await gmail.sendDirect(mail, b, () => true)).toMatchObject({
+    kind: "rejected",
+  });
   const restarted = createGmail(f.config, f.request);
-  expect(
-    await restarted.sendNotice(mail, signal, { ...b, ...attempt }, () => true),
-  ).toMatchObject({ kind: "held" });
+  expect(await restarted.sendDirect(mail, b, () => true)).toMatchObject({
+    kind: "rejected",
+  });
   expect(submit).not.toHaveBeenCalled();
 });
 
-it("does not turn a spent attempt restored from a backup into a new rate-limit retry", async () => {
-  const { send, b } = active();
-  expect((await send()).kind).toBe("accepted");
-  const refresh = vi
-    .spyOn(f.provider, "refresh")
-    .mockResolvedValue(Response.json({ error: "limited" }, { status: 429 }));
-  const restart = createGmail(f.config, f.request);
-  expect(
-    await restart.sendNotice(mail, signal, { ...b, ...attempt }, () => true),
-  ).toEqual({ kind: "unknown", reason: "attempt_spent" });
-  expect(refresh).not.toHaveBeenCalled();
-  expect(f.provider.sent).toHaveLength(1);
-});
-
-it("holds an attempt if preflight cannot verify its claim or cancels the send", async () => {
-  const { send, b, gmail } = active();
+it("stops a send when preflight cannot verify its evidence", async () => {
+  const { send } = active();
   await expect(
     send(() => {
       throw new Error("fictional private detail");
     }),
-  ).resolves.toMatchObject({ kind: "held" });
-  const abort = new AbortController();
-  expect(
-    await gmail.sendNotice(
-      mail,
-      abort.signal,
-      { ...b, ...attempt, attempt: 2 },
-      () => {
-        abort.abort();
-        return true;
-      },
-    ),
-  ).toMatchObject({ kind: "held" });
+  ).resolves.toMatchObject({ kind: "rejected" });
   expect(f.provider.sent).toHaveLength(0);
 });
 
 it("invalidates the same grant even if preferences change during refresh", async () => {
   const { send, b } = active();
   f.provider.refresh = async () => {
-    f.store.change(b, (next) => {
-      next.notifyByDefault = true;
-      next.bindingVersion++;
-    });
+    f.store.savePreferences(b, f.recipient, false);
     return Response.json({ error: "invalid_grant" }, { status: 400 });
   };
   expect(await send()).toEqual({ kind: "rejected", reason: "grant_lost" });
   expect(f.store.current()).toMatchObject({
     bindingVersion: b.bindingVersion + 2,
     grant: null,
-    mode: "off",
-    notifyByDefault: false,
+    enabled: false,
   });
   expect(f.provider.sent).toHaveLength(0);
 });
@@ -282,11 +227,11 @@ it.each([
       ...changes,
     });
   expect(await send()).toEqual({ kind: "rejected", reason: "grant_lost" });
-  expect(f.store.current()).toMatchObject({ grant: null, mode: "off" });
+  expect(f.store.current()).toMatchObject({ grant: null, enabled: false });
   expect(f.provider.sent).toHaveLength(0);
 });
 
-it("fails closed on unavailable sender evidence and rechecks the claim after the last await", async () => {
+it("fails closed on unavailable sender evidence and rechecks the decision after the last await", async () => {
   const { send, b, gmail } = active();
   f.provider.userinfo = async () =>
     Response.json({ message: "fictional sensitive error" }, { status: 503 });
@@ -301,13 +246,38 @@ it("fails closed on unavailable sender evidence and rechecks the claim after the
       hd: f.config.domain,
     });
   };
-  expect(
-    await gmail.sendNotice(
-      mail,
-      signal,
-      { ...b, ...attempt, attempt: 2 },
-      () => !changed,
-    ),
-  ).toMatchObject({ kind: "held" });
+  expect(await gmail.sendDirect(mail, b, () => !changed)).toMatchObject({
+    kind: "rejected",
+  });
   expect(f.provider.sent).toHaveLength(0);
 });
+
+it.each([
+  [429, {}, "rejected"],
+  [401, {}, "rejected"],
+  [
+    403,
+    { error: { errors: [{ reason: "userRateLimitExceeded" }] } },
+    "rejected",
+  ],
+  [200, {}, "unknown"],
+  [503, {}, "unknown"],
+  [200, { id: "ok" }, "accepted"],
+] as const)(
+  "sends direct mail exactly once for Gmail %i %o",
+  async (status, data, kind) => {
+    const store = createDotStore(f.config);
+    const connected = store.setConsent(
+      store.current()!,
+      f.provider.refreshToken,
+    )!;
+    const b = store.savePreferences(connected, "new@dotmail.com", true)!;
+    f.provider.submit = async () => Response.json(data, { status });
+    expect(
+      await createGmail(f.config, f.request).sendDirect(mail, b, () => true),
+    ).toMatchObject({ kind });
+    expect(f.provider.sent).toHaveLength(1);
+    expect(f.provider.sent[0]).toContain("To: new@dotmail.com\r\n");
+    expect(store.current()!.enabled).toBe(status !== 401);
+  },
+);

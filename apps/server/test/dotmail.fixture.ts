@@ -5,7 +5,7 @@ import { join } from "node:path";
 import { openSessions } from "../src/auth/sessions.js";
 import { INTERNET_ORIGIN } from "../src/config.js";
 import { configureDotmail } from "../src/dotmail/configure.js";
-import { createGrantStore } from "../src/dotmail/grants.js";
+import { createDotStore } from "../src/dotmail/grants.js";
 
 const { privateKey, publicKey } = generateKeyPairSync("rsa", {
   modulusLength: 2048,
@@ -32,7 +32,7 @@ export function mailFixture() {
     issuer = "https://accounts.google.com";
   const sessions = openSessions(config.sessionPath, Date.now);
   const id = sessions.issue(issuer, "owner", viewer);
-  const store = createGrantStore(config);
+  const store = createDotStore(config);
   const provision = () =>
     configureDotmail(config, JSON.stringify({ sender, recipient }), Date.now());
   const provider = {
@@ -156,6 +156,10 @@ export function mailFixture() {
     viewer,
     store,
     provision,
+    provisionDot() {
+      configureDotmail(config, JSON.stringify({ sender }), Date.now());
+      return createDotStore(config);
+    },
     provider,
     request,
     sender,

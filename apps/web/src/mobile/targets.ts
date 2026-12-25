@@ -9,7 +9,7 @@ export interface EventTargetRef {
 export type EventTarget = Omit<EventTargetRef, "eventId"> & {
   eventId?: string;
 };
-export type OccurrenceTarget = EventTarget & { taskId?: number };
+export type OccurrenceTarget = EventTarget;
 export interface Occurrence {
   group: OperatorIssue;
   history: HistoryPage;
@@ -71,14 +71,7 @@ export async function openOccurrence(
   filters: string,
   signal: AbortSignal,
 ): Promise<Occurrence> {
-  if (
-    !validTarget(target) ||
-    (target.taskId !== undefined &&
-      (!target.eventId ||
-        !Number.isSafeInteger(target.taskId) ||
-        target.taskId <= 0))
-  )
-    throw new Error("Invalid occurrence target");
+  if (!validTarget(target)) throw new Error("Invalid occurrence target");
   const local = new URLSearchParams(filters);
   const params = operatorParams(local, local.get("asOf") ?? undefined);
   for (const field of ["scope", "status", "sort", "issueId"])
@@ -103,15 +96,7 @@ export async function openOccurrence(
     const chosen = target.eventId ?? history.selectedId;
     const source = history.items.find((row) => row.id === chosen);
     if (!source || history.selectedId !== chosen) continue;
-    const event =
-      target.taskId === undefined
-        ? await api.getIssueEvent(target.issueId, chosen, signal)
-        : await api.getIssueEvent(
-            target.issueId,
-            chosen,
-            signal,
-            target.taskId,
-          );
+    const event = await api.getIssueEvent(target.issueId, chosen, signal);
     signal.throwIfAborted();
     if (!event)
       return {

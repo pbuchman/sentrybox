@@ -9,21 +9,19 @@ requires an authorized session. The app omits issue deletion, bulk actions,
 provisioning and machine credentials. Screenshots and screen recording are
 allowed. Use synthetic data for shareable captures.
 
-Open **Agent queue** from the menu to see the shared queue. Within one enabled project, choose **Send to agent** from the issue list or select an exact occurrence in the issue first. The issue shows the saved instructions and the latest response. You can edit queued or blocked requests, retry a blocked task, or cancel an active one. Writes require a connection. After an uncertain response, check the current task before trying again. See [agent queue](specification.md#agent-queue).
-
 ## Connect Gmail
 
-For the configured owner, **Account and settings → Django → Connect Gmail**
+For the configured owner, **Settings → Dot integration → Connect Gmail**
 opens the fixed public settings page in the system browser. Sign in there
 with the same account and complete the separate consent. The app passes
 neither addresses nor credentials to the browser. The server handles the
-Gmail callback. Return to the app to recheck the session. Django settings
-reopen once for the same verified account. After a cold start, open the
-menu again and check the connection.
+callback. Return to the app to recheck the session. After a cold start,
+open settings again and check the connection.
 
-Follow the [shared notification workflow](product.md#notify-django-by-email)
-for tests, settings and individual assignments. HTTPS task links in mail
-open a read-only browser view. They carry no login or claim credential.
+Follow the [owner workflow](product.md#assign-an-issue-to-dot) to save or
+change the recipient and confirm a single assignment. Android Back closes
+the confirmation before submission. The email link opens the issue in
+the browser. It contains no login credential.
 
 ## Build and evidence
 
@@ -70,18 +68,17 @@ Mark untested cases explicitly. Check the following behavior where relevant.
   revocation and reconnection after an offline failure.
 - Correct project, issue and selected occurrence. Check cross-client changes
   against the [shared and local actions](specification.md#local-and-shared-actions).
-- Test a signed upgrade from Preview 0.1.9 through the banner. With synthetic
-  data verify that 0.1.9 only queues, even with the owner's notification
-  default enabled. After updating, check the selected occurrence in a
-  single-issue preview, **Queue only**, and separate task and mail status.
-  Edit instructions after acceptance and check the revision warning in
-  the queue and issue. Open an issue from a full queue while delivery
-  checks are slow. Verify that navigation can proceed before all checks finish.
-  On a test installation with a fake provider, cancel consent, return as the
-  same account, then switch accounts. Check that the previous addresses and
-  approval cannot carry over. Verify sign-in and reload of a task link in the
-  browser. Keep any [live trials](examples/intexuraos-home-dev/runbooks/operations.md#configure-dotmail)
-  separate.
+- Upgrade from the previous signed Preview through the banner. With synthetic
+  data verify that obsolete clients cannot create or modify assignments.
+  Use the [Dot checks](testing.md#check-a-dot-assignment) with a fake provider.
+  Cancel consent, return as the same account, then switch accounts. Check
+  that addresses and approval cannot carry over. Verify an assignment from
+  All projects, keyboard and rotation behavior, cancellation, an uncertain
+  response, and restart without resubmission. During address changes, check
+  that the keyboard and sticky header leave the input visible. A restored
+  block must show **Dot · Unavailable** without an action or instructions.
+  Switch Dot Off from the web and check that the phone hides the action,
+  status and instructions on refresh.
 - On an opted-in phone with an authorized synthetic project and environment,
   observe one alert on creation, none for a repeat, none for manual reopen
   and one for a regression after resolution. Include a closed-app check
@@ -94,9 +91,9 @@ acceptance only after observing the banner upgrade above.
 ## Compatibility and recovery
 
 Deploy a compatible server first. Preserve and verify a restorable backup
-before any deployment. Review [migrations 013–015](specification.md#6-grouping-and-issue-lifecycle)
-for alerts, the queue and assignment email. An image without schema 015
-support cannot open the migrated event database. Repair forward. Older
-clients can still use the existing queue routes without sending email.
+before any deployment. Review [schema 016](specification.md#6-grouping-and-issue-lifecycle)
+and the [restore procedure](examples/intexuraos-home-dev/runbooks/backup-and-recovery.md#restore-event-data-with-a-fresh-session-directory).
+Older clients need an update to use Dot. A server unable to open schema 016
+requires forward repair.
 
 For an update incident, run the same workflow with `tag=withdraw` and both fingerprints omitted. Verify that the published Preview index has `android: null`. A withdrawal takes effect on the next successful check. It leaves the GitHub release and installed copies intact. The installed version remains usable if a download, signature check, or Android approval fails. Deliver fixes as a newly reviewed version with a higher code signed by the same SentryBox identity. Never ship a downgrade. Never claim a published release or accepted device update from a build log alone.

@@ -1,6 +1,5 @@
-import { BatchMailDialog } from "../components/dotmail-batch.js";
-import { useActiveMail, useDotmail } from "../components/dotmail-context.js";
-import type { Approvals } from "../components/dotmail-review.js";
+import { DotAssignment } from "../components/dot-assignment.js";
+import { useActiveMail, useDotRefresh } from "../components/dotmail-context.js";
 import { validValidator, type OperatorRow } from "../api/operator-contract.js";
 import { useQueueRefresh } from "../use-queue-refresh.js";
 import {
@@ -31,6 +30,7 @@ import { usePreferences } from "../preferences.js";
 import {
   resolveScope,
   canAct,
+  canAssignDot,
   scopeIncludes,
   scopeLabel,
   scopeParams,
@@ -50,9 +50,6 @@ import {
   runIssueBatch,
   issueTarget,
   currentOwner,
-  activeAgentTask,
-  canEnqueue,
-  agentTarget,
   type BatchAction,
 } from "../batch-issues.js";
 import type { BatchGate } from "../use-batch-gate.js";
@@ -63,7 +60,6 @@ import {
 } from "../components/issue-batch-feedback.js";
 import { IssueSelectionToolbar } from "../components/issue-selection-toolbar.js";
 import { AppShell } from "../components/app-shell.js";
-import { AgentQueueView } from "../components/agent-queue.js";
 import { FilterBar } from "../components/filter-bar.js";
 import { useIngestState } from "../components/integration-guide.js";
 import { QueueEmpty } from "../components/queue-empty.js";
@@ -80,8 +76,7 @@ interface IssueListProps {
   readonly batchGate: BatchGate;
   readonly readOnly: boolean;
   readonly headingRef: (heading: HTMLHeadingElement | null) => void;
-  readonly onNavigate: (path: string, taskId?: number) => void;
-  readonly onAgentQueue: () => void;
+  readonly onNavigate: (path: string) => void;
 }
 
 const EMPTY_FACETS: Facets = {
@@ -96,7 +91,6 @@ const progressLabels: Record<BatchAction, string> = {
   resolve: "Resolving issues",
   reopen: "Reopening issues",
   delete: "Deleting issues",
-  enqueue: "Sending issues to agent",
 };
 
 function outsideCount(rows: readonly OperatorRow[]) {
@@ -117,8 +111,7 @@ function sameSelection(before: OperatorRow | undefined, row: OperatorRow) {
     before.generation === row.generation &&
     before.validator === row.validator &&
     before.matchingEventId === row.matchingEventId &&
-    before.status === row.status &&
-    before.agentStatus === row.agentStatus
+    before.status === row.status
   );
 }
 
@@ -144,13 +137,13 @@ export function IssueList({
   readOnly: preview,
   headingRef,
   onNavigate,
-  onAgentQueue,
 }: IssueListProps) {
   const mobile = useMedia("(max-width: 760px)");
   const [restore, setRestore] = useState(() => readReturnPoint() ?? undefined);
-  const pendingPoint = useRef<{ point: ReturnPoint; focus: boolean } | null>(
-    restore ? { point: restore, focus: true } : null,
-  );
+  const pendingPoint = useRef<{
+    point: ReturnPoint;
+    focus: "restore" | "assignment" | false;
+  } | null>(restore ? { point: restore, focus: "restore" } : null);
   const [notice, setNotice] = useState(listMessage);
   const [filters, setFilters] = useState(defaultFilters);
   const [editing, setEditing] = useState(false);
@@ -166,12 +159,6 @@ export function IssueList({
     readonly OperatorRow[] | null
   >(null);
   const mail = useActiveMail();
-  const settings = useDotmail();
-  const [review, setReview] = useState<{
-    rows: readonly OperatorRow[];
-    single: boolean;
-    version: number;
-  } | null>(null);
   const [reopened, setReopened] = useState<ReadonlySet<number>>(
     () => new Set(),
   );
@@ -209,16 +196,7 @@ export function IssueList({
     context.scope !== null &&
     (context.scope.kind !== "all" ||
       projects.some((project) => project.enabled));
-  const canViewAgentQueue =
-    !preview &&
-    !!api.agentQueue &&
-    hasQueue &&
-    !projectNavigation.unavailable &&
-    (context.scope?.kind !== "single" || !!context.owner);
-  const agentView =
-    canViewAgentQueue && window.history.state?.agentQueue === true;
   const hasActiveProject =
-    !agentView &&
     hasQueue &&
     (filters.has("scope") || filters.has("project")) &&
     queryProblem === null;
@@ -378,26 +356,6 @@ export function IssueList({
   const resolvable = targets.filter(
     (item) => item.status === "unresolved",
   ).length;
-  const sendable = api.changeAgentTask ? targets.filter(canEnqueue).length : 0;
-  const reviewSingle = review?.single
-    ? eligible.find((row) => sameSelection(review.rows[0], row))
-    : undefined;
-  const currentReview =
-    review &&
-    mail &&
-    review.version === mail.connection.bindingVersion &&
-    (review.single
-      ? !!reviewSingle
-      : review.rows.length === targets.length &&
-        targets.every((row, i) => sameSelection(review.rows[i], row)));
-  useLayoutEffect(() => {
-    if (review && !currentReview) {
-      setReview(null);
-      setNotice(
-        "Selection or Gmail settings changed. Review the current issues and request a new preview.",
-      );
-    }
-  }, [review, currentReview]);
   const confirmed =
     confirmation !== null &&
     confirmation.length === targets.length &&
@@ -448,7 +406,11 @@ export function IssueList({
     },
     [refresh, invalidateCounts],
   );
-
+  useDotRefresh(() => {
+    // Back can still be reconstructing a multi-page window. Only re-read
+    // displayed rows, keeping the same time and depth.
+    if (state && !queue.busy) void refresh(state);
+  });
   useEffect(() => {
     if (seenAbandonedDrains.current === batchGate.abandonedDrains) return;
     seenAbandonedDrains.current = batchGate.abandonedDrains;
@@ -457,44 +419,20 @@ export function IssueList({
     void refreshResults("after-write");
   }, [batchGate.abandonedDrains, hasActiveProject, refreshResults]);
 
-  const startBatch = async (
-    action: BatchAction,
-    single?: OperatorRow,
-    choices?: { approvals?: Approvals | undefined },
-  ): Promise<void> => {
+  const startBatch = async (action: BatchAction): Promise<void> => {
     if (readOnly || interactionDisabled) return;
-    if (single && (action !== "enqueue" || !eligible.includes(single))) return;
     if (action === "delete" && !confirmed) return;
     if (action === "resolve" && !resolvable) return;
     if (action === "reopen" && resolvable === targets.length) return;
-    const submitted = single
-      ? [single]
-      : action === "delete"
-        ? confirmation!
-        : targets;
+    const submitted = action === "delete" ? confirmation! : targets;
     if (submitted.length === 0) return;
-    if (
-      action === "enqueue" &&
-      (!api.changeAgentTask || !submitted.some(canEnqueue))
-    )
-      return;
     const owner = context.owner;
     if (
       !owner ||
       submitted.some((row) => !canAct(context, row.project, !editing, preview))
     )
       return;
-    if (action === "enqueue" && mail && !choices) {
-      setReview({
-        rows: submitted,
-        single: !!single,
-        version: mail.connection.bindingVersion,
-      });
-      return;
-    }
-    const snapshot = submitted.map((row) =>
-      action === "enqueue" ? agentTarget(row) : issueTarget(row, row.validator),
-    );
+    const snapshot = submitted.map((row) => issueTarget(row, row.validator));
     const lease = batchGate.acquire();
     if (lease === null) return;
     cancel();
@@ -515,7 +453,6 @@ export function IssueList({
           if (lease.isCurrent())
             setProgress({ action, completed, total: submitted.length });
         },
-        choices?.approvals,
       );
       if (!lease.isCurrent()) return;
       const committed = outcomes
@@ -525,15 +462,13 @@ export function IssueList({
         outcomes
           .filter(
             ({ result }) =>
-              (result === "missing" && action !== "enqueue") ||
+              result === "missing" ||
               (result === "confirmed" && action === "delete"),
           )
           .map(({ target }) => target.id),
       );
       const hidden =
-        view === "all" || action === "enqueue"
-          ? removed
-          : new Set([...removed, ...committed]);
+        view === "all" ? removed : new Set([...removed, ...committed]);
       const resolved = new Set(action === "resolve" ? committed : []);
       if (checkResolve && resolved.size) {
         const problem = await checkResolve(
@@ -559,10 +494,8 @@ export function IssueList({
               .map(({ target }) => target.id),
           ]),
       );
-      setSelected((current) =>
-        action === "enqueue"
-          ? new Map()
-          : new Map([...current].filter(([id]) => rejected.has(id))),
+      setSelected(
+        (current) => new Map([...current].filter(([id]) => rejected.has(id))),
       );
       queue.reconcile(hidden, resolved);
       // Leaving the Resolved view on Reopen does not expire a new archive.
@@ -570,12 +503,7 @@ export function IssueList({
       const expired = submitted.filter((row) => removed.has(row.id));
       if (expired.length && !expireArchive(expired))
         setArchiveFailure("storage");
-      if (
-        choices?.approvals &&
-        outcomes.some((item) => item.result === "stale")
-      )
-        settings?.refresh();
-      setFeedback({ action, outcomes, notifications: !!choices?.approvals });
+      setFeedback({ action, outcomes });
       focusRequest.current =
         outcomes.find(
           (o) =>
@@ -691,7 +619,6 @@ export function IssueList({
     editing ||
     selected.size > 0 ||
     !!confirmation ||
-    !!review ||
     progress !== null ||
     batchGate.busy ||
     abandonedDrain ||
@@ -750,6 +677,9 @@ export function IssueList({
       return;
     pendingPoint.current = null;
     const { point, focus } = pending;
+    // The trigger disappeared on success. Leave a new focus choice alone.
+    if (focus === "assignment" && document.activeElement !== document.body)
+      return;
     const rows = Array.from(
       mainRef.current.querySelectorAll<HTMLElement>("[data-issue-row]"),
     );
@@ -937,40 +867,6 @@ export function IssueList({
     />
   );
   const showScopeNote = projectNavigation.unavailable || !aggregate;
-  if (agentView && context.scope) {
-    const agentScope = scopeParams(context.scope);
-    for (const environment of filters.getAll("environment"))
-      agentScope.append("environment", environment);
-    return (
-      <AppShell navigation={projectNavigation} state={context} system={system}>
-        <main id="main-content" className="issues-page">
-          <AgentQueueView
-            refreshKey={batchGate.abandonedDrains}
-            api={api}
-            scope={agentScope}
-            headingRef={headingRef}
-            initialStatus={window.history.state.agentStatus ?? ""}
-            initialAfter={window.history.state.agentAfter ?? 0}
-            onPageChange={(agentStatus, agentAfter) => {
-              window.history.replaceState(
-                { ...window.history.state, agentStatus, agentAfter },
-                "",
-              );
-            }}
-            onClose={() => window.history.back()}
-            onOpen={(item) => {
-              if (!item.issueAvailable || !context.scope) return;
-              const next = scopeParams(context.scope);
-              next.set("issue", String(item.issueId));
-              if (item.evidenceAvailable) next.set("event", item.eventId);
-              onNavigate("/?" + consoleQuery(next), item.id);
-            }}
-          />
-        </main>
-      </AppShell>
-    );
-  }
-
   return (
     <AppShell
       navigation={projectNavigation}
@@ -1010,7 +906,9 @@ export function IssueList({
                   <span className="scope-guidance">
                     {preview
                       ? "Read only"
-                      : "Select one project to make changes"}
+                      : mail
+                        ? "Select one project for bulk changes"
+                        : "Select one project to make changes"}
                   </span>
                 ) : null}
               </p>
@@ -1059,16 +957,6 @@ export function IssueList({
                   ))}
                 </select>
               </div>
-              {canViewAgentQueue && (
-                <button
-                  type="button"
-                  className="button agent-queue-link"
-                  disabled={batchGate.busy || editing}
-                  onClick={onAgentQueue}
-                >
-                  Agent queue
-                </button>
-              )}
               <SavedViews
                 applied={filters}
                 open={(next) => onNavigate("/?" + consoleQuery(next))}
@@ -1108,18 +996,6 @@ export function IssueList({
                 {notice}
               </p>
             ) : null}
-            {currentReview && mail && review && (
-              <BatchMailDialog
-                owner={mail}
-                rows={review.rows}
-                disabled={interactionDisabled}
-                close={() => setReview(null)}
-                submit={(approvals) => {
-                  setReview(null);
-                  void startBatch("enqueue", reviewSingle, { approvals });
-                }}
-              />
-            )}
             <IssueBatchFeedback
               summaryRef={summaryRef}
               feedback={feedback}
@@ -1189,13 +1065,7 @@ export function IssueList({
                   displayed={eligible.length}
                   selected={targets.length}
                   resolvable={resolvable}
-                  cancelsTasks={targets.some(
-                    (row) =>
-                      row.status === "unresolved" &&
-                      activeAgentTask(row.agentStatus),
-                  )}
-                  sendable={sendable}
-                  onSend={() => void startBatch("enqueue")}
+                  showDot={!!mail}
                   reopenOutsideCount={outsideCount(
                     targets.filter((row) => row.status === "resolved"),
                   )}
@@ -1241,13 +1111,56 @@ export function IssueList({
                     issue={issue}
                     variant={mobile ? "card" : "table"}
                     selection={selectionFor(issue)}
-                    onSend={
-                      !readOnly &&
-                      api.changeAgentTask &&
-                      canEnqueue(issue) &&
-                      eligible.includes(issue)
-                        ? () => void startBatch("enqueue", issue)
-                        : undefined
+                    dot={
+                      mail && (
+                        <DotAssignment
+                          detail={issue.dot ?? null}
+                          target={
+                            issue.status === "unresolved" &&
+                            !unknown.has(issue.id) &&
+                            validValidator(issue.validator) &&
+                            canAssignDot(
+                              context,
+                              issue.project,
+                              !editing &&
+                                !queryProblem &&
+                                !interactionDisabled &&
+                                !loadingMore,
+                              preview,
+                            )
+                              ? {
+                                  projectId: Number(issue.project.id),
+                                  projectName: issue.project.name,
+                                  issueId: issue.id,
+                                  environment: issue.source.environment,
+                                  eventId: issue.matchingEventId,
+                                  validator: issue.validator,
+                                  bindingVersion:
+                                    mail.connection.bindingVersion,
+                                }
+                              : null
+                          }
+                          verifyProject={async (signal) => {
+                            const current = await currentOwner(
+                              api,
+                              issue.project,
+                              signal,
+                            );
+                            if (!signal.aborted && !current)
+                              projectNavigation.onRetry();
+                            return current;
+                          }}
+                          onChange={() => {
+                            const point = anchorFor(issue.id);
+                            if (point)
+                              pendingPoint.current = {
+                                point,
+                                focus: "assignment",
+                              };
+                            void refresh(state);
+                          }}
+                        />
+                      )
                     }
                     filters={detailFilters}
                     onNavigate={(path) => visit(path, issue.id)}

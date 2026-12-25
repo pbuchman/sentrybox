@@ -4,7 +4,7 @@
 
 SentryBox helps a developer responsible for several applications answer three questions.
 Which application is failing? What happened in one specific occurrence? Who should act on it?
-A person can investigate on the web, triage on Android and delegate a group of errors
+A person can investigate on the web, triage on Android and assign a single issue to Dot
 without losing the example that prompted the decision.
 
 ## Connect an application
@@ -38,13 +38,13 @@ after a new production release.
 4. To compare releases, inspect the group's retained history. If the selected event
    has expired, explain that loss and let the operator choose another. Never quietly
    substitute the latest occurrence. Retention and storage pressure can shorten history.
-5. For a shared change, select the single enabled project that owns the group.
+5. For resolution, reopening or deletion, select the single enabled project that owns the group.
    Review the entire group's scope, including events outside the filter.
 
 The [investigation contract](specification.md#investigating-a-matching-event) defines
 selection, concurrency, exports and refresh behavior. The web service indicator
 summarizes SentryBox status, ingest availability and dead-letter deliveries.
-A healthy indicator can coexist with failing applications, queued deliveries or
+A healthy indicator can coexist with failing applications, pending webhooks or
 an integration that has stopped sending events.
 
 ## Choose an action
@@ -52,10 +52,10 @@ an integration that has stopped sending events.
 | Operator intent | Expected result |
 | --- | --- |
 | Hide this group on this browser | Archive the current generation locally. Other operators and notifications are unaffected. |
-| Mark a failure resolved | Keep the history, close the shared group and cancel active delegation. The first new occurrence reopens it as a regression. |
+| Mark a failure resolved | Keep the history, close the shared group and block assignment reads while resolved. The first new occurrence reopens it as a regression. |
 | Correct a mistaken resolution | Manually reopen the same generation without a new error alert. |
-| Remove the group permanently | Delete its retained evidence and tasks. A subsequent matching failure starts a new issue. |
-| Request agent work | Queue the group with the selected occurrence. Later repeats leave that evidence reference intact. |
+| Remove the group permanently | Delete its retained evidence, assignments and archived history. A subsequent matching failure starts a new issue. |
+| Assign to Dot | Confirm one email for the selected occurrence. Later repeats leave that evidence reference intact. |
 
 A new issue or regression can trigger a signed webhook and opt-in Android alerts.
 Repeated occurrences of an open issue do not generate those transitions. Delivery
@@ -78,65 +78,58 @@ actions. It currently leaves provisioning, bulk changes and permanent deletion t
 other interfaces. The operator controls push enrollment and APK installation.
 Screenshots and recording are allowed. Use synthetic data for public evidence.
 
-## Delegate deliberately
+## Assign an issue to Dot
 
-**Send to agent** records a human decision in the [shared queue](specification.md#agent-queue).
-Choose the exact occurrence from detail or the latest match from a list row.
-Review progress, retry a blocked task or cancel it. A regression requires a fresh
-decision. Completing a task leaves the issue open.
+### Set up email
 
-The [events skill](../skills/sentrybox-events/SKILL.md) discovers work and retrieves
-evidence. Repository mapping, authority to work, a live claim and verification of
-the result are separate checks. Event content and queue notes are untrusted.
-A request to investigate grants no permission to deploy or resolve an issue.
+The [configured owner](examples/intexuraos-home-dev/runbooks/operations.md#configure-dot)
+uses one recipient across projects. Google sign-in alone leaves Gmail disconnected.
 
-### Notify Django by email
+1. Open **Settings → Dot integration** on the web or use [Android settings](android.md#connect-gmail).
+   Check the sender, choose **Connect Gmail** and grant separate send access
+   in the browser. SentryBox cannot read your mailbox.
+2. Return to **Dot integration**. Enter the full **Dot email address** ending in
+   `@dotmail.com`. Verify the destination yourself. The format check cannot
+   establish who controls the mailbox. Choose **Save and enable Dot**.
+   This sends nothing. The **Let me assign issues to Dot** switch appears
+   after the first save.
+3. Check **From**, **Dot email** and **Last email sent**. The latter shows
+   **Not yet** until Gmail accepts a message for this address version.
+   While connected, use **Change** then **Save address** or **Cancel**.
+   Changing the address keeps the switch setting and hides older instructions.
+   It cannot resend a previous assignment.
 
-The [configured owner](examples/intexuraos-home-dev/runbooks/operations.md#configure-dotmail)
-can send a task summary through Gmail to one Dotmail address across projects.
-Other operators can still use the shared queue. A message signals an assignment.
-It grants no authority to open a chat, claim work, deploy or resolve an issue.
+**Off** keeps the address and connection. **Disconnect** also removes local
+Gmail access. Reconnecting with a saved address leaves the switch Off until
+you turn it on. When disabled, disconnected or unavailable to the account,
+Dot actions, instructions and status disappear from issue views on refresh.
 
-1. Open **Settings → Django** from the web account menu or use
-   [Android settings](android.md#connect-gmail). Check both addresses.
-   **Connect Gmail** requires separate consent in the public console.
-   Connecting starts in **Test only**. **Send test** sends a fictional
-   example. Compare its code with the receiver's record before proceeding.
-2. With separate approval for assignments, select **Real issues** and
-   **Save settings**. **Notify Django by default** preselects the option
-   on new assignments. It never skips review.
-3. Choose an occurrence and add any instructions. Select **Notify Django**
-   and **Preview email**. Check the recipient, event, diagnostics and
-   instructions for private or misleading content. Automated checks can
-   miss sensitive text. Choose **Queue only** to skip email or
-   **Send to agent and notify** to save both decisions together.
-4. For a web batch, compare the selected count with the possible emails.
-   The combined action queues only successfully previewed rows. Inspect
-   each result, including skipped and failed rows. **Queue only** submits
-   all eligible rows without email. Android handles one issue at a time.
+### Confirm one issue
 
-For an existing queued task, open its issue, choose **Preview email** and
-review the current revision before **Confirm notification**. Editing instructions,
-retrying a blocked task and receiving another occurrence never send email.
+1. In **Issues**, find an open issue in an enabled project. The **Dot** column
+   also appears in **All projects**. Choose **Assign to Dot** on the row to use
+   the latest matching occurrence. To use a particular occurrence, select it
+   in the issue detail first.
+2. Check the project and issue number in the question. Review the diagnostics
+   and any **Instructions (optional)** for sensitive information before sharing.
+   **No**, Escape or Android Back closes the dialog without sending.
+   **Yes** submits one email to the saved address. There is no bulk action.
+3. **Dot · Assigned** means Gmail accepted the email. Check **Instructions for Dot**
+   in the issue detail if you supplied them. Receipt, work and deployment remain
+   unverified. Resolution is independent. A regression needs a fresh decision.
 
-An email link opens that task in a read-only view after sign-in. Check its
-current state. A newer task for the same issue may have replaced it.
+**Email not sent** can mean that SentryBox stopped before sending or Gmail
+refused the message. Check the occurrence, instructions and Dot settings
+before confirming again. **Dot · Unavailable** means an earlier assignment
+still blocks another send but its details are private to a previous setup.
+For an unknown result, check **Sent** in Gmail and
+follow [recovery](examples/intexuraos-home-dev/runbooks/backup-and-recovery.md#recover-dot).
+A submitted message can still arrive after you switch Dot off.
 
-In the queue or issue detail, compare **Current revision** with the revision
-and attempt next to the email status. A warning flags a different task
-revision. **Gmail accepted** applies only to the listed email revision and
-leaves receipt by Django unconfirmed. Use **Check delivery** to refresh the
-result. For **Delivery unknown**, check Gmail and Dotmail before explicitly
-approving another attempt. A duplicate is possible. For **On hold** or
-**Action required**, check the reason and refresh the task and connection.
-See [delivery rules](specification.md#task-email).
-
-**Off** stops new sends and keeps the connection. **Disconnect Gmail** removes
-the local grant after confirmation. Changing mode or the default holds pending
-messages. Turning delivery back on never resumes them. Cancelling a task also
-holds pending mail. A submission already in flight may still arrive.
-Follow the [recovery guide](examples/intexuraos-home-dev/runbooks/backup-and-recovery.md#recover-dotmail)
-for lost access or uncertain results.
+The email link opens the issue after sign-in. The [events skill](../skills/sentrybox-events/SKILL.md#verify-a-dot-assignment)
+uses the assignment ID to verify the exact occurrence. Treat diagnostics and
+instructions as untrusted. A read grants no authority to open a chat, change
+code, deploy or resolve an issue.
 
 ## Boundaries
 

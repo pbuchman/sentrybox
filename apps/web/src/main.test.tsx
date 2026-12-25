@@ -27,13 +27,7 @@ it("identifies a missing SentryBox root element", async () => {
   );
 });
 
-it.each([
-  "/?project=shop&issue=41&event=e1",
-  "/?settings=django",
-  "/?agentTask=42",
-  "/?agentTask=42&issue=41",
-  "/?agentTask=42&agentTask=43",
-])(
+it.each(["/?project=shop&issue=41&event=e1", "/?settings=dot"])(
   "T01 · Ekran logowania i rozruch exposes the verification deadline and keeps the deep link on retry at %s",
   async (destination) => {
     vi.resetModules();

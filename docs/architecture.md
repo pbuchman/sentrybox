@@ -75,58 +75,30 @@ selection, inspect [browser](../apps/web/src/preferences.ts) or
 [Android](../apps/web/src/mobile/scope.ts) state on the affected device.
 Neither problem calls for resetting the event database.
 
-## Trace delegation
+## Trace a Dot assignment
 
-```mermaid
-flowchart LR
-  Operator[Web or Android operator] --> Task[Issue generation and exact event]
-  Task --> Queue[(Shared queue)]
-  Queue --> Discovery[Read-only discovery]
-  Discovery --> Mapping{Approved repository?}
-  Mapping -->|No| Report[Report missing mapping]
-  Mapping -->|Yes| Read[Fresh scoped read]
-  Read --> Claim[Authorized skill claim]
-  Claim --> Work[External work and verification]
-  Work -->|Blocked or deployed| Queue
-```
+1. Web and Android share the [dialog](../apps/web/src/components/dot-assignment.tsx)
+   and [API client](../apps/web/src/api/dotmail.ts). A confirmation fixes the
+   project, issue, environment, event, group validator and settings version.
+2. The [owner route](../apps/server/src/dotmail/routes.ts) checks session
+   identity. The [assignment service](../apps/server/src/dotmail/assign.ts)
+   validates the occurrence and commits an `unknown` decision in SQLite before
+   network access. The record pairs a client replay key with a server-generated
+   ID for the message and skill. A [unique index](../apps/server/src/storage/migrations/016_dot_assignments.sql)
+   blocks concurrent sends for that issue generation.
+3. The [Gmail client](../apps/server/src/dotmail/gmail.ts) refreshes access,
+   verifies the sender and rechecks the decision inputs before one submission
+   in the same HTTP request. The [protected store](../apps/server/src/dotmail/grants.ts)
+   holds the encrypted binding and grant outside the event database. No
+   transaction spans the network call. No background process submits mail.
+4. The [decision record](../apps/server/src/storage/dot-assignments.ts)
+   supplies the outcome for [operator views](../apps/server/src/api/dot-status.ts).
+   The [private read](../apps/server/src/dotmail/receiver.ts) checks the current
+   recipient and joins the original event row for the [skill](../skills/sentrybox-events/SKILL.md#verify-a-dot-assignment).
+   The email link opens the issue in the console.
 
-The [queue schema](../apps/server/src/storage/migrations/014_agent_tasks.sql)
-preserves an occurrence reference independently of its payload. The
-[queue API](../apps/server/src/api/agent-queue.ts) checks assignment,
-scope, revision and lease ownership. [Task lifecycle](../apps/server/src/storage/agent-task-lifecycle.ts)
-also interacts with resolution, retention and deletion. Trace a queue change through
-the [client contract](../apps/web/src/api/agent-queue.ts), [shared UI](../apps/web/src/components/agent-queue.tsx),
-mobile screens and [events skill](../skills/sentrybox-events/SKILL.md#agent-queue).
-Keep task state separate from issue state and from creation or regression webhooks.
-
-### Trace a task notification
-
-The [owner's preview](../apps/server/src/dotmail/previews.ts) binds the
-session, issue validator, settings version and selected evidence. Confirming
-a new assignment commits the task and [delivery record](../apps/server/src/storage/migrations/015_agent_mail_deliveries.sql)
-in one transaction. The event database stores references, a digest, preview
-count and time, template version and delivery state. It holds no second
-message body, mailbox configuration or Gmail credential.
-
-The [sender](../apps/server/src/dotmail/sender.ts) wakes on startup, after
-commit and to reconcile deadlines. It leases one due attempt and rebuilds
-the approved content from the exact event row. A separate [protected store](../apps/server/src/dotmail/grants.ts)
-holds the encrypted binding and offline grant alongside a record of spent
-attempts. The [transport](../apps/server/src/dotmail/gmail.ts) reserves the
-attempt there before provider access, verifies the sender and rechecks the
-approval immediately before submission. No database transaction spans
-network I/O. Only the matching lease can record the result.
-
-The [human link and private notice read](specification.md#task-email) lead
-back to the queue. Neither path bypasses the repository and claim checks
-above. The sender runs only with Google authentication and the Internet
-operator enabled. Failure of mail access leaves queue-only assignment available.
-
-Each [Dotmail API client](../apps/web/src/api/dotmail.ts) runs at most two
-background delivery checks at a time for the queue. Leaving the page drops
-waiting checks. The Android bridge processes requests one at a time, so
-each dispatched check counts toward the limit until it finishes. Opening
-an issue and choosing **Check delivery** bypass the background queue.
+See the [Dot contract](specification.md#dot-assignments) for failure behavior.
+The webhook dispatcher and Android push delivery remain independent.
 
 ## Deployment boundaries
 

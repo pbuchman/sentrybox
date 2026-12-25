@@ -49,7 +49,6 @@ declare module "fastify" {
   interface FastifyRequest {
     identity?: Human | Machine | { readonly kind: "local" } | null;
     mobileAuthenticated?: boolean;
-    operatorName?: string;
   }
 }
 
@@ -94,7 +93,6 @@ const SKILL_READS = new Set([
   "/api/projects",
   "/api/operator/issues",
   "/api/export",
-  "/api/issues/:id/events/by-id",
   "/api/issues/:id",
 ]);
 const WORKER_READS = new Set([
@@ -108,6 +106,7 @@ const WORKER_READS = new Set([
 const DEV_READS = new Set([
   ...SKILL_READS,
   ...WORKER_READS,
+  "/api/issues/:id/events/by-id",
   "/api/issues",
   "/api/issues/:id/events",
   "/api/events/:id",
@@ -151,11 +150,8 @@ function allowed(
       return (
         (read &&
           (SKILL_READS.has(route) ||
-            route === "/api/operator/agent-queue" ||
-            route === "/api/operator/dotmail/notices/:deliveryId")) ||
-        (request.method === "POST" &&
-          (route === "/api/issues/:id/resolve" ||
-            route === "/api/operator/agent-queue/:id/:action"))
+            route === "/api/operator/dotmail/assignments/:id")) ||
+        (request.method === "POST" && route === "/api/issues/:id/resolve")
       );
     case "worker":
       return false;
@@ -211,7 +207,6 @@ const NAVIGATION_PARAMS = new Set([
   "release",
   "level",
   "issue",
-  "agentTask",
   "event",
   "asOf",
 ]);
@@ -228,7 +223,7 @@ function loginDestination(value: string): string {
     .filter((field) => {
       const key = new URLSearchParams(field).keys().next().value;
       return (
-        field === "settings=django" ||
+        field === "settings=dot" ||
         (key !== undefined && NAVIGATION_PARAMS.has(key))
       );
     });
@@ -322,17 +317,6 @@ export function installAuth(app: FastifyInstance, auth: AuthRuntime): void {
       };
     });
   }
-  // Persist only the operator's display name, never a session or account identifier.
-  function setRequester(
-    request: FastifyRequest,
-    id: string,
-    type: "mobile" | "browser",
-  ) {
-    trackSession(request, id, type);
-    if (request.routeOptions.url !== "/api/issues/:id/agent") return;
-    const name = sessions.viewer(id, type)?.name?.trim();
-    if (name && !name.includes("@")) request.operatorName = name.slice(0, 100);
-  }
   app.addHook("onRequest", async (request, reply) => {
     const authorization = request.headers.authorization;
     const id = cookie(request, SESSION);
@@ -361,7 +345,7 @@ export function installAuth(app: FastifyInstance, auth: AuthRuntime): void {
         mobileSessions.set(request, nativeToken);
         request.identity = human;
         request.mobileAuthenticated = true;
-        setRequester(request, nativeToken, "mobile");
+        trackSession(request, nativeToken, "mobile");
         delete request.headers.authorization;
         return;
       }
@@ -453,7 +437,7 @@ export function installAuth(app: FastifyInstance, auth: AuthRuntime): void {
       return deny(reply, 403);
     request.identity = human;
     ids.set(request, id);
-    setRequester(request, id, "browser");
+    trackSession(request, id, "browser");
     delete request.headers.cookie;
     delete request.headers["x-csrf-token"];
     delete request.headers["x-session-view"];
@@ -515,7 +499,7 @@ export function installAuth(app: FastifyInstance, auth: AuthRuntime): void {
       }
       return reply
         .header("set-cookie", dotmailCookie(null))
-        .redirect("/?settings=django", 303);
+        .redirect("/?settings=dot", 303);
     }
     if (
       await mobile.complete(

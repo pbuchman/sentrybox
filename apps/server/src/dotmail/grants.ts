@@ -27,26 +27,29 @@ export const addresses = z.strictObject({
   recipient: z.email().max(254).endsWith("@dotmail.com"),
 });
 export const gmailId = z.string().regex(/^[A-Za-z0-9_-]{1,128}$/u);
-export const modes = z.enum(["off", "test", "active"]);
-const binding = addresses
+const identity = z.strictObject({
+  sender: addresses.shape.sender,
+  issuer: z.literal("https://accounts.google.com"),
+  sub: z.string().min(1).max(255),
+  ownerKey: z.string().regex(/^[A-Za-z0-9_-]{43}$/u),
+  bindingVersion: z.int().positive(),
+  grantId: z.uuid().nullable(),
+  grant: z.string().min(1).max(8192).nullable(),
+  reason: z
+    .enum([
+      "authorization_denied",
+      "grant_lost",
+      "api_disabled",
+      "access_denied",
+      "unavailable",
+    ])
+    .nullable(),
+});
+const legacyBinding = identity
   .extend({
-    issuer: z.literal("https://accounts.google.com"),
-    sub: z.string().min(1).max(255),
-    ownerKey: z.string().regex(/^[A-Za-z0-9_-]{43}$/u),
-    bindingVersion: z.int().positive(),
-    mode: modes,
+    recipient: addresses.shape.recipient,
+    mode: z.enum(["off", "test", "active"]),
     notifyByDefault: z.boolean(),
-    grantId: z.uuid().nullable(),
-    grant: z.string().min(1).max(8192).nullable(),
-    reason: z
-      .enum([
-        "authorization_denied",
-        "grant_lost",
-        "api_disabled",
-        "access_denied",
-        "unavailable",
-      ])
-      .nullable(),
     lastTest: z
       .strictObject({
         code: z.string().regex(/^SB-TEST-[A-Z0-9]{8}$/u),
@@ -60,13 +63,29 @@ const binding = addresses
   .refine((b) => (b.grant === null) === (b.grantId === null))
   .refine((b) => b.grant !== null || b.mode === "off");
 
-export type Binding = z.infer<typeof binding>;
-export type BindingRef = Pick<Binding, "ownerKey" | "bindingVersion">;
-export interface Attempt {
-  deliveryId: string;
-  attempt: number;
+const dotBinding = identity
+  .extend({
+    format: z.literal(2),
+    recipient: addresses.shape.recipient.nullable(),
+    recipientVersion: z.int().positive(),
+    enabled: z.boolean(),
+  })
+  .refine((b) => (b.grant === null) === (b.grantId === null))
+  .refine((b) => !b.enabled || (!!b.grant && !!b.recipient));
+const storedBinding = z.union([dotBinding, legacyBinding]);
+export type DotBinding = z.infer<typeof dotBinding>;
+type LegacyBinding = z.infer<typeof legacyBinding>;
+export type BindingRef = Pick<DotBinding, "ownerKey" | "bindingVersion">;
+export type DotRecipient = Pick<DotBinding, "ownerKey" | "recipientVersion">;
+export function activeRecipient(b: DotBinding | null): DotRecipient | null {
+  return b?.enabled && b.grant && b.recipient
+    ? { ownerKey: b.ownerKey, recipientVersion: b.recipientVersion }
+    : null;
 }
-export function matches(b: Binding | null, ref: BindingRef): b is Binding {
+export function matches<T extends BindingRef>(
+  b: T | null,
+  ref: BindingRef,
+): b is T {
   return (
     b !== null &&
     b.ownerKey === ref.ownerKey &&
@@ -107,11 +126,11 @@ function readKey(path: string) {
   }
 }
 
-function seal(b: Binding, key: Buffer, aad: Buffer) {
+function seal(b: DotBinding, key: Buffer, aad: Buffer) {
   const iv = randomBytes(12);
   const cipher = createCipheriv("aes-256-gcm", key, iv);
   cipher.setAAD(aad);
-  const data = cipher.update(JSON.stringify(binding.parse(b)), "utf8");
+  const data = cipher.update(JSON.stringify(dotBinding.parse(b)), "utf8");
   return Buffer.concat([iv, data, cipher.final(), cipher.getAuthTag()]);
 }
 
@@ -123,16 +142,15 @@ function unseal(data: Buffer, key: Buffer, aad: Buffer) {
     cipher.update(data.subarray(12, -16)),
     cipher.final(),
   ]);
-  return binding.parse(JSON.parse(clear.toString("utf8")));
+  return storedBinding.parse(JSON.parse(clear.toString("utf8")));
 }
 
 type Revocation = "grant_lost" | "access_denied" | "api_disabled";
-type GrantRef = Pick<Binding, "ownerKey" | "grantId">;
-function clearGrant(b: Binding, reason: Revocation) {
+type GrantRef = Pick<DotBinding, "ownerKey" | "grantId">;
+function clearGrant(b: DotBinding, reason: Revocation) {
   b.grant = null;
   b.grantId = null;
-  b.mode = "off";
-  b.notifyByDefault = false;
+  b.enabled = false;
   b.reason = reason;
   b.bindingVersion++;
 }
@@ -147,12 +165,11 @@ const grantKey = (ref: GrantRef) => ref.ownerKey + ":" + ref.grantId;
 // startup. Missing, broken or replaced files must never reuse cached access.
 function access<T>(
   config: GoogleConfig,
-  action: (
-    db: Database.Database,
-    current: Binding,
-    save: (next: Binding) => void,
-  ) => T,
-  { initial, readonly = false }: { initial?: Binding; readonly?: boolean } = {},
+  action: (current: DotBinding, save: (next: DotBinding) => void) => T,
+  {
+    initial,
+    readonly = false,
+  }: { initial?: DotBinding; readonly?: boolean } = {},
 ): T {
   const dir = dirname(config.sessionPath);
   const parent = lstatSync(dir);
@@ -200,30 +217,36 @@ function access<T>(
     db.pragma("trusted_schema = OFF");
     db.pragma("synchronous = FULL");
     db.pragma("secure_delete = ON");
-    const save = (value: Binding) => {
+    const save = (value: DotBinding) => {
       db.prepare("INSERT OR REPLACE INTO binding VALUES(1,?)").run(
         seal(value, key, aad),
       );
     };
     const transaction = db.transaction(() => {
       if (!hasDb && initial) {
-        db.exec(`CREATE TABLE binding(id INTEGER PRIMARY KEY CHECK(id=1), data BLOB NOT NULL) STRICT;
-          CREATE TABLE spent(version INTEGER NOT NULL,delivery TEXT NOT NULL,attempt INTEGER NOT NULL,
-            PRIMARY KEY(version,delivery,attempt)) WITHOUT ROWID, STRICT;`);
+        db.exec(
+          "CREATE TABLE binding(id INTEGER PRIMARY KEY CHECK(id=1), data BLOB NOT NULL) STRICT;",
+        );
         save(initial);
       }
       const data = db
         .prepare<[], { data: Buffer }>("SELECT data FROM binding WHERE id=1")
         .get()?.data;
       if (!data) throw new Error("Missing binding");
-      const current = unseal(data, key, aad);
+      const decoded = unseal(data, key, aad);
+      const current = "format" in decoded ? decoded : migrate(decoded);
+      if (!("format" in decoded)) {
+        if (readonly) throw new Error("Grant migration required");
+        db.exec("DROP TABLE IF EXISTS spent");
+        save(current);
+      }
       const reason = pending.get(path)?.get(grantKey(current));
       if (reason) {
         if (readonly) throw new Error("Pending grant revocation");
         clearGrant(current, reason);
         save(current);
       }
-      return action(db, current, save);
+      return action(current, save);
     });
     if (readonly) return transaction();
     const result = transaction.immediate();
@@ -238,27 +261,31 @@ function access<T>(
 export function provision(
   config: GoogleConfig,
   owner: Human,
-  input: z.infer<typeof addresses>,
+  input: { sender: string; recipient?: string | undefined },
 ) {
-  const initial: Binding = {
-    ...input,
-    issuer: "https://accounts.google.com",
+  const common = {
+    sender: input.sender,
+    issuer: "https://accounts.google.com" as const,
     sub: owner.sub,
     ownerKey: randomBytes(32).toString("base64url"),
     bindingVersion: randomInt(1, 2 ** 47),
-    mode: "off",
-    notifyByDefault: false,
     grantId: null,
     grant: null,
     reason: null,
-    lastTest: null,
+  };
+  const initial: DotBinding = {
+    ...common,
+    format: 2,
+    recipient: input.recipient ?? null,
+    recipientVersion: 1,
+    enabled: false,
   };
   access(
     config,
-    (_db, b) => {
+    (b) => {
       if (
         b.sender !== input.sender ||
-        b.recipient !== input.recipient ||
+        (input.recipient !== undefined && b.recipient !== input.recipient) ||
         b.sub !== owner.sub ||
         b.issuer !== owner.issuer
       )
@@ -270,89 +297,112 @@ export function provision(
   );
 }
 
-export function createGrantStore(config: GoogleConfig) {
+function invalidate(
+  config: GoogleConfig,
+  ref: GrantRef,
+  reason: Revocation,
+): "invalidated" | "replaced" | "unavailable" {
+  // A settings change advances bindingVersion but keeps this exact grant.
+  // A later authorization has its own identity even if Google reuses a token.
+  try {
+    return access(config, (b, save) => {
+      if (
+        !ref.grantId ||
+        b.ownerKey !== ref.ownerKey ||
+        b.grantId !== ref.grantId
+      )
+        return "replaced";
+      clearGrant(b, reason);
+      save(b);
+      return "invalidated";
+    });
+  } catch {
+    const path = join(dirname(config.sessionPath), "dotmail.sqlite");
+    const failures = pending.get(path) ?? new Map<string, Revocation>();
+    failures.set(grantKey(ref), reason);
+    pending.set(path, failures);
+    return "unavailable";
+  }
+}
+
+// Retain the authenticated envelope and persist the new format before use.
+function migrate(b: LegacyBinding): DotBinding {
   return {
-    noticeBinding(): BindingRef | null {
+    sender: b.sender,
+    issuer: b.issuer,
+    sub: b.sub,
+    ownerKey: b.ownerKey,
+    bindingVersion: b.bindingVersion + 1,
+    grant: b.grant,
+    grantId: b.grantId,
+    reason: b.reason,
+    format: 2,
+    recipient: b.recipient,
+    recipientVersion: 1,
+    enabled: false,
+  };
+}
+
+export function createDotStore(config: GoogleConfig) {
+  function update(
+    ref: BindingRef,
+    mutate: (b: DotBinding) => boolean,
+  ): DotBinding | null {
+    try {
+      return access(config, (b, save) => {
+        if (!matches(b, ref) || !mutate(b)) return null;
+        b.bindingVersion++;
+        save(b);
+        return b;
+      });
+    } catch {
+      return null;
+    }
+  }
+
+  return {
+    current(): DotBinding | null {
       try {
-        return access(
-          config,
-          (_db, { mode, grant, ownerKey, bindingVersion }) =>
-            mode === "active" && grant ? { ownerKey, bindingVersion } : null,
-          { readonly: true },
-        );
+        return access(config, (b) => b);
       } catch {
         return null;
       }
     },
-    current(): Binding | null {
+    activeRecipient(): DotRecipient | null {
       try {
-        return access(config, (_db, b) => b);
+        return access(config, (b) => activeRecipient(b), { readonly: true });
       } catch {
         return null;
       }
     },
-    change(ref: BindingRef, mutate: (b: Binding) => void): Binding | null {
-      try {
-        return access(config, (_db, b, save) => {
-          if (!matches(b, ref)) return null;
-          const previous = b.grant;
-          mutate(b);
-          if (b.grant !== previous)
-            b.grantId = b.grant === null ? null : randomUUID();
-          save(b);
-          return b;
-        });
-      } catch {
-        return null;
-      }
+    setConsent(ref: BindingRef, token: string | null) {
+      return update(ref, (b) => {
+        if (b.grant) return false;
+        b.grant = token;
+        b.grantId = token ? randomUUID() : null;
+        b.enabled = false;
+        b.reason = token ? null : "authorization_denied";
+        return true;
+      });
     },
-    invalidate(
-      ref: GrantRef,
-      reason: Revocation,
-    ): "invalidated" | "replaced" | "unavailable" {
-      // A settings change advances bindingVersion but keeps this exact grant.
-      // A later authorization has its own identity even if Google reuses a token.
-      try {
-        return access(config, (_db, b, save) => {
-          if (
-            !ref.grantId ||
-            b.ownerKey !== ref.ownerKey ||
-            b.grantId !== ref.grantId
-          )
-            return "replaced";
-          clearGrant(b, reason);
-          save(b);
-          return "invalidated";
-        });
-      } catch {
-        const path = join(dirname(config.sessionPath), "dotmail.sqlite");
-        const failures = pending.get(path) ?? new Map<string, Revocation>();
-        failures.set(grantKey(ref), reason);
-        pending.set(path, failures);
-        return "unavailable";
-      }
+    disconnect(ref: BindingRef) {
+      return update(ref, (b) => {
+        b.enabled = false;
+        b.grant = null;
+        b.grantId = null;
+        b.reason = null;
+        return true;
+      });
     },
-    spend(ref: BindingRef, attempt: Attempt): "ok" | "changed" | "spent" {
-      try {
-        return access(config, (db, b) => {
-          if (
-            !matches(b, ref) ||
-            b.mode !== "active" ||
-            !b.grant ||
-            !z.uuid().safeParse(attempt.deliveryId).success ||
-            !z.int().positive().safeParse(attempt.attempt).success
-          )
-            return "changed";
-          return db
-            .prepare("INSERT OR IGNORE INTO spent VALUES(?,?,?)")
-            .run(b.bindingVersion, attempt.deliveryId, attempt.attempt)
-            .changes === 1
-            ? "ok"
-            : "spent";
-        });
-      } catch {
-        return "changed";
-      }
+    savePreferences(ref: BindingRef, recipient: string, enabled: boolean) {
+      return update(ref, (b) => {
+        if (!b.grant) return false;
+        if (b.recipient !== recipient) b.recipientVersion++;
+        b.recipient = recipient;
+        b.enabled = enabled;
+        return true;
+      });
     },
+    invalidate: invalidate.bind(null, config),
   };
 }

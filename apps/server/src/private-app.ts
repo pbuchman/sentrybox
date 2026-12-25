@@ -4,7 +4,6 @@ import { randomUUID } from "node:crypto";
 import Fastify, { LogController, type FastifyInstance } from "fastify";
 import type { SecretStore } from "./secrets.js";
 import type { ErrorHubDatabase } from "./storage/database.js";
-import { registerAgentQueueRoutes } from "./api/agent-queue.js";
 import { registerEventRoutes } from "./api/events.js";
 import { registerExportRoutes } from "./api/exports.js";
 import { registerFacetRoutes } from "./api/facets.js";
@@ -180,9 +179,8 @@ export function createPrivateApp(options: PrivateAppOptions): FastifyInstance {
     );
   const dotmail = options.auth.mode === "google" ? options.dotmail : undefined;
   registerDotmailRoutes(app, dotmail);
-  registerOperatorRoutes(app, options.database, now);
-  registerAgentQueueRoutes(app, options.database, now, dotmail);
-  registerIssueRoutes(app, { database: options.database, now });
+  registerOperatorRoutes(app, options.database, now, dotmail);
+  registerIssueRoutes(app, { database: options.database, now }, dotmail);
   registerEventRoutes(app, options.database, options.grafanaExploreUrl ?? null);
   registerFacetRoutes(app, options.database);
   registerProjectRoutes(app, {

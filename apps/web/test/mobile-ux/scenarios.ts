@@ -59,6 +59,8 @@ export const scenarioIds: readonly string[] = [
   "S6-service",
   "S6-staging",
   "S6-newer",
+  "S7-first",
+  "S7",
 ];
 const minute = 60000,
   day = 1440 * minute;
@@ -84,7 +86,12 @@ export function seedScenario(id: string) {
     : id.startsWith("S3")
       ? ["A", "B"]
       : ["A"];
-  writeScope(key, rememberScope(initialDeviceScope(), selection(slugs)!));
+  writeScope(
+    key,
+    id.startsWith("S7")
+      ? initialDeviceScope()
+      : rememberScope(initialDeviceScope(), selection(slugs)!),
+  );
   saveAndroidArchive(
     key,
     id === "S3-hidden"
@@ -611,19 +618,44 @@ export function createScenario(id: string, now: number): OperatorContext {
       };
     },
   };
-  // Mobile UX scenarios use their own groups, separate from the demo API's queue.
-  delete api.agentQueue;
-  delete api.changeAgentTask;
+  // Mobile UX scenarios use their own groups, separate from the demo API.
+  delete api.dotmail;
+  // S7 shares the web demo's projects, validators, exact events and in-memory
+  // assignments. Consent is simulated here. Nothing opens the real console.
+  const dot = id.startsWith("S7") ? createFixtureApi() : null;
+  if (dot) {
+    const mail = dot.dotmail!;
+    const status = mail.status;
+    const ready =
+      id === "S7"
+        ? mail
+            .connect(1)
+            .then(() =>
+              mail.update(2, { recipient: "qa@dotmail.com", enabled: true }),
+            )
+        : null;
+    mail.status = async (signal) => {
+      await ready;
+      return status(signal);
+    };
+  }
   const key = libraryKey(accountKey);
   return {
-    api,
+    api: dot ?? api,
+    ...(dot && {
+      async openDotmailSettings() {
+        const mail = dot.dotmail!;
+        const state = await mail.status(new AbortController().signal);
+        await mail.connect(state!.bindingVersion);
+      },
+    }),
     native: nativePort(),
     online: true,
     lastReadAt: now,
     signOut: async () => unsupported(),
     profile: {
       accountKey,
-      email: "qa@example.invalid",
+      email: dot ? "alex@example.com" : "qa@example.invalid",
       expiresAt: iso(t + day),
     },
     request: async (url, options) => {

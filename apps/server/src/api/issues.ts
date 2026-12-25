@@ -1,6 +1,7 @@
 import type { FastifyInstance } from "fastify";
 import type { ErrorHubDatabase } from "../storage/database.js";
-import { readAgentTask } from "./agent-queue.js";
+import { readDotDetail } from "./dot-status.js";
+import type { Dotmail } from "../dotmail/routes.js";
 import { issueValidator, withIssueMatch } from "./issue-validator.js";
 import { IssueRepository } from "../storage/issue-repository.js";
 import {
@@ -25,6 +26,7 @@ interface IssueParams {
 export function registerIssueRoutes(
   app: FastifyInstance,
   options: { readonly database: ErrorHubDatabase; readonly now: () => Date },
+  dotmail?: Dotmail,
 ): void {
   app.get("/api/issues", async (request) => {
     const filters = parseFilters(request.query);
@@ -47,15 +49,8 @@ export function registerIssueRoutes(
       const issue = getIssueDetail(database, id);
       const groupValidator = issueValidator(database, id);
       if (groupValidator === null) throw notFound("Issue not found");
-      if (request.identity?.kind === "machine")
-        return { issue, groupValidator };
-      const agentTask = readAgentTask(
-        database,
-        id,
-        issue.generation,
-        options.now(),
-      );
-      return { issue, groupValidator, agentTask };
+      const dot = readDotDetail(database, id, dotmail?.recipient(request));
+      return { issue, groupValidator, ...(dot ? { dot } : {}) };
     })();
   });
 

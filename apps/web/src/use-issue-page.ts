@@ -1,3 +1,4 @@
+import { useDotmail } from "./components/dotmail-context.js";
 import { useCallback, useLayoutEffect, useRef, useState } from "react";
 import { ApiRequestError, type OperatorApi } from "./api/client.js";
 import type { IssuePage } from "./api/operator-contract.js";
@@ -49,6 +50,7 @@ async function classifyEmpty(
     : "filtered";
 }
 
+type PagePosition = Pick<ReturnPoint, "asOf" | "depth">;
 type Operation = "initial" | "more" | "refresh";
 type Failure = Operation | "restart";
 export type Queue = ReturnType<typeof useIssuePage>;
@@ -60,11 +62,13 @@ export function useIssuePage(
   onRefresh: () => void,
 ) {
   const key = applied.toString();
+  const recheck = useDotmail()?.recheck;
   const { beginArchiveRead } = usePreferences();
   const [page, setPage] = useState<Snapshot | null>(null);
   const [busy, setBusy] = useState<Operation | null>(null);
   const [failure, setFailure] = useState<Failure | null>(null);
   const current = useRef<Snapshot | null>(null);
+  const entered = useRef(false);
   const request = useRef<AbortController | null>(null);
 
   const cancel = useCallback(() => {
@@ -80,7 +84,7 @@ export function useIssuePage(
   const load = useCallback(
     async (
       operation: Operation,
-      point?: ReturnPoint,
+      point?: PagePosition,
       poll?: { page: IssuePage; observe: ObserveArchive },
     ): Promise<Snapshot | null> => {
       const previous = current.current;
@@ -154,6 +158,9 @@ export function useIssuePage(
           !rows.size && !cursor
             ? await classifyEmpty(api, params, header, signal)
             : null;
+        // Screen entry and grant-triggered pinned rereads already checked
+        // access. Other refreshes, filter changes and appends must check it.
+        if (entered.current && !poll && !point) await recheck?.(signal);
         if (signal.aborted) return null;
         const snapshot = {
           ...header,
@@ -166,6 +173,7 @@ export function useIssuePage(
           empty,
           depth: rows.size,
         };
+        entered.current = true;
         publish(snapshot);
         if (poll) onRefresh();
         return snapshot;
@@ -184,7 +192,7 @@ export function useIssuePage(
         }
       }
     },
-    [api, key, publish, beginArchiveRead, onRefresh],
+    [api, key, publish, beginArchiveRead, onRefresh, recheck],
   );
   useLayoutEffect(() => {
     publish(null);
@@ -257,7 +265,10 @@ export function useIssuePage(
     [api, beginArchiveRead, key, load, onRefresh, publish],
   );
 
-  const refresh = useCallback(() => load("refresh"), [load]);
+  const refresh = useCallback(
+    (position?: PagePosition) => load("refresh", position),
+    [load],
+  );
   const loadMore = useCallback(() => load("more"), [load]);
   const restart = useCallback(async () => {
     const snapshot = await load("initial");

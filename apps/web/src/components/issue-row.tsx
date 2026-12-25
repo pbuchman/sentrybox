@@ -4,7 +4,7 @@ import { consoleQuery } from "../issue-query.js";
 import { Icon } from "./icons.js";
 import { TimeValue } from "./time-value.js";
 import { Activity } from "./activity.js";
-import { AgentBadge } from "./agent-queue.js";
+import type { ReactNode } from "react";
 
 export interface PreviewTarget {
   readonly row: OperatorRow;
@@ -23,7 +23,7 @@ interface IssueRowProps {
     | undefined;
   readonly variant: "table" | "card";
   readonly onNavigate: (path: string) => void;
-  readonly onSend: (() => void) | undefined;
+  readonly dot: ReactNode;
   readonly onPreview: (target: PreviewTarget) => void;
   readonly onLeave: () => void;
   readonly archived: boolean;
@@ -52,7 +52,7 @@ export function IssueRow({
   variant,
   selection,
   onNavigate,
-  onSend,
+  dot,
   onPreview,
   onLeave,
   archived,
@@ -260,36 +260,12 @@ export function IssueRow({
       <span role={cell} className="queue-date">
         <TimeValue value={time} serverTime={serverTime} />
       </span>
+      {dot && (
+        <div className="queue-dot" role={cell}>
+          {dot}
+        </div>
+      )}
       <span className="queue-actions" role={cell}>
-        {onSend || issue.agentStatus ? (
-          <span className="row-agent">
-            {onSend ? (
-              <button
-                type="button"
-                className="row-send-agent"
-                aria-label={"Send to agent " + name}
-                aria-description={
-                  issue.source.environment + " · " + issue.matchingEventId
-                }
-                title={
-                  "Send the matching occurrence to the agent queue · " +
-                  issue.source.environment
-                }
-                disabled={selection?.disabled}
-                onKeyDown={(e) => {
-                  if (e.repeat) e.preventDefault();
-                }}
-                onClick={(e) => {
-                  if (e.detail < 2) onSend();
-                }}
-              >
-                Send to agent
-              </button>
-            ) : (
-              <AgentBadge status={issue.agentStatus ?? null} />
-            )}
-          </span>
-        ) : null}
         <button
           type="button"
           title="Copy ID"

@@ -145,25 +145,24 @@ test("each area needs relevant docs or a scoped explanation", () => {
   );
 });
 
-test("path mapping accounts for shared clients, server queue and unclassified tooling", () => {
+test("path mapping accounts for shared clients, Dot assignments and unclassified tooling", () => {
   for (const [path, areas] of [
     ["AGENTS.md", ["agents"]],
     ["packages/protocol/src/main.ts", ["protocol"]],
     ["apps/web/src/mobile/shell.tsx", ["android"]],
-    ["apps/web/src/components/agent-queue.tsx", ["web", "queue"]],
-    ["apps/server/src/api/agent-queue.ts", ["server", "queue"]],
-    ["apps/server/src/storage/agent-task-lifecycle.ts", ["server", "queue"]],
+    ["apps/server/src/dotmail/assign.ts", ["server", "dot"]],
+    ["apps/server/src/api/dot-status.ts", ["server", "dot"]],
+    ["apps/server/src/storage/dot-assignments.ts", ["server", "dot"]],
     [
-      "apps/server/src/storage/migrations/014_agent_tasks.sql",
-      ["server", "queue"],
+      "apps/server/src/storage/migrations/016_dot_assignments.sql",
+      ["server", "dot"],
     ],
     ["apps/server/src/push/queue.ts", ["server"]],
-    ["apps/web/src/routes/agent-flow.test.tsx", ["web", "queue"]],
-    [
-      "apps/mobile/android/app/src/test/AgentRoutesTest.kt",
-      ["android", "queue"],
-    ],
-    ["skills/sentrybox-events/scripts/events.py", ["queue"]],
+    ["apps/web/src/components/dot-assignment.tsx", ["web", "dot"]],
+    ["apps/web/src/routes/dot-flow.test.tsx", ["web", "dot"]],
+    ["apps/web/src/mobile/dot.tsx", ["android", "dot"]],
+    ["apps/mobile/android/app/src/test/DotRoutesTest.kt", ["android", "dot"]],
+    ["skills/sentrybox-events/scripts/events.py", ["dot"]],
     ["docs/examples/standalone/send-error.py", ["operations"]],
     ["deploy/standalone/config.ts", ["operations"]],
     ["scripts/admin/example.mjs", ["operations"]],

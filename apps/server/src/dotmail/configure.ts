@@ -8,11 +8,16 @@ export function configureDotmail(
   raw: string,
   now: number,
 ) {
-  // Neither address can contain a literal colon. Reject duplicate JSON keys
-  // before JSON.parse could silently pick the last name.
-  if (raw.split(":").length !== 3) throw new Error("Expected two addresses");
-  const pair = addresses.safeParse(JSON.parse(raw));
-  if (!pair.success || !pair.data.sender.endsWith("@" + config.domain))
+  // Neither address can contain a literal colon. Count keys in the raw
+  // input to detect duplicates silently collapsed by JSON.parse.
+  const pair = addresses
+    .partial({ recipient: true })
+    .safeParse(JSON.parse(raw));
+  if (
+    !pair.success ||
+    raw.split(":").length !== Object.keys(pair.data).length + 1 ||
+    !pair.data.sender.endsWith("@" + config.domain)
+  )
     throw new Error("Invalid mailboxes");
   const owner = activeGoogleOwner(config.sessionPath, pair.data.sender, now);
   provision(config, owner, pair.data);

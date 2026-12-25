@@ -1,53 +1,35 @@
-import { useState } from "react";
-import { setupUrl, type Connection, type Mode } from "../api/dotmail.js";
+import {
+  useEffectEvent,
+  useId,
+  useLayoutEffect,
+  useRef,
+  useState,
+} from "react";
+import { setupUrl, validRecipient, type Connection } from "../api/dotmail.js";
 import { useDotmail } from "./dotmail-context.js";
 import "./dotmail.css";
 
-const modes: Record<Mode, string> = {
-  off: "Off",
-  test: "Test only",
-  active: "Real issues",
-};
-const testStatus = {
-  unknown: "Delivery unknown",
-  accepted: "Gmail accepted",
-  limited: "Rate limited",
-  rejected: "Test rejected",
-};
-const reasons: Record<string, string> = {
-  authorization_denied:
-    "Authorization was not completed. Use the approved account and grant send access.",
-  grant_lost: "Gmail access expired. Connect Gmail again.",
-  api_disabled: "The Gmail API is disabled. Check the Google project.",
-  access_denied:
-    "Google denied send access. Check the account and permissions.",
-  unavailable: "Gmail is unavailable. Check the connection.",
-};
 export function DotmailSettings({ native = false }: { native?: boolean }) {
   const state = useDotmail();
+  const enter = useEffectEvent(() => state?.refresh());
+  useLayoutEffect(() => enter(), []);
   if (!state) return null;
-  const { owner, problem, busy, refresh } = state;
+  const { owner, problem, busy } = state;
   return (
-    <section className="dotmail" aria-label="Django notifications">
+    <section className="dotmail" aria-label="Dot integration" aria-busy={busy}>
       {problem && <div role="alert">{problem}</div>}
-      {busy && <div role="status">Checking Gmail connection…</div>}
-      {!problem && !busy && !owner && <p>Unavailable for this account.</p>}
-      {owner && !problem && (
+      {!owner &&
+        (busy ? (
+          <div role="status">Checking Gmail connection…</div>
+        ) : (
+          !problem && <p>Unavailable for this account.</p>
+        ))}
+      {owner && (
         <Settings
           key={owner.connection.bindingVersion}
           connection={owner.connection}
           native={native}
         />
-      )}
-      {(owner || problem) && (
-        <button
-          type="button"
-          className="button sb-quiet"
-          onClick={refresh}
-          disabled={busy}
-        >
-          Refresh connection
-        </button>
       )}
     </section>
   );
@@ -59,194 +41,219 @@ function Settings({
   connection: Connection;
   native: boolean;
 }) {
-  const { change, busy } = useDotmail()!;
-  const [mode, setMode] = useState(c.mode);
-  const [byDefault, setDefault] = useState(c.notifyByDefault);
-  const [disconnect, setDisconnect] = useState(false);
-  const changed = mode !== c.mode || byDefault !== c.notifyByDefault;
-  const test = c.lastTest;
-  const [checkedCode, setCheckedCode] = useState<string | null>(null);
-  const uncertain = test?.status === "unknown";
+  const { change, busy, owner } = useDotmail()!;
+  const [editing, setEditing] = useState(false);
+  const [address, setAddress] = useState(c.recipient ?? "");
+  const [invalid, setInvalid] = useState(false);
+  const field = useRef<HTMLInputElement>(null);
+  const edit = useRef<HTMLButtonElement>(null);
+  const id = useId();
+  const first = !c.recipient;
+  const connected = c.connected;
+  const allowed = connected && !!c.recipient;
+  const enabled = allowed && c.enabled;
+  useLayoutEffect(() => {
+    if (editing || (connected && first)) field.current?.focus();
+    if (editing) field.current?.select();
+    if (!native || !editing) return;
+    const input = field.current;
+    const reveal = () => {
+      if (input === document.activeElement)
+        input?.scrollIntoView?.({ block: "nearest" });
+    };
+    reveal();
+    window.visualViewport?.addEventListener("resize", reveal);
+    return () => window.visualViewport?.removeEventListener("resize", reveal);
+  }, [editing, first, connected, native]);
   return (
     <>
-      <div>
-        <strong>
-          {c.connected ? "Connected · " + modes[c.mode] : "Gmail disconnected"}
-        </strong>
-        <p>
-          From <bdi>{c.sender}</bdi>
-          <br />
-          To <bdi>{c.recipient}</bdi>
-        </p>
+      <div className="dot-connection">
+        <h3 aria-live="polite">
+          <svg
+            width="18"
+            height="18"
+            viewBox="0 0 20 20"
+            fill="none"
+            aria-hidden="true"
+          >
+            <circle
+              cx="10"
+              cy="10"
+              r="9"
+              fill={connected ? "var(--resolved, #167551)" : "currentColor"}
+            />
+            <path
+              d={connected ? "m5.9 10 2.8 2.8 5.6-5.6" : "M6 10h8"}
+              stroke="#fff"
+              strokeWidth="1.9"
+              strokeLinecap="round"
+              strokeLinejoin="round"
+            />
+          </svg>
+          {connected ? "Gmail connected" : "Gmail disconnected"}
+        </h3>
+        {!connected && !native && !owner?.api.canConnect ? (
+          <a
+            className="button button-primary"
+            href={setupUrl}
+            rel="noreferrer"
+            target="_blank"
+          >
+            Connect Gmail
+          </a>
+        ) : (
+          <button
+            type="button"
+            className={connected ? "button" : "button button-primary"}
+            disabled={busy}
+            onClick={() => change(connected ? "disconnect" : "connect")}
+          >
+            {connected ? "Disconnect" : "Connect Gmail"}
+          </button>
+        )}
       </div>
-      {c.reason && (
-        <div role="alert">{reasons[c.reason] ?? "Check Gmail access."}</div>
-      )}
-      {!c.connected ? (
-        <>
-          <p>
-            Allow SentryBox to send email through Gmail. It cannot read your
-            inbox. After connecting, only tests are enabled.
-          </p>
-          {!c.canConnect && (
-            <p>Continue in the public console with the same account.</p>
-          )}
-          {native || c.canConnect ? (
-            <button
-              type="button"
-              className="button button-primary"
-              disabled={busy}
-              onClick={() => change("connect")}
-            >
-              Connect Gmail
-            </button>
-          ) : (
-            <a
-              className="button button-primary"
-              href={setupUrl}
-              rel="noreferrer"
-            >
-              Connect Gmail
-            </a>
-          )}
-        </>
-      ) : null}
-      {test && (
-        <div role="status">
-          <strong>{testStatus[test.status]}</strong>
-          <p>
-            Last test ·{" "}
-            <time dateTime={test.at}>{new Date(test.at).toLocaleString()}</time>
-            <br />
-            Compare <code>{test.code}</code> with Django’s message.
-            {test.status === "accepted" && " Receipt by Django is unconfirmed."}
-            {test.status === "unknown" &&
-              " Check Gmail and Dotmail before sending another test."}
-          </p>
-        </div>
-      )}
-      {c.connected && (
-        <>
-          {c.mode !== "off" && (
-            <div>
-              <p>
-                Send one fictional email marked [TEST]. It creates no agent task
-                and authorizes no work.
-              </p>
-              {uncertain && (
-                <label>
-                  <input
-                    type="checkbox"
-                    checked={checkedCode === test.code}
-                    disabled={busy || disconnect}
-                    onChange={(event) =>
-                      setCheckedCode(
-                        event.currentTarget.checked ? test.code : null,
-                      )
-                    }
-                  />
-                  I checked Gmail and Dotmail. The previous test may have
-                  arrived.
-                </label>
-              )}
+      {first ? (
+        <p>
+          {connected ? "From " : "Use "}
+          <strong>
+            <bdi>{c.sender}</bdi>
+          </strong>
+          {!connected && " to email Dot when you assign an issue."}
+        </p>
+      ) : (
+        <dl>
+          <dt>From</dt>
+          <dd>
+            <bdi>{c.sender}</bdi>
+          </dd>
+          <dt>Dot email</dt>
+          <dd>
+            <bdi>{c.recipient}</bdi>
+            {!editing && connected && (
               <button
+                className="dot-change"
                 type="button"
+                ref={edit}
+                disabled={busy}
+                onClick={() => setEditing(true)}
+              >
+                Change
+              </button>
+            )}
+          </dd>
+          <dt>Last email sent</dt>
+          <dd>
+            {c.lastSentAt ? (
+              <time dateTime={c.lastSentAt}>
+                {new Date(c.lastSentAt).toLocaleString("en-GB", {
+                  day: "numeric",
+                  month: "short",
+                  year: "numeric",
+                  hour: "2-digit",
+                  minute: "2-digit",
+                })}
+              </time>
+            ) : (
+              "Not yet"
+            )}
+          </dd>
+        </dl>
+      )}
+      {(first || editing) && (
+        <form
+          noValidate
+          onSubmit={(event) => {
+            event.preventDefault();
+            if (busy || !connected) return;
+            const recipient = address
+              .trim()
+              .replace(/@dotmail\.com$/iu, "@dotmail.com");
+            if (!validRecipient(recipient)) {
+              setInvalid(true);
+              field.current?.focus();
+              return;
+            }
+            change({ recipient, enabled: first || enabled });
+          }}
+        >
+          <label htmlFor={id}>Dot email address</label>
+          <input
+            id={id}
+            ref={field}
+            type="email"
+            placeholder="name@dotmail.com"
+            autoComplete="off"
+            autoCapitalize="off"
+            spellCheck={false}
+            required
+            maxLength={254}
+            aria-invalid={invalid}
+            aria-describedby={invalid ? id + "-error" : undefined}
+            value={address}
+            disabled={busy}
+            onChange={(event) => {
+              setAddress(event.currentTarget.value);
+              setInvalid(false);
+            }}
+          />
+          {invalid && (
+            <div role="alert" id={id + "-error"}>
+              Enter your Dot email ending in @dotmail.com.
+            </div>
+          )}
+          <div className="dot-choices">
+            {editing && (
+              <button
                 className="button"
-                disabled={
-                  busy || disconnect || (uncertain && checkedCode !== test.code)
-                }
-                onClick={(e) => {
-                  if (e.detail < 2) {
-                    setCheckedCode(null);
-                    change("test");
-                  }
+                type="button"
+                disabled={busy}
+                onClick={() => {
+                  setEditing(false);
+                  setAddress(c.recipient ?? "");
+                  setInvalid(false);
+                  requestAnimationFrame(() => edit.current?.focus());
                 }}
               >
-                Send test
+                Cancel
               </button>
-            </div>
-          )}
-          <fieldset disabled={busy || disconnect}>
-            <legend>Notifications</legend>
-            {(Object.keys(modes) as Mode[]).map((choice) => (
-              <label key={choice}>
-                <input
-                  type="radio"
-                  name="dotmail-mode"
-                  checked={mode === choice}
-                  onChange={() => {
-                    setMode(choice);
-                    if (choice !== "active") setDefault(false);
-                  }}
-                />
-                {modes[choice]}
-              </label>
-            ))}
-            {mode === "active" && (
-              <label>
-                <input
-                  type="checkbox"
-                  checked={byDefault}
-                  onChange={(event) => setDefault(event.currentTarget.checked)}
-                />
-                Notify Django by default
-              </label>
             )}
-          </fieldset>
-          <p>
-            Real issues require a preview and confirmation. Changing either
-            setting holds pending emails and invalidates earlier approvals.
-            Turning notifications back on sends nothing.
-          </p>
-          <div className="agent-row">
             <button
-              type="button"
+              type="submit"
               className="button button-primary"
-              disabled={busy || !changed || disconnect}
-              onClick={() => change({ mode, notifyByDefault: byDefault })}
+              disabled={busy || !connected}
             >
-              Save settings
+              {first ? "Save and enable Dot" : "Save address"}
             </button>
-            {!disconnect && (
-              <button
-                type="button"
-                className="button sb-quiet"
-                disabled={busy}
-                onClick={() => setDisconnect(true)}
-              >
-                Disconnect Gmail
-              </button>
-            )}
           </div>
-          {disconnect && (
-            <div>
-              <p>
-                Disconnecting deletes SentryBox’s local grant and holds pending
-                emails. Google permissions and your sign-in stay in place.
-              </p>
-              <div className="agent-row">
-                <button
-                  type="button"
-                  className="button"
-                  disabled={busy}
-                  onClick={() => setDisconnect(false)}
-                >
-                  Cancel
-                </button>
-                <button
-                  type="button"
-                  className="button button-danger"
-                  disabled={busy}
-                  onClick={(e) => {
-                    if (e.detail < 2) change("disconnect");
-                  }}
-                >
-                  Confirm disconnect
-                </button>
-              </div>
-            </div>
-          )}
-        </>
+        </form>
+      )}
+      {!first && (
+        <button
+          type="button"
+          className="dot-toggle"
+          role="switch"
+          aria-checked={enabled}
+          aria-labelledby={id + "-label"}
+          aria-describedby={id + "-hint"}
+          disabled={busy || !allowed || editing}
+          onClick={() => {
+            if (c.recipient)
+              change({ recipient: c.recipient, enabled: !enabled });
+          }}
+        >
+          <span>
+            <strong id={id + "-label"}>Let me assign issues to Dot</strong>
+            <span id={id + "-hint"}>
+              {!connected
+                ? "Connect Gmail to assign issues to Dot."
+                : "Email Dot when I confirm an assignment."}
+            </span>
+          </span>
+          <span aria-hidden="true">
+            {enabled ? "On" : "Off"}
+            <span className="dot-track" />
+          </span>
+        </button>
       )}
     </>
   );

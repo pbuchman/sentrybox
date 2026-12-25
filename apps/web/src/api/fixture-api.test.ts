@@ -259,3 +259,53 @@ it("models one pending redrive on the original fixture entry per session", async
     (await createFixtureApi().getIssue(42)).deliveries[0]?.redrives,
   ).toHaveLength(0);
 });
+
+it("keeps instructions in the original address detail and prevents a second submission", async () => {
+  const api = createFixtureApi();
+  const signal = new AbortController().signal;
+  const dot = api.dotmail;
+  expect(dot).toBeDefined();
+  const initial = await dot!.status(signal);
+  await dot!.connect(initial!.bindingVersion);
+  const connected = await dot!.status(signal);
+  const saved = await dot!.update(connected!.bindingVersion, {
+    recipient: "demo@dotmail.com",
+    enabled: true,
+  });
+  const { groupValidator } = await api.getOperatorIssue(41);
+  const input = {
+    id: crypto.randomUUID(),
+    bindingVersion: saved!.bindingVersion,
+    projectId: 1,
+    environment: "production",
+    eventId: "fixture-41-1",
+    instructions: "demo",
+  };
+  await expect(
+    dot!.assignDot(41, groupValidator, {
+      ...input,
+      bindingVersion: connected!.bindingVersion,
+    }),
+  ).rejects.toThrow();
+  await dot!.assignDot(41, groupValidator, input);
+  await expect(
+    dot!.assignDot(41, groupValidator, { ...input, id: crypto.randomUUID() }),
+  ).rejects.toThrow();
+  const rows = await api.operatorIssues(
+    new URLSearchParams("scope=all"),
+    signal,
+  );
+  expect(rows.items.find((item) => item.id === 41)?.dot).toEqual({
+    id: input.id,
+    status: "assigned",
+  });
+  expect((await api.getOperatorIssue(41)).dot?.instructions).toBe("demo");
+  const next = await dot!.update(saved!.bindingVersion, {
+    recipient: "second@dotmail.com",
+    enabled: true,
+  });
+  expect((await api.getOperatorIssue(41)).dot?.instructions).toBeNull();
+  expect(next!.lastSentAt).toBeNull();
+  await dot!.update(next!.bindingVersion, "disconnect");
+  expect((await api.getOperatorIssue(41)).dot).toBeUndefined();
+});
