@@ -53,7 +53,6 @@ function remember(
   )
     url.set("asOf", asOf);
   const next = { ...history.state, occurrenceMode: mode, asOf };
-  if (next.agentEvidence?.eventId !== id) delete next.agentEvidence;
   history.replaceState(next, "", "/?" + consoleQuery(url, location.search));
 }
 
@@ -80,10 +79,8 @@ export function useOccurrence(
   groupValidator: string,
   query: URLSearchParams,
   anchor: string | null,
-  linked?: { taskId: number; onSelect(id: string | null): void },
 ) {
   const [selection, setSelection] = useState<Selection>(() => {
-    if (linked) return { anchor, mode: "all" };
     const asOf: unknown = query.get("asOf") ?? history.state?.asOf;
     return {
       anchor,
@@ -91,17 +88,6 @@ export function useOccurrence(
       ...(typeof asOf === "string" ? { asOf } : {}),
     };
   });
-  // An SDK can reuse an event ID after retention. Only the server can
-  // verify that a task still points to this particular occurrence.
-  const evidence = history.state?.agentEvidence;
-  const taskId: number | null =
-    linked?.taskId ??
-    (evidence?.issueId === issue.id &&
-    evidence.eventId === selection.anchor &&
-    Number.isSafeInteger(evidence.taskId) &&
-    evidence.taskId > 0
-      ? evidence.taskId
-      : null);
   const [snapshot, publish] = useState<Snapshot | null>(null);
   const paging = useRef<AbortController | null>(null);
   const current = snapshot?.for === selection ? snapshot : null;
@@ -139,10 +125,7 @@ export function useOccurrence(
       // Keep navigation available during a slow payload read. A new selection
       // synchronously hides every byte and download from the previous event.
       publish(snapshot);
-      const event =
-        taskId === null
-          ? await api.getIssueEvent(issue.id, id, signal)
-          : await api.getIssueEvent(issue.id, id, signal, taskId);
+      const event = await api.getIssueEvent(issue.id, id, signal);
       if (signal.aborted) return;
       if (!event) {
         publish({ ...snapshot, problem: "expired" });
@@ -178,15 +161,10 @@ export function useOccurrence(
       paging.current?.abort();
       paging.current = null;
     };
-  }, [api, groupValidator, issue, params, selection, taskId]);
+  }, [api, groupValidator, issue, params, selection]);
 
   function select(id: string | null, mode: Mode) {
     if (!page) return;
-    if (linked) {
-      // Only a deliberate change leaves the bound link. Back restores the task.
-      if (id !== selection.anchor) linked.onSelect(id);
-      return;
-    }
     remember(issue, id, mode, page.asOf);
     setSelection({ anchor: id, mode, asOf: page.asOf });
   }

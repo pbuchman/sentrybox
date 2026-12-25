@@ -15,7 +15,7 @@ export interface OperatorContext {
   request: typeof fetch;
   profile: MobileProfile;
   online: boolean;
-  resumeDjango?: boolean;
+  resumeDot?: boolean;
   openDotmailSettings?(): Promise<void>;
   lastReadAt: number | null;
   signOut(all: boolean): Promise<void>;
@@ -25,7 +25,7 @@ type State =
   | { kind: "checking" }
   | { kind: "offline"; reason?: string }
   | { kind: "signed-out"; pending: boolean; message?: string }
-  | { kind: "signed-in"; profile: MobileProfile; resumeDjango: boolean };
+  | { kind: "signed-in"; profile: MobileProfile; resumeDot: boolean };
 
 export function AccountGate({
   bridge,
@@ -109,9 +109,9 @@ export function AccountGate({
       previousAccount.current = profile.accountKey;
       transport.activate(profile.accountKey, view);
       setOnline(true);
-      const resumeDjango = resumeOwner.current === profile.accountKey;
+      const resumeDot = resumeOwner.current === profile.accountKey;
       resumeOwner.current = null;
-      setState({ kind: "signed-in", profile, resumeDjango });
+      setState({ kind: "signed-in", profile, resumeDot });
     } catch (error) {
       if (!mounted.current || request !== generation.current) return;
       const code =
@@ -248,7 +248,7 @@ export function AccountGate({
           request: transport.fetch,
           profile: state.profile,
           openDotmailSettings,
-          resumeDjango: state.resumeDjango,
+          resumeDot: state.resumeDot,
           online,
           lastReadAt,
           signOut,

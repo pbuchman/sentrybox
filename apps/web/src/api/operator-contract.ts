@@ -1,9 +1,4 @@
-import {
-  validAgentStatus,
-  validAgentTask,
-  type AgentTask,
-  type AgentStatus,
-} from "./agent-queue.js";
+import type { DotDetail, DotSummary } from "./dotmail.js";
 import type {
   ErrorLevel,
   EventSummary,
@@ -13,13 +8,13 @@ import type {
 } from "./client.js";
 
 export interface OperatorIssue {
-  readonly agentTask?: AgentTask | null;
+  readonly dot?: DotDetail;
   readonly issue: IssueDetail;
   readonly groupValidator: string;
 }
 
 export interface OperatorRow extends IssueListItem {
-  readonly agentStatus?: AgentStatus | null;
+  readonly dot?: DotSummary;
   readonly matchingEventId: string;
   readonly firstMatchingAt: string;
   readonly lastMatchingAt: string;
@@ -180,16 +175,27 @@ export function operatorIssue(value: unknown, id: number): OperatorIssue {
       Array.isArray(issue.deliveries) &&
       issue.deliveries.every(delivery),
   );
-  const task = value.agentTask;
-  check(
-    task == null ||
-      (validAgentTask(task) &&
-        task.issueId === id &&
-        task.generation === issue.generation &&
-        task.project === project.slug &&
-        task.issueAvailable),
-  );
+  check(validDot(value.dot, true));
   return value as unknown as OperatorIssue;
+}
+
+export const validDotId = (id: unknown) =>
+  typeof id === "string" &&
+  /^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/iu.test(
+    id,
+  );
+
+export function validDot(value: unknown, detail = false) {
+  return (
+    value === undefined ||
+    (record(value) &&
+      validDotId(value.id) &&
+      (value.status === "assigned" || value.status === "unknown") &&
+      (detail
+        ? value.instructions === null ||
+          (nonempty(value.instructions) && value.instructions.length <= 2000)
+        : !("instructions" in value)))
+  );
 }
 
 function source(s: unknown) {
@@ -214,7 +220,7 @@ export function validRow(row: OperatorRow, params: URLSearchParams) {
     nonempty(project.slug) &&
     (params.get("scope") === "all" ||
       params.getAll("project").includes(project.slug)) &&
-    (row.agentStatus == null || validAgentStatus(row.agentStatus)) &&
+    validDot(row.dot) &&
     positive(row.id) &&
     (!params.has("issueId") || params.get("issueId") === String(row.id)) &&
     (row.status === "unresolved" || row.status === "resolved") &&

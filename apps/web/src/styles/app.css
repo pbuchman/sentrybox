@@ -821,6 +821,7 @@ h3 {
 .issue-results {
   --check-width: 42px;
   --actions-width: 76px;
+  --dot-width: 0px;
   min-width: 0;
   border: 1px solid var(--border);
   border-radius: var(--radius-large);
@@ -834,8 +835,8 @@ h3 {
   display: grid;
   grid-template-columns:
     var(--check-width) minmax(0, 1fr) clamp(98px, 12cqi, 164px)
-    minmax(70px, 8cqi) 142px var(--actions-width);
-  grid-template-areas: "check identity chart count date actions";
+    minmax(70px, 8cqi) 142px var(--dot-width) var(--actions-width);
+  grid-template-areas: "check identity chart count date dot actions";
   align-items: center;
   min-width: 0;
   font-variant-numeric: tabular-nums;
@@ -905,27 +906,6 @@ h3 {
 .issue-selection-actions > span {
   margin-right: auto;
 }
-#agent-resolution-impact {
-  flex-basis: 100%;
-  order: 5;
-  font-size: 12px;
-  color: var(--warn);
-}
-@media (width > 760px) {
-  .queue-header:has(#agent-resolution-impact) {
-    height: auto;
-  }
-  .issue-selection-actions:has(#agent-resolution-impact) {
-    position: static;
-    grid-row: 1;
-    grid-column: 2 / -1;
-    flex-wrap: wrap;
-    padding: 4px 6px 4px 0;
-  }
-  .issue-results:has(#agent-resolution-impact) .queue-row {
-    scroll-margin-block-start: 100px;
-  }
-}
 .issue-selection-actions .button {
   font-size: 12px;
   padding: 4px 9px;
@@ -943,7 +923,7 @@ h3 {
   font-size: 18px;
 }
 .queue-header.has-selection
-  > :is(.queue-identity, .queue-chart, .queue-count, .queue-date) {
+  > :is(.queue-identity, .queue-chart, .queue-count, .queue-date, .queue-dot) {
   position: absolute;
   clip-path: inset(50%);
   width: 1px;
@@ -1139,28 +1119,16 @@ h3 {
   align-items: center;
   gap: 2px;
 }
-.issues-heading .agent-queue-link {
-  flex: none;
-  white-space: nowrap;
+.issue-results:has(.queue-dot) {
+  --dot-width: 142px;
 }
-.issue-results:has(.row-agent) {
-  --actions-width: 220px;
+.queue-dot {
+  grid-area: dot;
+  min-width: 0;
+  overflow-wrap: anywhere;
 }
-.row-agent {
-  display: flex;
-  justify-content: center;
-  margin-right: auto;
-}
-.row-agent .row-send-agent {
-  color: var(--blue-deep);
-  font-weight: 600;
-  font-size: 12px;
-  padding-inline: 8px;
-  white-space: nowrap;
-}
-.row-agent .row-send-agent:disabled {
-  opacity: 0.6;
-  cursor: default;
+.queue-header .queue-dot {
+  padding-left: 2px;
 }
 .queue-actions button,
 .quick-look button {
@@ -1228,8 +1196,8 @@ h3 {
   .queue-header {
     grid-template-columns:
       var(--check-width) minmax(0, 1fr) 80px
-      146px var(--actions-width);
-    grid-template-areas: "check identity identity identity actions" "check chart count date actions";
+      146px var(--dot-width) var(--actions-width);
+    grid-template-areas: "check identity identity identity dot actions" "check chart count date dot actions";
   }
   .queue-row {
     min-height: 94px;
@@ -1237,7 +1205,7 @@ h3 {
     padding: 6px 0;
   }
   .queue-header {
-    grid-template-areas: "check identity count date actions";
+    grid-template-areas: "check identity count date dot actions";
   }
   .queue-header .queue-chart {
     position: absolute;
@@ -1314,9 +1282,6 @@ h3 {
     --check-width: 44px;
     --actions-width: 96px;
   }
-  .issue-results:has(.row-agent) {
-    --actions-width: 244px;
-  }
   .project-rail .brand,
   .issue-table-link,
   .queue-time {
@@ -1333,15 +1298,17 @@ h3 {
 }
 @media (width > 760px) {
   @container (max-width: 875px) {
-    .issue-results:has(.row-agent) {
-      --actions-width: 150px;
+    .issue-results:has(.queue-dot) :is(.queue-row, .queue-header) {
+      grid-template-columns: var(--check-width) minmax(0, 1fr) 64px 108px 134px;
     }
-    .queue-actions:has(.row-agent) {
-      flex-wrap: wrap;
-      justify-content: center;
+    .issue-results:has(.queue-dot) .queue-row {
+      grid-template-areas: "check identity identity identity dot" "check chart count date actions";
     }
-    .row-agent {
-      width: 100%;
+    .issue-results:has(.queue-dot) .queue-header {
+      grid-template-areas: "check identity count date dot";
+    }
+    .issue-results:has(.queue-dot) .queue-header .queue-actions {
+      display: none;
     }
   }
 }
@@ -1373,7 +1340,7 @@ h3 {
       grid-auto-flow: column;
       row-gap: 0;
     }
-    .issues-heading :is(h1, .queue-refresh, .views-trigger, .agent-queue-link) {
+    .issues-heading :is(h1, .queue-refresh, .views-trigger) {
       grid-row: 1 / 3;
     }
     .issues-heading .project-context {
@@ -1395,11 +1362,11 @@ h3 {
     .queue-header {
       grid-template-columns:
         var(--check-width) minmax(0, 1fr) 80px
-        112px var(--actions-width);
+        112px var(--dot-width) var(--actions-width);
     }
     .queue-row {
       /* Keep time beside both lines when there is room for the title. */
-      grid-template-areas: "check identity identity date actions" "check chart count date actions";
+      grid-template-areas: "check identity identity date dot actions" "check chart count date dot actions";
       min-height: 80px;
       padding-block: 4px;
       row-gap: 2px;
@@ -1527,11 +1494,11 @@ h3 {
     justify-content: flex-end;
     padding-right: 8px;
   }
-  .queue-row:has(.row-agent) {
-    grid-template-areas: "check identity identity" "check chart count" "check date date" "check actions actions";
+  .queue-row:has(.queue-dot:not(:empty)) {
+    grid-template-areas: "check identity identity" "check chart count" "check date date" "check dot actions";
   }
-  .queue-row .queue-actions:has(.row-agent) {
-    flex-wrap: wrap;
+  .queue-dot:empty {
+    display: none;
   }
   .queue-row .queue-actions button {
     min-width: 44px;

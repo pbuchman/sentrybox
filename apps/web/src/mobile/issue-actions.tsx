@@ -244,12 +244,6 @@ export function IssueActions({
             group #{issue.id} in {issue.project.name} · {event?.environment}?
             All {issue.occurrenceCount} occurrences are included.
           </p>
-          {dialog.action === "resolve" && (
-            <p>
-              Resolving cancels any active agent task. Work already started
-              outside SentryBox may continue.
-            </p>
-          )}
           <div className="sb-actions">
             <button
               type="button"

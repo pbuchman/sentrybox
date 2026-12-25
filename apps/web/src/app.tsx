@@ -22,7 +22,7 @@ import {
   useProjectCounts,
   type ProjectNavigation,
 } from "./use-project-catalogue.js";
-import { AgentTaskDetail, IssueDetail } from "./routes/issue-detail.js";
+import { IssueDetail } from "./routes/issue-detail.js";
 import { IssueList } from "./routes/issue-list.js";
 import "./styles/tokens.css";
 import "./styles/app.css";
@@ -42,10 +42,6 @@ const SENTRY_ISSUE_PATH =
 interface LocationState {
   readonly pathname: string;
   readonly search: string;
-}
-
-interface AgentTaskRoute {
-  readonly agentTaskId: number | null;
 }
 
 interface IssueRoute {
@@ -216,7 +212,6 @@ function Application({
     next: string,
     returnTo?: string,
     message?: string,
-    taskId?: number,
   ): void => {
     setListMessage(message ?? null);
     setProjectTrigger(null);
@@ -224,22 +219,11 @@ function Application({
     const point = readReturnPoint();
     const target = new URL(next, window.location.href);
     const issue = target.searchParams.get("issue");
-    const fromAgentQueue = window.history.state?.agentQueue === true;
-    const eventId = target.searchParams.get("event");
-    if (
-      issue &&
-      !returnTo &&
-      (fromAgentQueue || (point && issue === String(point.id)))
-    ) {
+    if (issue && !returnTo && point && issue === String(point.id)) {
       window.history.pushState(
         {
           fromQueue: true,
-          ...(fromAgentQueue ? { fromAgentQueue } : { asOf: point?.asOf }),
-          ...(fromAgentQueue &&
-            taskId &&
-            eventId && {
-              agentEvidence: { taskId, issueId: Number(issue), eventId },
-            }),
+          asOf: point.asOf,
           returnTo: window.location.pathname + window.location.search,
         },
         "",
@@ -260,15 +244,6 @@ function Application({
     showRoute();
   };
 
-  function openAgentQueue() {
-    // Keep filters in the list URL. Only project and environment scope
-    // belong to the agent API, and task state stays in this history entry.
-    window.history.pushState({ agentQueue: true }, "");
-    invalidate();
-    setListMessage(null);
-    showRoute();
-  }
-
   function showRoute() {
     setSettings(false);
     focusOnRoute.current = true;
@@ -281,7 +256,7 @@ function Application({
   const route = issueRoute(location);
   return (
     <PreferencesContext value={preferences}>
-      {settings && <AccountSettings section="django" onClose={closeSettings} />}
+      {settings && <AccountSettings section="dot" onClose={closeSettings} />}
       {preferences.library.enabled && preferences.library.problem && (
         <p role="status" className="standalone-state">
           {preferences.library.problem}{" "}
@@ -319,20 +294,6 @@ function Application({
           batchGate={batchGate}
           readOnly={readOnly}
           headingRef={headingRef}
-          onNavigate={(path, taskId) =>
-            navigate(path, undefined, undefined, taskId)
-          }
-          onAgentQueue={openAgentQueue}
-        />
-      ) : "agentTaskId" in route ? (
-        <AgentTaskDetail
-          key={navigationId}
-          api={api}
-          taskId={route.agentTaskId}
-          batchGate={batchGate}
-          projectNavigation={projectNavigation}
-          headingRef={headingRef}
-          readOnly={readOnly}
           onNavigate={navigate}
         />
       ) : (
@@ -364,7 +325,7 @@ function Application({
 }
 
 function isSettings({ pathname, search }: LocationState) {
-  return pathname === "/" && search === "?settings=django";
+  return pathname === "/" && search === "?settings=dot";
 }
 
 function readLocation(): LocationState {
@@ -374,20 +335,8 @@ function readLocation(): LocationState {
   };
 }
 
-function issueRoute(
-  location: LocationState,
-): IssueRoute | AgentTaskRoute | null {
+function issueRoute(location: LocationState): IssueRoute | null {
   const query = new URLSearchParams(location.search);
-  const task = query.get("agentTask");
-  if (task !== null) {
-    // A broken task link must never fall through to an issue or a saved view.
-    const valid =
-      location.pathname === "/" &&
-      query.size === 1 &&
-      /^[1-9]\d*$/u.test(task) &&
-      Number.isSafeInteger(Number(task));
-    return { agentTaskId: valid ? Number(task) : null };
-  }
   const sentryMatch = location.pathname.match(SENTRY_ISSUE_PATH);
   if (sentryMatch?.[1] !== undefined) {
     return {

@@ -1,4 +1,9 @@
-import type { AgentQueueItem, AgentTask } from "./agent-queue.js";
+import {
+  DotmailError,
+  validRecipient,
+  type Connection,
+  type DotDetail,
+} from "./dotmail.js";
 import { ApiRequestError } from "./client.js";
 import { type DashboardBucket } from "./dashboard.js";
 import { validValidator } from "./operator-contract.js";
@@ -89,10 +94,21 @@ const seedOccurrences = new Map(
 
 export function createFixtureApi(clock = demoClock): OperatorApi {
   let issues = [...seedIssues];
-  let sequence = 0;
-  const tasks = new Map<number, AgentTask>();
-  function latest(id: number) {
-    return [...tasks.values()].findLast((task) => task.issueId === id) ?? null;
+  const assignments = new Map<number, DotDetail>();
+  const checkVersion = (version: number) => {
+    if (version !== connection.bindingVersion)
+      throw new DotmailError(409, "stale");
+  };
+  let connection: Connection = {
+    sender: "alex@example.com",
+    recipient: null,
+    enabled: false,
+    connected: false,
+    bindingVersion: 1,
+    lastSentAt: null,
+  };
+  function assignment(id: number) {
+    return connection.enabled ? assignments.get(id) : undefined;
   }
   const catalogue: ProjectEntry[] = [
     ...projects.map((project) => ({ ...project, enabled: true })),
@@ -146,10 +162,12 @@ export function createFixtureApi(clock = demoClock): OperatorApi {
   const reads = fixtureReads({
     projects: catalogue,
     issues: () =>
-      issues.map((issue) => ({
-        ...issue,
-        agentStatus: latest(issue.id)?.status ?? null,
-      })),
+      issues.map((issue) => {
+        const dot = assignment(issue.id);
+        return dot
+          ? { ...issue, dot: { id: dot.id, status: dot.status } }
+          : issue;
+      }),
     events: occurrencesFor,
     filter: filterOccurrences,
     facets: facetsFor,
@@ -157,6 +175,77 @@ export function createFixtureApi(clock = demoClock): OperatorApi {
   });
   return {
     ...reads,
+    dotmail: {
+      canConnect: true,
+      async status(signal) {
+        signal.throwIfAborted();
+        return connection;
+      },
+      async connect(version) {
+        checkVersion(version);
+        connection = {
+          ...connection,
+          connected: true,
+          enabled: false,
+          bindingVersion: version + 1,
+        };
+        return null;
+      },
+      async update(version, change) {
+        checkVersion(version);
+        if (!connection.connected) throw new DotmailError(409, "disconnected");
+        if (change === "disconnect") {
+          connection = {
+            ...connection,
+            connected: false,
+            enabled: false,
+            bindingVersion: version + 1,
+          };
+        } else {
+          if (!validRecipient(change.recipient))
+            throw new DotmailError(400, "invalid");
+          if (connection.recipient !== change.recipient) {
+            connection = { ...connection, lastSentAt: null };
+            for (const [id, dot] of assignments)
+              assignments.set(id, { ...dot, instructions: null });
+          }
+          connection = {
+            ...connection,
+            ...change,
+            bindingVersion: version + 1,
+          };
+        }
+        return connection;
+      },
+      async assignDot(id, validator, input) {
+        const issue = requiredIssue(issues, id);
+        const events = occurrencesFor(id);
+        const tag = await fixtureValidator(issue, events);
+        checkVersion(input.bindingVersion);
+        if (requiredIssue(issues, id) !== issue || tag !== validator)
+          throw new DotmailError(412, "stale");
+        if (
+          !connection.enabled ||
+          issue.status !== "unresolved" ||
+          Number(issue.project.id) !== input.projectId ||
+          !events.some(
+            (event) =>
+              event.id === input.eventId &&
+              event.environment === input.environment,
+          ) ||
+          assignments.has(id)
+        )
+          throw new DotmailError(409, "conflict");
+        const sentAt = clock().toISOString();
+        connection = { ...connection, lastSentAt: sentAt };
+        assignments.set(id, {
+          id: input.id,
+          status: "assigned",
+          instructions: input.instructions,
+        });
+        return { id: input.id, outcome: "accepted", sentAt };
+      },
+    },
     async getDashboard(input, signal) {
       signal.throwIfAborted();
       const asOf = clock().toISOString(),
@@ -296,106 +385,15 @@ export function createFixtureApi(clock = demoClock): OperatorApi {
       const issue = detailFor(id);
       const groupValidator = await fixtureValidator(issue, occurrencesFor(id));
       signal?.throwIfAborted();
-      return { issue, groupValidator, agentTask: latest(id) };
-    },
-    async agentQueue(params, signal) {
-      signal.throwIfAborted();
-      const items: AgentQueueItem[] = [];
-      for (const task of tasks.values()) {
-        if (
-          params.get("scope") !== "all" &&
-          !params.getAll("project").includes(task.project)
-        )
-          continue;
-        if (
-          params.has("environment") &&
-          !params.getAll("environment").includes(task.environment)
-        )
-          continue;
-        if (params.has("status") && params.get("status") !== task.status)
-          continue;
-        if (task.id <= Number(params.get("after"))) continue;
-        const { title, occurrenceCount } = requiredIssue(issues, task.issueId);
-        items.push({ ...task, title, occurrenceCount });
-      }
-      return {
-        v: 1,
-        items: items.slice(0, 100),
-        nextAfter: items.length > 100 ? items[99]!.id : null,
-      };
-    },
-    async changeAgentTask(id, validator, action) {
-      const original = requiredIssue(issues, id);
-      const expected = await fixtureValidator(original, occurrencesFor(id));
-      if (
-        original !== requiredIssue(issues, id) ||
-        original.status !== "unresolved" ||
-        validator !== expected
-      )
-        throw new ApiRequestError(412, "Issue changed.");
-      const prior = latest(id);
-      const now = clock().toISOString();
-      let task: AgentTask;
-      if (action.action === "enqueue") {
-        const event = occurrencesFor(id).find(
-          (item) => item.id === action.eventId,
-        );
-        if (
-          !event ||
-          action.previousTaskId !== prior?.id ||
-          (prior && prior.status !== "cancelled" && prior.status !== "deployed")
-        )
-          throw new ApiRequestError(409, "Task changed.");
-        task = {
-          id: ++sequence,
-          revision: 1,
-          issueId: id,
-          generation: original.generation,
-          project: original.project.slug,
-          environment: event.environment,
-          eventId: event.id,
-          status: "queued",
-          requestedBy: "Demo operator",
-          requestedAt: now,
-          updatedAt: now,
-          instructions: action.instructions?.trim() || null,
-          message: null,
-          leaseUntil: null,
-          evidenceAvailable: true,
-          issueAvailable: true,
-        };
-      } else {
-        if (
-          !prior ||
-          prior.id !== action.taskId ||
-          prior.revision !== action.revision ||
-          prior.status !== "queued" ||
-          action.action === "retry"
-        )
-          throw new ApiRequestError(409, "Task changed.");
-        task = {
-          ...prior,
-          revision: prior.revision + 1,
-          updatedAt: now,
-          ...(action.action === "cancel"
-            ? { status: "cancelled" as const }
-            : { instructions: action.instructions?.trim() || null }),
-        };
-      }
-      tasks.set(task.id, task);
-      return task;
+      const dot = assignment(id);
+      return { issue, groupValidator, ...(dot && { dot }) };
     },
     async listIssueEvents(id, cursor) {
       requiredIssue(issues, id);
       return paginate(occurrencesFor(id), cursor ?? null, 50);
     },
-    async getIssueEvent(id, eventId, signal, taskId) {
+    async getIssueEvent(id, eventId, signal) {
       signal?.throwIfAborted();
-      if (taskId !== undefined) {
-        const task = tasks.get(taskId);
-        if (!task || task.issueId !== id || task.eventId !== eventId)
-          return null;
-      }
       const issue = requiredIssue(issues, id);
       const event = occurrencesFor(id).find((item) => item.id === eventId);
       return event === undefined ? null : eventFor(issue, event);
@@ -414,18 +412,7 @@ export function createFixtureApi(clock = demoClock): OperatorApi {
       const current = issues.find((issue) => issue.id === id);
       if (!current) return "missing";
       if (original !== current || expected !== validator) return "stale";
-      for (const task of tasks.values()) {
-        if (task.issueId !== id) continue;
-        if (action === "delete") tasks.delete(task.id);
-        else if (action === "resolve" && task.status === "queued")
-          tasks.set(task.id, {
-            ...task,
-            revision: task.revision + 1,
-            status: "cancelled",
-            updatedAt: clock().toISOString(),
-            message: "Issue resolved.",
-          });
-      }
+      if (action === "delete") assignments.delete(id);
       issues =
         action === "delete"
           ? issues.filter((issue) => issue.id !== id)

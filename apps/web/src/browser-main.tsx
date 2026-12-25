@@ -27,8 +27,7 @@ function consolePath({ pathname, search }: Location): string {
     )
   )
     return "/";
-  if (pathname === "/" && search === "?settings=django")
-    return "/?settings=django";
+  if (pathname === "/" && search === "?settings=dot") return "/?settings=dot";
   // Decode keys for the allowlist, but preserve each original field. For
   // example, a literal slash in a filter is allowed while %2F is rejected.
   const filters = viewParams(new URLSearchParams(search), true);
@@ -39,8 +38,7 @@ function consolePath({ pathname, search }: Location): string {
       const key = new URLSearchParams(field).keys().next().value;
       return (
         key !== undefined &&
-        (filters.has(key) ||
-          ["issue", "event", "asOf", "agentTask"].includes(key))
+        (filters.has(key) || ["issue", "event", "asOf"].includes(key))
       );
     });
   const next = fields.length ? pathname + "?" + fields.join("&") : pathname;
@@ -63,7 +61,14 @@ function loginTarget(reason: SessionEnd, location: Location): string {
 async function start(): Promise<void> {
   if (import.meta.env.VITE_SENTRYBOX_FIXTURES === "1") {
     const { createFixtureApi } = await import("./api/fixture-api.js");
-    consoleRoot.render(<App source="fixture" api={createFixtureApi()} />);
+    consoleRoot.render(
+      <App
+        source="fixture"
+        api={createFixtureApi()}
+        viewer={{ email: "alex@example.com", name: "Alex", picture: null }}
+        logout={async () => window.location.reload()}
+      />,
+    );
     return;
   }
   if (__SENTRYBOX_READ_ONLY_PROXY__) {

@@ -8,7 +8,6 @@ import { Environment } from "./environment.js";
 import { Glyph } from "./glyph.js";
 import type { MobileRoute } from "./navigation.js";
 import { ProjectName } from "./project-name.js";
-import { AgentBadge } from "../components/agent-queue.js";
 
 const causeLabel = { created: "New", regressed: "Reopened" };
 
@@ -52,7 +51,6 @@ export function IssueCard({
           {issue.cause && (
             <b className="sb-issue-card-cause">{causeLabel[issue.cause]}</b>
           )}
-          <AgentBadge status={issue.agentStatus ?? null} />
           <time dateTime={issue.lastMatchingAt}>
             {utcText(issue.lastMatchingAt).slice(11)}
           </time>

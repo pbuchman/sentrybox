@@ -10,6 +10,7 @@ export interface ScopeState {
   readonly items: readonly ProjectEntry[] | null;
   readonly owner: ProjectEntry | null;
   readonly reason: string | null;
+  readonly unavailable?: boolean;
 }
 export function scopeParams(scope: Scope) {
   const params = new URLSearchParams();
@@ -125,6 +126,7 @@ export function withAvailability(
     ? {
         ...state,
         owner: null,
+        unavailable: true,
         reason:
           "Project catalogue is stale · Read only. Retry to verify access.",
       }
@@ -153,5 +155,26 @@ export function canAct(
     state.owner.id === owner.id &&
     state.owner.slug === owner.slug &&
     scopeIncludes(state, owner)
+  );
+}
+
+// A single selected row can be assigned from a verified aggregate view.
+// Bulk and lifecycle mutations still require canAct and a single owner.
+export function canAssignDot(
+  state: ScopeState,
+  owner: Project,
+  settled: boolean,
+  readOnly: boolean,
+): boolean {
+  if (state.scope?.kind === "single")
+    return canAct(state, owner, settled, readOnly);
+  return (
+    settled &&
+    !readOnly &&
+    !state.unavailable &&
+    scopeIncludes(state, owner) &&
+    !!state.items?.some(
+      (p) => p.id === owner.id && p.slug === owner.slug && p.enabled,
+    )
   );
 }

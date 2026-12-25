@@ -1,6 +1,4 @@
 import { RefreshButton } from "./refresh.js";
-import { AgentControls } from "../components/agent-queue.js";
-import { verifiedOccurrence } from "./issue-actions.js";
 import { Environment } from "./environment.js";
 import { useCallback, useState, useRef, useId, type ReactNode } from "react";
 import "./issues.css";
@@ -29,20 +27,16 @@ export function DetailScreen({
   filters,
   native,
   actions,
-  canChangeAgent,
-  onQueueError,
   singleProject,
 }: {
   api: Pick<
     OperatorApi,
-    "getOperatorIssue" | "operatorHistory" | "getIssueEvent" | "changeAgentTask"
+    "getOperatorIssue" | "operatorHistory" | "getIssueEvent"
   >;
   target: OccurrenceTarget;
   filters: string;
   native: Pick<MobileBridge, "openWeb">;
   singleProject?: string | undefined;
-  canChangeAgent?(project: { id: string; slug: string }): boolean;
-  onQueueError?(issueId: number, stale: boolean): void;
   actions?(data: Occurrence, refresh: () => void): ReactNode;
 }) {
   const [showActions, setShowActions] = useState(false);
@@ -53,18 +47,10 @@ export function DetailScreen({
     region?.focus({ preventScroll: true });
     region?.scrollIntoView({ block: "start" });
   }
-  // Only the initial queue link refers to the original event row. A user
-  // choosing retained history can select a newer row with the same SDK ID.
-  const [{ eventId: picked, taskId }, selectOccurrence] =
-    useState<Pick<OccurrenceTarget, "eventId" | "taskId">>(target);
+  const [{ eventId: picked }, selectOccurrence] =
+    useState<Pick<OccurrenceTarget, "eventId">>(target);
   const [linkProblem, setLinkProblem] = useState(false);
-  const key = JSON.stringify([
-    target.project,
-    target.issueId,
-    picked,
-    taskId,
-    filters,
-  ]);
+  const key = JSON.stringify([target.project, target.issueId, picked, filters]);
   const load = useCallback(
     (signal: AbortSignal) =>
       openOccurrence(
@@ -73,12 +59,11 @@ export function DetailScreen({
           project: target.project,
           issueId: target.issueId,
           ...(picked ? { eventId: picked } : {}),
-          ...(taskId !== undefined ? { taskId } : {}),
         },
         filters,
         signal,
       ),
-    [api, target.project, target.issueId, picked, taskId, filters],
+    [api, target.project, target.issueId, picked, filters],
   );
   const resource = useMobileResource(key, load);
   const data = resource.value;
@@ -224,25 +209,6 @@ export function DetailScreen({
           {actions(data, resource.refreshAfterChange)}
         </div>
       )}
-      {api.changeAgentTask && (
-        <AgentControls
-          api={api}
-          issueId={issue.id}
-          eventId={event?.eventId ?? null}
-          validator={data.group.groupValidator}
-          task={data.group.agentTask ?? null}
-          open={issue.status === "unresolved"}
-          canChange={
-            !!canChangeAgent?.(issue.project) &&
-            !resource.failed &&
-            !resource.busy &&
-            verifiedOccurrence(data)
-          }
-          readToken={data.group}
-          onQueueError={onQueueError}
-          refresh={resource.refreshAfterChange}
-        />
-      )}
       <div className="sb-detail-links">
         <button
           type="button"
@@ -281,15 +247,14 @@ export function DetailScreen({
             The requested evidence is not displayed. Choose a retained event
             explicitly instead.
           </p>
-          {history.latestId &&
-            (history.latestId !== picked || taskId !== undefined) && (
-              <button
-                type="button"
-                onClick={() => selectOccurrence({ eventId: history.latestId! })}
-              >
-                Open latest retained occurrence
-              </button>
-            )}
+          {history.latestId && history.latestId !== picked && (
+            <button
+              type="button"
+              onClick={() => selectOccurrence({ eventId: history.latestId! })}
+            >
+              Open latest retained occurrence
+            </button>
+          )}
         </section>
       )}
       {cardTitle(title) !== title && (

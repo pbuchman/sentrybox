@@ -921,3 +921,46 @@ it("does not render a malformed dashboard as an empty successful result", async 
     ),
   ).rejects.toThrow(/incompatible dashboard/iu);
 });
+
+it("accepts only a matching assignment receipt and exposes no read-only writes", async () => {
+  const send = vi.fn<typeof fetch>();
+  const client = createApiClient(send, "google");
+  expect(createReadOnlyApi(client).dotmail).toBeUndefined();
+  const api = client.dotmail!;
+  expect(api.assignDot).toBeTypeOf("function");
+  const input = {
+    id: "cc94baa0-c6b6-45c5-8069-09153802b517",
+    projectId: 1,
+    environment: "production",
+    eventId: "something",
+    bindingVersion: 2,
+    instructions: null,
+  };
+  await expect(api.assignDot(41, "*", input)).rejects.toThrow();
+  expect(send).not.toHaveBeenCalled();
+  for (const body of [
+    { id: input.id, outcome: "accepted", sentAt: null },
+    { id: input.id, outcome: "unknown", sentAt: "2026-07-30T12:00:00.000Z" },
+    {
+      id: "cc94baa0-c6b6-45c5-8069-09153802b518",
+      outcome: "accepted",
+      sentAt: "2026-07-30T12:00:00.000Z",
+    },
+  ]) {
+    send.mockResolvedValueOnce(Response.json(body));
+    await expect(api.assignDot(41, validator, input)).rejects.toThrow();
+  }
+  expect(send).toHaveBeenCalledTimes(3);
+});
+
+it("rejects malformed assignment details", async () => {
+  const issue = await createFixtureApi().getIssue(41);
+  const api = createApiClient(async () =>
+    Response.json({
+      issue,
+      groupValidator: validator,
+      dot: { status: "assigned", id: 2 },
+    }),
+  );
+  await expect(api.getOperatorIssue(41)).rejects.toThrow();
+});

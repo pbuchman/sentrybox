@@ -359,7 +359,7 @@ export function fixtureReads(
           i.id,
           i.validator,
           i.matchingEventId,
-          i.agentStatus,
+          i.dot,
           i.matchingCount,
           i.matchingLevel,
           i.firstMatchingAt,

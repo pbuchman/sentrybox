@@ -11,7 +11,7 @@ import { AccountGate } from "./account.js";
 
 afterEach(cleanup);
 it.each([true, false])(
-  "returns to Django settings only if the verified owner is unchanged (%s)",
+  "returns to Dot settings only if the verified owner is unchanged (%s)",
   async (sameAccount) => {
     const { native, profile } = createScenario("S3", Date.UTC(2026, 11, 23));
     const events = new Map<string, () => void>();
@@ -39,7 +39,7 @@ it.each([true, false])(
             onClick={() => void state.openDotmailSettings?.()}
           >
             {state.profile.accountKey}{" "}
-            {state.resumeDjango ? "Settings" : "Dashboard"}
+            {state.resumeDot ? "Settings" : "Dashboard"}
           </button>
         )}
       />,

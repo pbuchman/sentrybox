@@ -10,7 +10,7 @@ const sections = {
   account: "Account",
   preferences: "Preferences",
   sessions: "Sessions",
-  django: "Django",
+  dot: "Dot integration",
 };
 export type SettingsSection = keyof typeof sections;
 
@@ -54,7 +54,7 @@ export function AccountSettings({
       {account ? (
         <nav aria-label="Settings sections">
           {(Object.keys(sections) as SettingsSection[])
-            .filter((key) => key !== "django" || mail?.owner)
+            .filter((key) => key !== "dot" || mail?.owner)
             .map((key) => (
               <button
                 type="button"
@@ -82,7 +82,7 @@ export function AccountSettings({
           </p>
         )
       ) : null}
-      {active === "django" && <DotmailSettings />}
+      {active === "dot" && <DotmailSettings />}
       {active === "preferences" ? <Preferences /> : null}
       {active === "sessions" && account ? (
         <Sessions onConfirm={() => void account.logout(true)} />
