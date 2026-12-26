@@ -1,3 +1,4 @@
+import { positiveInteger } from "../validation.js";
 import { createHash, timingSafeEqual } from "node:crypto";
 import type { ErrorHubDatabase } from "./database.js";
 import type { SecretStore } from "../secrets.js";
@@ -65,7 +66,7 @@ export class ProjectRepository {
   public constructor(private readonly database: ErrorHubDatabase) {}
 
   public create(input: ProjectInput): void {
-    assertPositiveInteger(input.id, "project id");
+    positiveInteger(input.id, "project id");
     assertNonEmpty(input.slug, "project slug");
     assertNonEmpty(input.name, "project name");
     assertTimestamp(input.createdAt, "project creation timestamp");
@@ -86,7 +87,7 @@ export class ProjectRepository {
   }
 
   public setIngestKey(input: IngestKeyInput): void {
-    assertPositiveInteger(input.projectId, "project id");
+    positiveInteger(input.projectId, "project id");
     assertNonEmpty(input.environment, "ingest environment");
     assertNonEmpty(input.publicKey, "public key");
     if (input.enabledAt !== null) {
@@ -149,7 +150,7 @@ export class ProjectRepository {
     readonly enabledAt: string;
     readonly secrets: Pick<SecretStore, "references">;
   }): void {
-    assertPositiveInteger(input.projectId, "project id");
+    positiveInteger(input.projectId, "project id");
     assertNonEmpty(input.environment, "ingest environment");
     assertNonEmpty(input.targetUrl, "webhook target URL");
     assertNonEmpty(input.secretRef, "webhook secret reference");
@@ -189,7 +190,7 @@ export class ProjectRepository {
     readonly environment: string;
     readonly disabledAt: string;
   }): void {
-    assertPositiveInteger(input.projectId, "project id");
+    positiveInteger(input.projectId, "project id");
     assertNonEmpty(input.environment, "ingest environment");
     assertTimestamp(input.disabledAt, "webhook disabled timestamp");
     const result = this.database
@@ -296,12 +297,6 @@ function parseOrigins(value: string): readonly string[] {
     throw new Error("stored CORS origins are invalid");
   }
   return parsed;
-}
-
-function assertPositiveInteger(value: number, field: string): void {
-  if (!Number.isSafeInteger(value) || value <= 0) {
-    throw new TypeError(`${field} must be a positive safe integer`);
-  }
 }
 
 function assertNonEmpty(value: string, field: string): void {

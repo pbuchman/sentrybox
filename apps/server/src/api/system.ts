@@ -1,4 +1,5 @@
 import type { FastifyInstance } from "fastify";
+import { canonicalNow } from "./clock.js";
 import type { SecretStore } from "../secrets.js";
 import type { ErrorHubDatabase } from "../storage/database.js";
 import {
@@ -82,11 +83,4 @@ export function registerSystemRoutes(
       .code(ready ? 200 : 503)
       .send({ status: ready ? "ready" : "not_ready" });
   });
-}
-
-function canonicalNow(now: () => Date): string {
-  const value = now();
-  if (!Number.isFinite(value.getTime()))
-    throw new TypeError("private API clock must be valid");
-  return value.toISOString();
 }

@@ -1,3 +1,5 @@
+import { nonEmpty } from "../validation.js";
+import { insertedRowId } from "./values.js";
 import { gzipSync, gunzipSync } from "node:zlib";
 import type { ScopedIssueKey } from "@sentrybox/domain";
 import type { NormalizedEvent } from "@sentrybox/protocol";
@@ -83,11 +85,8 @@ export class EventRepository {
   public constructor(private readonly database: ErrorHubDatabase) {}
 
   public insert(input: EventInsert): number {
-    const eventId = requireNonEmpty(input.event.id, "event id");
-    const environment = requireNonEmpty(
-      input.event.environment,
-      "event environment",
-    );
+    const eventId = nonEmpty(input.event.id, "event id");
+    const environment = nonEmpty(input.event.environment, "event environment");
     const payload = encodeNormalizedPayload(input.event);
     const result = this.database
       .prepare(
@@ -128,7 +127,7 @@ export class EventRepository {
         input.event.truncated ? 1 : 0,
         JSON.stringify(eventSearchSummary(input.event)),
       );
-    const rowId = safeInteger(result.lastInsertRowid, "event row id");
+    const rowId = insertedRowId(result.lastInsertRowid, "event row id");
 
     const insertTag = this.database.prepare(
       "INSERT INTO event_tags (event_row_id, tag_key, tag_value) VALUES (?, ?, ?)",
@@ -242,9 +241,7 @@ function deterministicJson(value: unknown): string {
         ancestors.add(entry);
         try {
           if (Array.isArray(entry)) {
-            return `[${entry
-              .map((item) => serialize(item, true) ?? "null")
-              .join(",")}]`;
+            return `[${entry.map((item) => serialize(item, true)).join(",")}]`;
           }
           const record = entry as Record<string, unknown>;
           const properties: string[] = [];
@@ -298,21 +295,6 @@ function frameCulprit(
     }
   }
   return null;
-}
-
-function requireNonEmpty(value: string | null, field: string): string {
-  if (value === null || value.length === 0) {
-    throw new TypeError(`${field} must not be empty`);
-  }
-  return value;
-}
-
-function safeInteger(value: number | bigint, field: string): number {
-  const converted = typeof value === "bigint" ? Number(value) : value;
-  if (!Number.isSafeInteger(converted) || converted <= 0) {
-    throw new RangeError(`${field} must be a positive safe integer`);
-  }
-  return converted;
 }
 
 function compareCodePoints(left: string, right: string): number {

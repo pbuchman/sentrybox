@@ -1,8 +1,9 @@
 import { describe, expect, it } from "vitest";
 import {
   createSentryEventAlertBody,
-  createSentryEventAlertHeaders,
+  createStoredSentryEventAlertHeaders,
 } from "./payload.js";
+import { signWebhookBody } from "./signature.js";
 
 const BODY =
   '{"action":"triggered","data":{"event":{"event_id":"4f7a4f2c0e8e4c2a9c3d5e7f90123456","title":"TypeError: Cannot read properties of undefined","web_url":"https://error-hub.tail.example:8443/organizations/intexuraos/issues/1042/events/4f7a4f2c0e8e4c2a9c3d5e7f90123456/","environment":"prod","task_id":"task_review_3575a69848b633cd68c25a0688a6c6d1","dispatch_attempt_id":"8c6c6556-4c58-4aec-8d28-a51d5694e03c","trace_id":"7c5f9b88d035451ebea52ef9d653de7b","issue":{"id":"1042","shortId":"INTEXURA-HUB-1042","title":"TypeError: Cannot read properties of undefined","permalink":"https://error-hub.tail.example:8443/organizations/intexuraos/issues/1042/","status":"unresolved","project":{"id":"1","slug":"intexuraos-backend"}},"project":{"id":"1","slug":"intexuraos-backend"}}}}';
@@ -25,10 +26,9 @@ describe("Code Agent webhook payload", () => {
 
     expect(body).toEqual(Buffer.from(BODY));
     expect(
-      createSentryEventAlertHeaders({
-        body,
+      createStoredSentryEventAlertHeaders({
         deliveryId: "1be9b1ba-83ca-4df6-8644-71f93eadcf35",
-        secret: "webhook-secret",
+        signature: signWebhookBody(body, "webhook-secret"),
       }),
     ).toEqual({
       "Content-Type": "application/json",
@@ -118,10 +118,9 @@ describe("Code Agent webhook payload", () => {
 
   it("requires the stable delivery header identity to be a UUID", () => {
     expect(() =>
-      createSentryEventAlertHeaders({
-        body: Buffer.from("{}"),
+      createStoredSentryEventAlertHeaders({
         deliveryId: "delivery-1",
-        secret: "webhook-secret",
+        signature: signWebhookBody(Buffer.from("{}"), "webhook-secret"),
       }),
     ).toThrow(/UUID/u);
   });

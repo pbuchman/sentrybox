@@ -18,7 +18,7 @@ export type Admission =
   | { readonly accepted: true; readonly level: ErrorLevel }
   | {
       readonly accepted: false;
-      readonly reason: "below_threshold" | "unsupported_item";
+      readonly reason: "below_threshold";
     };
 
 export interface NormalizedEventInput {
@@ -577,9 +577,9 @@ function correlationEvidence(
   Record<string, Pick<CorrelationSelection, "alias" | "source" | "value">>
 > {
   return Object.fromEntries(
-    Object.entries(correlations)
-      .filter(([, selection]) => selection.value !== null)
-      .map(([name, selection]) => [name, selection]),
+    Object.entries(correlations).filter(
+      ([, selection]) => selection.value !== null,
+    ),
   );
 }
 
@@ -725,11 +725,7 @@ function normalizedString(
   if (typeof value !== "string") {
     return null;
   }
-  const redaction = redactWithMetadata(value);
-  if (redaction.truncated) {
-    reasons.add("recursion_depth");
-  }
-  return bounded(String(redaction.value), limit, reason, reasons);
+  return bounded(redactString(value), limit, reason, reasons);
 }
 
 export function selectEventMessage(value: unknown): string | null {
@@ -751,55 +747,22 @@ function enforceNormalizedEventLimit(
   reasons: Set<string>,
 ): void {
   const targetBytes = MAX_NORMALIZED_EVENT_BYTES - 1024;
-  const compact = [
-    () => {
-      event.payload = { contexts: {}, extras: {}, correlations: {} };
-    },
-    () => {
-      event.breadcrumbs = [];
-      event.exception =
-        event.exception === null ? null : { ...event.exception, frames: [] };
-      event.tags = nullRecord() as Record<string, string>;
-    },
-    () => {
-      event.requestId = null;
-      event.traceId = null;
-      event.taskId = null;
-      event.dispatchAttemptId = null;
-      event.id = null;
-      event.message = null;
-      event.title = truncateUtf8(event.title, 256);
-      event.exception = null;
-    },
-  ];
-  refreshMetadata(event, reasons);
-  if (byteLength(JSON.stringify(event)) <= targetBytes) {
-    return;
+  function fits(): boolean {
+    refreshMetadata(event, reasons);
+    return byteLength(JSON.stringify(event)) <= targetBytes;
   }
+  if (fits()) return;
+
   reasons.add("normalized_json");
-  for (const reduce of compact) {
-    reduce();
-    refreshMetadata(event, reasons);
-    if (byteLength(JSON.stringify(event)) <= targetBytes) {
-      return;
-    }
-  }
-  event.occurredAt = truncateUtf8(event.occurredAt, 64);
-  event.receivedAt = truncateUtf8(event.receivedAt, 64);
-  event.release = null;
-  event.environment = null;
-  event.serverName = null;
-  event.platform = null;
-  event.logger = null;
-  refreshMetadata(event, reasons);
-  if (byteLength(JSON.stringify(event)) > targetBytes) {
-    event.id = null;
-    event.occurredAt = "";
-    event.receivedAt = "";
-    event.title = LEVEL_TITLES[event.level];
-    event.payload = nullRecord();
-    refreshMetadata(event, reasons);
-  }
+  event.payload = { contexts: {}, extras: {}, correlations: {} };
+  if (fits()) return;
+
+  event.breadcrumbs = [];
+  if (event.exception !== null)
+    event.exception = { ...event.exception, frames: [] };
+  event.tags = nullRecord() as Record<string, string>;
+  // Only bounded scalars and fixed metadata remain, even with JSON escaping.
+  if (!fits()) throw new RangeError("Normalized event exceeds the size limit");
 }
 
 function refreshMetadata(

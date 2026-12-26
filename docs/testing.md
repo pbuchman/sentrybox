@@ -45,7 +45,11 @@ normal mask and real credential permissions intact.
   [admission](../apps/server/src/ingest/route.test.ts). Assert the stored
   projection omits sensitive content. Test a mismatched environment, a
   duplicate event ID and a failing item in a multi-event write. Check for
-  partial counts or outbox rows.
+  partial counts or outbox rows. For the normalized JSON limit, use retained
+  fields such as breadcrumb messages with characters that expand under JSON
+  escaping. The [size regression](../packages/protocol/src/normalize.test.ts)
+  checks that compaction retains the event ID, message and exception. Unknown
+  extra fields are discarded before the size check.
 - **Two errors group unexpectedly.** Compare [fingerprints](../packages/domain/src/fingerprint.test.ts)
   for matching frames across releases, distinct verified environments
   and explicit SDK fingerprints. Check [lifecycle](../packages/domain/src/lifecycle.test.ts)

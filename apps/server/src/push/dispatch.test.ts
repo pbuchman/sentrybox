@@ -1,3 +1,4 @@
+import { disabledOutbox } from "../../test/disabled-outbox.fixture.js";
 import { expect, it, vi } from "vitest";
 import { randomUUID, randomBytes } from "node:crypto";
 import { openDatabase } from "../storage/database.js";
@@ -42,14 +43,7 @@ it("one_delivery_per_generation_and_installation", async () => {
           occurredAt: instant(),
         },
         fingerprint: source.fingerprint,
-        buildOutbox: () => ({
-          deliveryId: randomUUID(),
-          mode: "disabled",
-          targetUrl: null,
-          secretRef: null,
-          signature: null,
-          body: Buffer.from("{}"),
-        }),
+        buildOutbox: disabledOutbox,
       });
     const historic = db
       .prepare("SELECT COUNT(*) AS n FROM mobile_alerts WHERE received_at < ?")
@@ -169,14 +163,7 @@ it("survives a restart, honors a delayed retry and does not erase a newer addres
         occurredAt: at,
       },
       fingerprint: source.fingerprint,
-      buildOutbox: () => ({
-        deliveryId: randomUUID(),
-        mode: "disabled",
-        targetUrl: null,
-        secretRef: null,
-        signature: null,
-        body: Buffer.from("{}"),
-      }),
+      buildOutbox: disabledOutbox,
     });
     const saved = vi.fn(async (message: PushMessage) => {
       expect(message.address).toBe("synthetic-before");
@@ -257,14 +244,7 @@ function delayedFixture(kind: "retry" | "session" | "ttl") {
       occurredAt: at,
     },
     fingerprint: source.fingerprint,
-    buildOutbox: () => ({
-      deliveryId: randomUUID(),
-      mode: "disabled",
-      targetUrl: null,
-      secretRef: null,
-      signature: null,
-      body: Buffer.from("{}"),
-    }),
+    buildOutbox: disabledOutbox,
   });
   now = base;
   return {

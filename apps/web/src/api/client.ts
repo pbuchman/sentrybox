@@ -66,12 +66,6 @@ export interface Facets {
   readonly status: readonly FacetValue[];
 }
 
-export interface IssueListResponse {
-  readonly items: readonly IssueListItem[];
-  readonly nextCursor: string | null;
-  readonly facets: Facets;
-}
-
 export type DeliveryState =
   "pending" | "retry" | "delivered" | "dead_letter" | "suppressed";
 
@@ -136,11 +130,6 @@ export interface EventSummary {
   readonly traceId: string | null;
   readonly taskId: string | null;
   readonly truncated: boolean;
-}
-
-export interface EventListResponse {
-  readonly items: readonly EventSummary[];
-  readonly nextCursor: string | null;
 }
 
 export type LogCorrelationConfidence =
@@ -262,22 +251,14 @@ export interface OperatorApi {
     operationId: string,
     signal: AbortSignal,
   ): Promise<ProjectCreation>;
-  listIssues(filters: URLSearchParams): Promise<IssueListResponse>;
-  getFacets(filters: URLSearchParams): Promise<Facets>;
   getSystemStatus(): Promise<SystemStatus>;
   getIssue(id: number, signal?: AbortSignal): Promise<IssueDetail>;
   getOperatorIssue(id: number, signal?: AbortSignal): Promise<OperatorIssue>;
-  listIssueEvents(
-    id: number,
-    cursor?: string,
-    signal?: AbortSignal,
-  ): Promise<EventListResponse>;
   getIssueEvent(
     id: number,
     eventId: string,
     signal?: AbortSignal,
   ): Promise<EventDetail | null>;
-  getEvent(rowId: number, signal?: AbortSignal): Promise<EventDetail>;
   mutateIssue(
     action: IssueMutation,
     id: number,
@@ -471,26 +452,10 @@ export function createApiClient(
         return { kind: "uncertain" };
       }
     },
-    async listIssues(filters) {
-      const query = filters.toString();
-      return requestJson<IssueListResponse>(
-        fetcher,
-        `/api/issues${query.length === 0 ? "" : `?${query}`}`,
-        READ_OPTIONS,
-      );
-    },
     async getSystemStatus() {
       return requestJson<SystemStatus>(
         fetcher,
         "/api/system/status",
-        READ_OPTIONS,
-      );
-    },
-    async getFacets(filters) {
-      const query = filters.toString();
-      return requestJson<Facets>(
-        fetcher,
-        `/api/facets${query.length === 0 ? "" : `?${query}`}`,
         READ_OPTIONS,
       );
     },
@@ -508,24 +473,6 @@ export function createApiClient(
         signal,
       );
       return operatorIssue(result, id);
-    },
-    async listIssueEvents(id, cursor, signal) {
-      const query =
-        cursor === undefined
-          ? ""
-          : `?${new URLSearchParams({ cursor }).toString()}`;
-      return readIssueEvidence<EventListResponse>(
-        fetcher,
-        `/api/issues/${String(id)}/events${query}`,
-        signal,
-      );
-    },
-    async getEvent(rowId, signal) {
-      return readIssueEvidence<EventDetail>(
-        fetcher,
-        `/api/events/${String(rowId)}`,
-        signal,
-      );
     },
     async getIssueEvent(id, eventId, signal) {
       const query = new URLSearchParams({ eventId });

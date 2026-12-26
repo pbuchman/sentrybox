@@ -560,14 +560,6 @@ h3 {
   white-space: normal;
   overflow-wrap: anywhere;
 }
-.text-button {
-  border: 0;
-  background: transparent;
-  color: var(--sys-color-primary);
-  cursor: pointer;
-  font-weight: var(--sys-weight-bold);
-}
-
 .filter-panel {
   color: var(--ink);
   background: var(--surface);
@@ -1627,7 +1619,6 @@ h3 {
 }
 
 .empty-state,
-.state-panel,
 .issue-skeleton {
   min-width: 0;
   padding: var(--sys-space-10);
@@ -1637,8 +1628,7 @@ h3 {
   text-align: center;
 }
 
-.empty-state p,
-.state-panel p {
+.empty-state p {
   color: var(--muted);
 }
 

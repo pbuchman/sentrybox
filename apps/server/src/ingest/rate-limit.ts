@@ -1,3 +1,5 @@
+import { positiveInteger } from "../validation.js";
+
 export interface RateLimitDecision {
   readonly allowed: boolean;
   readonly retryAfterSeconds: number;
@@ -23,12 +25,12 @@ export class FixedWindowRateLimiter {
     private readonly windowMs: number,
     options: FixedWindowRateLimiterOptions = {},
   ) {
-    assertPositiveInteger(limit, "rate limit");
-    assertPositiveInteger(windowMs, "rate window");
+    positiveInteger(limit, "rate limit");
+    positiveInteger(windowMs, "rate window");
     this.#maxKeys = options.maxKeys ?? 10_000;
     this.#cleanupBudget = options.cleanupBudget ?? 16;
-    assertPositiveInteger(this.#maxKeys, "maximum rate-limit keys");
-    assertPositiveInteger(this.#cleanupBudget, "rate-limit cleanup budget");
+    positiveInteger(this.#maxKeys, "maximum rate-limit keys");
+    positiveInteger(this.#cleanupBudget, "rate-limit cleanup budget");
   }
 
   public get cardinality(): number {
@@ -83,7 +85,7 @@ export class ConcurrencyGate {
   #active = 0;
 
   public constructor(private readonly maximum: number) {
-    assertPositiveInteger(maximum, "maximum concurrency");
+    positiveInteger(maximum, "maximum concurrency");
   }
 
   public tryAcquire(): (() => void) | null {
@@ -95,11 +97,5 @@ export class ConcurrencyGate {
       released = true;
       this.#active -= 1;
     };
-  }
-}
-
-function assertPositiveInteger(value: number, field: string): void {
-  if (!Number.isSafeInteger(value) || value <= 0) {
-    throw new TypeError(`${field} must be a positive safe integer`);
   }
 }

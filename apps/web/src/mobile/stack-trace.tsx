@@ -1,17 +1,11 @@
 import { Chip, NativeButton } from "../design-system/controls.js";
 import { useState } from "react";
 import type { NormalizedFrame } from "../api/client.js";
-import { supplied } from "../components/stack-trace.js";
+import { contextLines, supplied } from "../components/stack-trace.js";
 import { Glyph } from "./glyph.js";
 import "./stack-trace.css";
 
 type Frames = readonly NormalizedFrame[];
-
-function sourceLines(value: unknown): string[] {
-  return Array.isArray(value)
-    ? value.filter((line: unknown): line is string => typeof line === "string")
-    : [];
-}
 
 function Frame({
   frame,
@@ -37,9 +31,9 @@ function Frame({
     typeof frame.colno === "number"
       ? (line ? ":" : " · col ") + frame.colno
       : "";
-  const before = sourceLines(frame.pre_context);
+  const before = contextLines(frame.pre_context);
   const current = supplied(frame.context_line);
-  const after = sourceLines(frame.post_context);
+  const after = contextLines(frame.post_context);
   const hasCode = current !== null || before.length > 0 || after.length > 0;
   const expandable = path !== basename || hasCode;
   const [expanded, setExpanded] = useState(featured && hasCode);

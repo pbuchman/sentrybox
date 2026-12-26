@@ -1255,13 +1255,9 @@ function defaultFilters(): URLSearchParams {
   ) {
     filters.set("status", "unresolved");
   }
-  const sort = filters.get("sort");
-  if (sort === "last-desc" || issueSort(sort) === "last-desc") {
+  if (issueSort(filters.get("sort")) === "last-desc") {
     filters.delete("sort");
   }
-  filters.delete("cursor");
-  filters.delete("issue");
-  filters.delete("event");
   updateQuery(filters, true);
   return filters;
 }

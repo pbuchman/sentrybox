@@ -39,44 +39,6 @@ export function Icon({ name, size = 20, className }: IconProps) {
   );
 }
 
-type NamedIconProps = Omit<IconProps, "name">;
-
-export function BoxIcon(props: NamedIconProps) {
-  return <Icon {...props} name="box" />;
-}
-
-export function SearchIcon(props: NamedIconProps) {
-  return <Icon {...props} name="search" />;
-}
-
-export function FilterIcon(props: NamedIconProps) {
-  return <Icon {...props} name="filter" />;
-}
-
-export function CloseIcon(props: NamedIconProps) {
-  return <Icon {...props} name="close" />;
-}
-
-export function MoreIcon(props: NamedIconProps) {
-  return <Icon {...props} name="more" />;
-}
-
-export function ExternalIcon(props: NamedIconProps) {
-  return <Icon {...props} name="external" />;
-}
-
-export function CopyIcon(props: NamedIconProps) {
-  return <Icon {...props} name="copy" />;
-}
-
-export function CheckCircleIcon(props: NamedIconProps) {
-  return <Icon {...props} name="check-circle" />;
-}
-
-export function ErrorIcon(props: NamedIconProps) {
-  return <Icon {...props} name="error" />;
-}
-
 export function CubeMark({
   variant,
 }: {

@@ -1,3 +1,5 @@
+import { nonEmpty, positiveInteger } from "../validation.js";
+import { canonicalTimestamp, insertedRowId } from "./values.js";
 import { recordAlert } from "../push/queue.js";
 import {
   decideManualReopen,
@@ -256,9 +258,9 @@ export class IssueRepository {
   private recordOccurrenceInTransaction(
     input: RecordOccurrenceInput,
   ): RecordOccurrenceResult {
-    assertPositiveInteger(input.projectId, "project id");
-    const eventId = requireNonEmpty(input.event.id, "event id");
-    const environment = requireNonEmpty(
+    positiveInteger(input.projectId, "project id");
+    const eventId = nonEmpty(input.event.id, "event id");
+    const environment = nonEmpty(
       input.event.environment ?? "",
       "event environment",
     );
@@ -438,7 +440,7 @@ export class IssueRepository {
         event.receivedAt,
         event.receivedAt,
       );
-    return safeInteger(result.lastInsertRowid, "issue id");
+    return insertedRowId(result.lastInsertRowid, "issue id");
   }
 
   private updateIssue(
@@ -560,36 +562,7 @@ function assertFingerprint(value: FingerprintResult): void {
   }
 }
 
-function assertPositiveInteger(value: number, field: string): void {
-  if (!Number.isSafeInteger(value) || value <= 0) {
-    throw new TypeError(`${field} must be a positive safe integer`);
-  }
-}
-
-function requireNonEmpty(value: string | null, field: string): string {
-  if (value === null || value.length === 0) {
-    throw new TypeError(`${field} must not be empty`);
-  }
-  return value;
-}
-
 function requireNonNull<T>(value: T | null, field: string): T {
   if (value === null) throw new Error(`${field} is missing`);
   return value;
-}
-
-function canonicalTimestamp(value: string, field: string): string {
-  const milliseconds = Date.parse(value);
-  if (!Number.isFinite(milliseconds)) {
-    throw new TypeError(`${field} must be an ISO timestamp`);
-  }
-  return new Date(milliseconds).toISOString();
-}
-
-function safeInteger(value: number | bigint, field: string): number {
-  const converted = typeof value === "bigint" ? Number(value) : value;
-  if (!Number.isSafeInteger(converted) || converted <= 0) {
-    throw new RangeError(`${field} must be a positive safe integer`);
-  }
-  return converted;
 }

@@ -98,7 +98,7 @@ export function eventFilterPredicate(
       alternateColumn: `CAST(${aliases.project}.id AS TEXT)`,
     },
   );
-  addReleaseFacet(
+  addNullableTextFacet(
     clauses,
     parameters,
     `${aliases.event}.release`,
@@ -368,15 +368,6 @@ function addNullableTextFacet(
   }
   if (includeNull) choices.push(`${column} IS NULL`);
   clauses.push(`(${choices.join(" OR ")})`);
-}
-
-function addReleaseFacet(
-  clauses: string[],
-  parameters: unknown[],
-  column: string,
-  values: readonly (string | null)[],
-): void {
-  addNullableTextFacet(clauses, parameters, column, values);
 }
 
 function escapeLike(value: string): string {

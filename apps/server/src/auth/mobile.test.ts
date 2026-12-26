@@ -1,4 +1,5 @@
-import { createHash, randomBytes, randomUUID } from "node:crypto";
+import { disabledOutbox } from "../../test/disabled-outbox.fixture.js";
+import { createHash, randomBytes } from "node:crypto";
 import { mkdtempSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -366,14 +367,7 @@ it("returns 412 after a concurrent occurrence and Web confirms only fresh Resolv
     projectId: 1,
     event,
     fingerprint: group.fingerprint,
-    buildOutbox: () => ({
-      deliveryId: randomUUID(),
-      mode: "disabled",
-      targetUrl: null,
-      secretRef: null,
-      signature: null,
-      body: Buffer.from("{}"),
-    }),
+    buildOutbox: disabledOutbox,
   });
   expect((await get(before.groupValidator, "resolve")).statusCode).toBe(412);
   const stale = await current(web);

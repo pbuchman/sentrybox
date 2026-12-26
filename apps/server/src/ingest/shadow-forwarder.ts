@@ -1,3 +1,4 @@
+import { positiveInteger } from "../validation.js";
 import type { VerifiedIngestKey } from "../storage/project-repository.js";
 
 export interface ShadowForwardRequest {
@@ -80,10 +81,10 @@ class BoundedShadowForwarder implements DrainableShadowForwarder {
   readonly #drainWaiters: Array<() => void> = [];
 
   public constructor(private readonly options: CreateShadowForwarderOptions) {
-    assertPositiveInteger(options.queueCapacity, "shadow queue capacity");
-    assertPositiveInteger(options.concurrency, "shadow concurrency");
+    positiveInteger(options.queueCapacity, "shadow queue capacity");
+    positiveInteger(options.concurrency, "shadow concurrency");
     const requestTimeoutMs = options.requestTimeoutMs ?? 5_000;
-    assertPositiveInteger(requestTimeoutMs, "shadow request timeout");
+    positiveInteger(requestTimeoutMs, "shadow request timeout");
     this.#send =
       options.send ??
       ((request) => sendShadowRequest(request, requestTimeoutMs));
@@ -279,10 +280,4 @@ async function sendShadowRequest(
     signal: AbortSignal.timeout(timeoutMs),
   });
   return { statusCode: response.status };
-}
-
-function assertPositiveInteger(value: number, field: string): void {
-  if (!Number.isSafeInteger(value) || value <= 0) {
-    throw new TypeError(`${field} must be a positive safe integer`);
-  }
 }

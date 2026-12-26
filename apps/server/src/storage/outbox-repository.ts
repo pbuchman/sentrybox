@@ -1,3 +1,5 @@
+import { nonEmpty, positiveInteger } from "../validation.js";
+import { canonicalTimestamp, insertedRowId } from "./values.js";
 import type { ErrorHubDatabase } from "./database.js";
 import type { SecretStore } from "../secrets.js";
 import { validateWebhookDestination } from "../webhooks/destination.js";
@@ -206,7 +208,7 @@ export class OutboxRepository {
         pending ? createdAt : null,
         createdAt,
       );
-    return safeInteger(result.lastInsertRowid, "outbox row id");
+    return insertedRowId(result.lastInsertRowid, "outbox row id");
   }
 
   public getById(id: number): StoredOutboxRow | null {
@@ -233,13 +235,16 @@ export class OutboxRepository {
     limit: number,
     after: DueFrontierCursor | null = null,
   ): PreparedDueFrontier {
-    const canonicalCheckedAt = timestamp(checkedAt, "due check timestamp");
+    const canonicalCheckedAt = canonicalTimestamp(
+      checkedAt,
+      "due check timestamp",
+    );
     positiveInteger(limit, "due frontier limit");
     const canonicalAfter =
       after === null
         ? null
         : {
-            nextAttempt: timestamp(
+            nextAttempt: canonicalTimestamp(
               after.nextAttempt,
               "due frontier cursor timestamp",
             ),
@@ -361,8 +366,11 @@ export class OutboxRepository {
     leaseUntil: string,
     leaseId: string,
   ): readonly StoredOutboxRow[] {
-    const canonicalClaimedAt = timestamp(claimedAt, "claim timestamp");
-    const canonicalLeaseUntil = timestamp(leaseUntil, "lease timestamp");
+    const canonicalClaimedAt = canonicalTimestamp(claimedAt, "claim timestamp");
+    const canonicalLeaseUntil = canonicalTimestamp(
+      leaseUntil,
+      "lease timestamp",
+    );
     if (canonicalLeaseUntil <= canonicalClaimedAt) {
       throw new TypeError("lease timestamp must be after claim timestamp");
     }
@@ -419,7 +427,7 @@ export class OutboxRepository {
          WHERE id = ? AND state IN ('pending', 'retry')
            AND dispatch_lease_id = ?`,
       )
-      .run(timestamp(deliveredAt, "delivery timestamp"), id, leaseId);
+      .run(canonicalTimestamp(deliveredAt, "delivery timestamp"), id, leaseId);
     return result.changes === 1;
   }
 
@@ -439,7 +447,7 @@ export class OutboxRepository {
            AND dispatch_lease_id = ?`,
       )
       .run(
-        timestamp(nextAttempt, "next attempt timestamp"),
+        canonicalTimestamp(nextAttempt, "next attempt timestamp"),
         boundedError(error),
         id,
         leaseId,
@@ -473,7 +481,7 @@ export class OutboxRepository {
   }): StoredWebhookRedrive {
     positiveInteger(input.outboxId, "outbox id");
     const deliveryId = uuid(input.deliveryId, "redrive delivery id");
-    const requestedAt = timestamp(
+    const requestedAt = canonicalTimestamp(
       input.requestedAt,
       "redrive request timestamp",
     );
@@ -534,7 +542,7 @@ export class OutboxRepository {
           );
         return requireRedrive(
           this.getRedriveById(
-            safeInteger(result.lastInsertRowid, "redrive id"),
+            insertedRowId(result.lastInsertRowid, "redrive id"),
           ),
         );
       })
@@ -566,8 +574,11 @@ export class OutboxRepository {
     leaseId: string,
     limit: number,
   ): readonly ClaimedWebhookRedrive[] {
-    const canonicalClaimedAt = timestamp(claimedAt, "redrive claim timestamp");
-    const canonicalLeaseUntil = timestamp(
+    const canonicalClaimedAt = canonicalTimestamp(
+      claimedAt,
+      "redrive claim timestamp",
+    );
+    const canonicalLeaseUntil = canonicalTimestamp(
       leaseUntil,
       "redrive lease timestamp",
     );
@@ -648,7 +659,7 @@ export class OutboxRepository {
       )
       .run(
         result,
-        timestamp(attemptedAt, "redrive attempt timestamp"),
+        canonicalTimestamp(attemptedAt, "redrive attempt timestamp"),
         failure,
         id,
         leaseId,
@@ -701,26 +712,6 @@ function mapRedrive(row: RedriveRow): StoredWebhookRedrive {
   };
 }
 
-function timestamp(value: string, field: string): string {
-  const milliseconds = Date.parse(value);
-  if (!Number.isFinite(milliseconds)) {
-    throw new TypeError(`${field} must be an ISO timestamp`);
-  }
-  return new Date(milliseconds).toISOString();
-}
-
-function nonEmpty(value: string, field: string): string {
-  if (value.length === 0) throw new TypeError(`${field} must not be empty`);
-  return value;
-}
-
-function positiveInteger(value: number, field: string): number {
-  if (!Number.isSafeInteger(value) || value <= 0) {
-    throw new TypeError(`${field} must be a positive safe integer`);
-  }
-  return value;
-}
-
 function boundedError(error: string): string {
   const value = nonEmpty(error, "delivery error");
   return value.length <= 256 ? value : value.slice(0, 256);
@@ -746,12 +737,4 @@ function requireRedrive(
 ): StoredWebhookRedrive {
   if (value === null) throw new Error("stored redrive is unavailable");
   return value;
-}
-
-function safeInteger(value: number | bigint, field: string): number {
-  const converted = typeof value === "bigint" ? Number(value) : value;
-  if (!Number.isSafeInteger(converted) || converted <= 0) {
-    throw new RangeError(`${field} must be a positive safe integer`);
-  }
-  return converted;
 }

@@ -418,7 +418,7 @@ function nonNegativeInteger(value: number, field: string): number {
   return value;
 }
 
-function validDate(value: Date, field: string): Date {
+export function validDate(value: Date, field: string): Date {
   if (!Number.isFinite(value.getTime())) {
     throw new TypeError(`${field} timestamp must be valid`);
   }

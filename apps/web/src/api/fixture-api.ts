@@ -339,36 +339,6 @@ export function createFixtureApi(clock = demoClock): OperatorApi {
       attempts.set(operationId, { form, receipt });
       return { kind: "created", receipt };
     },
-    async listIssues(filters) {
-      const matches = filterOccurrences(issues, filters);
-      const sorted = issues.toSorted(
-        (a, b) => b.lastSeen.localeCompare(a.lastSeen) || b.id - a.id,
-      );
-      const filtered = sorted.flatMap((issue) => {
-        const events = matches.filter((match) => match.issue.id === issue.id);
-        const first = events[0];
-        return first === undefined
-          ? []
-          : [
-              {
-                ...issue,
-                matchingCount: events.length,
-                matchingEventId: first.event.id,
-              },
-            ];
-      });
-      return {
-        ...paginate(
-          filtered,
-          filters.get("cursor"),
-          Number(filters.get("limit") ?? 50),
-        ),
-        facets: facetsFor(matches),
-      };
-    },
-    async getFacets(filters) {
-      return facetsFor(filterOccurrences(issues, filters));
-    },
     async getSystemStatus() {
       return {
         status: "ok",
@@ -388,19 +358,11 @@ export function createFixtureApi(clock = demoClock): OperatorApi {
       const dot = assignment(id);
       return { issue, groupValidator, ...(dot && { dot }) };
     },
-    async listIssueEvents(id, cursor) {
-      requiredIssue(issues, id);
-      return paginate(occurrencesFor(id), cursor ?? null, 50);
-    },
     async getIssueEvent(id, eventId, signal) {
       signal?.throwIfAborted();
       const issue = requiredIssue(issues, id);
       const event = occurrencesFor(id).find((item) => item.id === eventId);
       return event === undefined ? null : eventFor(issue, event);
-    },
-    async getEvent(rowId) {
-      const issue = requiredIssue(issues, Math.floor(rowId / 1_000));
-      return eventFor(issue, occurrenceFor(issue.id, rowId));
     },
     async mutateIssue(action, id, validator) {
       if (!validValidator(validator)) return "rejected";
@@ -641,19 +603,6 @@ function nullableQueryValue(value: string | null): string {
     String.fromCharCode(byte),
   ).join("");
   return `~v1:s:${btoa(bytes).replaceAll("+", "-").replaceAll("/", "_").replace(/=+$/u, "")}`;
-}
-
-function paginate<T>(
-  items: readonly T[],
-  cursor: string | null,
-  limit: number,
-) {
-  const start = cursor === null ? 0 : Number(cursor);
-  const end = start + limit;
-  return {
-    items: items.slice(start, end),
-    nextCursor: end < items.length ? String(end) : null,
-  };
 }
 
 function serviceFor(issue: Pick<IssueListItem, "project" | "id">): string {

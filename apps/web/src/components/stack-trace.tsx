@@ -3,7 +3,7 @@ import type { NormalizedFrame } from "../api/client.js";
 export function supplied(value: unknown): string | null {
   return typeof value === "string" && value.trim() ? value : null;
 }
-function contextLines(value: unknown) {
+export function contextLines(value: unknown): string[] {
   return Array.isArray(value)
     ? value.filter((line: unknown): line is string => typeof line === "string")
     : [];

@@ -1,3 +1,4 @@
+import { storageUsage } from "../../test/storage-usage.fixture.js";
 import type { FingerprintResult } from "@sentrybox/domain";
 import type { NormalizedEvent } from "@sentrybox/protocol";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
@@ -340,10 +341,10 @@ describe("RetentionSweeper", () => {
   });
 
   it("recovers critical physical usage only after an explicit bounded emergency reclaim and real resample", async () => {
-    const critical = usage({
+    const critical = storageUsage({
       totalBytes: DEFAULT_RETENTION_CONFIG.physicalCriticalBytes,
     });
-    const recovered = usage({
+    const recovered = storageUsage({
       totalBytes: DEFAULT_RETENTION_CONFIG.physicalCriticalBytes - 1,
     });
     const state = new StorageSafetyState(DEFAULT_RETENTION_CONFIG);
@@ -369,7 +370,7 @@ describe("RetentionSweeper", () => {
   });
 
   it("rejects ingest after cleanup when physical usage remains at 4.75 GiB", async () => {
-    const critical = usage({
+    const critical = storageUsage({
       totalBytes: DEFAULT_RETENTION_CONFIG.physicalCriticalBytes,
     });
     const state = new StorageSafetyState(DEFAULT_RETENTION_CONFIG);
@@ -405,8 +406,8 @@ describe("RetentionSweeper", () => {
       receivedAt: "2026-07-02T00:00:00.000Z",
     });
     const state = new StorageSafetyState(DEFAULT_RETENTION_CONFIG);
-    const safe = usage();
-    const hard = usage({
+    const safe = storageUsage();
+    const hard = storageUsage({
       totalBytes: DEFAULT_RETENTION_CONFIG.physicalTotalBytes,
     });
     const safetyAtYield: ReturnType<StorageSafetyState["snapshot"]>[] = [];
@@ -478,7 +479,7 @@ describe("RetentionSweeper", () => {
         "2026-08-20T00:00:00.000Z",
       );
     const state = new StorageSafetyState(DEFAULT_RETENTION_CONFIG);
-    const critical = usage({
+    const critical = storageUsage({
       totalBytes: DEFAULT_RETENTION_CONFIG.physicalCriticalBytes,
     });
     const safetyAtYield: ReturnType<StorageSafetyState["snapshot"]>[] = [];
@@ -493,7 +494,7 @@ describe("RetentionSweeper", () => {
             .get() as { count: number }
         ).count === 0
           ? critical
-          : usage(),
+          : storageUsage(),
       emergencyCheckpoint: () => ({
         busy: 1,
         logFrames: 10,
@@ -527,7 +528,7 @@ describe("RetentionSweeper", () => {
 
   it("preserves a sampled physical-critical classification when emergency reclaim throws", async () => {
     const state = new StorageSafetyState(DEFAULT_RETENTION_CONFIG);
-    const critical = usage({
+    const critical = storageUsage({
       totalBytes: DEFAULT_RETENTION_CONFIG.physicalCriticalBytes,
     });
 
@@ -611,13 +612,13 @@ describe("RetentionSweeper", () => {
   it.each([
     [
       "physical usage is critical",
-      usage({
+      storageUsage({
         totalBytes: DEFAULT_RETENTION_CONFIG.physicalCriticalBytes,
       }),
     ],
     [
       "free space is below the minimum",
-      usage({
+      storageUsage({
         freeBytes: DEFAULT_RETENTION_CONFIG.minimumFreeBytes - 1,
       }),
     ],
@@ -685,8 +686,8 @@ describe("RetentionSweeper", () => {
         samples += 1;
         order.push("physical_sample");
         return samples === 1
-          ? usage()
-          : usage({
+          ? storageUsage()
+          : storageUsage({
               totalBytes: DEFAULT_RETENTION_CONFIG.physicalCriticalBytes,
             });
       },
@@ -763,7 +764,7 @@ describe("RetentionSweeper", () => {
           expect(state.reserveIngest()).not.toBeNull();
           record({ receivedAt: NOW });
         }
-        return usage();
+        return storageUsage();
       },
     }).run();
     expect(observed.slice(0, 3)).toEqual([true, true, false]);
@@ -779,7 +780,7 @@ describe("RetentionSweeper", () => {
     record({ fingerprint: "b", receivedAt: "2026-08-23T00:00:00.000Z" });
     record({ fingerprint: "c", receivedAt: "2026-08-24T00:00:00.000Z" });
     const state = new StorageSafetyState(DEFAULT_RETENTION_CONFIG);
-    state.observeUsage(usage(), 0, null);
+    state.observeUsage(storageUsage(), 0, null);
     state.markSuccess(new Date(NOW), { age: 0, budget: 0 });
     const safetyDuringVerification: ReturnType<
       StorageSafetyState["snapshot"]
@@ -879,14 +880,14 @@ describe("RetentionSweeper", () => {
       config,
       readPhysicalUsage: () => {
         samples += 1;
-        return samples === 1 ? initialSample.promise : usage();
+        return samples === 1 ? initialSample.promise : storageUsage();
       },
     }).run();
     await vi.waitFor(() => expect(samples).toBe(1));
     const inserted = record({ receivedAt: "2026-08-22T00:00:00.000Z" });
     setLogicalBytes([inserted], [config.logicalHighBytes + 1]);
 
-    initialSample.resolve(usage());
+    initialSample.resolve(storageUsage());
     const result = await run;
 
     expect(result).toMatchObject({
@@ -903,12 +904,12 @@ describe("RetentionSweeper", () => {
     const run = createSweeper({
       readPhysicalUsage: () => {
         samples += 1;
-        return samples === 1 ? initialSample.promise : usage();
+        return samples === 1 ? initialSample.promise : storageUsage();
       },
     }).run();
     await vi.waitFor(() => expect(samples).toBe(1));
 
-    initialSample.resolve(usage());
+    initialSample.resolve(storageUsage());
     let inserted: ReturnType<typeof record> | undefined;
     queueMicrotask(() => {
       inserted = record({
@@ -929,7 +930,7 @@ describe("RetentionSweeper", () => {
   it("publishes post-sample accounting when an ingest commits during a per-batch await", async () => {
     const config = tinyConfig();
     const state = new StorageSafetyState(config);
-    state.observeUsage(usage(), 0, null);
+    state.observeUsage(storageUsage(), 0, null);
     state.markSuccess(new Date(NOW), { age: 0, budget: 0 });
     const expired = record({ receivedAt: "2026-07-01T00:00:00.000Z" });
     const batchSample = deferred<PhysicalStorageUsage>();
@@ -946,7 +947,7 @@ describe("RetentionSweeper", () => {
           deferredBatchSample = true;
           return batchSample.promise;
         }
-        return usage();
+        return storageUsage();
       },
       yieldControl: async () => {
         safetyAtYield.push(state.snapshot());
@@ -956,7 +957,7 @@ describe("RetentionSweeper", () => {
     const inserted = record({ receivedAt: "2026-08-22T00:00:00.000Z" });
     setLogicalBytes([inserted], [config.logicalHighBytes + 1]);
 
-    batchSample.resolve(usage());
+    batchSample.resolve(storageUsage());
     await run;
 
     expect(safetyAtYield[0]).toMatchObject({
@@ -1008,10 +1009,10 @@ describe("RetentionSweeper", () => {
   });
 
   it("fails closed before cleanup when an occurrence lands in the emergency-resample handoff", async () => {
-    const critical = usage({
+    const critical = storageUsage({
       totalBytes: DEFAULT_RETENTION_CONFIG.physicalCriticalBytes,
     });
-    const recovered = usage({
+    const recovered = storageUsage({
       totalBytes: DEFAULT_RETENTION_CONFIG.physicalCriticalBytes - 1,
     });
     const emergencySample = deferred<PhysicalStorageUsage>();
@@ -1059,7 +1060,7 @@ describe("RetentionSweeper", () => {
           samplingFinalUsage = true;
           return finalSample.promise;
         }
-        return usage();
+        return storageUsage();
       },
       checkpoint: () => {
         checkpointed = true;
@@ -1070,7 +1071,7 @@ describe("RetentionSweeper", () => {
     const inserted = record({ receivedAt: "2026-08-22T00:00:00.000Z" });
     setLogicalBytes([inserted], [config.logicalHighBytes + 1]);
 
-    finalSample.resolve(usage());
+    finalSample.resolve(storageUsage());
     const result = await run;
 
     expect(result).toMatchObject({ success: false, failure: "cleanup_failed" });
@@ -1096,7 +1097,7 @@ describe("RetentionSweeper", () => {
           samplingFinalUsage = true;
           return finalSample.promise;
         }
-        return usage();
+        return storageUsage();
       },
       checkpoint: () => {
         checkpointed = true;
@@ -1105,7 +1106,7 @@ describe("RetentionSweeper", () => {
     }).run();
     await vi.waitFor(() => expect(samplingFinalUsage).toBe(true));
 
-    finalSample.resolve(usage());
+    finalSample.resolve(storageUsage());
     let inserted: ReturnType<typeof record> | undefined;
     queueMicrotask(() => {
       inserted = record({ receivedAt: "2026-08-22T00:00:00.000Z" });
@@ -1147,7 +1148,7 @@ function createSweeper(
     database,
     clock: () => new Date(NOW),
     operations: { ...operations, storageSafety: state },
-    readPhysicalUsage: () => usage(),
+    readPhysicalUsage: () => storageUsage(),
     ...sweeperOverrides,
   });
 }
@@ -1257,19 +1258,4 @@ function eventIds(): number[] {
     .prepare("SELECT id FROM events ORDER BY received_at, id")
     .all()
     .map((row) => (row as { id: number }).id);
-}
-
-function usage(
-  overrides: Partial<PhysicalStorageUsage> = {},
-): PhysicalStorageUsage {
-  return {
-    databaseBytes: 100,
-    walBytes: 20,
-    shmBytes: 10,
-    temporaryBytes: 5,
-    dataDirectoryOtherBytes: 0,
-    totalBytes: 135,
-    freeBytes: 10 * 1024 ** 3,
-    ...overrides,
-  };
 }
