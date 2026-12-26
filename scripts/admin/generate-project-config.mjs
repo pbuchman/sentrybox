@@ -16,10 +16,6 @@ import {
 const require = createRequire(moduleAnchor());
 const Database = require("better-sqlite3");
 
-export function verifyMixedRuntimeBindings(filename, configuration) {
-  return verifyProtectedRuntimeBindings(filename, configuration);
-}
-
 export function verifyProtectedRuntimeBindings(filename, configuration) {
   const database = new Database(filename, {
     readonly: true,

@@ -672,22 +672,63 @@ describe("normalizeEvent", () => {
     expect(result.event.tags["a".repeat(200)]).toBe("first");
   });
 
-  it("bounds the serialized normalized event to 512 KiB", () => {
+  it("compacts oversized diagnostics without discarding bounded evidence", () => {
+    // Each NUL needs six bytes in JSON. Exercise the largest expansion after
+    // both reductions, including every bounded correlation and mechanism field.
+    const short = "\0".repeat(1024);
+    const long = short.repeat(4);
     const result = normalizeEvent(
       {
-        event_id: "event-5",
         level: "error",
-        timestamp: "2026-07-28T12:00:00.000Z",
-        message: "failure",
-        extra: { diagnosticDump: "x".repeat(600 * 1024) },
+        event_id: short,
+        timestamp: short,
+        title: long,
+        message: long,
+        release: short,
+        environment: short,
+        server_name: short,
+        platform: short,
+        logger: short,
+        tags: {
+          requestId: short,
+          traceId: short,
+          taskId: short,
+          dispatchAttemptId: short,
+        },
+        extra: { operation: short },
+        breadcrumbs: Array.from({ length: 100 }, () => ({ message: short })),
+        exception: {
+          values: [
+            {
+              type: long,
+              value: long,
+              mechanism: { type: short, handled: short, synthetic: short },
+              stacktrace: { frames: [{ module: short }] },
+            },
+          ],
+        },
       },
-      "2026-07-28T12:01:00.000Z",
+      short,
     );
 
+    if (!result.accepted) throw new Error("Expected accepted event");
+    expect(result.event.truncationReasons).toEqual(["normalized_json"]);
+    expect(result.event.payload).toEqual({
+      contexts: {},
+      extras: {},
+      correlations: {},
+    });
+    expect(result.event.breadcrumbs).toEqual([]);
+    expect(result.event.tags).toEqual({});
+    expect(result.event.exception?.frames).toEqual([]);
+    expect(result.event.exception?.value).toBe(long);
+    expect(result.event.title).toBe(long);
+    expect(result.event.message).toBe(long);
+    expect(result.event.id).toBe(short);
+    expect(result.event.dispatchAttemptId).toBe(short);
     expect(
       new TextEncoder().encode(JSON.stringify(result)).byteLength,
     ).toBeLessThanOrEqual(512 * 1024);
-    expect(result).toMatchObject({ accepted: true });
   });
 });
 

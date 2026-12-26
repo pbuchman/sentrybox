@@ -1,6 +1,6 @@
+import { disabledOutbox } from "../../test/disabled-outbox.fixture.js";
 import { expect, it } from "vitest";
 import { fingerprintEvent } from "@sentrybox/domain";
-import { randomUUID } from "node:crypto";
 import { openDatabase } from "../storage/database.js";
 import { IssueRepository } from "../storage/issue-repository.js";
 import { ProjectRepository } from "../storage/project-repository.js";
@@ -65,14 +65,7 @@ function fixture() {
         message: name,
       },
       fingerprint: fingerprintEvent({ fingerprint: [name] }),
-      buildOutbox: () => ({
-        deliveryId: randomUUID(),
-        mode: "disabled",
-        targetUrl: null,
-        secretRef: null,
-        signature: null,
-        body: Buffer.from("{}"),
-      }),
+      buildOutbox: disabledOutbox,
     });
   }
   return { db, issues, occurrence };

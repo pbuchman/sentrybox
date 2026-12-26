@@ -351,7 +351,6 @@ function prepareEvents(
       typeof input.environment === "string" ? input.environment : null;
     if (
       eventId === null ||
-      eventId.length === 0 ||
       environment === null ||
       environment !== ingestKey.environment
     ) {

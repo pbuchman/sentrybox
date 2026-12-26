@@ -226,7 +226,10 @@ describe("batch issue list", () => {
     await userEvent.click(resolve);
     await screen.findByText(/confirmed/i);
     const resolved = (
-      await base.listIssues(new URLSearchParams("project=intexuraos"))
+      await base.operatorIssues(
+        new URLSearchParams("project=intexuraos"),
+        new AbortController().signal,
+      )
     ).items;
     expect(resolved.every((issue) => issue.status === "resolved")).toBe(true);
     expect(mutateIssue.mock.calls.length).toBeLessThan(resolved.length);

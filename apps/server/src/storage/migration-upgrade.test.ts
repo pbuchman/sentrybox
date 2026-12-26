@@ -170,28 +170,7 @@ describe("ordered database migration upgrade", () => {
     expect(database.pragma("user_version", { simple: true })).toBe(
       CURRENT_MIGRATION_VERSION,
     );
-    expect(
-      database
-        .prepare("SELECT version, name FROM schema_migrations ORDER BY version")
-        .all(),
-    ).toEqual([
-      { version: 1, name: "001_initial" },
-      { version: 2, name: "002_webhook_delivery" },
-      { version: 3, name: "003_due_frontier" },
-      { version: 4, name: "004_private_api_order" },
-      { version: 5, name: "005_retention_indexes" },
-      { version: 6, name: "006_retention_accounting" },
-      { version: 7, name: "007_reconciliation_appends" },
-      { version: 8, name: "008_event_search_projection" },
-      { version: 9, name: "009_runtime_project_provisions" },
-      { version: 10, name: "010_operator_production_projects" },
-      { version: 11, name: "011_environment_grouping" },
-      { version: 12, name: "012_project_ingest_state" },
-      { version: 13, name: "013_mobile_alerts" },
-      { version: 14, name: "014_agent_tasks" },
-      { version: 15, name: "015_agent_mail_deliveries" },
-      { version: 16, name: "016_dot_assignments" },
-    ]);
+    expectMigrationHistory(database);
     expectUpgradedHistory(database, before);
     const outbox = new OutboxRepository(database);
     expect(outbox.getById(1)).toMatchObject({
@@ -291,28 +270,7 @@ describe("ordered database migration upgrade", () => {
     expect(database.pragma("user_version", { simple: true })).toBe(
       CURRENT_MIGRATION_VERSION,
     );
-    expect(
-      database
-        .prepare("SELECT version, name FROM schema_migrations ORDER BY version")
-        .all(),
-    ).toEqual([
-      { version: 1, name: "001_initial" },
-      { version: 2, name: "002_webhook_delivery" },
-      { version: 3, name: "003_due_frontier" },
-      { version: 4, name: "004_private_api_order" },
-      { version: 5, name: "005_retention_indexes" },
-      { version: 6, name: "006_retention_accounting" },
-      { version: 7, name: "007_reconciliation_appends" },
-      { version: 8, name: "008_event_search_projection" },
-      { version: 9, name: "009_runtime_project_provisions" },
-      { version: 10, name: "010_operator_production_projects" },
-      { version: 11, name: "011_environment_grouping" },
-      { version: 12, name: "012_project_ingest_state" },
-      { version: 13, name: "013_mobile_alerts" },
-      { version: 14, name: "014_agent_tasks" },
-      { version: 15, name: "015_agent_mail_deliveries" },
-      { version: 16, name: "016_dot_assignments" },
-    ]);
+    expectMigrationHistory(database);
     expect(
       database.prepare("SELECT * FROM webhook_outbox ORDER BY id").all(),
     ).toEqual(before);
@@ -368,28 +326,7 @@ describe("ordered database migration upgrade", () => {
       CURRENT_MIGRATION_VERSION,
     );
     expectUpgradedHistory(database, before);
-    expect(
-      database
-        .prepare("SELECT version, name FROM schema_migrations ORDER BY version")
-        .all(),
-    ).toEqual([
-      { version: 1, name: "001_initial" },
-      { version: 2, name: "002_webhook_delivery" },
-      { version: 3, name: "003_due_frontier" },
-      { version: 4, name: "004_private_api_order" },
-      { version: 5, name: "005_retention_indexes" },
-      { version: 6, name: "006_retention_accounting" },
-      { version: 7, name: "007_reconciliation_appends" },
-      { version: 8, name: "008_event_search_projection" },
-      { version: 9, name: "009_runtime_project_provisions" },
-      { version: 10, name: "010_operator_production_projects" },
-      { version: 11, name: "011_environment_grouping" },
-      { version: 12, name: "012_project_ingest_state" },
-      { version: 13, name: "013_mobile_alerts" },
-      { version: 14, name: "014_agent_tasks" },
-      { version: 15, name: "015_agent_mail_deliveries" },
-      { version: 16, name: "016_dot_assignments" },
-    ]);
+    expectMigrationHistory(database);
     expectPrivateApiPlans(database);
     expectRetentionPlans(database);
   });
@@ -1153,3 +1090,28 @@ it("T10 tracks only committed events and survives retention", () => {
   expect(states).toEqual(["waiting", "waiting", "received", "received"]);
   expect(state(2)).toBeUndefined();
 });
+
+function expectMigrationHistory(database: ErrorHubDatabase) {
+  expect(
+    database
+      .prepare("SELECT version, name FROM schema_migrations ORDER BY version")
+      .all(),
+  ).toEqual([
+    { version: 1, name: "001_initial" },
+    { version: 2, name: "002_webhook_delivery" },
+    { version: 3, name: "003_due_frontier" },
+    { version: 4, name: "004_private_api_order" },
+    { version: 5, name: "005_retention_indexes" },
+    { version: 6, name: "006_retention_accounting" },
+    { version: 7, name: "007_reconciliation_appends" },
+    { version: 8, name: "008_event_search_projection" },
+    { version: 9, name: "009_runtime_project_provisions" },
+    { version: 10, name: "010_operator_production_projects" },
+    { version: 11, name: "011_environment_grouping" },
+    { version: 12, name: "012_project_ingest_state" },
+    { version: 13, name: "013_mobile_alerts" },
+    { version: 14, name: "014_agent_tasks" },
+    { version: 15, name: "015_agent_mail_deliveries" },
+    { version: 16, name: "016_dot_assignments" },
+  ]);
+}

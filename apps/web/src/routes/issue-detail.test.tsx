@@ -10,7 +10,6 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type {
   EventDetail,
   EventSummary,
-  Facets,
   IssueDetail,
   IssueMutation,
   OperatorApi,
@@ -64,38 +63,6 @@ const older = summary(500, "event-older", "2026-07-29T11:30:00.000Z");
 const latestEvent = detail(latest);
 const olderEvent = detail(older);
 
-const facets: Facets = {
-  project: [
-    {
-      value: project.slug,
-      queryValue: project.slug,
-      label: project.name,
-      count: 2,
-    },
-  ],
-  release: [
-    {
-      value: "2026.07.29-a",
-      queryValue: "2026.07.29-a",
-      label: "2026.07.29-a",
-      count: 2,
-    },
-  ],
-  environment: [{ value: "prod", queryValue: "prod", label: "prod", count: 2 }],
-  service: [
-    { value: "gateway", queryValue: "gateway", label: "gateway", count: 2 },
-  ],
-  level: [{ value: "error", queryValue: "error", label: "error", count: 2 }],
-  status: [
-    {
-      value: "unresolved",
-      queryValue: "unresolved",
-      label: "unresolved",
-      count: 2,
-    },
-  ],
-};
-
 function historyFor(
   query: URLSearchParams,
   items: EventSummary[] = [latest, older],
@@ -140,8 +107,6 @@ function makeApi(overrides: Partial<OperatorApi> = {}): OperatorApi {
     projectCounts: vi.fn(async () => ({
       [project.slug]: current.status === "unresolved" ? 1 : 0,
     })),
-    listIssues: vi.fn(),
-    getFacets: vi.fn(async () => facets),
     getSystemStatus: vi.fn(async () => ({
       status: "ok" as const,
       storage: { physicalBytes: 10, budgetBytes: 100 },
@@ -155,13 +120,6 @@ function makeApi(overrides: Partial<OperatorApi> = {}): OperatorApi {
         groupValidator: historyFor(new URLSearchParams()).validator,
       };
     },
-    listIssueEvents: vi.fn(async () => ({
-      items: [latest, older],
-      nextCursor: null,
-    })),
-    getEvent: vi.fn(async (rowId) =>
-      rowId === older.rowId ? olderEvent : latestEvent,
-    ),
     getIssueEvent: vi.fn(
       async (_issueId, eventId) =>
         [latestEvent, olderEvent].find(
@@ -289,7 +247,6 @@ describe("project-scoped issue detail", () => {
       latest.id,
       expect.any(AbortSignal),
     );
-    expect(api.getEvent).not.toHaveBeenCalled();
   });
 
   it("cancels the mounted issue evidence reads when leaving the route", async () => {
@@ -669,12 +626,10 @@ describe("project-scoped issue detail", () => {
     expect(
       await screen.findByText("Occurrence no longer retained"),
     ).not.toBeNull();
-    expect(api.listIssueEvents).not.toHaveBeenCalled();
     expect(api.getIssueEvent).not.toHaveBeenCalled();
     expect(
       vi.mocked(api.operatorHistory).mock.calls[0]?.[1].get("anchor"),
     ).toEqual("missing");
-    expect(api.getEvent).not.toHaveBeenCalled();
     expect(
       screen.getByRole("complementary", { name: "Occurrences" }),
     ).not.toBeNull();

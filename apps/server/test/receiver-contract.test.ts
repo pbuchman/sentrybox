@@ -1,8 +1,9 @@
 import { describe, expect, it } from "vitest";
 import {
   createSentryEventAlertBody,
-  createSentryEventAlertHeaders,
+  createStoredSentryEventAlertHeaders,
 } from "../src/webhooks/payload.js";
+import { signWebhookBody } from "../src/webhooks/signature.js";
 import { FixtureReceiver } from "./receiver-contract.fixture.js";
 
 const fixtureSecret = "synthetic-receiver-contract";
@@ -29,9 +30,8 @@ function notification(
     taskId,
     dispatchAttemptId,
   });
-  const headers = createSentryEventAlertHeaders({
-    secret: fixtureSecret,
-    body,
+  const headers = createStoredSentryEventAlertHeaders({
+    signature: signWebhookBody(body, fixtureSecret),
     deliveryId: `00000000-0000-4000-8000-${eventId.slice(0, 12)}`,
   });
   return { body, headers };

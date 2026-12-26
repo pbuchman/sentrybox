@@ -31,25 +31,6 @@ export function validTarget(value: EventTarget) {
         !unsafe.test(value.eventId)))
   );
 }
-export function webLink(origin: URL, target: EventTarget): URL {
-  if (
-    !validTarget(target) ||
-    origin.protocol !== "https:" ||
-    (!origin.hostname.endsWith(".ts.net") &&
-      origin.origin !== "https://sentrybox.intexuraos.cloud") ||
-    origin.username ||
-    origin.password ||
-    origin.pathname !== "/" ||
-    origin.search ||
-    origin.hash
-  )
-    throw new Error("Invalid console link");
-  const link = new URL("/", origin);
-  link.searchParams.set("project", target.project);
-  link.searchParams.set("issue", String(target.issueId));
-  if (target.eventId) link.searchParams.set("event", target.eventId);
-  return link;
-}
 export function matchesHistory(group: OperatorIssue, history: HistoryPage) {
   return (
     history.validator === group.groupValidator &&

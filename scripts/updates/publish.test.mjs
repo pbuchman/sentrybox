@@ -147,8 +147,8 @@ test("withdrawal clears the offer without hosting APKs or touching devices", asy
     { schemaVersion: 1, channel: "preview", android: null },
   );
 });
-test("release guard pins the Pages catalog independently of the operator", () => {
-  const check = (catalog) =>
+test("release guard restricts operator origins and pins the Pages catalog", () => {
+  const check = (catalog, origin = "https://sentrybox.intexuraos.cloud") =>
     spawnSync(
       process.execPath,
       ["apps/mobile/scripts/release-guards.mjs", "check-config"],
@@ -157,13 +157,24 @@ test("release guard pins the Pages catalog independently of the operator", () =>
           SENTRYBOX_ANDROID_VERSION_NAME: "0.1.5",
           SENTRYBOX_ANDROID_VERSION_CODE: "6",
           SENTRYBOX_ANDROID_CERT_SHA256: "f".repeat(64),
-          SENTRYBOX_ANDROID_ORIGIN: "https://sentrybox.intexuraos.cloud",
+          SENTRYBOX_ANDROID_ORIGIN: origin,
           SENTRYBOX_ANDROID_PREVIEW_CATALOG: catalog,
         },
       },
     ).status;
   const url = "https://pbuchman.github.io/sentrybox/preview/index.json";
   assert.equal(check(url), 0);
+  assert.equal(check(url, "https://operator.example.ts.net:8443"), 0);
+  for (const origin of [
+    "https://localhost",
+    "https://sentrybox.intexuraos.cloud.example.org",
+    "https://sentrybox.intexuraos.cloud:8443",
+    "https://sentrybox.intexuraos.cloud/extra",
+    "https://errors.intexuraos.cloud",
+    "http://sentrybox.intexuraos.cloud",
+    "https://user@sentrybox.intexuraos.cloud",
+  ])
+    assert.notEqual(check(url, origin), 0);
   for (const rejected of [
     url + "?url=other",
     "https://sentrybox.intexuraos.cloud/api/mobile/preview/index.json",

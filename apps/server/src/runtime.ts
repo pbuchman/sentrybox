@@ -1,3 +1,4 @@
+import { positiveInteger } from "./validation.js";
 import { dispatchDue, type PushSender } from "./push/dispatch.js";
 import { randomUUID } from "node:crypto";
 import { lookup } from "node:dns/promises";
@@ -140,7 +141,7 @@ export async function startRuntime(
   }
   const cadence = validatedCadence(options.cadence);
   const shadow = validatedPositiveOptions(DEFAULT_SHADOW, options.shadow);
-  const shutdownTimeoutMs = positiveSafeInteger(
+  const shutdownTimeoutMs = positiveInteger(
     options.shutdownTimeoutMs ?? DEFAULT_SHUTDOWN_TIMEOUT_MS,
     "shutdown timeout",
   );
@@ -442,7 +443,7 @@ export async function runBoundedShutdown(
   actions: RuntimeShutdownActions,
   timeoutMs: number,
 ): Promise<void> {
-  const boundedTimeout = positiveSafeInteger(timeoutMs, "shutdown timeout");
+  const boundedTimeout = positiveInteger(timeoutMs, "shutdown timeout");
   const errors: Error[] = [];
   const asyncStepTimeoutMs = Math.max(1, Math.floor(boundedTimeout / 5));
   const publicStopped = await captureAsyncStep(
@@ -651,9 +652,7 @@ function validatedCadence(
 ): RuntimeCadence {
   const cadence = { ...DEFAULT_CADENCE, ...value };
   for (const [field, interval] of Object.entries(cadence)) {
-    if (!Number.isSafeInteger(interval) || interval <= 0) {
-      throw new TypeError(`${field} must be a positive safe integer`);
-    }
+    positiveInteger(interval, field);
   }
   return cadence;
 }
@@ -664,18 +663,9 @@ function validatedPositiveOptions(
 ): RuntimeShadowOptions {
   const resolved = { ...defaults, ...value };
   for (const [field, candidate] of Object.entries(resolved)) {
-    if (!Number.isSafeInteger(candidate) || candidate <= 0) {
-      throw new TypeError(`${field} must be a positive safe integer`);
-    }
+    positiveInteger(candidate, field);
   }
   return resolved;
-}
-
-function positiveSafeInteger(value: number, field: string): number {
-  if (!Number.isSafeInteger(value) || value <= 0) {
-    throw new TypeError(`${field} must be a positive safe integer`);
-  }
-  return value;
 }
 
 function listenerUrl(app: FastifyInstance, configuredHost: string): URL {

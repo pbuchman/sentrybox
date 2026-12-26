@@ -1039,14 +1039,13 @@ describe("pending text and applied filters", () => {
       "/?project=intexuraos&status=unresolved",
     );
     const api = createFixtureApi(),
-      operatorIssues = vi.fn(api.operatorIssues),
-      listIssues = vi.fn(api.listIssues);
-    render(<App api={{ ...api, listIssues, operatorIssues }} />);
+      operatorIssues = vi.fn(api.operatorIssues);
+    render(<App api={{ ...api, operatorIssues }} />);
     await typeErrorLink(41);
     const input = screen.getByRole<HTMLInputElement>("searchbox", {
       name: "Search issues",
     });
-    return { input, listIssues, operatorIssues };
+    return { input, operatorIssues };
   }
   it.each([0, 300, 349, 351, 600])(
     "commits the same pending search before opening Filters at %i ms",
@@ -1101,7 +1100,7 @@ describe("pending text and applied filters", () => {
   it.each([70, 400])(
     "never carries old text across projects after %i ms",
     async (ms) => {
-      const { input, listIssues, operatorIssues } = await open();
+      const { input, operatorIssues } = await open();
       vi.useFakeTimers();
       fireEvent.change(input, { target: { value: "absent-needle" } });
       await act(() => vi.advanceTimersByTimeAsync(ms));
@@ -1111,7 +1110,7 @@ describe("pending text and applied filters", () => {
       await act(() => vi.advanceTimersByTimeAsync(700));
       vi.useRealTimers();
       await screen.findByRole("link", { name: /Invoice export failed/ });
-      const calls = [...listIssues.mock.calls, ...operatorIssues.mock.calls]
+      const calls = operatorIssues.mock.calls
         .map(([p]) => p)
         .filter((q) => q.get("project") === "billing-portal");
       expect(calls.length).toBeGreaterThan(0);

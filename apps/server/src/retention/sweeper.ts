@@ -2,6 +2,7 @@ import { pruneAlertBatch } from "../push/queue.js";
 import type { ErrorHubDatabase } from "../storage/database.js";
 import type { OperationsContext } from "../operations.js";
 import {
+  validDate,
   type PhysicalStorageUsage,
   type RetentionConfig,
 } from "./storage-budget.js";
@@ -91,9 +92,10 @@ export class RetentionSweeper {
     this.#operations = options.operations;
     this.#readPhysicalUsage = options.readPhysicalUsage;
     this.#checkpoint =
-      options.checkpoint ?? (() => passiveCheckpoint(this.#database));
+      options.checkpoint ?? (() => walCheckpoint(this.#database, "PASSIVE"));
     this.#emergencyCheckpoint =
-      options.emergencyCheckpoint ?? (() => restartCheckpoint(this.#database));
+      options.emergencyCheckpoint ??
+      (() => walCheckpoint(this.#database, "RESTART"));
     this.#incrementalVacuum =
       options.incrementalVacuum ??
       ((pages) => {
@@ -689,33 +691,19 @@ function safeIntegerSum(left: number, right: number): number {
   return result;
 }
 
-function passiveCheckpoint(database: ErrorHubDatabase): WalCheckpointResult {
+function walCheckpoint(
+  database: ErrorHubDatabase,
+  mode: "PASSIVE" | "RESTART",
+): WalCheckpointResult {
   const row = (
-    database.pragma("wal_checkpoint(PASSIVE)") as {
+    database.pragma(`wal_checkpoint(${mode})`) as {
       busy: number;
       log: number;
       checkpointed: number;
     }[]
   )[0];
   if (row === undefined)
-    throw new Error("PASSIVE checkpoint returned no result");
-  return {
-    busy: row.busy,
-    logFrames: row.log,
-    checkpointedFrames: row.checkpointed,
-  };
-}
-
-function restartCheckpoint(database: ErrorHubDatabase): WalCheckpointResult {
-  const row = (
-    database.pragma("wal_checkpoint(RESTART)") as {
-      busy: number;
-      log: number;
-      checkpointed: number;
-    }[]
-  )[0];
-  if (row === undefined)
-    throw new Error("RESTART checkpoint returned no result");
+    throw new Error(`${mode} checkpoint returned no result`);
   return {
     busy: row.busy,
     logFrames: row.log,
@@ -737,13 +725,6 @@ function validateCheckpoint(value: WalCheckpointResult): void {
 function placeholders(values: readonly number[]): string {
   if (values.length === 0) throw new Error("retention batch must not be empty");
   return values.map(() => "?").join(",");
-}
-
-function validDate(value: Date, field: string): Date {
-  if (!Number.isFinite(value.getTime())) {
-    throw new TypeError(`${field} timestamp must be valid`);
-  }
-  return new Date(value.getTime());
 }
 
 function result(

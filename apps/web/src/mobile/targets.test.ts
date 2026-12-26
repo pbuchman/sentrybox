@@ -1,9 +1,8 @@
 import { expect, it, vi } from "vitest";
 import type { EventDetail, EventSummary, OperatorApi } from "../api/client.js";
 import type { HistoryPage, OperatorIssue } from "../api/operator-contract.js";
-import { openOccurrence, webLink } from "./targets.js";
+import { openOccurrence } from "./targets.js";
 const id = 41;
-const origin = new URL("https://operator.example.ts.net:8443");
 const target = { project: "A", issueId: id, eventId: "e1" };
 const time = "2026-12-22T11:00:00.000Z";
 const summary = {
@@ -119,30 +118,4 @@ it("checks the group and rejects mismatched payloads after a bounded re-read", a
   await expect(
     openOccurrence(api, { ...target, project: "B" }, "", signal),
   ).rejects.toThrow(/project/iu);
-});
-
-it("constructs links on the private operator origin without a session", () => {
-  const url = webLink(origin, target);
-  expect(url.origin).toBe(origin.origin);
-  expect([...url.searchParams]).toEqual([
-    ["project", "A"],
-    ["issue", "41"],
-    ["event", "e1"],
-  ]);
-  expect(() => webLink(new URL("https://localhost"), target)).toThrow();
-});
-
-it("accepts only the approved public console origin for external links", () => {
-  const consoleUrl = "https://sentrybox.intexuraos.cloud";
-  expect(webLink(new URL(consoleUrl), target).origin).toBe(consoleUrl);
-  for (const other of [
-    consoleUrl + ".example.org",
-    consoleUrl + ":8443",
-    consoleUrl + "/extra",
-    "https://errors.intexuraos.cloud",
-    "http://sentrybox.intexuraos.cloud",
-    "https://user@sentrybox.intexuraos.cloud",
-  ]) {
-    expect(() => webLink(new URL(other), target)).toThrow();
-  }
 });

@@ -588,12 +588,8 @@ export function createScenario(id: string, now: number): OperatorContext {
   const api: OperatorApi = {
     ...fixture,
     createProject: unsupported,
-    listIssues: unsupported,
-    getFacets: unsupported,
     projectCounts: unsupported,
     getIssue: unsupported,
-    listIssueEvents: unsupported,
-    getEvent: unsupported,
     mutateIssue: data.actions?.mutateIssue ?? unsupported,
     retryDelivery: unsupported,
     eventDownload: unsupported,

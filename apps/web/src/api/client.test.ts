@@ -8,29 +8,6 @@ describe("private API client", () => {
     vi.restoreAllMocks();
   });
 
-  it("preserves repeated filters and server-returned nullable query values", async () => {
-    const fetcher = vi.fn(
-      async () =>
-        new Response(
-          JSON.stringify({ items: [], nextCursor: null, facets: {} }),
-          { status: 200, headers: { "Content-Type": "application/json" } },
-        ),
-    );
-    const api = createApiClient(fetcher);
-    const filters = new URLSearchParams();
-    filters.append("release", "~v1:n");
-    filters.append("release", "~v1:s:YWJj");
-    filters.append("environment", "prod");
-    filters.set("status", "unresolved");
-
-    await api.listIssues(filters);
-
-    expect(fetcher).toHaveBeenCalledWith(
-      "/api/issues?release=%7Ev1%3An&release=%7Ev1%3As%3AYWJj&environment=prod&status=unresolved",
-      expect.objectContaining({ headers: { Accept: "application/json" } }),
-    );
-  });
-
   const receipt = {
     id: 88,
     deliveryId: "retry-88",
@@ -183,19 +160,9 @@ describe("private API client", () => {
         api.getIssue(41, signal),
     },
     {
-      path: "/api/issues/41/events?cursor=cursor",
-      request: (api: ReturnType<typeof createApiClient>, signal: AbortSignal) =>
-        api.listIssueEvents(41, "cursor", signal),
-    },
-    {
       path: "/api/issues/41/events/by-id?eventId=sdk-event",
       request: (api: ReturnType<typeof createApiClient>, signal: AbortSignal) =>
         api.getIssueEvent(41, "sdk-event", signal),
-    },
-    {
-      path: "/api/events/501",
-      request: (api: ReturnType<typeof createApiClient>, signal: AbortSignal) =>
-        api.getEvent(501, signal),
     },
   ])(
     "retries one transport interruption for $path",
@@ -223,7 +190,9 @@ describe("private API client", () => {
       throw new TypeError("Failed to fetch");
     });
     const api = createApiClient(fetcher);
-    await expect(api.getEvent(501, controller.signal)).rejects.toThrow();
+    await expect(
+      api.getIssueEvent(41, "sdk-event", controller.signal),
+    ).rejects.toThrow();
     await expect(api.getIssue(41, controller.signal)).rejects.toMatchObject({
       name: "AbortError",
     });
@@ -237,7 +206,11 @@ describe("private API client", () => {
       const fetcher = vi
         .fn()
         .mockRejectedValue(new TypeError("Failed to fetch"));
-      const settled = createApiClient(fetcher).getEvent(501, controller.signal);
+      const settled = createApiClient(fetcher).getIssueEvent(
+        41,
+        "sdk-event",
+        controller.signal,
+      );
       const rejected = expect(settled).rejects.toMatchObject({
         name: "AbortError",
       });
@@ -256,9 +229,9 @@ describe("private API client", () => {
       .fn()
       .mockRejectedValueOnce(new TypeError("network changed"))
       .mockRejectedValueOnce(new TypeError("still offline"));
-    await expect(createApiClient(fetcher).getEvent(501)).rejects.toThrow(
-      "still offline",
-    );
+    await expect(
+      createApiClient(fetcher).getIssueEvent(41, "sdk-event"),
+    ).rejects.toThrow("still offline");
     expect(fetcher).toHaveBeenCalledTimes(2);
   });
 
@@ -275,7 +248,9 @@ describe("private API client", () => {
       );
     const api = createApiClient(fetcher);
     await expect(api.getIssue(41)).rejects.toThrow("503");
-    await expect(api.getEvent(501)).rejects.toThrow("body stream closed");
+    await expect(api.getIssueEvent(41, "sdk-event")).rejects.toThrow(
+      "body stream closed",
+    );
     expect(fetcher).toHaveBeenCalledTimes(2);
   });
 
@@ -288,9 +263,12 @@ describe("private API client", () => {
     await expect(api.mutateIssue("delete", 41, validator)).resolves.toBe(
       "unknown",
     );
-    await expect(api.listIssues(new URLSearchParams())).rejects.toThrow(
-      "Failed to fetch",
-    );
+    await expect(
+      api.operatorIssues(
+        new URLSearchParams("project=intexuraos"),
+        new AbortController().signal,
+      ),
+    ).rejects.toThrow("Failed to fetch");
     expect(fetcher).toHaveBeenCalledTimes(3);
   });
 
@@ -301,23 +279,13 @@ describe("private API client", () => {
     });
   });
 
-  it("uses the occurrence rowId for event routes and downloads", async () => {
-    const fetcher = vi.fn(
-      async () =>
-        new Response(JSON.stringify({ id: 501, eventId: "sdk-event" }), {
-          status: 200,
-          headers: { "Content-Type": "application/json" },
-        }),
+  it("downloads by row ID after reading the occurrence by SDK ID", async () => {
+    const fetcher = vi.fn(async () =>
+      Response.json({ id: 501, eventId: "sdk-event" }),
     );
     const api = createApiClient(fetcher);
-
-    await api.getEvent(501);
-
-    expect(fetcher).toHaveBeenCalledWith(
-      "/api/events/501",
-      expect.objectContaining({ headers: { Accept: "application/json" } }),
-    );
-    expect(api.eventDownload(501)).toEqual({
+    const event = await api.getIssueEvent(41, "sdk-event");
+    expect(api.eventDownload(event!.id)).toEqual({
       href: "/api/events/501/download",
     });
   });
@@ -334,24 +302,6 @@ describe("private API client", () => {
       expect.objectContaining({ headers: { Accept: "application/json" } }),
     );
     await expect(api.getIssueEvent(41, "sdk/id?x")).rejects.toThrow("503");
-  });
-
-  it("passes an opaque cursor when loading another occurrence page", async () => {
-    const fetcher = vi.fn(
-      async () =>
-        new Response(JSON.stringify({ items: [], nextCursor: null }), {
-          status: 200,
-          headers: { "Content-Type": "application/json" },
-        }),
-    );
-    const api = createApiClient(fetcher);
-
-    await api.listIssueEvents(41, "opaque+/cursor");
-
-    expect(fetcher).toHaveBeenCalledWith(
-      "/api/issues/41/events?cursor=opaque%2B%2Fcursor",
-      expect.objectContaining({ headers: { Accept: "application/json" } }),
-    );
   });
 });
 
@@ -808,6 +758,34 @@ describe("operator responses from the private app", () => {
   const historyParams = new URLSearchParams(
     "project=shop-api&environment=staging&release=rev-0&limit=2",
   );
+  it("preserves repeated filters and server-returned nullable query values", async () => {
+    const fetcher = vi.fn(async () => Response.json({ ...list, items: [] }));
+    const filters = new URLSearchParams("project=shop-api");
+    filters.append("release", "~v1:n");
+    filters.append("release", "~v1:s:YWJj");
+    filters.append("environment", "prod");
+    filters.set("status", "unresolved");
+    await createApiClient(fetcher).operatorIssues(filters, signal);
+    expect(fetcher).toHaveBeenCalledWith(
+      "/api/operator/issues?project=shop-api&release=%7Ev1%3An&release=%7Ev1%3As%3AYWJj&environment=prod&status=unresolved",
+      expect.objectContaining({ headers: { Accept: "application/json" } }),
+    );
+  });
+
+  it("passes an opaque cursor when loading another occurrence page", async () => {
+    const fetcher = vi.fn(async () => Response.json(history));
+    const query = new URLSearchParams(historyParams);
+    query.set("direction", "older");
+    query.set("cursor", "opaque+/cursor");
+    await createApiClient(fetcher).operatorHistory(1, query, signal);
+    expect(fetcher).toHaveBeenCalledWith(
+      "/api/operator/issues/1/history?" +
+        historyParams.toString() +
+        "&direction=older&cursor=opaque%2B%2Fcursor",
+      expect.objectContaining({ headers: { Accept: "application/json" } }),
+    );
+  });
+
   it("accepts the exact versioned samples, bypasses caches and refuses redirects", async () => {
     const fetcher = vi
       .fn()

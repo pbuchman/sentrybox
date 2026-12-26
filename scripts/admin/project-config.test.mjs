@@ -17,7 +17,7 @@ import {
   enableCodeAgentDestinations,
   openAdminDatabase,
   validateStoredProjectConfiguration,
-  verifyMixedRuntimeBindings,
+  verifyProtectedRuntimeBindings,
 } from "./generate-project-config.mjs";
 import {
   validateDeliveryTransition,
@@ -1033,18 +1033,18 @@ test("managed runtime verifies every stored mixed binding without provisioning c
     createdAt: CREATED_AT,
   });
   await source.backup(filename);
-  assert.doesNotThrow(() => verifyMixedRuntimeBindings(filename, mixed));
+  assert.doesNotThrow(() => verifyProtectedRuntimeBindings(filename, mixed));
   applyKeyChange(
     source,
     mixed,
     prepareKeyChange(source, mixed, "mdc-api-staging", "add"),
   );
   await source.backup(filename);
-  assert.doesNotThrow(() => verifyMixedRuntimeBindings(filename, mixed));
+  assert.doesNotThrow(() => verifyProtectedRuntimeBindings(filename, mixed));
   const incompatible = structuredClone(mixed);
   incompatible.projects.find(({ id }) => id === 73).name = "Drift";
   assert.throws(
-    () => verifyMixedRuntimeBindings(filename, incompatible),
+    () => verifyProtectedRuntimeBindings(filename, incompatible),
     /stored project does not match/u,
   );
   source
@@ -1054,7 +1054,7 @@ test("managed runtime verifies every stored mixed binding without provisioning c
     .run();
   await source.backup(filename);
   assert.throws(
-    () => verifyMixedRuntimeBindings(filename, mixed),
+    () => verifyProtectedRuntimeBindings(filename, mixed),
     /stored ingest key does not match/u,
   );
 });

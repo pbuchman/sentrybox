@@ -1,3 +1,5 @@
+import { positiveInteger } from "../validation.js";
+
 export type LogCorrelationConfidence =
   "exact_identifier" | "time_message_fallback" | "not_applicable";
 
@@ -242,11 +244,4 @@ function grafanaUrl(
     }),
   );
   return url.toString();
-}
-
-function positiveInteger(value: number, field: string): number {
-  if (!Number.isSafeInteger(value) || value <= 0) {
-    throw new TypeError(`${field} must be a positive safe integer`);
-  }
-  return value;
 }

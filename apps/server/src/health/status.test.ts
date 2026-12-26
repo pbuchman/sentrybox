@@ -1,10 +1,10 @@
+import { storageUsage } from "../../test/storage-usage.fixture.js";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { openDatabase, type ErrorHubDatabase } from "../storage/database.js";
 import { migrateDatabase } from "../storage/migrate.js";
 import {
   DEFAULT_RETENTION_CONFIG,
   StorageSafetyState,
-  type PhysicalStorageUsage,
 } from "../retention/storage-budget.js";
 import { RetentionSweeper } from "../retention/sweeper.js";
 import {
@@ -117,7 +117,7 @@ describe("HealthStatusService", () => {
   });
 
   it("requires a later successful run and resample before recovering from critical or failed storage", async () => {
-    const critical = physical({
+    const critical = storageUsage({
       totalBytes: DEFAULT_RETENTION_CONFIG.physicalCriticalBytes,
     });
     const criticalRun = new RetentionSweeper({
@@ -130,7 +130,7 @@ describe("HealthStatusService", () => {
     expect(health.readiness().ready).toBe(false);
 
     safetyState.markFailure("cleanup_failed", new Date(NOW));
-    safetyState.observeUsage(physical(), 0, null);
+    safetyState.observeUsage(storageUsage(), 0, null);
     expect(health.readiness()).toMatchObject({
       ready: false,
       checks: { retentionKnownSuccessful: false },
@@ -177,22 +177,7 @@ describe("HealthStatusService", () => {
       database,
       operations,
       clock: () => new Date(NOW),
-      readPhysicalUsage: () => physical(),
+      readPhysicalUsage: () => storageUsage(),
     }).run();
   }
 });
-
-function physical(
-  overrides: Partial<PhysicalStorageUsage> = {},
-): PhysicalStorageUsage {
-  return {
-    databaseBytes: 100,
-    walBytes: 20,
-    shmBytes: 10,
-    temporaryBytes: 5,
-    dataDirectoryOtherBytes: 0,
-    totalBytes: 135,
-    freeBytes: 10 * 1024 ** 3,
-    ...overrides,
-  };
-}

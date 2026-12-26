@@ -2,6 +2,7 @@ import { describe, expect, it } from "vitest";
 import { createFixtureApi } from "./fixture-api.js";
 
 describe("fixture occurrence filters", () => {
+  const signal = new AbortController().signal;
   it.each([
     ["service", "worker-service", 48, "fixture-41-1"],
     ["release", "2026.07.29-b", 48, "fixture-41-1"],
@@ -13,13 +14,14 @@ describe("fixture occurrence filters", () => {
     "applies %s=%s to stored occurrences and facet counts",
     async (key, value, count, eventId) => {
       const api = createFixtureApi();
-      const result = await api.listIssues(
+      const result = await api.operatorIssues(
         new URLSearchParams({
           project: "intexuraos",
           query: "undefined",
           issueId: "41",
           [key]: value,
         }),
+        signal,
       );
       expect(result.items).toEqual([
         expect.objectContaining({
@@ -28,7 +30,7 @@ describe("fixture occurrence filters", () => {
           matchingEventId: eventId,
         }),
       ]);
-      expect(result.facets.project[0]?.count).toBe(count);
+      expect(result.facets?.project[0]?.count).toBe(count);
     },
   );
 
@@ -41,10 +43,10 @@ describe("fixture occurrence filters", () => {
       ["release", "~v1:n"],
       ["service", "whatsapp-service"],
     ]);
-    const result = await api.listIssues(filters);
+    const result = await api.operatorIssues(filters, signal);
     expect(result.items[0]?.matchingCount).toBe(47);
     filters.append("environment", "staging");
-    expect((await api.listIssues(filters)).items).toEqual([]);
+    expect((await api.operatorIssues(filters, signal)).items).toEqual([]);
   });
 });
 describe("operator demo", () => {

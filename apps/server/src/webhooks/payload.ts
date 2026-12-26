@@ -1,4 +1,4 @@
-import type { NormalizedEvent } from "@sentrybox/protocol";
+import { nonEmpty, positiveInteger } from "../validation.js";
 import type { BuildOutboxInput } from "../public-app.js";
 import type { SecretStore } from "../secrets.js";
 import type { OutboxDraft } from "../storage/outbox-repository.js";
@@ -17,12 +17,6 @@ export interface SentryEventAlertInput {
   readonly taskId?: string | null;
   readonly dispatchAttemptId?: string | null;
   readonly traceId?: string | null;
-}
-
-export interface SentryEventAlertHeadersInput {
-  readonly body: Buffer;
-  readonly deliveryId: string;
-  readonly secret: string;
 }
 
 export interface StoredSentryEventAlertHeadersInput {
@@ -91,15 +85,6 @@ export function createSentryEventAlertBody(
   return Buffer.from(JSON.stringify(payload), "utf8");
 }
 
-export function createSentryEventAlertHeaders(
-  input: SentryEventAlertHeadersInput,
-): SentryEventAlertHeaders {
-  return createStoredSentryEventAlertHeaders({
-    deliveryId: input.deliveryId,
-    signature: signWebhookBody(input.body, input.secret),
-  });
-}
-
 export function createStoredSentryEventAlertHeaders(
   input: StoredSentryEventAlertHeadersInput,
 ): SentryEventAlertHeaders {
@@ -125,8 +110,8 @@ export function buildCodeAgentOutboxDraft(
     projectSlug: input.destination.projectSlug,
     issueId: input.transition.issueId,
     eventId: input.transition.eventId,
-    title: eventTitle(input.event),
-    environment: eventEnvironment(input.event),
+    title: input.event.title,
+    environment: input.event.environment ?? "",
     taskId: input.event.taskId,
     ...(input.event.dispatchAttemptId === undefined
       ? {}
@@ -162,14 +147,6 @@ export function buildCodeAgentOutboxDraft(
   };
 }
 
-function eventTitle(event: NormalizedEvent): string {
-  return nonEmpty(event.title, "event title");
-}
-
-function eventEnvironment(event: NormalizedEvent): string {
-  return nonEmpty(event.environment ?? "", "event environment");
-}
-
 function validatedPrivateOrigin(input: URL): URL {
   if (
     input.protocol !== "https:" ||
@@ -188,18 +165,6 @@ function validatedSlug(value: string, field: string): string {
   if (!/^[a-z0-9][a-z0-9_-]*$/u.test(value)) {
     throw new TypeError(`${field} is invalid`);
   }
-  return value;
-}
-
-function positiveInteger(value: number, field: string): number {
-  if (!Number.isSafeInteger(value) || value <= 0) {
-    throw new TypeError(`${field} must be a positive safe integer`);
-  }
-  return value;
-}
-
-function nonEmpty(value: string, field: string): string {
-  if (value.length === 0) throw new TypeError(`${field} must not be empty`);
   return value;
 }
 

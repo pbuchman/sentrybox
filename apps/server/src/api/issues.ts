@@ -1,4 +1,5 @@
 import type { FastifyInstance } from "fastify";
+import { canonicalNow } from "./clock.js";
 import type { ErrorHubDatabase } from "../storage/database.js";
 import { readDotDetail } from "./dot-status.js";
 import type { Dotmail } from "../dotmail/routes.js";
@@ -93,11 +94,4 @@ export function registerIssueRoutes(
     if (!deleted) throw notFound("Issue not found");
     return reply.code(204).send();
   });
-}
-
-function canonicalNow(now: () => Date): string {
-  const value = now();
-  if (!Number.isFinite(value.getTime()))
-    throw new TypeError("private API clock must be valid");
-  return value.toISOString();
 }

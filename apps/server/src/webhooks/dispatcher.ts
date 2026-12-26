@@ -1,3 +1,4 @@
+import { nonEmpty, positiveInteger } from "../validation.js";
 import { randomUUID } from "node:crypto";
 import {
   OutboxRepository,
@@ -6,20 +7,17 @@ import {
   type PreparedDueFrontier,
   type StoredOutboxRow,
 } from "../storage/outbox-repository.js";
-import { createStoredSentryEventAlertHeaders } from "./payload.js";
-import { classifyHttpStatus, nextRetryAt } from "./retry-policy.js";
+import {
+  createStoredSentryEventAlertHeaders,
+  type SentryEventAlertHeaders,
+} from "./payload.js";
+import {
+  classifyHttpStatus,
+  nextRetryAt,
+  type DeliveryResult,
+} from "./retry-policy.js";
 import { canonicalWebhookTargetUrl } from "./destination.js";
 import type { OperationsContext } from "../operations.js";
-
-export interface WebhookAttempt {
-  readonly deliveryId: string;
-  readonly body: Buffer;
-  readonly targetUrl: URL;
-  readonly secretRef: string;
-  readonly attempt: number;
-}
-
-export type DeliveryResult = "delivered" | "retry" | "dead_letter";
 
 export interface WebhookHttpRequest {
   readonly body: Buffer;
@@ -199,9 +197,10 @@ export class WebhookDispatcher {
     leaseId: string,
   ): Promise<DeliveryResult | null> {
     let targetUrl: URL;
+    let headers: SentryEventAlertHeaders;
     try {
       targetUrl = new URL(canonicalWebhookTargetUrl(redrive.targetUrl));
-      createStoredSentryEventAlertHeaders({
+      headers = createStoredSentryEventAlertHeaders({
         deliveryId: redrive.deliveryId,
         signature: redrive.signature,
       });
@@ -226,10 +225,7 @@ export class WebhookDispatcher {
       const response = await this.#http.send({
         body: Buffer.from(redrive.body),
         targetUrl,
-        headers: createStoredSentryEventAlertHeaders({
-          deliveryId: redrive.deliveryId,
-          signature: redrive.signature,
-        }),
+        headers,
         timeoutMs: this.#requestTimeoutMs,
       });
       delivered = classifyHttpStatus(response.statusCode) === "delivered";
@@ -277,9 +273,10 @@ export class WebhookDispatcher {
     }
     const attemptNumber = row.attempts + 1;
     let targetUrl: URL;
+    let headers: SentryEventAlertHeaders;
     try {
       targetUrl = new URL(canonicalWebhookTargetUrl(row.targetUrl));
-      createStoredSentryEventAlertHeaders({
+      headers = createStoredSentryEventAlertHeaders({
         deliveryId: row.deliveryId,
         signature: row.signature,
       });
@@ -293,23 +290,14 @@ export class WebhookDispatcher {
         ),
       );
     }
-    const attempt: WebhookAttempt = {
-      deliveryId: row.deliveryId,
-      body: Buffer.from(row.body),
-      targetUrl,
-      secretRef: row.secretRef,
-      attempt: attemptNumber,
-    };
+    const body = Buffer.from(row.body);
     let result: DeliveryResult;
     let error: string;
     try {
       const response = await this.#http.send({
-        body: attempt.body,
-        targetUrl: attempt.targetUrl,
-        headers: createStoredSentryEventAlertHeaders({
-          deliveryId: attempt.deliveryId,
-          signature: row.signature,
-        }),
+        body,
+        targetUrl,
+        headers,
         timeoutMs: this.#requestTimeoutMs,
       });
       result = classifyHttpStatus(response.statusCode);
@@ -403,16 +391,4 @@ function canonicalDate(value: Date, field: string): Date {
     throw new TypeError(`${field} must be valid`);
   }
   return new Date(value.getTime());
-}
-
-function positiveInteger(value: number, field: string): number {
-  if (!Number.isSafeInteger(value) || value <= 0) {
-    throw new TypeError(`${field} must be a positive safe integer`);
-  }
-  return value;
-}
-
-function nonEmpty(value: string, field: string): string {
-  if (value.length === 0) throw new TypeError(`${field} must not be empty`);
-  return value;
 }
