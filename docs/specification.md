@@ -482,7 +482,13 @@ ID, project, issue number, environment, event time, description, occurrence
 count, optional release and exception, instructions and an HTTPS link to
 the issue. The link carries no credentials. Plain text and escaped HTML
 use the same [checked summary](../apps/server/src/dotmail/notice.ts).
-Unsafe or unsupported fields block submission. These checks cannot
+The description (message or fallback title, up to 512 characters) may
+include a second line such as `SYNC / configuration`. After LF or CRLF,
+the line must match `[A-Z][A-Z0-9_-]{0,63} / [a-z][a-z0-9_-]{0,63}`.
+The server checks the summary and both labels individually and together,
+then preserves the original description in both parts of the email.
+No other field gains this exception. Unsafe or unsupported fields block
+submission before Gmail access. These checks cannot
 identify all sensitive data.
 
 The result is `{id,outcome,sentAt}`. It echoes the client ID. The time is

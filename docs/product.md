@@ -174,7 +174,11 @@ Dot actions, instructions and status disappear from issue views on refresh.
 
 **Email not sent** can mean that SentryBox stopped before sending or Gmail
 refused the message. Check the occurrence, instructions and Dot settings
-before confirming again. **Dot · Unavailable** means an earlier assignment
+before confirming again. A [component and operation](specification.md#dot-assignments)
+on the second line of a description can be shared. Extra lines, file paths
+or sensitive values can still block the email even with empty instructions.
+
+**Dot · Unavailable** means an earlier assignment
 still blocks another send but its details are private to a previous setup.
 For an unknown result, check **Sent** in Gmail and
 follow [recovery](examples/intexuraos-home-dev/runbooks/backup-and-recovery.md#recover-dot).

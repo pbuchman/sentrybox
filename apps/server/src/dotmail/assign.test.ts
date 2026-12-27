@@ -74,6 +74,26 @@ afterEach(() => {
   f.close();
 });
 
+it("sends a checked component and operation in both MIME parts without instructions", async () => {
+  const message =
+    "The application rejected its configuration.\nSYNC / configuration";
+  db.prepare("UPDATE events SET message=? WHERE issue_id=? AND event_id=?").run(
+    message,
+    issueId,
+    input.eventId,
+  );
+  expect((await confirm({ instructions: null })).outcome).toBe("accepted");
+  expect(f.provider.sent).toHaveLength(1);
+  const parts = f.provider.sent[0]!.split(
+    "Content-Transfer-Encoding: base64\r\n\r\n",
+  ).slice(1);
+  expect(parts).toHaveLength(2);
+  for (const part of parts) {
+    const body = Buffer.from(part.split("\r\n--")[0]!, "base64").toString();
+    expect(body.replaceAll("\r\n", "\n")).toContain("Description: " + message);
+  }
+});
+
 it("persists one acceptance for the chosen occurrence and scopes last sent to the owner and recipient", async () => {
   const { lastSentAt } = service();
   expect(lastSentAt(binding)).toBeNull();

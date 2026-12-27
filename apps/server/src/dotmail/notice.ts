@@ -50,6 +50,18 @@ function diagnostic(value: string): boolean {
   );
 }
 
+// Some producers append a component and operation. Accept only that line
+// shape and keep the original text for both rendering and the preflight check.
+function diagnosticDescription(value: string): boolean {
+  const match =
+    /^(.+)\r?\n([A-Z][A-Z0-9_-]{0,63}) \/ ([a-z][a-z0-9_-]{0,63})$/u.exec(
+      value,
+    );
+  if (!match) return diagnostic(value);
+  const fields = match.slice(1);
+  return fields.every(diagnostic) && diagnostic(fields.join(" "));
+}
+
 const id = z.int().positive();
 const label = z
   .string()
@@ -88,7 +100,7 @@ export const assignmentNoticeSchema = z.object({
   occurrenceCount: id,
   release: release.nullable(),
   exceptionType: z.string().max(128).refine(diagnostic).nullable(),
-  description: z.string().max(512).refine(diagnostic),
+  description: z.string().max(512).refine(diagnosticDescription),
   instructions: z.string().max(2000).refine(safeText).nullable(),
 });
 export type AssignmentNotice = z.infer<typeof assignmentNoticeSchema>;
