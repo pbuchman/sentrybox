@@ -7,7 +7,7 @@ import type { ErrorHubDatabase } from "../storage/database.js";
 import { finishDecision, reserveDecision } from "../storage/dot-assignments.js";
 import type { createGmail } from "./gmail.js";
 import { matches, type createDotStore, type DotBinding } from "./grants.js";
-import { readAssignmentNotice } from "./notice.js";
+import { readAssignmentEvidence } from "./notice.js";
 import { renderAssignment } from "./render.js";
 
 export const assignInput = z.strictObject({
@@ -87,12 +87,13 @@ export function createDotAssignments(
           )
           .get(id);
         const decide = () => {
-          const notice = readAssignmentNotice(
+          const evidence = readAssignmentEvidence(
             db,
             issueId,
             eventId,
             instructions,
           );
+          const { notice } = evidence;
           if (
             notice.projectId !== projectId ||
             notice.environment !== environment
@@ -115,7 +116,7 @@ export function createDotAssignments(
           if (recorded || state !== "new")
             throw conflict("Review the existing Dot assignment");
           return {
-            notice,
+            evidence,
             assignmentId,
             mail: renderAssignment(notice, assignmentId),
           };
@@ -133,8 +134,8 @@ export function createDotAssignments(
       stillOwner() &&
       withIssueMatch(db, issueId, ifMatch, () =>
         isDeepStrictEqual(
-          prepare.notice,
-          readAssignmentNotice(db, issueId, eventId, instructions),
+          prepare.evidence,
+          readAssignmentEvidence(db, issueId, eventId, instructions),
         ),
       );
     const result = await gmail.sendDirect(prepare.mail, ref, preflight);
@@ -146,7 +147,7 @@ export function createDotAssignments(
         {
           assignmentId: prepare.assignmentId,
           issueId,
-          generation: prepare.notice.generation,
+          generation: prepare.evidence.notice.generation,
         },
         outcome,
         sentAt,

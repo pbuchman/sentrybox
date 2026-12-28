@@ -74,6 +74,16 @@ afterEach(() => {
   f.close();
 });
 
+function decodedParts() {
+  const parts = f.provider.sent[0]!.split(
+    "Content-Transfer-Encoding: base64\r\n\r\n",
+  ).slice(1);
+  expect(parts).toHaveLength(2);
+  return parts.map((part) =>
+    Buffer.from(part.split("\r\n--")[0]!, "base64").toString(),
+  );
+}
+
 it("sends a checked component and operation in both MIME parts without instructions", async () => {
   const message =
     "The application rejected its configuration.\nSYNC / configuration";
@@ -84,14 +94,79 @@ it("sends a checked component and operation in both MIME parts without instructi
   );
   expect((await confirm({ instructions: null })).outcome).toBe("accepted");
   expect(f.provider.sent).toHaveLength(1);
-  const parts = f.provider.sent[0]!.split(
-    "Content-Transfer-Encoding: base64\r\n\r\n",
-  ).slice(1);
-  expect(parts).toHaveLength(2);
-  for (const part of parts) {
-    const body = Buffer.from(part.split("\r\n--")[0]!, "base64").toString();
+  for (const body of decodedParts()) {
     expect(body.replaceAll("\r\n", "\n")).toContain("Description: " + message);
   }
+});
+
+const report = [
+  "Could not establish a session. Check credentials.",
+  "SYNC / login",
+  "Private detail: " + "x".repeat(512),
+].join("\n");
+
+function setReport(title: string, message = report) {
+  db.prepare(
+    "UPDATE events SET title=?,message=? WHERE issue_id=? AND event_id=?",
+  ).run(title, message, issueId, input.eventId);
+}
+
+it.each([
+  ["Sign-in timed out", report],
+  [
+    "Collection incomplete",
+    "Collection failed.\r\nSYNC / analysis\r\n" +
+      "Private detail: missing=1\r\n".repeat(45),
+  ],
+])(
+  "uses only the selected event title for a long report about %s",
+  async (title, message) => {
+    setReport(title, message);
+    const result = await confirm({ instructions: null });
+    expect(result.outcome).toBe("accepted");
+    expect(await confirm({ instructions: null })).toEqual(result);
+    expect(f.provider.sent).toHaveLength(1);
+    for (const body of decodedParts()) {
+      expect(body).toContain("Description: " + title);
+      expect(body).not.toMatch(
+        /credentials|SYNC|Private detail|Collection failed/,
+      );
+    }
+    expect(
+      db
+        .prepare(
+          "SELECT e.event_id, e.message FROM events e JOIN dot_assignments a ON a.event_row_id=e.id",
+        )
+        .get(),
+    ).toEqual({ event_id: input.eventId, message });
+  },
+);
+
+it("still checks the report title, metadata and instructions before provider access", async () => {
+  const refresh = vi.spyOn(f.provider, "refresh");
+  for (const title of ["Bearer demo", "Owner: deploy", "a".repeat(513), "  "]) {
+    setReport(title);
+    await expect(confirm()).rejects.toMatchObject({ statusCode: 400 });
+  }
+  setReport("Collection incomplete");
+  await expect(
+    confirm({ instructions: "token=private" }),
+  ).rejects.toMatchObject({ statusCode: 400 });
+  db.exec("UPDATE events SET exception_type='Bearer demo'");
+  await expect(confirm()).rejects.toMatchObject({ statusCode: 400 });
+  expect(refresh).not.toHaveBeenCalled();
+  expect(db.prepare("SELECT * FROM dot_assignments").all()).toEqual([]);
+});
+
+it("rechecks the omitted report even when its title stays the same", async () => {
+  setReport("Sign-in timed out");
+  const userinfo = f.provider.userinfo;
+  f.provider.userinfo = async () => {
+    setReport("Sign-in timed out", report + " changed");
+    return userinfo();
+  };
+  expect((await confirm()).outcome).toBe("rejected");
+  expect(f.provider.sent).toHaveLength(0);
 });
 
 it("persists one acceptance for the chosen occurrence and scopes last sent to the owner and recipient", async () => {

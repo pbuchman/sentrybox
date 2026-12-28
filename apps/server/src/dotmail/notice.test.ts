@@ -5,7 +5,7 @@ import {
   type SeedFacts,
 } from "../../test/operator-seed.fixture.js";
 import { openDatabase, type ErrorHubDatabase } from "../storage/database.js";
-import { readAssignmentNotice } from "./notice.js";
+import { readAssignmentEvidence } from "./notice.js";
 
 let db: ErrorHubDatabase;
 let facts: SeedFacts;
@@ -16,12 +16,12 @@ beforeEach(() => {
 afterEach(() => db.close());
 
 function read(instructions: string | null = null) {
-  return readAssignmentNotice(
+  return readAssignmentEvidence(
     db,
     facts.webhookId,
     facts.lastMatchId,
     instructions,
-  );
+  ).notice;
 }
 
 it("does not promote event text to authority", () => {
@@ -68,6 +68,19 @@ it("does not promote event text to authority", () => {
     ).run(value, facts.webhookId, facts.lastMatchId);
     expect(() => read(), value).toThrow("unsafe or unsupported content");
   }
+});
+
+it("uses the checked occurrence title only beyond the multiline size limit", () => {
+  const title = "Import failed";
+  const update = db.prepare(
+    "UPDATE events SET title=?,message=? WHERE issue_id=? AND event_id=?",
+  );
+  const message =
+    "a".repeat(512 - "\nSYNC / import".length) + "\nSYNC / import";
+  update.run(title, message, facts.webhookId, facts.lastMatchId);
+  expect(read().description).toBe(message);
+  update.run(title, "a" + message, facts.webhookId, facts.lastMatchId);
+  expect(read().description).toBe(title);
 });
 
 it("checks metadata and instructions, while allowing normal releases and SDK IDs", () => {

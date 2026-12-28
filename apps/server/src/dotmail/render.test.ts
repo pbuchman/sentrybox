@@ -4,7 +4,7 @@ import {
   seedOperatorDatabase,
 } from "../../test/operator-seed.fixture.js";
 import { openDatabase } from "../storage/database.js";
-import { readAssignmentNotice } from "./notice.js";
+import { readAssignmentEvidence } from "./notice.js";
 import { renderAssignment, type RenderedMail } from "./render.js";
 
 const assignmentId = "9824a6bc-a8dc-4d06-b0a2-bc7695d5303f";
@@ -29,7 +29,7 @@ it("renders one assignment with the public project issue link and keeps untruste
       seedClock,
       "queue",
     );
-    const notice = readAssignmentNotice(
+    const { notice } = readAssignmentEvidence(
       db,
       webhookId,
       lastMatchId,
