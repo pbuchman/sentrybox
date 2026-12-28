@@ -21,7 +21,7 @@ Use every relevant row for a cross-component change.
 | Server | `pnpm --filter @sentrybox/server test` | HTTP, auth, SQLite, migrations, retention and delivery |
 | Web and shared UI | `pnpm --filter @sentrybox/web test` | Component behavior, API clients, shared preferences and mobile scenarios |
 | Interface changes | `pnpm test:ui` | [Design rules and rendered workflow checks](#verify-the-user-experience) |
-| Administrative tools | `pnpm run test:admin` | Provisioning, permissions and safe output |
+| Administrative tools | `pnpm run test:admin` | Provisioning, permissions, safe output and synthetic Home Dev checkpoint monitoring |
 | Agent skills | `python3 -B -m unittest discover -s test/skills` | Repository mappings, exact Dot assignments and resolution. [Portable UI inventory](../test/skills/test_material_inventory.py) positive and negative cases |
 | Preview catalog | `node --test scripts/updates/*.test.mjs` | Publication and artifact validation |
 | Native client | [Android build and device checks](android.md) | Debug build, native tests, lint and device behavior |

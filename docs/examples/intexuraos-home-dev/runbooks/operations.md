@@ -110,8 +110,9 @@ The installed `sentrybox-monitor.timer` runs this check every five minutes,
 with a bounded 30-second randomized delay. The oneshot service writes only to
 the host journal and has no separate log file. This is a monotonic timer: it
 starts two minutes after boot and does not replay checks missed while the host
-was down. The command exits `0` only when
-all checks are healthy. It exits non-zero for an alert and sends a structured
+was down. Exit code `0` means there are no actionable alerts. Inspect
+`SENTRYBOX_VERIFICATION_PENDING` separately before declaring recovery ready.
+The monitor exits non-zero for an alert and sends a structured
 record to the host journal with
 `SENTRYBOX_COMPONENT=operations`, `SENTRYBOX_CHECK=home_dev`, and a sanitized
 `SENTRYBOX_ALERTS` value. This is the private operator alert surface: inspect
@@ -128,7 +129,8 @@ sudo journalctl --output=json --since '26 hours ago' \
 
 The monitor reads only the private Tailscale `/health/ready` and `/metrics`
 endpoints, root-private operational state under `/var/lib/sentrybox-deploy`,
-and checkpoint file metadata under `/var/lib/sentrybox/backups`. Each run
+checkpoint file metadata under `/var/lib/sentrybox/backups` and systemd
+job status for the backup and restore services. Each run
 requires anonymous HTTP 401 on **both** endpoints before sending the
 protected monitor header to either. An unexpected status, redirect or
 transport failure raises `monitor_auth_pending`, ends the check and leaves
@@ -163,13 +165,25 @@ The latest-retention gauge likewise prevents an old failure from keeping the
 check failed after a later retention run succeeds.
 
 The committed local rollback checkpoint has no external backup target.
-The daily scrub publishes `backup.state` with its result, timestamp and sealed
+The [post-deployment and daily scrub](backup-and-recovery.md#current-home-dev-state)
+publishes `backup.state` with its result, timestamp and sealed
 file identity. Its systemd success hook triggers an isolated restore test of
 the replacement. The monitor reports the checkpoint's data age separately
 from the last scrub, the latest restore attempt and the last successful
-restore. A later failure raises `restore_test_failed`. A replacement raises
-`restore_test_unverified` until its own restore test succeeds.
-The journal reports an unknown data age for legacy checkpoints.
+restore. The journal reports an unknown data age for legacy checkpoints.
+
+`SENTRYBOX_VERIFICATION_PENDING` is normally `none`. For a known replacement
+the monitor can report `scrub` or `restore` while a systemd start job is
+queued or running. A queued scrub has up to 75 minutes from sealing to
+allow a prior restore to finish. A running scrub has 30 minutes from its
+start record. A restore has 45 minutes from the scrubbed file's seal and
+requires matching scrub evidence. The monitor samples mismatches again
+once to handle a file replacement during the check.
+
+A missing job or expired window leaves the mismatch alerts active.
+Unknown identities, explicit failures, invalid records, stale results and
+application alarms still require attention. Recheck the journal after the
+job finishes. Never mark a pending result as verified.
 
 ## Response sequence
 
@@ -185,7 +199,7 @@ The journal reports an unknown data age for legacy checkpoints.
    [backup and recovery](backup-and-recovery.md). A failed restore test must
    not be "fixed" by writing its success marker or restoring over live data.
 5. Before closing an incident, re-run the monitor and require exit code zero
-   and `SENTRYBOX_ALERTS=none`.
+   and both `SENTRYBOX_ALERTS=none` and `SENTRYBOX_VERIFICATION_PENDING=none`.
 
 ## Journal hygiene
 

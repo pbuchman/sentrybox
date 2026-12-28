@@ -1,7 +1,9 @@
 [Unit]
-Description=Create the scheduled SentryBox backup
+Description=Check the retained SentryBox checkpoint
 Requires=docker.service
-After=docker.service sentrybox.service
+# If a previous restore is still testing its private copy, wait for it so
+# the next OnSuccess starts a fresh test instead of joining the old job.
+After=docker.service sentrybox.service sentrybox-deploy.service sentrybox-restore-test.service
 OnSuccess=sentrybox-restore-test.service
 
 [Service]

@@ -4,14 +4,22 @@
 
 The Home Dev scripts provide no external backup target, external backup mount
 or backup transport. Check any separately managed service independently.
-The daily job re-applies the 23-day retention profile to
+Each deployment that commits a new checkpoint queues
+`sentrybox-backup.service` without waiting for it. Replaying a committed
+SHA leaves the checkpoint alone. The service runs after deployment releases
+its lock and after any earlier isolated restore finishes. A queue error
+leaves the runtime committed. Inspect the active release and journal before
+retrying. The daily timer remains enabled independently.
+
+Both triggers use the same job. It re-applies the 23-day retention profile to
 `predeploy.sqlite` under the deployment lock. It exits zero when the local
 scrub succeeds and records the external backup posture as `disabled_degraded`.
 
 The scrub does not capture newer live writes. Report the original capture
 time separately from the latest scrub and restore validation.
 
-When authorized, run the scrub and inspect the degraded state:
+Routine releases need no interactive action. For an authorized manual
+retry after diagnosis, run the scrub and inspect the degraded state:
 
 ```bash
 sudo systemctl start sentrybox-backup.service
@@ -258,7 +266,7 @@ and have the operator secure intake and verify shutdown before retrying.
 
 ## Isolated restore validation
 
-The monthly timer and each successful daily scrub trigger
+The monthly timer and each successful post-deployment or daily scrub trigger
 `sentrybox-restore-test.service`. It selects the committed checkpoint and
 the immutable digest associated with it. The script copies the checkpoint
 under the deployment lock, then releases that lock for the isolated test.

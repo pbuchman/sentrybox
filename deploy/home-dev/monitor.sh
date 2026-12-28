@@ -21,6 +21,7 @@ readonly metrics_max_bytes=$((256 * 1024))
 
 snapshot_data_age=unknown
 snapshot_identity=unknown
+verification_pending=none
 restore_attempt_status=unknown
 restore_attempt_epoch=unknown
 restore_attempt_id=unknown
@@ -37,6 +38,7 @@ emit_monitor_result() {
     'SENTRYBOX_COMPONENT=operations' \
     'SENTRYBOX_CHECK=home_dev' \
     "SENTRYBOX_SNAPSHOT_ID=${snapshot_identity}" \
+    "SENTRYBOX_VERIFICATION_PENDING=${verification_pending}" \
     "SENTRYBOX_SNAPSHOT_DATA_AGE_SECONDS=${snapshot_data_age}" \
     "SENTRYBOX_SCRUB_EPOCH=${BACKUP_CHECKED_AT_EPOCH:-unknown}" \
     "SENTRYBOX_RESTORE_ATTEMPT_RESULT=${restore_attempt_status}" \
@@ -200,6 +202,35 @@ read_backup_state() {
   BACKUP_SNAPSHOT_ID="${snapshot_id:-unknown}"
   BACKUP_CHECKED_AT_EPOCH="${checked_at}"
   BACKUP_LOCAL_SCRUB_STATUS="${local_scrub_status}"
+  BACKUP_LOCAL_SCRUB_REASON="${local_scrub_reason}"
+}
+
+# A replacement alone never earns a grace period. Require a live start
+# job and a recently sealed file. The data capture time can be days older.
+checkpoint_job_pending() {
+  local stage="$1" sealed_ns="${snapshot_identity##*.}" sealed_at jobs
+  [[ "${sealed_ns}" =~ ^[1-9][0-9]{18}$ ]] || return 1
+  sealed_at="${sealed_ns:0:10}"
+  jobs="$(LC_ALL=C systemctl list-jobs --no-legend --no-pager --plain \
+    sentrybox-backup.service sentrybox-restore-test.service)" || return 1
+  if [[ "${stage}" == running ]]; then
+    # The daily job writes its incomplete sentinel before replacing an old file.
+    [[ "${jobs}" =~ sentrybox-backup\.service[[:space:]]+start[[:space:]]+running ]] || return 1
+    (( now >= BACKUP_CHECKED_AT_EPOCH && now - BACKUP_CHECKED_AT_EPOCH <= 30 * 60 )) || return 1
+    verification_pending=scrub
+    return 0
+  fi
+  # The previous restore can occupy 45 minutes before a 30-minute scrub.
+  (( now >= sealed_at && now - sealed_at <= 75 * 60 )) || return 1
+  if [[ "${jobs}" =~ sentrybox-backup\.service[[:space:]]+start[[:space:]]+(waiting|running) ]]; then
+    verification_pending=scrub
+  elif [[ "${stage}" == restore && "${BACKUP_SNAPSHOT_ID:-}" == "${snapshot_identity}" \
+    && "${jobs}" =~ sentrybox-restore-test\.service[[:space:]]+start[[:space:]]+(waiting|running) ]] \
+    && (( now - sealed_at <= 45 * 60 )); then
+    verification_pending=restore
+  else
+    return 1
+  fi
 }
 
 # Control can be installed before the authenticated image. Check both routes
@@ -333,81 +364,115 @@ elif (( metrics_available == 1 )); then
   alerts+=(ingest_response_metrics_unavailable)
 fi
 
-now="$(date +%s)"
-if error_hub_select_generation "${ERROR_HUB_STATE_GENERATION}" \
-  && id_value="$(error_hub_checkpoint_identity "${ERROR_HUB_CHECKPOINT_FILE}" 2>/dev/null)"; then
-  snapshot_identity="${id_value}"
-  capture_file="${ERROR_HUB_CHECKPOINT_DIRECTORY}/captured-at"
-  if [[ -n "${ERROR_HUB_STATE_GENERATION}" ]] && error_hub_require_root_private_file "${capture_file}" "Checkpoint data time"; then
-    captured="$(<"${capture_file}")"
-    if bounded_metric_integer "${captured}" && (( captured <= now )); then
-      snapshot_data_age="$((now - captured))"
+check_recovery() {
+  local BACKUP_SNAPSHOT_ID BACKUP_LOCAL_SCRUB_STATUS BACKUP_LOCAL_SCRUB_REASON
+  BACKUP_CHECKED_AT_EPOCH=""
+  snapshot_identity=unknown
+  snapshot_data_age=unknown
+  verification_pending=none
+  restore_attempt_status=unknown
+  restore_attempt_epoch=unknown
+  restore_attempt_id=unknown
+  restore_success_epoch=unknown
+  restore_success_id=unknown
+  # The HTTP probes can span a commit and reclamation of the old generation.
+  if ! error_hub_read_state "${error_hub_current_state}"; then
+    emit_monitor_result 3 'SentryBox operational alert' 'deployment_state_invalid'
+    exit 1
+  fi
+  now="$(date +%s)"
+  if error_hub_select_generation "${ERROR_HUB_STATE_GENERATION}" \
+    && id_value="$(error_hub_checkpoint_identity "${ERROR_HUB_CHECKPOINT_FILE}" 2>/dev/null)"; then
+    snapshot_identity="${id_value}"
+    capture_file="${ERROR_HUB_CHECKPOINT_DIRECTORY}/captured-at"
+    if [[ -n "${ERROR_HUB_STATE_GENERATION}" ]] && error_hub_require_root_private_file "${capture_file}" "Checkpoint data time"; then
+      captured="$(<"${capture_file}")"
+      if bounded_metric_integer "${captured}" && (( captured <= now )); then
+        snapshot_data_age="$((now - captured))"
+      fi
     fi
   fi
-fi
 
-if [[ -e "${error_hub_backup_state_file}" \
-  || -L "${error_hub_backup_state_file}" ]]; then
-  if ! error_hub_require_root_private_file \
-    "${error_hub_backup_state_file}" "SentryBox backup state" \
-    || ! read_backup_state; then
-    alerts+=(backup_state_invalid)
-  elif [[ "${BACKUP_LOCAL_SCRUB_STATUS}" == "failure" ]]; then
-    alerts+=(backup_scrub_failed)
-  elif [[ "${snapshot_identity}" == unknown || "${BACKUP_SNAPSHOT_ID}" != "${snapshot_identity}" ]]; then
-    alerts+=(backup_scrub_unverified)
-  fi
-  if bounded_metric_integer "${BACKUP_CHECKED_AT_EPOCH:-}"; then
-    backup_observed_at="$(date +%s)"
-    if (( BACKUP_CHECKED_AT_EPOCH - backup_observed_at \
-      > backup_scrub_future_skew_seconds )); then
-      alerts+=(backup_scrub_future)
-    elif (( backup_observed_at - BACKUP_CHECKED_AT_EPOCH \
-      > backup_scrub_max_age_seconds )); then
-      alerts+=(backup_scrub_stale)
+  if [[ -e "${error_hub_backup_state_file}" \
+    || -L "${error_hub_backup_state_file}" ]]; then
+    if ! error_hub_require_root_private_file \
+      "${error_hub_backup_state_file}" "SentryBox backup state" \
+      || ! read_backup_state; then
+      alerts+=(backup_state_invalid)
+    elif [[ "${BACKUP_LOCAL_SCRUB_STATUS}" == "failure" ]]; then
+      if [[ "${BACKUP_LOCAL_SCRUB_REASON}" != scrub_incomplete ]] || ! checkpoint_job_pending running; then
+        alerts+=(backup_scrub_failed)
+      fi
+    elif [[ "${snapshot_identity}" == unknown || "${BACKUP_SNAPSHOT_ID}" != "${snapshot_identity}" ]]; then
+      checkpoint_job_pending scrub || alerts+=(backup_scrub_unverified)
     fi
-  fi
-else
-  alerts+=(backup_scrub_unavailable)
-fi
-
-if [[ -e "${error_hub_restore_attempt_file}" || -L "${error_hub_restore_attempt_file}" ]]; then
-  if read_restore_record "${error_hub_restore_attempt_file}"; then
-    restore_attempt_status="${RESTORE_STATUS}"
-    restore_attempt_epoch="${RESTORE_EPOCH}"
-    restore_attempt_id="${RESTORE_ID}"
-    if [[ "${RESTORE_STATUS}" == failure ]]; then
-      alerts+=(restore_test_failed)
-    elif [[ "${RESTORE_STATUS}" == running ]] && (( now - RESTORE_EPOCH > 45 * 60 )); then
-      alerts+=(restore_test_incomplete)
+    if bounded_metric_integer "${BACKUP_CHECKED_AT_EPOCH:-}"; then
+      backup_observed_at="$(date +%s)"
+      if (( BACKUP_CHECKED_AT_EPOCH - backup_observed_at \
+        > backup_scrub_future_skew_seconds )); then
+        alerts+=(backup_scrub_future)
+      elif (( backup_observed_at - BACKUP_CHECKED_AT_EPOCH \
+        > backup_scrub_max_age_seconds )); then
+        alerts+=(backup_scrub_stale)
+      fi
     fi
   else
-    alerts+=(restore_attempt_invalid)
+    alerts+=(backup_scrub_unavailable)
   fi
-fi
 
-if [[ -e "${error_hub_restore_success_file}" || -L "${error_hub_restore_success_file}" ]]; then
-  if ! read_restore_record "${error_hub_restore_success_file}" || [[ "${RESTORE_STATUS}" != success ]]; then
-    alerts+=(restore_test_state_invalid)
-  else
-    restore_success_epoch="${RESTORE_EPOCH}"
-    restore_success_id="${RESTORE_ID}"
-    if [[ ! -e "${error_hub_restore_attempt_file}" ]]; then alerts+=(restore_attempt_missing); fi
-    if [[ "${snapshot_identity}" == unknown || "${RESTORE_ID}" != "${snapshot_identity}" ]]; then
-      alerts+=(restore_test_unverified)
-    fi
-    if (( RESTORE_EPOCH - now > restore_test_future_skew_seconds )); then
-      alerts+=(restore_test_future)
-    elif (( now - RESTORE_EPOCH > restore_test_max_age_seconds )); then
-      alerts+=(restore_test_stale)
+  if [[ -e "${error_hub_restore_attempt_file}" || -L "${error_hub_restore_attempt_file}" ]]; then
+    if read_restore_record "${error_hub_restore_attempt_file}"; then
+      restore_attempt_status="${RESTORE_STATUS}"
+      restore_attempt_epoch="${RESTORE_EPOCH}"
+      restore_attempt_id="${RESTORE_ID}"
+      if [[ "${RESTORE_STATUS}" == failure ]]; then
+        alerts+=(restore_test_failed)
+      elif [[ "${RESTORE_STATUS}" == running ]] && (( now - RESTORE_EPOCH > 45 * 60 )); then
+        alerts+=(restore_test_incomplete)
+      fi
+    else
+      alerts+=(restore_attempt_invalid)
     fi
   fi
-else
-  alerts+=(restore_test_stale)
+
+  if [[ -e "${error_hub_restore_success_file}" || -L "${error_hub_restore_success_file}" ]]; then
+    if ! read_restore_record "${error_hub_restore_success_file}" || [[ "${RESTORE_STATUS}" != success ]]; then
+      alerts+=(restore_test_state_invalid)
+    else
+      restore_success_epoch="${RESTORE_EPOCH}"
+      restore_success_id="${RESTORE_ID}"
+      if [[ ! -e "${error_hub_restore_attempt_file}" ]]; then alerts+=(restore_attempt_missing); fi
+      if [[ "${snapshot_identity}" == unknown || "${RESTORE_ID}" != "${snapshot_identity}" ]]; then
+        if [[ "${verification_pending}" == none ]] && ! checkpoint_job_pending restore; then
+          alerts+=(restore_test_unverified)
+        fi
+      fi
+      if (( RESTORE_EPOCH - now > restore_test_future_skew_seconds )); then
+        alerts+=(restore_test_future)
+      elif (( now - RESTORE_EPOCH > restore_test_max_age_seconds )); then
+        alerts+=(restore_test_stale)
+      fi
+    fi
+  else
+    alerts+=(restore_test_stale)
+  fi
+}
+
+# A scrub can swap the file and publish its result between two reads.
+# Resample once before alarming, without repeating HTTP checks or baselines.
+application_alerts=("${alerts[@]}")
+check_recovery
+if [[ " ${alerts[*]} " =~ [[:space:]](backup_scrub_unverified|backup_scrub_failed|restore_test_unverified)[[:space:]] ]]; then
+  alerts=("${application_alerts[@]}")
+  check_recovery
 fi
 
 if (( ${#alerts[@]} == 0 )); then
-  emit_monitor_result 6 'SentryBox operational check passed' 'none'
+  if [[ "${verification_pending}" == none ]]; then
+    emit_monitor_result 6 'SentryBox operational check passed' 'none'
+  else
+    emit_monitor_result 6 'SentryBox checkpoint verification pending' 'none'
+  fi
   exit 0
 fi
 

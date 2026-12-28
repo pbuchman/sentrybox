@@ -307,6 +307,17 @@ error_hub_write_state \
 deployment_committed=1
 maintenance_active=0
 rm -f -- "${error_hub_routing_pending}"
+
+# Queue only a committed replacement. The backup unit waits for this oneshot
+# (including route reconciliation) to finish before taking deployment.lock.
+queue_status=0
+if [[ -f "${predeploy_backup}" ]]; then
+  systemctl --no-block start sentrybox-backup.service || {
+    printf 'Release committed but checkpoint verification could not be queued.\n' >&2
+    queue_status=1
+  }
+fi
+
 rm -rf -- "${error_hub_backup_directory}/failed-release"
 # A forced kill can leave an uncommitted generation behind. Once this
 # release is committed, reclaim obsolete checkpoints under the same lock.
@@ -317,4 +328,5 @@ for directory in "${error_hub_backup_directory}"/release.*; do
 done
 rm -f -- "${error_hub_previous_state}" "${error_hub_backup_directory}/predeploy.sqlite"
 
+if (( queue_status != 0 )); then exit 1; fi
 printf 'SentryBox deployed at %s using %s.\n' "${request_sha}" "${resolved_image}"
