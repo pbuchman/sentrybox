@@ -89,7 +89,11 @@ authorized.
    [message](../apps/server/src/dotmail/render.test.ts), issue link through
    sign-in and exact event against both clients. With empty instructions,
    confirm that both MIME parts preserve a description ending in a separate
-   `SYNC / configuration` line. Reject extra lines, sensitive labels and unsafe
+   `SYNC / configuration` line. For a multiline report over 512 characters,
+   check the selected event’s title in both parts, absence of report details
+   and the original event row on replay. Change the omitted message during
+   sender verification and expect zero sends. Reject unsafe titles, extra
+   lines in short messages, sensitive labels and unsafe
    [diagnostics](../apps/server/src/dotmail/notice.test.ts).
 3. Pass each ID to the [skill](../test/skills/test_sentrybox_assignment.py).
    Check a single authenticated read, repository mapping and exact evidence.

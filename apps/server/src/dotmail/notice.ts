@@ -50,6 +50,8 @@ function diagnostic(value: string): boolean {
   );
 }
 
+const descriptionLimit = 512;
+
 // Some producers append a component and operation. Accept only that line
 // shape and keep the original text for both rendering and the preflight check.
 function diagnosticDescription(value: string): boolean {
@@ -100,7 +102,7 @@ export const assignmentNoticeSchema = z.object({
   occurrenceCount: id,
   release: release.nullable(),
   exceptionType: z.string().max(128).refine(diagnostic).nullable(),
-  description: z.string().max(512).refine(diagnosticDescription),
+  description: z.string().max(descriptionLimit).refine(diagnosticDescription),
   instructions: z.string().max(2000).refine(safeText).nullable(),
 });
 export type AssignmentNotice = z.infer<typeof assignmentNoticeSchema>;
@@ -134,13 +136,19 @@ function readOccurrence(
   return row;
 }
 
-export function readAssignmentNotice(
+export function readAssignmentEvidence(
   db: ErrorHubDatabase,
   issueId: number,
   eventId: string,
   instructions: string | null,
-): AssignmentNotice {
+) {
   const row = readOccurrence(db, issueId, eventId);
+  // Never truncate a report into a potentially misleading or sensitive prefix.
+  // The selected event's title passes the same checks as a message.
+  const message = row.message;
+  const useTitle =
+    !message?.trim() ||
+    (message.length > descriptionLimit && message.includes("\n"));
   const parsed = assignmentNoticeSchema.safeParse({
     issueId,
     generation: row.generation,
@@ -154,12 +162,13 @@ export function readAssignmentNotice(
     occurrenceCount: row.occurrenceCount,
     release: row.release,
     exceptionType: row.exception_type,
-    description: row.message?.trim() ? row.message : row.title,
+    description: useTitle ? row.title : message,
     instructions,
   });
   if (!parsed.success)
     throw badRequest(
       "Review the selected occurrence and instructions for unsafe or unsupported content.",
     );
-  return parsed.data;
+  // Keep the original message for the preflight comparison only.
+  return { notice: parsed.data, message };
 }

@@ -482,8 +482,15 @@ ID, project, issue number, environment, event time, description, occurrence
 count, optional release and exception, instructions and an HTTPS link to
 the issue. The link carries no credentials. Plain text and escaped HTML
 use the same [checked summary](../apps/server/src/dotmail/notice.ts).
-The description (message or fallback title, up to 512 characters) may
-include a second line such as `SYNC / configuration`. After LF or CRLF,
+The description uses the selected event’s message. If the message is blank
+or exceeds 512 characters and contains LF (including CRLF), the server uses
+that event’s title and omits the entire message from the email. It compares
+the original message again before submission. The assignment still points
+to the same event row. Oversized single-line messages remain unsupported.
+
+The chosen description must pass the same checks in either case. It can
+contain up to 512 characters and a second line such as `SYNC / configuration`.
+After LF or CRLF,
 the line must match `[A-Z][A-Z0-9_-]{0,63} / [a-z][a-z0-9_-]{0,63}`.
 The server checks the summary and both labels individually and together,
 then preserves the original description in both parts of the email.

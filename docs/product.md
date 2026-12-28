@@ -175,8 +175,11 @@ Dot actions, instructions and status disappear from issue views on refresh.
 **Email not sent** can mean that SentryBox stopped before sending or Gmail
 refused the message. Check the occurrence, instructions and Dot settings
 before confirming again. A [component and operation](specification.md#dot-assignments)
-on the second line of a description can be shared. Extra lines, file paths
-or sensitive values can still block the email even with empty instructions.
+on the second line of a description can be shared. For a multiline report
+over 512 characters, the email uses the selected occurrence’s title as the
+description. Dot can verify the full occurrence through the assignment ID.
+Unsafe titles, unsupported short descriptions and sensitive instructions
+can still block the email.
 
 **Dot · Unavailable** means an earlier assignment
 still blocks another send but its details are private to a previous setup.
