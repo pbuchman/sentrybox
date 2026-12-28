@@ -1,7 +1,7 @@
 [Unit]
 Description=Verify a SentryBox backup by restoring it
 Requires=docker.service
-After=docker.service
+After=docker.service sentrybox-deploy.service
 ConditionFileIsExecutable=/opt/sentrybox-control/current/deploy/home-dev/restore-test.sh
 
 [Service]

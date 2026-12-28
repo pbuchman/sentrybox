@@ -239,3 +239,14 @@ applies to every new view and every edit to an existing one. Make design
 decisions once in shared code, document the choice and test the rendered
 result on both clients. Check that a contributor with only the repository
 can apply the rules. Keep release authority separate from visual acceptance.
+
+### D17 — Verify each replacement checkpoint automatically
+
+Active · 2026-12-28
+
+A release replaces the file that the last scheduled restore verified.
+Waiting until the next night produced repeated alerts and manual requests
+for administrator access. Queue the existing [recovery checks](examples/intexuraos-home-dev/runbooks/backup-and-recovery.md#current-home-dev-state)
+after committing the replacement. Keep the daily schedule and existing
+privilege boundary. Distinguish bounded work in progress from missing or
+failed evidence. The application and recovery results remain independent.

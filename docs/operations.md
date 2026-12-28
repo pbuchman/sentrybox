@@ -90,9 +90,11 @@ sending monitoring credentials. Report each result independently.
   [storage admission and retention](specification.md#8-storage-and-retention)
   and delivery failures. A healthy service can still be behind main.
 - **Recovery readiness.** Record the checkpoint identity, source image and
-  data capture time. The daily scrub applies retention to that checkpoint.
-  A replacement needs its own isolated restore test. Report pending or failed
-  validation even when the new application works.
+  data capture time. A committed replacement queues a scrub and isolated
+  restore alongside the existing daily schedule. Check the [verification
+  status](examples/intexuraos-home-dev/runbooks/operations.md#monitor-the-running-service)
+  before claiming success. Allow active checks to finish automatically.
+  Escalate failed, missing or overdue checks even when the application works.
 - **Host loss.** The reference scripts provide local recovery only. Verify
   external disaster recovery and its recovery objectives separately before
   claiming coverage.
