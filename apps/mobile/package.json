@@ -12,7 +12,7 @@
     "@capacitor/core": "9.1.1"
   },
   "devDependencies": {
-    "@capacitor/cli": "9.1.1"
+    "@capacitor/cli": "9.2.1"
   },
   "scripts": {
     "check:licenses": "pnpm licenses list --json | node scripts/licenses.mjs"
