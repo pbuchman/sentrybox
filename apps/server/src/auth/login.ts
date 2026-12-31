@@ -56,13 +56,13 @@ const styles = `
   :root {
     color-scheme: light dark;
     --inset: var(--space-section-gap);
-    font: var(--type-body);
     color: var(--sys-color-on-surface);
-    background: var(--sys-color-surface);
+    background: var(--sys-color-canvas);
     overflow-wrap: anywhere;
   }
   * { box-sizing: border-box }
   body {
+    font: var(--type-body);
     min-height: 100vh;
     min-height: 100svh;
     margin: 0;
@@ -73,20 +73,21 @@ const styles = `
   main {
     width: min(100%, 26rem);
     min-width: 0;
-    background: var(--sys-color-surface-container-lowest);
-    border-radius: var(--sys-shape-lg);
-    box-shadow: var(--sys-elevation-3);
+    display: grid;
+    gap: var(--space-title-description);
   }
   header {
     position: relative;
+    overflow: hidden;
     display: flex;
     align-items: center;
     gap: var(--space-icon-label);
     padding: var(--inset);
     background: var(--sys-color-inverse-surface);
-    border-radius: var(--sys-shape-lg) var(--sys-shape-lg) 0 0;
+    border-radius: var(--sys-shape-xl) var(--sys-shape-xl) var(--sys-shape-sm) var(--sys-shape-sm);
     color: var(--sys-color-inverse-on-surface);
     font: var(--type-section-title);
+    font-weight: var(--sys-weight-emphasis);
     letter-spacing: var(--sys-tracking-section);
   }
   svg { flex: none }
@@ -97,8 +98,20 @@ const styles = `
     max-width: 40%;
     mask-image: linear-gradient(to right, transparent, currentColor);
   }
-  section { padding: var(--inset) }
-  h1 { font: var(--type-screen-title); letter-spacing: var(--sys-tracking-screen); margin: 0 }
+  section {
+    padding: var(--inset);
+    background: var(--sys-color-panel);
+    border-radius: var(--sys-shape-sm) var(--sys-shape-sm) var(--sys-shape-xl) var(--sys-shape-xl);
+  }
+  h1 {
+    margin: 0;
+    font: var(--type-screen-title);
+    font-size: var(--sys-size-headline-medium);
+    font-weight: var(--sys-weight-emphasis);
+    line-height: var(--sys-leading-title);
+    letter-spacing: var(--sys-tracking-screen);
+    text-wrap: balance;
+  }
   p {
     color: var(--sys-color-on-surface-variant);
     text-wrap: pretty;
@@ -126,8 +139,14 @@ const styles = `
     border-color: var(--sys-provider-google-outline);
     font: var(--type-provider-google);
   }
-  a:hover { box-shadow: var(--sys-elevation-2); border-color: currentColor }
+  @media (hover: hover) {
+    a:hover { box-shadow: var(--sys-elevation-2); border-color: currentColor }
+  }
+  a:active { border-color: currentColor; box-shadow: var(--sys-elevation-0) }
   a:focus-visible { outline: 3px solid var(--sys-color-primary); outline-offset: 3px }
+  @media (max-width: 26rem) {
+    h1 { font-size: var(--sys-size-headline-small) }
+  }
   @media (max-width: 22rem) {
     :root { --inset: var(--space-card-padding) }
     header, a { flex-wrap: wrap }

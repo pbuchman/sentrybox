@@ -65,8 +65,7 @@
 }
 .sb-settings-list {
   border-radius: var(--sys-shape-lg);
-  background: var(--sys-color-surface-container-low);
-  border: 1px solid var(--sb-rule);
+  background: var(--sb-panel);
   padding-inline: var(--sys-space-4);
   margin-block: 0;
 }

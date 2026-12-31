@@ -39,6 +39,11 @@ both clients via [SavedViewRemoval](../../apps/web/src/screens/saved-view-remova
 use **Delete** followed by the singular object name and **Confirm deletion**.
 Keep existing specialized issue counts, session and Dot wording intact.
 
+For icon-only refresh use `IconButton intent="refresh"` with an accessible
+name and expose pending work via `aria-busy` and `disabled`. This preserves
+the toolbar target when the result changes. A labeled refresh remains a
+text action.
+
 Default button type is `button`. Put at most one enabled primary command
 in a single action group. When commands compete, keep the one that completes
 the current task and move unrelated commands to `Menu` on web or `ActionSheet`
@@ -76,6 +81,18 @@ appearance for a command. New interactions go through the public components.
 | Setting that opens another surface | `SettingsNavigation` | Supply `title` and `onClick`. The component adds the chevron. Remember the trigger for focus return. |
 | Independent quick filter | `Chip` | Set `selected` and toggle on click. Keep the name stable and expose pressed state. |
 | Collection filter editor | `SelectionSheet` | Stage choices separately, supply Reset then Apply. Use the existing editor when modifying Issues. |
+
+Supply only the label for a selectable `Chip`. Its pressed state supplies
+the check mark and changes the shape. Space for the mark stays reserved.
+A chip without `selected` is a command and has no check. Segments reserve
+the mark and retain native radio keys. Existing web status buttons remain
+independent pressed buttons with their own keyboard stops.
+
+Allow for differences in font metrics across platforms. Leave 4 px between
+Android filter choices and 8 px of horizontal padding inside the web settings
+tabs. The four default choices share one row at 390 px and the four web
+sections share one row at 1440 px. Let groups wrap on narrower screens and
+at larger text sizes. Keep the full touch target.
 
 Keep checkboxes, switches and navigation rows separate. A linked control
 inside a row button or a second button inside a clickable label breaks focus

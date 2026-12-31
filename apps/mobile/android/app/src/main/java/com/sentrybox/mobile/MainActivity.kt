@@ -44,8 +44,9 @@ open class MainActivity : BridgeActivity() {
     }
 
     private fun showWebViewUpdate() {
-        window.setBackgroundDrawableResource(R.color.sb_surface)
+        window.setBackgroundDrawableResource(R.color.sb_canvas)
         setContentView(R.layout.update_webview)
+        ViewCompat.setAccessibilityHeading(findViewById(R.id.webview_title), true)
         // Resolve the line height after inflation so it uses the final scaled text metrics.
         val message = findViewById<TextView>(R.id.webview_message)
         TextViewCompat.setLineHeight(message, resources.getDimensionPixelSize(R.dimen.sb_body_line_height))

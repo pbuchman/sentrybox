@@ -10,18 +10,21 @@ export const loginTokens = `:root {
   --sys-touch: 48px;
   --ref-shadow: rgb(3 23 20 / 16%);
   --sys-color-on-primary: #fff;
-  --sys-color-surface: #f7faf9;
-  --sys-color-surface-container-lowest: #fff;
+  --sys-color-canvas: #eff5f2;
+  --sys-color-panel: #fff;
   --sys-color-on-surface: #17201e;
   --sys-color-on-surface-variant: #465c57;
   --sys-size-label-large: 0.875rem;
   --sys-size-body-medium: 0.875rem;
   --sys-size-headline-small: 1.5rem;
+  --sys-size-headline-medium: 1.75rem;
+  --sys-space-1: 4px;
   --sys-space-2: 8px;
   --sys-space-3: 12px;
   --sys-space-4: 16px;
   --sys-space-6: 24px;
   --space-icon-label: var(--sys-space-2);
+  --space-title-description: var(--sys-space-1);
   --space-card-padding: var(--sys-space-4);
   --space-screen-padding: var(--sys-space-4);
   --space-section-gap: var(--sys-space-6);
@@ -30,6 +33,8 @@ export const loginTokens = `:root {
   --sys-weight-action: 600;
   --sys-weight-strong: 650;
   --sys-weight-bold: 700;
+  --sys-weight-emphasis: 800;
+  --sys-leading-title: 1.25;
   --sys-tracking-screen: -0.03125rem;
   --sys-tracking-section: -0.015625rem;
   --sys-size-section: 1.125rem;
@@ -41,17 +46,18 @@ export const loginTokens = `:root {
   --sys-provider-google-fill: #fff;
   --sys-provider-google-outline: #747775;
   --type-provider-google: var(--sys-weight-medium) var(--sys-size-label-large)/1.25rem "Google Sans", system-ui, sans-serif;
-  --sys-shape-lg: 16px;
+  --sys-shape-sm: 8px;
+  --sys-shape-xl: 28px;
   --sys-shape-full: 999px;
+  --sys-elevation-0: none;
   --sys-elevation-2: 0 2px 6px var(--ref-shadow);
-  --sys-elevation-3: 0 4px 10px var(--ref-shadow);
 }
 @media (prefers-color-scheme: dark) {
   :root {
     --sys-color-primary: var(--ref-teal-80);
     --sys-color-on-primary: #00382f;
-    --sys-color-surface: #101514;
-    --sys-color-surface-container-lowest: #0a0f0e;
+    --sys-color-canvas: #101514;
+    --sys-color-panel: #1e2825;
     --sys-color-on-surface: #e0e8e5;
     --sys-color-on-surface-variant: #bacbc6;
     --sys-provider-google-label: #e3e3e3;

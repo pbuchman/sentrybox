@@ -1,10 +1,23 @@
+/* Only the embedded client uses spring motion. A narrow web window is web. */
+:root {
+  --motion-selection-duration: var(--sys-motion-fast);
+  --motion-panel-duration: var(--sys-motion-standard);
+  --motion-spatial-ease: var(--sys-ease-standard);
+}
+/* Native modal content can be portalled next to the client shell. */
+.sb-mobile,
+body:has(.sb-mobile) > dialog {
+  --motion-selection-duration: var(--sys-motion-selection);
+  --motion-panel-duration: var(--sys-motion-panel);
+  --motion-spatial-ease: var(--sys-ease-spring);
+}
 .ds-badge {
   display: inline-flex;
   align-items: center;
   vertical-align: middle;
   max-width: 100%;
   padding: var(--sys-space-optical) var(--sys-space-2);
-  border-radius: var(--sys-shape-xs);
+  border-radius: var(--sys-shape-sm);
   font: var(--type-badge);
   overflow-wrap: anywhere;
   letter-spacing: 0;
@@ -60,7 +73,9 @@
 button:is(.ds-button, .ds-chip, .ds-icon-button) {
   --action-background: var(--sys-color-primary);
   --action-label: var(--sys-color-on-primary);
-  --action-shape: var(--sys-shape-full);
+  /* Animate the painted radius. Interpolating from 999px clips the spring. */
+  --action-pill: calc(var(--sys-control-regular) / 2);
+  --action-shape: var(--action-pill);
   --action-layer: transparent;
   box-sizing: border-box;
   display: inline-flex;
@@ -79,7 +94,10 @@ button:is(.ds-button, .ds-chip, .ds-icon-button) {
   background:
     linear-gradient(var(--action-layer), var(--action-layer)),
     var(--action-background);
-  transition: background-color var(--sys-motion-fast) var(--sys-ease-standard);
+  transition:
+    border-radius var(--motion-selection-duration) var(--motion-spatial-ease),
+    color var(--sys-motion-fast) var(--sys-ease-standard),
+    background-color var(--sys-motion-fast) var(--sys-ease-standard);
 }
 button.ds-button[data-variant="danger"] {
   --action-background: var(--sys-color-error);
@@ -94,23 +112,52 @@ button.ds-chip {
 button.ds-icon-button {
   padding: var(--sys-space-2);
 }
+button.ds-icon-button[data-intent="refresh"] {
+  --action-shape: var(--sys-shape-lg);
+  --action-background: var(--sys-color-secondary-container);
+  --action-label: var(--sys-color-on-secondary-container);
+}
+button.ds-icon-button[aria-pressed="true"] {
+  --action-shape: var(--sys-shape-lg);
+  --action-background: var(--sys-color-primary-container);
+  --action-label: var(--sys-color-on-primary-container);
+}
 button.ds-chip,
 button.ds-button[data-variant="outlined"] {
   border-color: var(--sys-color-outline);
 }
 button.ds-chip {
-  --action-shape: var(--sys-shape-sm);
+  --action-pill: calc(var(--sys-control-compact) / 2);
   --action-label: var(--sys-color-on-surface-variant);
   min-height: var(--sys-control-compact);
   padding: var(--sys-space-1) var(--sys-space-3);
+  gap: var(--sys-space-1);
+}
+/* Reserve the check on both states so toggling never reflows a filter row. */
+button.ds-chip[aria-pressed]::before {
+  content: "";
+  box-sizing: border-box;
+  flex: none;
+  width: var(--sys-space-3);
+  height: calc(var(--sys-space-2) - var(--sys-space-optical));
+  border-inline-start: var(--sys-space-optical) solid;
+  border-block-end: var(--sys-space-optical) solid;
+  transform: translateY(-2px) rotate(-45deg);
+  visibility: hidden;
+}
+button.ds-chip[aria-pressed="true"]::before {
+  visibility: visible;
 }
 button.ds-chip[aria-pressed="true"],
 button.ds-button[data-variant="tonal"] {
+  --action-shape: var(--sys-shape-md);
   --action-background: var(--sys-color-primary-container);
   --action-label: var(--sys-color-on-primary-container);
   border-color: transparent;
 }
-:is(.sb-mobile, .ds-touch) button:is(.ds-button, .ds-chip, .ds-icon-button) {
+:is(.sb-mobile, .ds-touch, body:has(.sb-mobile) > dialog)
+  button:is(.ds-button, .ds-chip, .ds-icon-button) {
+  --action-pill: calc(var(--sys-touch) / 2);
   min-width: var(--sys-touch);
   min-height: var(--sys-touch);
 }
@@ -121,6 +168,7 @@ button.ds-button[data-variant="tonal"] {
 }
 button:is(.ds-button, .ds-chip, .ds-icon-button):enabled:active {
   --action-layer: var(--sys-color-pressed);
+  --action-shape: var(--sys-shape-sm);
   filter: none;
 }
 button:is(.ds-button, .ds-chip, .ds-icon-button):disabled {

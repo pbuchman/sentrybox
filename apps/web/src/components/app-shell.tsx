@@ -189,9 +189,7 @@ export function AppShell({
                 return (
                   <li key={p.id}>
                     <NativeButton
-                      className={
-                        active ? "project-link is-active" : "project-link"
-                      }
+                      className="project-link"
                       type="button"
                       title={title}
                       aria-description={countDescription(count)}

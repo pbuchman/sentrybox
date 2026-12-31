@@ -262,6 +262,28 @@ it("preserves the original project and issue but discards retired task selectors
   }
 });
 
+it.each([
+  ["start", "Sign in to SentryBox", "Sign in with Google"],
+  ["expired", "Sign-in expired", "Try again"],
+  ["denied", "Access denied", "Use another account"],
+  ["unavailable", "Sign-in unavailable", "Try again"],
+])(
+  "renders a standalone %s sign-in page with one account action",
+  async (state, title, action) => {
+    const { body } = await get(`/login?state=${state}&next=%2F`);
+    expect(body).toContain(`<h1>${title}</h1>`);
+    expect(body).toContain(`<span>${action}</span>`);
+    expect(body.match(/<a\b/g)).toHaveLength(1);
+    expect(body).toContain('href="/auth/google/start?next=%2F"');
+    expect(body.includes('class="google"')).toBe(state === "start");
+    expect(body).not.toMatch(/<(?:script|link|img|iframe)\b|@import|url\(/i);
+    expect(body).toContain("@media (prefers-color-scheme: dark)");
+    expect(body).toContain("a:focus-visible");
+    expect(body).toContain("var(--sys-color-canvas)");
+    expect(body).toContain("var(--sys-color-panel)");
+  },
+);
+
 it("redirects HTML navigation only and retains a validated deep link", async () => {
   const html = { ...validHost, accept: "text/html" };
   const redirect = await get(next, html);

@@ -5,6 +5,7 @@ import {
   fireEvent,
   render,
   screen,
+  waitFor,
   within,
 } from "@testing-library/react";
 import { afterEach, expect, it, vi } from "vitest";
@@ -64,6 +65,31 @@ const projects = ["A", "B", "C"].map((slug, index) => ({
   name: "Project " + slug,
   enabled: true,
 }));
+it("keeps all three daily actions and exact counts when one needs a longer row", async () => {
+  render(
+    <DashboardScreen
+      scope={{ kind: "all" }}
+      projects={projects}
+      navigate={vi.fn()}
+      api={{
+        getDashboard: async () => ({
+          ...board,
+          rows: board.rows.map((row) => ({ ...row, events: 2222 })),
+          bins: [8888, ...Array(23).fill(0)],
+        }),
+        getSystemStatus: unavailableStatus,
+        ingestState: async () => "received",
+      }}
+    />,
+  );
+  const group = await screen.findByRole("group", { name: "Last 24 hours" });
+  expect(group.dataset.largeCount).toBe("true");
+  expect(within(group).getAllByRole("button")).toHaveLength(3);
+  expect(
+    within(group).getByRole("button", { name: "8888 Events" }),
+  ).toBeTruthy();
+});
+
 it("home_opens_exact_scope", async () => {
   const navigate = vi.fn();
   render(
@@ -303,7 +329,13 @@ it("shows the stable loading layout before reporting verified totals on a quiet 
   expect(
     screen.getByRole("button", { name: "3 open issues All time" }),
   ).toBeTruthy();
-  expect(report).toHaveBeenCalledWith(3);
+  const daily = within(screen.getByRole("group", { name: "Last 24 hours" }));
+  expect(daily.getAllByRole("button")).toEqual([
+    daily.getByRole("button", { name: "0 New" }),
+    daily.getByRole("button", { name: "0 Reopened" }),
+    daily.getByRole("button", { name: "0 Events" }),
+  ]);
+  await waitFor(() => expect(report).toHaveBeenCalledWith(3));
 });
 
 it("shows a network error before loading any totals and retries", async () => {

@@ -136,7 +136,7 @@ h3 {
   color: var(--sys-color-inverse-on-surface);
   padding: 0 var(--sys-space-1);
   font-size: var(--sys-size-title-medium);
-  font-weight: var(--sys-weight-bold);
+  font-weight: var(--sys-weight-emphasis);
   letter-spacing: var(--sys-tracking-card);
   text-decoration: none;
 }
@@ -187,22 +187,6 @@ h3 {
   text-align: left;
 }
 
-.project-link {
-  min-height: 2.65rem;
-  padding: var(--sys-space-2) var(--sys-space-3);
-  border-radius: var(--sys-shape-md);
-}
-
-.project-link:hover {
-  background: var(--surface-subtle);
-}
-
-.project-link.is-active {
-  background: var(--sys-color-primary-container);
-  color: var(--sys-color-on-primary-container);
-  font-weight: var(--sys-weight-bold);
-}
-
 .project-name {
   display: grid;
   min-width: 0;
@@ -220,20 +204,14 @@ h3 {
 
 .project-avatar {
   display: inline-grid;
-  width: 1.75rem;
-  height: 1.75rem;
+  width: var(--sys-control-compact);
+  height: var(--sys-control-compact);
   flex: 0 0 auto;
   place-items: center;
-  border-radius: var(--sys-shape-full);
-  background: var(--rail-hover);
+  border-radius: var(--sys-shape-md);
+  background: var(--rail-active);
   color: var(--sys-color-inverse-primary);
-  font-size: var(--sys-size-label-medium);
   font-weight: var(--sys-weight-bold);
-}
-
-.project-link.is-active .project-avatar {
-  background: var(--sys-color-primary);
-  color: var(--canvas);
 }
 
 .system-state {
@@ -269,14 +247,15 @@ h3 {
   display: flex;
   align-items: center;
   gap: var(--space-card-gap);
-  min-height: 40px;
-  margin-bottom: var(--sys-space-2);
+  min-height: var(--sys-space-14);
+  margin-bottom: var(--space-icon-label);
 }
 .issues-heading h1 {
   order: -1;
   margin: 0;
-  font-size: var(--sys-size-headline-small);
-  font-weight: var(--sys-weight-strong);
+  font: var(--type-screen-title);
+  font-weight: var(--sys-weight-emphasis);
+  letter-spacing: var(--sys-tracking-screen);
 }
 .project-context {
   color: var(--muted);
@@ -352,12 +331,6 @@ h3 {
 .issue-search input::placeholder {
   color: var(--muted-soft);
 }
-.status-tabs {
-  padding: var(--sys-space-optical);
-  background: var(--surface-subtle);
-  border-radius: var(--sys-shape-full);
-  gap: 0;
-}
 .short-status {
   display: none;
 }
@@ -386,18 +359,31 @@ h3 {
   align-items: center;
   justify-content: center;
   gap: var(--sys-space-1);
-  border-radius: var(--sys-shape-full);
+  color: var(--sys-color-on-secondary-container);
+  background: var(--sys-color-secondary-container);
+}
+.status-tabs button:first-child,
+.event-stepper .ds-button:first-child {
+  border-radius: var(--sys-shape-group-start);
+}
+.status-tabs button:last-child,
+.event-stepper .ds-button:last-child {
+  border-radius: var(--sys-shape-group-end);
 }
 .toolbar-actions .ds-button {
   flex: none;
   white-space: nowrap;
 }
-.status-tabs button.is-active {
-  color: var(--sys-color-on-primary-container);
-  background: var(--sys-color-primary-container);
+.status-tabs button[aria-pressed="true"] {
+  color: var(--sys-color-on-primary);
+  background: var(--sys-color-primary);
   font-weight: var(--sys-weight-bold);
 }
-.status-tabs button:hover,
+@media (hover: hover) {
+  .status-tabs button:hover {
+    box-shadow: var(--sys-state-hover);
+  }
+}
 .query-suggestions button:hover {
   color: var(--sys-color-on-primary-container);
   background: var(--sys-color-primary-container);
@@ -435,7 +421,6 @@ h3 {
   padding: var(--sys-space-1) var(--sys-space-2);
   font-size: var(--sys-size-body-compact);
   font-weight: var(--sys-weight-action);
-  border-radius: var(--sys-shape-full);
 }
 .issue-controls .sort-control {
   min-width: 0;
@@ -562,7 +547,7 @@ h3 {
 }
 .filter-panel {
   color: var(--ink);
-  background: var(--surface);
+  background: var(--sys-color-surface-container-high);
   width: min(40.625rem, calc(100vw - 32px));
   height: min(642px, calc(100dvh - 32px));
   max-width: none;
@@ -576,6 +561,36 @@ h3 {
 .filter-panel[open] {
   display: grid;
   grid-template-rows: auto minmax(0, 1fr) auto;
+}
+/* Keep the focus target and its hit area stationary while a panel opens. */
+@media (prefers-reduced-motion: no-preference) {
+  .confirm-dialog,
+  .project-dialog[open],
+  .dot-confirm[open],
+  .preference-dialog[open],
+  .project-picker[open],
+  .history-dialog[open],
+  .filter-panel[open],
+  .action-menu[open] .action-menu-panel,
+  .quick-look {
+    animation: console-fade-in var(--motion-panel-duration)
+      var(--motion-spatial-ease);
+  }
+  .status-tabs button[aria-pressed="true"] .icon {
+    animation: console-fade-in var(--motion-selection-duration)
+      var(--motion-spatial-ease);
+  }
+  .filter-group label,
+  .project-option,
+  .queue-row {
+    transition: background-color var(--motion-selection-duration)
+      var(--motion-spatial-ease);
+  }
+}
+@keyframes console-fade-in {
+  from {
+    opacity: 0;
+  }
 }
 .confirm-dialog::backdrop,
 .project-dialog::backdrop,
@@ -642,15 +657,44 @@ h3 {
   align-items: center;
   gap: var(--sys-space-2);
   padding-inline: var(--sys-space-1);
-  border-radius: var(--sys-shape-sm);
+  border-radius: var(--sys-shape-xs);
+  background: var(--surface);
   min-width: 0;
   min-height: 36px;
   font-size: var(--sys-size-body-compact);
   overflow-wrap: anywhere;
   cursor: pointer;
 }
-.filter-group label:hover {
-  background: var(--surface-hover);
+.filter-group label + label,
+.project-option + .project-option,
+.history-dialog [role="option"] + [role="option"],
+.saved-views li + li {
+  margin-block-start: var(--sys-space-optical);
+}
+.filter-group label:first-of-type,
+.project-option:first-child,
+.history-dialog [role="option"]:first-child,
+.saved-views li:first-child {
+  border-radius: var(--sys-shape-group-top);
+}
+.filter-group label:last-of-type,
+.project-option:last-child,
+.history-dialog [role="option"]:last-child,
+.saved-views li:last-child {
+  border-radius: var(--sys-shape-group-bottom);
+}
+.filter-group label:only-of-type,
+.project-option:only-child,
+.history-dialog [role="option"]:only-child,
+.saved-views li:only-child {
+  border-radius: var(--sys-shape-lg);
+}
+@media (hover: hover) {
+  .filter-group label:hover,
+  .project-option:hover,
+  .history-dialog [role="option"]:hover {
+    box-shadow: var(--sys-state-hover);
+  }
 }
 .filter-group label:has(:checked) {
   background: var(--sys-color-primary-container);
@@ -695,9 +739,10 @@ h3 {
 .saved-views li {
   display: flex;
   flex-wrap: wrap;
-  padding-block: var(--space-icon-label);
+  padding: var(--space-icon-label);
   gap: var(--space-title-description);
-  border-top: 1px solid var(--border);
+  border-radius: var(--sys-shape-xs);
+  background: var(--surface);
   align-items: center;
 }
 .saved-views li button:first-child {
@@ -729,7 +774,6 @@ h3 {
   }
   .status-tabs {
     flex-wrap: wrap;
-    border-radius: var(--sys-shape-lg);
   }
   .status-tabs button {
     flex: 1 0 auto;
@@ -753,6 +797,12 @@ h3 {
   .status-tabs {
     display: grid;
     grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+  .status-tabs button:nth-child(odd) {
+    border-radius: var(--sys-shape-group-start);
+  }
+  .status-tabs button:nth-child(even) {
+    border-radius: var(--sys-shape-group-end);
   }
 }
 @media (max-width: 760px), (any-pointer: coarse) {
@@ -794,6 +844,12 @@ h3 {
     height: 100dvh;
     border: 0;
     border-radius: 0;
+  }
+  .filter-panel-footer {
+    padding-inline: var(--space-icon-label);
+  }
+  .filter-panel-footer .ds-button {
+    padding-inline: var(--space-icon-label);
   }
   .active-filter-chips {
     flex-wrap: wrap;
@@ -837,9 +893,6 @@ h3 {
   --actions-width: 76px;
   --dot-width: 0px;
   min-width: 0;
-  border: 1px solid var(--border);
-  border-radius: var(--radius-large);
-  background: var(--surface);
 }
 .issue-results.read-only {
   --check-width: 12px;
@@ -860,33 +913,35 @@ h3 {
   position: sticky;
   top: 0;
   z-index: 4;
-  background: var(--surface-subtle);
-  border-radius: var(--radius-large) var(--radius-large) 0 0;
-  color: var(--muted);
+  background: var(--sys-color-secondary-container);
+  border-radius: var(--sys-shape-xl) var(--sys-shape-xl) 0 0;
+  color: var(--sys-color-on-secondary-container);
   font-size: var(--sys-size-label-medium);
-  font-weight: var(--sys-weight-action);
-  border-bottom: 1px solid var(--border);
+  font-weight: var(--sys-weight-bold);
 }
 .queue-row {
   min-height: 62px;
   scroll-margin-block: 56px;
+  background: var(--surface);
+  margin-block-start: var(--sys-space-optical);
+  border-radius: var(--sys-shape-xs);
 }
 .queue-row :focus-visible {
   scroll-margin-block-start: 56px;
 }
-.queue-row + .queue-row {
-  border-top: 1px solid var(--border);
-}
-.queue-row:hover {
-  background: var(--surface-hover);
+@media (hover: hover) {
+  .queue-row:hover {
+    box-shadow: var(--sys-state-hover);
+  }
 }
 .queue-row.is-selected,
 .queue-header.has-selection {
   background: var(--sys-color-primary-container);
+  color: var(--sys-color-on-primary-container);
 }
-.queue-row:last-child {
-  border-end-start-radius: var(--radius-large);
-  border-end-end-radius: var(--radius-large);
+.queue-row:nth-last-child(1 of .queue-row) {
+  border-end-start-radius: var(--sys-shape-xl);
+  border-end-end-radius: var(--sys-shape-xl);
 }
 .queue-selection {
   grid-area: check;
@@ -1155,10 +1210,10 @@ h3 {
   padding: var(--sys-space-1);
   display: grid;
   place-items: center;
-  color: var(--muted);
-  background: transparent;
+  color: var(--sys-color-on-secondary-container);
+  background: var(--surface-subtle);
   border: 0;
-  border-radius: var(--radius);
+  border-radius: var(--sys-shape-full);
   min-width: 32px;
   min-height: 32px;
   position: relative;
@@ -1170,6 +1225,7 @@ h3 {
   color: var(--sys-color-on-primary-container);
 }
 .quick-look {
+  container-type: inline-size;
   position: fixed;
   z-index: 10;
   width: min(376px, calc(100vw - 16px));
@@ -1207,6 +1263,11 @@ h3 {
 }
 .quick-look dd {
   margin: 0;
+}
+@container (width < 11rem) {
+  .quick-look dl {
+    grid-template-columns: minmax(0, 1fr);
+  }
 }
 .quick-look .preview-frame {
   font: var(--type-code);
@@ -1290,7 +1351,7 @@ h3 {
 /* A rotated phone can use the table layout and still need touch targets. */
 @media (max-width: 760px), (any-pointer: coarse) {
   .queue-header {
-    height: 46px;
+    min-height: 46px;
   }
   .issue-selection-actions :is(.ds-button, summary),
   .issue-checkbox,
@@ -1428,7 +1489,8 @@ h3 {
   .issues-page:has(.queue-signal, .issue-selection-actions)
     .queue-row
     :focus-visible {
-    scroll-margin-block: 54px max(135px, var(--selection-clearance));
+    scroll-margin-block: max(54px, 2.25rem)
+      max(135px, var(--selection-clearance));
   }
   .issue-selection-actions {
     position: fixed;
@@ -1767,9 +1829,8 @@ h3 {
   width: fit-content;
   max-width: 100%;
   border-radius: var(--sys-shape-xs);
-  font-size: var(--sys-size-headline-small);
-  line-height: var(--sys-leading-title);
-  letter-spacing: var(--sys-tracking-section);
+  font: var(--type-screen-title);
+  letter-spacing: var(--sys-tracking-screen);
   margin: 0;
   overflow-wrap: anywhere;
 }
@@ -1802,13 +1863,13 @@ h3 {
   overflow-wrap: anywhere;
 }
 .detail-page :is(.ds-button, .icon-button, .ds-icon-button) {
-  border-radius: var(--sys-shape-full);
   min-height: 34px;
   padding: var(--sys-space-1) var(--sys-space-2);
   font-size: var(--sys-size-body-compact);
   font-weight: var(--sys-weight-action);
 }
 .detail-page .icon-button {
+  border-radius: var(--sys-shape-full);
   padding: 0;
   width: 34px;
 }
@@ -1836,8 +1897,8 @@ h3 {
   overflow: auto;
   overflow-wrap: anywhere;
   border: 1px solid var(--border);
-  border-radius: var(--radius-small);
-  background: var(--surface);
+  border-radius: var(--radius-large);
+  background: var(--sys-color-surface-container-high);
   box-shadow: var(--shadow);
 }
 
@@ -1859,7 +1920,7 @@ h3 {
 
 .action-menu-panel a:hover,
 .action-menu-panel button:hover {
-  background: var(--surface-subtle);
+  background: var(--surface);
 }
 
 .action-menu-panel button.permanent {
@@ -2343,7 +2404,7 @@ h3 {
   padding: var(--sys-space-6);
   border: 1px solid var(--error);
   border-radius: var(--sys-shape-xl);
-  background: var(--surface);
+  background: var(--sys-color-surface-container-high);
   box-shadow: var(--shadow);
 }
 
@@ -2496,7 +2557,7 @@ h3 {
   padding: var(--space-screen-padding);
   border: 1px solid var(--border-strong);
   border-radius: var(--sys-shape-xl);
-  background: var(--surface);
+  background: var(--sys-color-surface-container-high);
   color: var(--ink);
   box-shadow: var(--shadow);
 }
@@ -2638,21 +2699,29 @@ kbd {
 .project-link {
   padding: var(--sys-space-1);
 }
-.project-rail .project-link:hover,
-.all-projects:hover,
-.rail-tool:hover {
-  background: var(--rail-hover);
-  color: var(--sys-color-inverse-on-surface);
+@media (hover: hover) {
+  .project-navigation :is(.project-link, .all-projects, .rail-tool):hover,
+  .rail-heading .rail-tool:hover {
+    box-shadow: var(--sys-state-hover);
+  }
 }
-.project-link.is-active,
+.project-link[aria-current],
 .all-projects[aria-current],
-.project-rail .project-link.is-active:hover {
-  background: var(--rail-active);
-  color: var(--sys-color-inverse-on-surface);
-}
-.project-rail .project-link.is-active .project-avatar {
+.project-navigation .new-project-button {
   background: var(--sys-color-inverse-primary);
   color: var(--rail);
+  font-weight: var(--sys-weight-bold);
+}
+.project-link[aria-current] .project-name small {
+  color: inherit;
+}
+.project-link[aria-current] .project-avatar {
+  background: var(--rail);
+  color: var(--sys-color-inverse-primary);
+  border-radius: var(--sys-shape-full);
+}
+.project-navigation :is([aria-current], .new-project-button):focus-visible {
+  outline-color: var(--rail);
 }
 .project-rail .system-state {
   flex: none;
@@ -2693,7 +2762,7 @@ kbd {
   border-radius: var(--sys-shape-xl);
   padding: var(--space-screen-padding);
   color: var(--ink);
-  background: var(--surface);
+  background: var(--sys-color-surface-container-high);
   box-shadow: var(--shadow);
 }
 
@@ -2794,7 +2863,7 @@ kbd {
 }
 .account-menu button:hover,
 .account-menu button:focus-visible {
-  background: var(--surface-subtle);
+  background: var(--surface);
 }
 .account-menu button:last-child {
   border-top: 1px solid var(--border);
@@ -2872,10 +2941,9 @@ kbd {
   flex: none;
   margin-block: var(--sys-space-2) var(--sys-space-1);
   font-weight: var(--sys-weight-action);
+  border-radius: var(--sys-shape-full);
 }
 .project-link .project-avatar {
-  width: 32px;
-  height: 32px;
   font-size: var(--sys-size-label-small);
   letter-spacing: var(--sys-tracking-section);
 }
@@ -2959,7 +3027,7 @@ kbd {
   border: 1px solid var(--border);
   border-radius: var(--sys-shape-xl);
   padding: var(--space-screen-padding);
-  background: var(--surface);
+  background: var(--sys-color-surface-container-high);
   color: var(--ink);
   box-shadow: var(--shadow);
 }
@@ -2983,7 +3051,6 @@ kbd {
   overflow: auto;
   overscroll-behavior: contain;
   min-height: calc(var(--sys-touch) * 2);
-  border-block: 1px solid var(--border);
 }
 .project-all,
 .project-option,
@@ -3003,11 +3070,13 @@ kbd {
   flex: 1;
 }
 .project-option {
-  padding: var(--sys-space-1) var(--sys-space-1);
-  border-bottom: 1px solid var(--border);
+  padding: var(--sys-space-1);
+  background: var(--surface);
+  border-radius: var(--sys-shape-xs);
 }
 .project-option:has(:checked) {
   background: var(--sys-color-primary-container);
+  color: var(--sys-color-on-primary-container);
 }
 .project-option label > span {
   overflow-wrap: anywhere;
@@ -3142,7 +3211,6 @@ kbd {
     grid-area: 1 / 4;
     width: auto;
     min-width: 44px;
-    color: var(--sys-color-inverse-on-surface);
   }
   .is-collapsed .project-rail :is(.brand, .system-state) > span {
     position: static;
@@ -3390,7 +3458,6 @@ kbd {
 .event-selector {
   min-width: 0;
   margin: 0 0 var(--sys-space-2);
-  border: 1px solid var(--border);
   border-radius: var(--radius-large);
   background: var(--surface);
   font-size: var(--sys-size-body-compact);
@@ -3413,11 +3480,15 @@ kbd {
 }
 .event-controls {
   border-radius: var(--radius-large) var(--radius-large) 0 0;
-  background: var(--surface-subtle);
+  background: var(--sys-color-secondary-container);
+  color: var(--sys-color-on-secondary-container);
 }
 .event-stepper {
   margin-inline-start: auto;
   gap: var(--space-title-description);
+}
+.event-stepper .ds-button {
+  border-radius: var(--sys-shape-xs);
 }
 .event-selector :is(.ds-button, .ds-icon-button) {
   min-height: 30px;
@@ -3468,7 +3539,7 @@ kbd {
   height: min(680px, 92dvh);
   margin: auto;
   padding: 0 var(--sys-space-3);
-  background: var(--surface);
+  background: var(--sys-color-surface-container-high);
   color: var(--ink);
   border: 1px solid var(--border);
   border-radius: var(--sys-shape-xl);
@@ -3502,14 +3573,13 @@ kbd {
   display: grid;
   gap: var(--sys-space-optical);
   padding: var(--sys-space-2) var(--sys-space-3);
-  border-bottom: 1px solid var(--border);
+  border-radius: var(--sys-shape-xs);
+  background: var(--surface);
   overflow-wrap: anywhere;
-}
-.history-dialog [role="option"]:hover {
-  background: var(--surface-hover);
 }
 .history-dialog [role="option"][aria-selected="true"] {
   background: var(--sys-color-primary-container);
+  color: var(--sys-color-on-primary-container);
 }
 .history-dialog [data-active="true"] {
   outline: 2px solid var(--sys-color-primary);

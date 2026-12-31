@@ -16,6 +16,7 @@ const layouts = new Set(
 const pages = new Set([...layouts].filter((n) => n.endsWith("Screen")));
 const controls = new Set([
   ...layouts,
+  "DashboardMetric",
   ..."Action Chip IconButton IssueStatus EnvironmentBadge SeverityBadge ProjectSuffix DotStatus SettingsSection SettingsRow SettingsNavigation SettingsSwitch FormSection FormActions TextField Radio Switch Checkbox SegmentedButton Dialog BottomSheet Menu TooltipButton ProgressIndicator EmptyState ErrorState Snackbar Navigation".split(
     " ",
   ),

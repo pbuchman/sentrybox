@@ -1,6 +1,6 @@
 :root {
   color-scheme: light dark;
-  background: var(--sys-color-surface);
+  background: var(--sys-color-canvas);
   font-size: 100%;
   line-height: 1.45;
 }
@@ -100,7 +100,7 @@ output {
   min-inline-size: 0;
   padding-inline: var(--space-icon-label);
   border: 1px solid var(--sys-color-outline);
-  border-radius: var(--sys-shape-xs);
+  border-radius: var(--sys-shape-md);
   color: var(--sys-color-on-surface);
-  background: var(--sys-color-surface);
+  background: var(--sys-color-panel);
 }

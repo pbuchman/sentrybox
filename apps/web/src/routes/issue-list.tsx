@@ -925,6 +925,7 @@ export function IssueList({
               ) : null}
               <div className="queue-refresh">
                 <IconButton
+                  intent="refresh"
                   title="Refresh issues"
                   type="button"
                   disabled={!state || !!queue.busy || batchGate.busy || editing}

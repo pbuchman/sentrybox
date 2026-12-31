@@ -1,4 +1,4 @@
-/* global window */
+/* global window, getComputedStyle */
 import assert from "node:assert/strict";
 import { renderLogin } from "../../apps/server/dist/src/auth/login.js";
 
@@ -99,8 +99,29 @@ async function workspace({ page, origin, check, width }) {
   await button(/Save this view/).click();
   const name =
     width === 320 ? "QA production".padEnd(80, "x") : "QA production";
-  await page.getByRole("textbox", { name: "View name" }).fill(name);
+  const field = page.getByRole("textbox", { name: "View name" });
+  await field.fill(name);
   await check("save-view");
+  if (width === 390) {
+    // Measured on Android 16 with the keyboard open after rotating.
+    const portrait = page.viewportSize();
+    await page.setViewportSize({ width: 844, height: 118 });
+    await page.waitForFunction(() => {
+      const active = window.document.activeElement;
+      const sheet = active?.closest("dialog[open]");
+      if (!sheet || !active.matches("input")) return false;
+      const fieldBounds = active.getBoundingClientRect();
+      const bounds = sheet.getBoundingClientRect();
+      return (
+        fieldBounds.top >= bounds.top &&
+        fieldBounds.bottom <= Math.min(bounds.bottom, window.innerHeight)
+      );
+    });
+    assert.ok(await field.evaluate((el) => el.matches(":focus")));
+    assert.equal(await field.inputValue(), name);
+    await page.setViewportSize(portrait);
+    assert.ok(await field.evaluate((el) => el.matches(":focus")));
+  }
   await button("Save view").click();
   await dialog("Save current view").waitFor({ state: "hidden" });
   await button("Views").click();
@@ -281,6 +302,19 @@ async function consoleTools({ page, origin, check, width }) {
   await button("Settings").click();
   await dialog("Settings").waitFor();
   await check("account");
+  if (width === 1440) {
+    const tabs = dialog("Settings")
+      .getByRole("navigation", { name: "Settings sections" })
+      .getByRole("button");
+    assert.equal(await tabs.count(), 4);
+    assert.equal(
+      await tabs.evaluateAll(
+        (items) => new Set(items.map((item) => item.offsetTop)).size,
+      ),
+      1,
+      "The desktop settings sections wrapped",
+    );
+  }
   for (const tab of ["Preferences", "Sessions", "Dot integration"]) {
     await button(tab).click();
     await check(tab.split(" ")[0].toLowerCase());
@@ -375,7 +409,7 @@ async function mobileEntry({ page, origin, check }) {
   await check("start");
 }
 
-async function signIn({ page, origin, check }) {
+async function signIn({ page, origin, check, width }) {
   for (const [state, title] of Object.entries({
     start: "Sign in to SentryBox",
     expired: "Sign-in expired",
@@ -399,6 +433,18 @@ async function signIn({ page, origin, check }) {
     await page.keyboard.press("Tab");
     assert.ok(await action.evaluate((el) => el.matches(":focus-visible")));
     await check(state);
+    if (width === 390 && state === "start") {
+      assert.ok(
+        await page
+          .getByRole("heading", { name: title })
+          .evaluate(
+            (el) =>
+              el.clientHeight <=
+              Math.ceil(parseFloat(getComputedStyle(el).lineHeight)),
+          ),
+        "The default sign-in heading wrapped",
+      );
+    }
   }
 }
 

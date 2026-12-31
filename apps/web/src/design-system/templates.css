@@ -44,6 +44,15 @@
   font: var(--type-screen-title);
   letter-spacing: var(--sys-tracking-screen);
 }
+.ds-screen[data-screen="dashboard"] > [data-slot="header"] h1 {
+  font: var(--type-dashboard-title);
+  letter-spacing: var(--sys-tracking-emphasis);
+}
+.ds-screen:is([data-screen="settings"], [data-screen="authentication"])
+  > [data-slot="header"]
+  h1 {
+  font-weight: var(--sys-weight-emphasis);
+}
 .ds-settings-section > h2,
 .ds-form-section > legend,
 .ds-screen > [data-slot="content"] > h2 {
@@ -64,7 +73,6 @@
   margin-block-start: var(--space-title-description);
 }
 .ds-screen > [data-slot="content"],
-.ds-screen > [data-slot="metrics"],
 .ds-screen[data-screen="form"] > [data-slot="content"] > form,
 .ds-sheet-body,
 .ds-form-section {
@@ -75,15 +83,33 @@
   align-content: start;
 }
 .ds-screen > [data-slot="metrics"] {
-  grid-template-columns: repeat(auto-fit, minmax(min(100%, 10rem), 1fr));
-  gap: var(--space-card-gap);
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--sys-space-1);
 }
 .ds-screen > [data-slot="metrics"] > * {
+  flex: 1 1 10rem;
+  min-inline-size: 0;
   padding: var(--space-card-padding);
-  background: var(--sys-color-surface-container);
-  border-radius: var(--sys-shape-md);
+  background: var(--sys-color-secondary-container);
+  color: var(--sys-color-on-secondary-container);
+  border-radius: var(--sys-shape-lg);
   font: var(--type-card-title);
   letter-spacing: var(--sys-tracking-card);
+}
+.ds-screen > [data-slot="metrics"] > :first-child {
+  flex-basis: 100%;
+  background: var(--sys-color-primary);
+  color: var(--sys-color-on-primary);
+  border-radius: var(--sys-shape-xl);
+}
+.ds-screen > [data-slot="metrics"] > * > strong {
+  display: block;
+  font: var(--type-metric-secondary);
+  font-variant-numeric: tabular-nums;
+}
+.ds-screen > [data-slot="metrics"] > :first-child > strong {
+  font: var(--type-metric-primary);
 }
 .ds-screen[data-screen="diagnostic"] :is(pre, code) {
   font: var(--type-code);
@@ -113,9 +139,14 @@
   min-inline-size: 0;
   margin: 0;
   padding: var(--space-card-padding);
-  background: var(--sys-color-surface-container-low);
-  border: 1px solid var(--sys-color-outline-variant);
+  background: var(--sys-color-panel);
+  border: 0;
   border-radius: var(--sys-shape-lg);
+}
+.ds-settings-section > h2,
+.ds-form-section > legend {
+  color: var(--sys-color-primary);
+  font-weight: var(--sys-weight-bold);
 }
 .ds-form-section {
   gap: var(--space-fields);

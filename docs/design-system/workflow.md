@@ -119,7 +119,14 @@ checks with a new exclusion or a broad selector.
 
 ## Fresh contributor exercise
 
-For this migration each contributor received the same two-step exercise.
+Choose a new task for each change of rules. Give contributors only the
+product behavior, exact copy, data and client scope. For the Expressive
+exercise use an unmounted issue overview with one count and an immediate
+environment choice. Then add a failure for one environment. Check count
+scope, the zero state, keyboard selection, remount, error recovery and
+absence of stale data. Render both stages in the matrix below.
+
+The previous settings exercise remains useful for changes to settings rows.
 
 1. Build an unmounted Notifications settings view shared by web and Android.
    The Issue activity group has two immediate local switches. New issues

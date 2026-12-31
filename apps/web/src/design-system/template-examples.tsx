@@ -7,6 +7,7 @@ import {
   AuthenticationScreen,
   CollectionScreen,
   ConfirmationDialog,
+  DashboardMetric,
   DashboardScreen,
   DetailScreen,
   DiagnosticScreen,
@@ -38,9 +39,10 @@ function Dashboard() {
       }
       metrics={
         <>
-          <span>3 open issues</span>
-          <span>1 new issue</span>
-          <span>28 events</span>
+          <DashboardMetric value={3} label="open issues · All time" />
+          <DashboardMetric value={1} label="new issue · Last 24 hours" />
+          <DashboardMetric value={0} label="reopened issues · Last 24 hours" />
+          <DashboardMetric value={28} label="events · Last 24 hours" />
         </>
       }
     >

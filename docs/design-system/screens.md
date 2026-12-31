@@ -22,7 +22,7 @@ owner's DOM or stylesheet to start a new screen.
 
 The public [sign-in page](../../apps/server/src/auth/login.ts) is server
 HTML. `signIn` covers the initial, expired, denied and unavailable states.
-Keep the inverse brand header, reason, account guidance and single Google
+Keep the inverse brand header joined to a panel with reason, guidance and a single Google
 action. No protected stylesheet, script or network dependency.
 
 | Owner | Composition | Journey | Reading order and behavior to preserve |
@@ -30,9 +30,9 @@ action. No protected stylesheet, script or network dependency.
 | [Client entry](../../apps/web/src/main.tsx) | `Shell` | `issues` | Load the shared theme before selecting the browser or Android entry. Keep fixture bootstrapping out of mobile builds. |
 | [Browser session](../../apps/web/src/browser-main.tsx) | `Shell` | `issues` | Verify identity before content. Preserve only approved return paths and offer retry on verification failure. |
 | [App](../../apps/web/src/app.tsx) | `Shell` | `consoleTools` | Skip link, session state, route and settings overlay. Preserve sign-out uncertainty and return focus. |
-| [AppShell](../../apps/web/src/components/app-shell.tsx) | `Shell` | `issues` | Rail, project navigation, health, account, then main. Collapse into the compact scope selector on narrow web. Keep tooltip geometry and selected scope. |
-| [IssueList](../../apps/web/src/routes/issue-list.tsx) | `CollectionScreen` | `issues` | Heading with scope, count, refresh and saved views. Put FilterBar in filters and rows in content. Keep auto-refresh timing, selection and scroll on return. |
-| [FilterBar](../../apps/web/src/components/filter-bar.tsx) | `Overlay` | `issues` | Search suggestions, lifecycle tabs, time range, Filters and sort. Preserve keyboard selection, native date-time fields, draft and Apply. Escape restores its trigger. |
+| [AppShell](../../apps/web/src/components/app-shell.tsx) | `Shell` | `issues` | Rail, project navigation, health, account, then main. Collapse into the compact scope selector on narrow web. Expose the current destination, preserve tooltip geometry and selected scope. |
+| [IssueList](../../apps/web/src/routes/issue-list.tsx) | `CollectionScreen` | `issues` | Heading with scope, count, refresh and saved views. Put FilterBar in filters and rows in content. Keep compact rows, auto-refresh timing, selection and scroll on return. |
+| [FilterBar](../../apps/web/src/components/filter-bar.tsx) | `Overlay` | `issues` | Search suggestions, lifecycle tabs, time range, Filters and sort. Status uses immediate pressed buttons and a check. Preserve keyboard selection, native date-time fields, draft and Apply. Escape restores its trigger. |
 | [IssueRow](../../apps/web/src/components/issue-row.tsx) | `Part` | `issues` | Separate selection, linked issue, source, activity, count, time, copy, preview and Dot. Keep shift selection and accessible full names. |
 | [Activity](../../apps/web/src/components/activity.tsx) | `Part` | `issues` | Draw 24 intervals using measured bar heights. Label count and interval and explain gaps. |
 | [TimeValue](../../apps/web/src/components/time-value.tsx) | `Part` | `issues` | Show the selected clock format and expose the exact instant. |
@@ -64,8 +64,8 @@ and update states outside the embedded client. Keep status and navigation
 insets, the soft keyboard and hardware Back distinct from browser behavior.
 
 Before the embedded UI loads, [MainActivity](../../apps/mobile/android/app/src/main/java/com/sentrybox/mobile/MainActivity.kt)
-owns the [unavailable or obsolete WebView branch](../../apps/mobile/android/app/src/main/res/layout/update_webview.xml). Keep a single readable
-update instruction, vertical scrolling at enlarged sizes, and no operator
+owns the [unavailable or obsolete WebView branch](../../apps/mobile/android/app/src/main/res/layout/update_webview.xml). Keep the native heading and update
+instruction together, vertical scrolling at enlarged sizes, and no operator
 actions. Use the generated [base](../../apps/mobile/android/app/src/main/res/values/sentrybox_tokens.xml)
 and [night](../../apps/mobile/android/app/src/main/res/values-night/sentrybox_tokens.xml)
 resources. The OS controls the window and both system bars. Check
@@ -77,9 +77,9 @@ independently of the browser journeys below.
 | [MobileStart](../../apps/web/src/mobile/start.tsx) | `Shell` | `mobileEntry` | Probe, bounded connection failure, retry and entry. Ignore obsolete responses. |
 | [Entry](../../apps/web/src/mobile/entry.tsx) | `AuthenticationScreen` | `mobileEntry` | Signal mark, title, explanation, progress or single recovery action. Keep the system sign-in handoff. |
 | [AccountGate](../../apps/web/src/mobile/account.tsx) | `Shell` | `mobileEntry` | Pending account check, cancel sign-in, session loss and recovery before private content. |
-| [MobileShell](../../apps/web/src/mobile/shell.tsx) | `Shell` | `workspace` | Header with project or Back, refresh slot, current screen and Dashboard, Issues, Views, Settings bar. Dismiss topmost overlay before leaving a destination. |
-| [RefreshButton and WebButton](../../apps/web/src/mobile/refresh.tsx) | `Part` | `issues` | Mount actions in the stable shell slots. Preserve busy state, web destination and accessible names. |
-| [DashboardScreen](../../apps/web/src/mobile/dashboard.tsx) | `DashboardScreen` | `dashboardStates` | Scope and freshness, open count, recent totals, trend, ranked issues and projects. Preserve skeleton geometry, stale/error recovery and drill-down scope. |
+| [MobileShell](../../apps/web/src/mobile/shell.tsx) | `Shell` | `workspace` | Header with project or Back, refresh slot, current screen and Dashboard, Issues, Views, Settings bar. Animate only the selected indicator within its target. Dismiss the topmost overlay before leaving a destination. |
+| [RefreshButton and WebButton](../../apps/web/src/mobile/refresh.tsx) | `Part` | `issues` | Mount the refresh icon and web link in the stable shell slots. Preserve busy state, web destination and accessible names. |
+| [DashboardScreen](../../apps/web/src/mobile/dashboard.tsx) | `DashboardScreen` | `dashboardStates` | Scope and freshness, main all-time Open count, three equal 24-hour actions, trend, ranked issues and projects. Stack the three actions at a screen container width of 17 rem or less, or when any daily count reaches four digits. Preserve skeleton geometry, stale/error recovery and drill-down scope. |
 | [Dashboard IssueCard](../../apps/web/src/mobile/issue-card.tsx) | `Part` | `workspace` | Show severity, issue, project, time and impact. Open the matching destination with a separate Dot command. |
 | [IssuesScreen](../../apps/web/src/mobile/issues.tsx) | `CollectionScreen` | `issues` | Heading, refresh, filters, saved-view actions and list. Keep pull to refresh, paging and empty states. Return to the same issue or use the [row fallback](patterns.md#reading-order). |
 | [IssueListCard](../../apps/web/src/mobile/issue-list-card.tsx) | `Part` | `issues` | Severity, ID, environment, age, title, service and count. Swipe reveals a command. Tapping the row opens detail. |
@@ -89,7 +89,7 @@ independently of the browser journeys below.
 | [MobileStackTrace](../../apps/web/src/mobile/stack-trace.tsx) | `Part` | `issues` | Application frames, library expansion, source lines and full context. Keep code scrolling local. |
 | [IssueActions](../../apps/web/src/mobile/issue-actions.tsx) | `Overlay` | `issues` | Separate local hiding and server resolution. Resolve or reopen through ConfirmationDialog. Focus Cancel, then restore the command on dismissal. Guard the selected occurrence before mutation. |
 | [Views](../../apps/web/src/mobile/views.tsx) | `CollectionScreen` | `workspace` | Open a saved view or use its separate options. Delete uses SavedViewRemoval. Cancel or Back restores Delete view. After success use the [row fallback](patterns.md#reading-order), ending at No saved views. |
-| [Settings](../../apps/web/src/mobile/settings.tsx) | `SettingsScreen` | `workspace` | Account and connection, device and triage preferences, available integrations and About. Keep identity and device scope visible. Show the Dot connection status once. Use native disclosure state to switch between the summary and the panel in the same frame. |
+| [Settings](../../apps/web/src/mobile/settings.tsx) | `SettingsScreen` | `workspace` | Group account and connection, device and triage preferences, available integrations and About in tonal sections. Keep identity and device scope visible. Show the Dot connection status once. Use native disclosure state to switch between the summary and the panel in the same frame. |
 | [SettingTitle](../../apps/web/src/mobile/settings-row.tsx) | `Part` | `workspace` | Preserve headings and supporting copy in existing disclosure rows. New preferences use SettingsSection and the row choices in the component guide. |
 | [Notifications](../../apps/web/src/mobile/notifications.tsx) | `Part` | `notifications` | Availability, permission, project and environment selection, confirmation and result. Keep pending selections local. |
 | [Preview updates](../../apps/web/src/mobile/updates.tsx) | `Part` | `workspace` | Installed version, availability, check, offer and progress. Keep the download action and Later together as a group. Move the group below the version and size when the row is too narrow. Wrap within the group only when needed. Native installer approval remains separate. |
@@ -97,7 +97,7 @@ independently of the browser journeys below.
 | [ScopeButton and ProjectName](../../apps/web/src/mobile/project-name.tsx) | `Part` | `workspace` | Keep the count in the accessible name and preserve full names. A project name suffix is neutral text, never an environment assertion. |
 | [Production matcher](../../apps/web/src/mobile/environment.tsx) | `Part` | `notifications` | Match actual environment values for selection. |
 | [Drawer](../../apps/web/src/mobile/drawer.tsx) | `Overlay` | `workspace` | Open project choice in the shared mobile sheet and return to the initiating screen. |
-| [Sheet](../../apps/web/src/mobile/sheet.tsx) | `Overlay` | `issues` | Native modal, labeled header, scrollable body and reachable footer. Retain the mounted request, keyboard handling, Back priority and focus restoration. |
+| [Sheet](../../apps/web/src/mobile/sheet.tsx) | `Overlay` | `issues` | Native modal with one interruptible entrance, labeled header, scrollable body and reachable footer. Retain the mounted request, keyboard handling, Back priority and focus restoration. |
 | [MobileDot](../../apps/web/src/mobile/dot.tsx) | `Part` | `diagnostics` | Bind the exact project, issue and occurrence to the shared Dot workflow. |
 | [Glyph](../../apps/web/src/mobile/glyph.tsx) | `Part` | `workspace` | Translate shell icon names into shared symbols. |
 | [SignalMark](../../apps/web/src/mobile/mark.tsx) | `Part` | `mobileEntry` | Keep the Android brand geometry and inverse color roles. |

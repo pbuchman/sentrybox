@@ -54,6 +54,13 @@ function Actions() {
           );
         })}
         <IconButton
+          intent="refresh"
+          aria-label="Refresh example"
+          onClick={() => report("Example refreshed.")}
+        >
+          <MaterialSymbol size={24} name="refresh" />
+        </IconButton>
+        <IconButton
           aria-label="Favorite project"
           aria-pressed={favorite}
           onClick={() => star(!favorite)}
@@ -83,7 +90,6 @@ function Actions() {
                 )
               }
             >
-              {active && <MaterialSymbol size={18} name="check" />}
               {name}
             </Chip>
           );

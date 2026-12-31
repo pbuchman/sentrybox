@@ -97,7 +97,7 @@
 }
 .sb-period-option[aria-pressed="true"] {
   background: var(--sb-wash);
-  color: var(--sb-accent);
+  color: var(--sys-color-on-primary-container);
 }
 .sb-period-option svg,
 .sb-query-sheet summary span {
@@ -155,21 +155,13 @@
   display: flex;
   align-items: center;
   flex-wrap: wrap;
-  gap: var(--sys-space-2);
+  gap: var(--sys-space-2) var(--sys-space-1);
   padding: var(--sys-space-1) 0;
 }
 .sb-choices strong {
   width: 100%;
   margin-bottom: 0;
   font-weight: var(--sys-weight-strong);
-}
-.sb-choices button.ds-chip {
-  padding: var(--sys-space-1) var(--sys-space-2);
-}
-.sb-choices button span {
-  display: inline-flex;
-  align-items: center;
-  gap: var(--sys-space-1);
 }
 .sb-query-sheet details .sb-choices strong {
   display: none;
@@ -244,7 +236,6 @@
 }
 @media (max-width: 375px) {
   .sb-tool-row,
-  .sb-choices,
   .sb-triage-chips {
     column-gap: var(--sys-space-1);
   }

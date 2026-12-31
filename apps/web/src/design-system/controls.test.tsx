@@ -14,6 +14,25 @@ import {
 
 afterEach(cleanup);
 
+it("keeps refresh identifiable while a second request is blocked", async () => {
+  const refresh = vi.fn();
+  render(
+    <IconButton
+      aria-label="Refresh"
+      intent="refresh"
+      aria-busy
+      disabled
+      onClick={refresh}
+    >
+      <span aria-hidden="true">↻</span>
+    </IconButton>,
+  );
+  const control = screen.getByRole("button", { name: "Refresh", busy: true });
+  expect(control.dataset.intent).toBe("refresh");
+  await userEvent.click(control);
+  expect(refresh).not.toHaveBeenCalled();
+});
+
 it("does not submit a filter form when selecting a chip or an icon action", async () => {
   const submit = vi.fn((event: React.SyntheticEvent) => event.preventDefault());
   const user = userEvent.setup();

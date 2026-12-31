@@ -15,6 +15,7 @@ export function RefreshButton({
   const slot = useContext(RefreshSlot);
   const button = (
     <IconButton
+      intent="refresh"
       aria-label="Refresh"
       aria-busy={busy}
       disabled={busy}

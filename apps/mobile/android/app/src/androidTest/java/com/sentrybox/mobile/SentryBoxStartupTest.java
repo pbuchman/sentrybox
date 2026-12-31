@@ -11,8 +11,11 @@ import android.content.Context;
 import android.content.Intent;
 import android.content.res.Configuration;
 import android.content.res.Resources;
+import android.graphics.drawable.GradientDrawable;
+import android.view.View;
 import android.widget.ScrollView;
 import android.widget.TextView;
+import androidx.core.view.ViewCompat;
 import androidx.core.view.WindowCompat;
 import androidx.core.view.WindowInsetsControllerCompat;
 import androidx.lifecycle.Lifecycle;
@@ -46,14 +49,38 @@ public class SentryBoxStartupTest {
             scenario.onActivity(activity -> {
                 assertNull(activity.getBridge());
                 ScrollView scroll = activity.findViewById(R.id.webview_recovery);
+                TextView title = activity.findViewById(R.id.webview_title);
                 TextView message = activity.findViewById(R.id.webview_message);
                 Resources resources = activity.getResources();
                 assertTrue(scroll.isFillViewport());
+                assertTrue(ViewCompat.isAccessibilityHeading(title));
+                assertEquals(activity.getString(R.string.update_webview_title), title.getText().toString());
+                assertEquals(activity.getColor(R.color.sb_on_primary_container), title.getCurrentTextColor());
+                assertEquals(activity.getColor(R.color.sb_primary_container),
+                    ((GradientDrawable) title.getBackground()).getColor().getDefaultColor());
+                assertEquals(resources.getDimension(R.dimen.sb_title_size), title.getTextSize(), 1f);
+                assertTrue(title.getTypeface().isBold());
                 assertEquals(activity.getString(R.string.update_webview), message.getText().toString());
                 assertEquals(activity.getColor(R.color.sb_on_surface), message.getCurrentTextColor());
-                assertEquals(resources.getDimensionPixelSize(R.dimen.sb_screen_padding), message.getPaddingStart());
+                assertEquals(activity.getColor(R.color.sb_panel),
+                    ((GradientDrawable) message.getBackground()).getColor().getDefaultColor());
+                assertEquals(resources.getDimensionPixelSize(R.dimen.sb_screen_padding),
+                    scroll.getChildAt(0).getPaddingStart());
+                assertEquals(resources.getDimensionPixelSize(R.dimen.sb_card_padding), message.getPaddingStart());
                 assertEquals(resources.getDimension(R.dimen.sb_body_size), message.getTextSize(), 1f);
                 assertEquals(resources.getDimensionPixelSize(R.dimen.sb_body_line_height), message.getLineHeight(), 1);
+                // Force a short viewport without changing system settings or the installed engine.
+                int width = View.MeasureSpec.makeMeasureSpec(resources.getDisplayMetrics().widthPixels,
+                    View.MeasureSpec.EXACTLY);
+                int height = View.MeasureSpec.makeMeasureSpec(message.getLineHeight() + scroll.getPaddingTop()
+                    + scroll.getPaddingBottom(), View.MeasureSpec.EXACTLY);
+                scroll.measure(width, height);
+                scroll.layout(0, 0, scroll.getMeasuredWidth(), scroll.getMeasuredHeight());
+                assertTrue(scroll.canScrollVertically(1));
+                scroll.scrollTo(0, scroll.getChildAt(0).getHeight());
+                assertFalse(scroll.canScrollVertically(1));
+                assertTrue(message.getBottom() - scroll.getScrollY() <= scroll.getHeight()
+                    - scroll.getPaddingTop() - scroll.getPaddingBottom());
             });
         } finally {
             runner.useDefaultInterceptingActivityFactory();

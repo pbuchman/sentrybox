@@ -27,6 +27,15 @@ release. **First event received** records a receipt for the project even if
 filters or retention leave the list empty. Older projects can have unknown
 receipt history. If verification fails, use **Retry** before drawing a conclusion.
 
+## Read the overview
+
+On Android the largest count opens all open issues across the selected
+projects, including locally hidden issues. The three grouped shortcuts
+below it cover the last 24 hours. **New** and **Reopened** count open
+issues while **Events** counts received events regardless of issue state.
+The shortcuts carry the dashboard time and scope into the list. Opening
+Issues directly can show fewer records because local hiding still applies.
+
 ## Investigate a failure
 
 Imagine a checkout error first appears in staging, then in production, then again

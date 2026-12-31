@@ -1,9 +1,17 @@
 <?xml version="1.0" encoding="utf-8"?>
 <!-- Generated from apps/web/src/design-system/tokens.css by pnpm design:sync. -->
 <resources>
-    <color name="sb_surface">#f7faf9</color>
+    <color name="sb_canvas">#eff5f2</color>
+    <color name="sb_panel">#ffffff</color>
     <color name="sb_on_surface">#17201e</color>
+    <color name="sb_primary_container">#c9f1e7</color>
+    <color name="sb_on_primary_container">#004e43</color>
     <dimen name="sb_screen_padding">16dp</dimen>
+    <dimen name="sb_card_padding">16dp</dimen>
+    <dimen name="sb_title_description">4dp</dimen>
+    <dimen name="sb_shape_sm">8dp</dimen>
+    <dimen name="sb_shape_xl">28dp</dimen>
+    <dimen name="sb_title_size">22sp</dimen>
     <dimen name="sb_body_size">14sp</dimen>
     <dimen name="sb_body_line_height">20sp</dimen>
 </resources>

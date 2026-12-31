@@ -105,6 +105,22 @@ function ScreenFrame({
 export function DashboardScreen(props: Screen & { metrics?: ReactNode }) {
   return <ScreenFrame {...props} kind="dashboard" />;
 }
+
+/** A read-only count. Put the task's main count first in the metrics slot. */
+export function DashboardMetric({
+  value,
+  label,
+}: {
+  value: number;
+  label: string;
+}) {
+  return (
+    <span>
+      <strong>{value}</strong> {label}
+    </span>
+  );
+}
+
 export function CollectionScreen(props: Screen & { filters?: ReactNode }) {
   return <ScreenFrame {...props} kind="collection" />;
 }

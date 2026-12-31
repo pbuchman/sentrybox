@@ -151,10 +151,7 @@ function Choices({
             selected={active}
             onClick={() => choose(value)}
           >
-            <span>
-              {active && <Glyph name="check" size={15} />}
-              {label}
-            </span>
+            {label}
           </Chip>
         );
       })}

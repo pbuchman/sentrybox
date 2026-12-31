@@ -250,3 +250,23 @@ for administrator access. Queue the existing [recovery checks](examples/intexura
 after committing the replacement. Keep the daily schedule and existing
 privilege boundary. Distinguish bounded work in progress from missing or
 failed evidence. The application and recovery results remain independent.
+
+### D18 — Vary emphasis by task
+
+Active · 2026-12-31
+
+The owner selected Material 3 Expressive for both clients. Extend
+[D16](#d16--share-material-3-across-both-clients) in the shared React system.
+The [emphasis table](design-system.md#emphasis-by-task) gives the primary
+total and current task visual priority while keeping comparisons dense.
+The selected occurrence and environment must remain distinguishable for
+issues with matching titles. Preserve both brand marks, the fixed palette,
+current navigation, action semantics and number of steps.
+
+Android uses spring motion for spatial feedback. The browser stays calm
+regardless of width. Keep reduced motion equivalent for state changes and
+focus. Check [rendered motion](testing.md#verify-the-user-experience),
+the [contributor exercise](testing.md#verify-the-guide-with-a-fresh-contributor)
+and paired images. The team verifies the pilot. Owner visual review follows
+the complete release and does not block delivery. This decision grants no
+standing authority to publish later releases.

@@ -11,6 +11,7 @@
 }
 .account-settings nav > .ds-chip {
   flex: auto;
+  padding-inline: var(--sys-space-2);
 }
 @container screen (max-width: 29rem) {
   .account-settings nav {

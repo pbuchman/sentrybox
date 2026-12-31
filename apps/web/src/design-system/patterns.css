@@ -12,11 +12,12 @@
   min-block-size: var(--sys-touch);
   padding-inline: var(--sys-space-3);
   border: 1px solid var(--sys-color-outline);
-  border-radius: var(--sys-shape-xs);
+  border-radius: var(--sys-shape-md);
   color: var(--sys-color-on-surface);
-  background: var(--sys-color-surface);
+  background: var(--sys-color-panel);
   font: inherit;
   font-size: var(--sys-size-body-large);
+  transition: border-color var(--sys-motion-fast) var(--sys-ease-standard);
 }
 .ds-field input:disabled {
   color: var(--sys-color-on-surface-variant);
@@ -65,6 +66,7 @@
 @media (forced-colors: none) {
   .ds-choice [role="switch"] {
     appearance: none;
+    box-sizing: border-box;
     display: grid;
     align-items: center;
     width: calc(var(--sys-touch) + var(--sys-space-1));
@@ -73,6 +75,7 @@
     border: 2px solid var(--sys-color-outline);
     border-radius: var(--sys-shape-full);
     background: var(--sys-color-surface-container-highest);
+    transition: background-color var(--sys-motion-fast) var(--sys-ease-standard);
   }
   .ds-choice [role="switch"]::after {
     content: "";
@@ -80,59 +83,86 @@
     height: var(--sys-space-5);
     border-radius: var(--sys-shape-full);
     background: var(--sys-color-on-surface-variant);
+    transition:
+      transform var(--motion-selection-duration) var(--motion-spatial-ease),
+      background-color var(--sys-motion-fast) var(--sys-ease-standard);
   }
   .ds-choice [role="switch"]:checked {
     background: var(--sys-color-primary);
     border-color: var(--sys-color-primary);
   }
   .ds-choice [role="switch"]:checked::after {
-    justify-self: end;
+    transform: translateX(var(--sys-space-5));
     background: var(--sys-color-on-primary);
+  }
+  .ds-choice [role="switch"]:dir(rtl):checked::after {
+    transform: translateX(calc(-1 * var(--sys-space-5)));
   }
 }
 .ds-segments {
-  border-radius: var(--sys-shape-lg);
-  border: 1px solid var(--sys-color-outline);
-  gap: 0;
+  gap: var(--sys-space-optical);
   flex-wrap: wrap;
-  overflow: clip;
 }
 .ds-segments .ds-choice {
   position: relative;
   flex: 1 1 auto;
+  min-inline-size: 0;
+  overflow-wrap: anywhere;
   justify-content: center;
   padding-inline: var(--sys-space-3);
+  color: var(--sys-color-on-secondary-container);
+  background: var(--sys-color-secondary-container);
+  border: 1px solid var(--sys-color-outline);
+  border-radius: var(--sys-shape-xs);
+  transition:
+    border-radius var(--motion-selection-duration) var(--motion-spatial-ease),
+    background-color var(--sys-motion-fast) var(--sys-ease-standard);
 }
-.ds-segments .ds-choice + .ds-choice {
-  border-inline-start: 1px solid var(--sys-color-outline);
+.ds-segments .ds-choice:first-child {
+  border-radius: var(--sys-shape-group-start);
+}
+.ds-segments .ds-choice:last-child {
+  border-radius: var(--sys-shape-group-end);
+}
+.ds-segments .ds-choice:has(:checked) {
+  border-radius: var(--sys-shape-lg);
+  border-color: var(--sys-color-primary);
 }
 @media (forced-colors: none) {
   .ds-segments input[type="radio"] {
     position: absolute;
-    inset: 0;
+    /* Include the label border in the native target. */
+    inset: calc(-1 * var(--sys-space-hairline));
     opacity: 0;
-    width: 100%;
-    height: 100%;
+    width: calc(100% + var(--sys-space-optical));
+    height: calc(100% + var(--sys-space-optical));
     cursor: inherit;
   }
   .ds-segments .ds-choice:has(:focus-visible) {
     outline: 2px solid var(--sys-color-primary);
     outline-offset: -4px;
   }
-  .ds-segments .ds-choice:has(:checked)::before {
+  .ds-segments .ds-choice::before {
     content: "";
+    flex: none;
+    visibility: hidden;
     inline-size: var(--sys-space-3);
     block-size: calc(var(--sys-space-2) - 2px);
     border-inline-start: 2px solid;
     border-block-end: 2px solid;
     transform: translateY(-2px) rotate(-45deg);
   }
+  .ds-segments .ds-choice:has(:checked)::before {
+    visibility: visible;
+  }
 }
 .ds-segments .ds-choice:has(:checked),
 .ds-navigation > a[aria-current="page"] {
   color: var(--sys-color-on-primary-container);
   background: var(--sys-color-primary-container);
-  font-weight: var(--sys-weight-strong);
+}
+.ds-navigation > a[aria-current="page"] {
+  font-weight: var(--sys-weight-bold);
 }
 .ds-field input:focus-visible,
 .ds-choice input:focus-visible,
@@ -148,10 +178,10 @@
 .ds-error,
 .ds-snackbar {
   padding: var(--sys-space-4);
-  border-radius: var(--sys-shape-md);
+  border-radius: var(--sys-shape-lg);
   overflow-wrap: anywhere;
   color: var(--sys-color-on-surface);
-  background: var(--sys-color-surface-container-low);
+  background: var(--sys-color-panel);
 }
 .ds-card {
   border: 1px solid var(--sys-color-outline-variant);
@@ -183,6 +213,20 @@
 .ds-dialog::backdrop {
   background: var(--sys-color-scrim);
 }
+@media (prefers-reduced-motion: no-preference) {
+  .ds-dialog[open] {
+    animation: ds-dialog-enter var(--motion-panel-duration)
+      var(--motion-spatial-ease);
+  }
+}
+@keyframes ds-dialog-enter {
+  from {
+    transform: translateY(var(--sys-space-4));
+  }
+  to {
+    transform: translateY(0);
+  }
+}
 .ds-dialog > header {
   justify-content: space-between;
 }
@@ -210,10 +254,10 @@
 .ds-menu > div {
   position: absolute;
   z-index: 1;
-  background: var(--sys-color-surface-container);
+  background: var(--sys-color-surface-container-high);
   min-width: 100%;
   box-shadow: var(--sys-elevation-2);
-  border-radius: var(--sys-shape-xs);
+  border-radius: var(--sys-shape-lg);
   display: grid;
 }
 .ds-tooltip [role="tooltip"],

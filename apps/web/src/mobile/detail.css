@@ -14,9 +14,6 @@
   gap: var(--space-icon-label);
   flex-wrap: wrap;
 }
-.sb-investigation .sb-card {
-  border-radius: var(--sys-shape-lg);
-}
 .sb-latest {
   display: inline-flex;
   align-items: center;
@@ -219,7 +216,7 @@
   overflow-wrap: anywhere;
 }
 .sb-timeline .sb-issue-list button[aria-pressed="true"] {
-  color: var(--sb-accent);
+  color: var(--sys-color-on-primary-container);
   background: var(--sb-wash);
 }
 .sb-issue-actions .sb-action-list button,

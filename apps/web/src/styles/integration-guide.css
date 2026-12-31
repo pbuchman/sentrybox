@@ -43,8 +43,8 @@
 
 .integration-instructions pre {
   padding: var(--sys-space-3);
-  border-radius: var(--radius);
-  background: var(--surface-subtle);
+  border-radius: var(--sys-shape-md);
+  background: var(--sys-color-canvas);
   white-space: pre-wrap;
   font: var(--type-code);
 }
@@ -56,8 +56,9 @@
   align-items: center;
   justify-content: space-between;
   padding: var(--sys-space-3);
-  border-radius: var(--radius);
+  border-radius: var(--sys-shape-lg);
   background: var(--sys-color-primary-container);
+  color: var(--sys-color-on-primary-container);
 }
 
 .integration-check p:first-child {

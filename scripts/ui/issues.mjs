@@ -105,6 +105,18 @@ export async function issues({
   const dialog = page.getByRole("dialog", { name: "Filters" });
   await dialog.waitFor();
   await check("filters");
+  if (mobile && width === 390 && !large) {
+    const status = dialog.getByRole("group", { name: "Status", exact: true });
+    const choices = status.getByRole("button");
+    assert.equal(await choices.count(), 4);
+    assert.equal(
+      await choices.evaluateAll(
+        (items) => new Set(items.map((item) => item.offsetTop)).size,
+      ),
+      1,
+      "The default Android status filters wrapped",
+    );
+  }
   await page.keyboard.press("Escape");
   await dialog.waitFor({ state: "hidden" });
   await page.waitForFunction(() => document.activeElement?.matches("button"));
