@@ -38,7 +38,14 @@ web at 1366 × 768 and 1920 × 1080, and enlarged text on both primary
 viewports and 320 × 640 web. Each other journey repeats at 320 × 640.
 The narrow workspace journey also checks that navigation wraps at 200%
 text and returns to a single row at 100%. Window layout errors fail the run.
-This gives 56 runs with 132 primary viewport states.
+This gives 56 reduced-motion runs with 132 primary viewport states.
+
+[Motion](motion.mjs) adds 12 runs without reference images to `visual`
+and `all`. These cover the 390 × 844 Android fixture and Web at 1440 × 900
+and 320 × 640 in light and dark with both motion preferences. Check
+selection, panel entry, interruption, dismissal, restored focus and
+applied state. Use the [recording instructions](../../docs/testing.md#verify-motion-and-interruption)
+for playback. Choose `motion` to run only these cases.
 
 At 320 × 640, `workspace` and `consoleTools` also open the deletion
 dialog for an 80-character saved view name. At 200% text, the heading,

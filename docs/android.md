@@ -141,6 +141,16 @@ change the recipient and confirm a single assignment. Android Back closes
 the confirmation before submission. The email link opens the issue in
 the browser. It contains no login credential.
 
+## Appearance and interaction
+
+The embedded shell uses the shared [emphasis and motion rules](design-system.md#emphasis-by-task).
+The all-time dashboard action is separate from the three 24-hour actions.
+A selected filter changes shape and shows a check while its hit area stays
+fixed. System Back still dismisses the active sheet before leaving a screen.
+Use the [device protocol](testing.md#native-startup-and-appearance) for the
+separate native recovery heading and scrollable instruction. Both read
+generated day and night resources without loading the console.
+
 ## Build and evidence
 
 1. With Node 22.23.2 and pnpm 10.29.3, run `pnpm install --frozen-lockfile`, `pnpm build`, and `pnpm --filter @sentrybox/web build:mobile` from the root.

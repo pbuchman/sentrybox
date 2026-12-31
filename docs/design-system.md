@@ -39,7 +39,8 @@ production entry points.
 
 ## Foundations
 
-SentryBox applies [Material 3](https://m3.material.io/) using a fixed palette
+SentryBox applies [Material 3 Expressive](https://design.google/library/expressive-material-design-google-research)
+using a fixed palette
 and [design tokens](https://m3.material.io/foundations/design-tokens/overview).
 The following numbers and decisions are product choices. They apply equally
 to both clients. Edit raw values only in [tokens.css](../apps/web/src/design-system/tokens.css).
@@ -50,6 +51,20 @@ Review all six outputs. The recovery screen cannot load web fonts. It uses
 the system sans-serif fallback with scaled native body text and the same
 surface, foreground and screen inset roles as the embedded client.
 
+### Emphasis by task
+
+Use [D18](decisions.md#d18--vary-emphasis-by-task) across both clients.
+Start with what the operator must distinguish at a glance.
+
+| Task | Shared treatment | Preserve |
+| --- | --- | --- |
+| Review totals | Dashboard heading, one large total, grouped secondary metrics | Visible time scope for every count. Numbers are never implicit filter selections. |
+| Find a destination or take action | Current destination, selected symbol and shape, one primary command | Target geometry, reading order, visible focus and action intent |
+| Compare similar issues | Compact collection title, aligned columns and quiet panels | Identifiers, environment, severity, counts and row density |
+| Read an occurrence or stack | Stable evidence surfaces and local code scrolling | Exact occurrence, original label and copyable content |
+| Change a preference | Tonal grouping, clear section headings, distinct setting rows | Immediate changes versus explicit submission, persistence scope |
+| Enter or recover | Brand or instruction heading followed by a readable panel | Independent sign-in and native recovery when the app cannot load |
+
 ### Color
 
 Use [paired roles](https://m3.material.io/styles/color/roles). The primary
@@ -59,8 +74,8 @@ on theme in a feature to pick a different paint.
 
 | Context | Background | Foreground |
 | --- | --- | --- |
-| Screen, article and ordinary row | surface | on-surface for content, on-surface-variant for supporting text |
-| Group of settings or fields | surface-container-low | on-surface |
+| Screen background and separate reading panels | canvas and panel respectively | on-surface for content, on-surface-variant for supporting text |
+| Group of settings or fields | panel | on-surface, primary for headings |
 | Dialog or menu | surface-container-high | on-surface |
 | Selected control | primary-container | on-primary-container |
 | Main action | primary | on-primary |
@@ -84,7 +99,10 @@ Both are local. Preserve the system fallback when fonts are unavailable.
 
 | Content | Role | Size / line height | Weight | Tracking |
 | --- | --- | --- | --- | --- |
-| One screen heading | `--type-screen-title` | 24 / 32 | 700 | −0.5 |
+| Standard screen heading | `--type-screen-title` | 24 / 32 | 700, 800 for emphasis | −0.5 |
+| Dashboard heading | `--type-dashboard-title` | 28 / 36 | 800 | −0.8 |
+| Main count | `--type-metric-primary` | 45 / 1.15× | 800 | inherited |
+| Secondary count | `--type-metric-secondary` | 28 / 1.25× | 700 | inherited |
 | Group or section title | `--type-section-title` | 18 / 24 | 650 | −0.25 |
 | Card or setting title | `--type-card-title` | 16 / 22 | 650 | −0.2 |
 | Body, state explanation | `--type-body` | 14 / 20 | 400 | 0 |
@@ -110,11 +128,14 @@ own scroll region and keep the page free of horizontal overflow.
 | Separate content groups | `--space-group-gap` | 32 px |
 
 Use the [shape scale](https://m3.material.io/styles/shape/overview) with
-flush edges for rows, xs for rectangular metadata, sm for chips, md for
-feedback and cards, lg for settings and forms, xl for dialogs and sheet
-tops, full for action pills. A round dot can use 50%. The 1 and 2 px
-optical steps are limited to hairlines, badge padding, optical alignment
-and visually hidden controls. Use the 4 px grid elsewhere. Keep ordinary
+flush edges for dense rows and sm for metadata. Connected groups use
+`group-start` and `group-end` for the two outside ends with xs between them.
+Stacked groups use `group-top` and `group-bottom`. Use lg for panels and
+settings, xl for a main total, dialog or sheet top. Sign-in and recovery pair
+xl outer corners with sm inner ones. Pills tighten when selected or pressed.
+Shapes belong to the shared control. A round dot can use 50%. Use 1 and 2 px
+only for hairlines, optical alignment, small gaps within a connected control,
+badge padding and visually hidden controls. Use the 4 px grid elsewhere. Keep ordinary
 content flat. Use elevation 2 for floating controls and 3 for menus and
 dialogs. Leave higher [elevations](https://m3.material.io/styles/elevation/overview)
 unused until a shared overlay needs a distinct level.
@@ -126,9 +147,19 @@ In the Android shell every target is at least 48 × 48 CSS pixels. Verify
 the [48 dp target](https://developer.android.com/guide/topics/ui/accessibility/apps)
 on the device separately. Respect safe areas. Provide hover only where
 supported, pressed feedback, keyboard focus with a separated outline, and a
-disabled state that blocks invocation. The motion roles are 100 ms for
-control feedback and 200 ms for a surface change. Continuous progress
-uses the shared progress and pulse roles. Honor reduced motion.
+disabled state that blocks invocation. Use the motion aliases in
+[shared controls](../apps/web/src/design-system/components.css).
+
+| Property | Web, including narrow windows | Embedded Android |
+| --- | --- | --- |
+| Selection shape and indicator | 100 ms standard | 260 ms spring |
+| Panel entrance | 200 ms standard | 350 ms spring |
+| Color and opacity feedback | 100 ms standard | 100 ms standard |
+
+Animate indicators inside stable targets. Never move a row during refresh.
+The host class selects the profile. A touch target or small viewport alone
+leaves Web timing intact. Reduced motion resolves durations to zero, skips
+entrances and stops continuous progress effects. Keep readable busy feedback.
 Never depend on animation completion for a request or dismissal.
 
 ### Boundaries

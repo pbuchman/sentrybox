@@ -76,6 +76,11 @@ does not need simulated network feedback.
 
 ## Lists, filtering and evidence
 
+Status on Web applies immediately. Environment choices in the Android
+filter sheet change only its draft. On dismissal cancel the visual effect
+and return focus to the invoker or its documented fallback. Keep one
+mounted panel. Never delay a command to allow a transition to finish.
+
 Use `CollectionScreen` for comparable results. In `filters` put search,
 lifecycle, time range, Filters and sort in that order, omitting unused
 items. Keep temporary filter choices separate until Apply. Reset clears

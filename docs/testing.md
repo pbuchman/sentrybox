@@ -134,6 +134,21 @@ relevant check separately.
 | `pnpm test:a11y` | Serious and critical axe violations on primary viewports in both themes. Inspect the reported elements and their accessible names in context. |
 | `pnpm test:visual` | [Rendered workflows](../scripts/ui/README.md), reference images, overflow, focus return and desktop density. Inspect the captures in the output directory printed by the runner. |
 
+### Verify motion and interruption
+
+Run `node scripts/ui/check.mjs motion` to isolate the
+[motion checks](../scripts/ui/motion.mjs) included in the visual and combined
+gates. For local recordings use an empty `UI_OUTPUT` directory and set
+`UI_MOTION_VIDEO=1`. Recordings are optional and stay outside Git.
+Check both themes and system motion preferences. The filter trigger and
+selection keep their target geometry. The interruption pass pauses the
+live effects before Escape. The old draft must disappear, focus must return
+and reopening must reflect only applied filters. Compare narrow Web against
+Android to catch accidental viewport-based switching. Repeat with actual
+Android Back on the emulator.
+
+### Compare visual references
+
 Run `pnpm build` before browser checks, including after server login changes.
 Set `UI_OUTPUT` to an empty directory outside the checkout for evidence.
 To also inspect installed Chrome, run `UI_CHROME=1 pnpm test:a11y`.

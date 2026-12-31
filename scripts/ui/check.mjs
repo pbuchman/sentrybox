@@ -10,12 +10,13 @@ import { chromium } from "playwright";
 import { compare } from "./images.mjs";
 import { issues } from "./issues.mjs";
 import { journeys } from "./journeys.mjs";
+import { motion } from "./motion.mjs";
 
 const mode = argv[2];
-assert.ok(["a11y", "visual", "all", "capture"].includes(mode));
+assert.ok(["a11y", "visual", "all", "capture", "motion"].includes(mode));
 const candidate = mode === "capture";
 assert.ok(!candidate || !env.CI, "CI cannot accept new references");
-const visual = mode !== "a11y";
+const visual = ["visual", "all", "capture"].includes(mode);
 const accessibility = mode === "a11y" || mode === "all";
 const require = createRequire(import.meta.url);
 const folder =
@@ -62,20 +63,26 @@ async function run(
   height,
   large = false,
   journey,
+  reducedMotion = "reduce",
 ) {
-  const reference = !large && (width === 390 || width === 1440);
+  const moving = journey === motion;
+  const reference = !moving && !large && (width === 390 || width === 1440);
   const id = [
     journey?.name ?? (mobile ? "mobile" : "web"),
     colorScheme,
     width,
-    large ? "200pct" : "100pct",
+    moving ? reducedMotion : large ? "200pct" : "100pct",
   ].join("-");
   const page = await browser.newPage({
     viewport: { width, height },
     colorScheme,
     locale: "en-US",
     timezoneId: "UTC",
-    reducedMotion: "reduce",
+    reducedMotion,
+    recordVideo:
+      moving && env.UI_MOTION_VIDEO === "1"
+        ? { dir: folder, size: { width, height } }
+        : undefined,
     serviceWorkers: "block",
   });
   page.setDefaultTimeout(7500);
@@ -218,6 +225,7 @@ async function run(
       width,
       failures,
       colorScheme,
+      reducedMotion,
     });
     console.log(id, flow.name);
   } catch (error) {
@@ -227,6 +235,11 @@ async function run(
       .catch(() => {});
   } finally {
     await page.close();
+    const video = page.video();
+    if (video) {
+      await video.saveAs(join(folder, id + ".webm"));
+      await video.delete();
+    }
   }
 }
 
@@ -253,6 +266,26 @@ try {
   // Each journey uses a fresh browser context. Limit concurrency to two pages.
   await Promise.all(
     ["light", "dark"].map(async (theme) => {
+      if (mode === "motion" || (visual && !candidate)) {
+        for (const preference of ["no-preference", "reduce"]) {
+          for (const [mobile, width, height] of [
+            [true, 390, 844],
+            [false, 1440, 900],
+            [false, 320, 640],
+          ])
+            await run(
+              browser,
+              mobile,
+              theme,
+              width,
+              height,
+              false,
+              motion,
+              preference,
+            );
+        }
+      }
+      if (mode === "motion") return;
       for (const [mobile, width, height, large] of cases)
         await run(browser, mobile, theme, width, height, large);
       for (const [client, journey] of journeys) {
@@ -284,4 +317,5 @@ if (visual && !candidate) {
   );
   assert.deepEqual(stale, [], "Unexercised references: " + stale.join(", "));
 }
-console.log(rendered.size, "primary viewport states checked");
+if (mode !== "motion")
+  console.log(rendered.size, "primary viewport states checked");

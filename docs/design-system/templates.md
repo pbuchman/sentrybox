@@ -32,6 +32,23 @@ the printed origin. **Screen template** selects one of the seven screens.
 The three buttons below the example open the overlays. Each example uses
 local synthetic state and resets on reload.
 
+## Show totals
+
+Use `DashboardScreen` for a summary, including a single count scoped to
+an environment. Put read-only `DashboardMetric` elements in `metrics` in
+reading order. Pass the numeric `value` and the visible `label` including
+any applicable time range. The first count is the primary one. Keep zero
+visible. Place a short, mutually exclusive scope choice in the first
+content position using `SegmentedButton` with its label and ordered options.
+The scope change is immediate. Do not duplicate its label or add a submit
+action. For an initial load failure omit the missing metrics, keep the scope
+choice operable and put `ErrorState` in `status`.
+
+The Android dashboard has interactive links with specific time and project
+scope. Preserve its existing buttons, navigation and loading geometry.
+Use the same metric type roles. An aggregate that opens a list needs an
+accessible action. A read-only count never acts as a button.
+
 ## Build a settings screen
 
 From `apps/web/src/screens/`, import the templates directly. This example keeps the pending state local
