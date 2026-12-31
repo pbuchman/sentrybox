@@ -144,6 +144,9 @@ const styles = `
   }
   a:active { border-color: currentColor; box-shadow: var(--sys-elevation-0) }
   a:focus-visible { outline: 3px solid var(--sys-color-primary); outline-offset: 3px }
+  @media (max-width: 26rem) {
+    h1 { font-size: var(--sys-size-headline-small) }
+  }
   @media (max-width: 22rem) {
     :root { --inset: var(--space-card-padding) }
     header, a { flex-wrap: wrap }

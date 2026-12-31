@@ -1,4 +1,4 @@
-/* global window */
+/* global window, getComputedStyle */
 import assert from "node:assert/strict";
 import { renderLogin } from "../../apps/server/dist/src/auth/login.js";
 
@@ -281,6 +281,19 @@ async function consoleTools({ page, origin, check, width }) {
   await button("Settings").click();
   await dialog("Settings").waitFor();
   await check("account");
+  if (width === 1440) {
+    const tabs = dialog("Settings")
+      .getByRole("navigation", { name: "Settings sections" })
+      .getByRole("button");
+    assert.equal(await tabs.count(), 4);
+    assert.equal(
+      await tabs.evaluateAll(
+        (items) => new Set(items.map((item) => item.offsetTop)).size,
+      ),
+      1,
+      "The desktop settings sections wrapped",
+    );
+  }
   for (const tab of ["Preferences", "Sessions", "Dot integration"]) {
     await button(tab).click();
     await check(tab.split(" ")[0].toLowerCase());
@@ -375,7 +388,7 @@ async function mobileEntry({ page, origin, check }) {
   await check("start");
 }
 
-async function signIn({ page, origin, check }) {
+async function signIn({ page, origin, check, width }) {
   for (const [state, title] of Object.entries({
     start: "Sign in to SentryBox",
     expired: "Sign-in expired",
@@ -399,6 +412,18 @@ async function signIn({ page, origin, check }) {
     await page.keyboard.press("Tab");
     assert.ok(await action.evaluate((el) => el.matches(":focus-visible")));
     await check(state);
+    if (width === 390 && state === "start") {
+      assert.ok(
+        await page
+          .getByRole("heading", { name: title })
+          .evaluate(
+            (el) =>
+              el.clientHeight <=
+              Math.ceil(parseFloat(getComputedStyle(el).lineHeight)),
+          ),
+        "The default sign-in heading wrapped",
+      );
+    }
   }
 }
 

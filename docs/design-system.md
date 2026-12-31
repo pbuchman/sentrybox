@@ -165,7 +165,9 @@ Never depend on animation completion for a request or dismissal.
 ### Boundaries
 
 Keep the [server sign-in page](../apps/server/src/auth/login.ts) independent
-of protected files. Its Google button follows the [provider branding rules](https://developers.google.com/identity/branding-guidelines).
+of protected files. At widths up to 26 rem, use the 24 px headline so the
+default title fits with the system font. Use 28 px above that width. Allow
+wrapping for larger text. Its Google button follows the [provider branding rules](https://developers.google.com/identity/branding-guidelines).
 System dialogs, permission prompts, keyboards and the Android installer
 belong to the OS. The web cube and Android signal mark keep their distinct
 geometry and share the inverse palette. All other interface icons use the

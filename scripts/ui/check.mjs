@@ -1,4 +1,4 @@
-/* global getComputedStyle, console, URL, document, window, requestAnimationFrame, innerWidth */
+/* global console, URL, document, window, requestAnimationFrame, innerWidth */
 import assert from "node:assert/strict";
 import { createRequire } from "node:module";
 import { fileURLToPath } from "node:url";
@@ -181,27 +181,6 @@ async function run(
         animations: "disabled",
         caret: "hide",
       });
-      if (
-        /^(mobile-light-390-100pct-filters|signIn-light-390-100pct-start|consoleTools-light-1440-100pct-(dot|sessions|preferences))$/.test(
-          name,
-        )
-      ) {
-        const layout = await page.evaluate(() => {
-          const root = document.querySelector("dialog[open]") || document.body;
-          return [root, ...root.querySelectorAll("*")]
-            .filter((e) => e.clientHeight && e.clientWidth)
-            .slice(0, 65)
-            .map((e) => {
-              const { x, y, width, height } = e.getBoundingClientRect();
-              return [
-                e.tagName,
-                ...[x, y, width, height].map(Math.round),
-                getComputedStyle(e).fontSize,
-              ].join(" ");
-            });
-        });
-        console.log("Geometry", name, JSON.stringify(layout));
-      }
       try {
         await compare(name, image, folder, candidate);
       } catch (error) {

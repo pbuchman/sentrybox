@@ -88,6 +88,12 @@ A chip without `selected` is a command and has no check. Segments reserve
 the mark and retain native radio keys. Existing web status buttons remain
 independent pressed buttons with their own keyboard stops.
 
+Allow for differences in font metrics across platforms. Leave 4 px between
+Android filter choices and 8 px of horizontal padding inside the web settings
+tabs. The four default choices share one row at 390 px and the four web
+sections share one row at 1440 px. Let groups wrap on narrower screens and
+at larger text sizes. Keep the full touch target.
+
 Keep checkboxes, switches and navigation rows separate. A linked control
 inside a row button or a second button inside a clickable label breaks focus
 and activation. Native controls with specialist behavior, including the

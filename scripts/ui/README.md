@@ -10,6 +10,9 @@ for focused commands, screenshot review and device verification. Set
 `UI_OUTPUT` to an empty directory outside the checkout to retain artifacts.
 For an additional local comparison, `UI_CHROME=1` selects installed Chrome.
 Use the pinned Chromium browser for proposed reference maps.
+At the default scale, the 390 px Android Status group, the 1440 px web
+settings navigation and the 390 px login title each occupy a single line.
+Verify the same geometry in CI with Linux font metrics.
 
 ## Coverage
 
