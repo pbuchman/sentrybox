@@ -127,5 +127,8 @@ Visible labels must occur in accessible names. Keep a switch's name stable
 while its state changes. Use real buttons, links, inputs, labels, legends
 and headings through the shared controls. A focusable control remains visible
 above sheets, sticky bars, keyboard and safe areas. Include the same commands
-for keyboard users as for touch. Test both schemes, keyboard-only navigation,
+for keyboard users as for touch. The shared Android sheet checks the
+focused field on resize. When the keyboard stays open through rotation,
+scroll a clipped field into view without changing focus or its draft.
+Allow the whole sheet to scroll when its header and actions cannot fit. Test both schemes, keyboard-only navigation,
 long text, 200% text and reduced motion in the [UI matrix](../testing.md#verify-the-user-experience).

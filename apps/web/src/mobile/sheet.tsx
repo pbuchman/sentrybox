@@ -41,7 +41,33 @@ export function Sheet({
       node.querySelector<HTMLElement>("[data-initial-focus]") ??
       node.querySelector("h2");
     first?.focus({ preventScroll: true });
+
+    // A keyboard can survive rotation. WebView keeps focus but can leave
+    // the field below the new scroll boundary without another focus event.
+    const revealField = () => {
+      const field = document.activeElement;
+      if (
+        !(
+          field instanceof HTMLInputElement ||
+          field instanceof HTMLTextAreaElement
+        ) ||
+        field.closest("dialog") !== node
+      )
+        return;
+      const rect = field.getBoundingClientRect();
+      const bounds = node.getBoundingClientRect();
+      if (rect.top < bounds.top || rect.bottom > bounds.bottom)
+        field.scrollIntoView?.({
+          block: "center",
+          inline: "nearest",
+          behavior: "instant",
+        });
+    };
+    window.addEventListener("resize", revealField);
+    window.visualViewport?.addEventListener("resize", revealField);
     return () => {
+      window.removeEventListener("resize", revealField);
+      window.visualViewport?.removeEventListener("resize", revealField);
       if (node.close) node.close();
       else node.open = false;
       if (trigger instanceof HTMLElement && trigger.isConnected)

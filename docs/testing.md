@@ -147,6 +147,12 @@ and reopening must reflect only applied filters. Check the separately mounted Do
 Android to catch accidental viewport-based switching. Repeat with actual
 Android Back on the emulator.
 
+In **Save current view**, enter a name and rotate into landscape with the
+keyboard open. The entire focused input must stay above the keyboard. Return
+to portrait, check the unchanged draft and verify that the action remains
+reachable. The workspace journey also reproduces the short 844 × 118 CSS px
+viewport measured on Android 16.
+
 ### Compare visual references
 
 Run `pnpm build` before browser checks, including after server login changes.

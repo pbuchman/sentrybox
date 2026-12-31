@@ -99,8 +99,29 @@ async function workspace({ page, origin, check, width }) {
   await button(/Save this view/).click();
   const name =
     width === 320 ? "QA production".padEnd(80, "x") : "QA production";
-  await page.getByRole("textbox", { name: "View name" }).fill(name);
+  const field = page.getByRole("textbox", { name: "View name" });
+  await field.fill(name);
   await check("save-view");
+  if (width === 390) {
+    // Measured on Android 16 with the keyboard open after rotating.
+    const portrait = page.viewportSize();
+    await page.setViewportSize({ width: 844, height: 118 });
+    await page.waitForFunction(() => {
+      const active = window.document.activeElement;
+      const sheet = active?.closest("dialog[open]");
+      if (!sheet || !active.matches("input")) return false;
+      const fieldBounds = active.getBoundingClientRect();
+      const bounds = sheet.getBoundingClientRect();
+      return (
+        fieldBounds.top >= bounds.top &&
+        fieldBounds.bottom <= Math.min(bounds.bottom, window.innerHeight)
+      );
+    });
+    assert.ok(await field.evaluate((el) => el.matches(":focus")));
+    assert.equal(await field.inputValue(), name);
+    await page.setViewportSize(portrait);
+    assert.ok(await field.evaluate((el) => el.matches(":focus")));
+  }
   await button("Save view").click();
   await dialog("Save current view").waitFor({ state: "hidden" });
   await button("Views").click();
