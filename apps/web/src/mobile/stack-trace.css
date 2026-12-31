@@ -16,37 +16,8 @@
 .sb-trace [role="group"] {
   margin-inline-start: auto;
   display: flex;
-}
-.sb-trace [role="group"] button {
-  position: relative;
-  isolation: isolate;
-  min-height: var(--sys-touch);
-  min-width: var(--sys-touch);
-  padding: var(--sys-space-2) var(--sys-space-3);
-  color: var(--sb-fg);
-  border: 0;
-  background: transparent;
-  font-size: var(--sys-size-label-medium);
-  font-weight: var(--sys-weight-action);
-}
-.sb-trace [role="group"] button::before {
-  content: "";
-  position: absolute;
-  z-index: -1;
-  inset: 6px 0;
-  border: 1px solid var(--sb-control-border);
-  border-radius: var(--sys-shape-full) 0 0 var(--sys-shape-full);
-}
-.sb-trace [role="group"] button:last-child::before {
-  border-radius: 0 var(--sys-shape-full) var(--sys-shape-full) 0;
-  border-left: none;
-}
-.sb-trace [role="group"] [aria-pressed="true"]::before {
-  background: var(--sb-wash);
-}
-.sb-trace [role="group"] [aria-pressed="true"] {
-  color: var(--sys-color-on-primary-container);
-  font-weight: var(--sys-weight-bold);
+  flex-wrap: wrap;
+  gap: var(--space-title-description);
 }
 .sb-trace .sb-frame-row,
 .sb-trace .sb-library-group,

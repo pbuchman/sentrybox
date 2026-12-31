@@ -5,14 +5,35 @@
     android:layout_height="match_parent"
     android:fillViewport="true">
 
-    <androidx.appcompat.widget.AppCompatTextView
-        android:id="@+id/webview_message"
+    <LinearLayout
         android:layout_width="match_parent"
         android:layout_height="wrap_content"
-        android:fontFamily="sans-serif"
-        android:gravity="center"
-        android:padding="@dimen/sb_screen_padding"
-        android:text="@string/update_webview"
-        android:textColor="@color/sb_on_surface"
-        android:textSize="@dimen/sb_body_size" />
+        android:gravity="center_vertical"
+        android:orientation="vertical"
+        android:padding="@dimen/sb_screen_padding">
+
+        <androidx.appcompat.widget.AppCompatTextView
+            android:id="@+id/webview_title"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:background="@drawable/webview_header"
+            android:fontFamily="sans-serif"
+            android:padding="@dimen/sb_card_padding"
+            android:text="@string/update_webview_title"
+            android:textColor="@color/sb_on_primary_container"
+            android:textSize="@dimen/sb_title_size"
+            android:textStyle="bold" />
+
+        <androidx.appcompat.widget.AppCompatTextView
+            android:id="@+id/webview_message"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:layout_marginTop="@dimen/sb_title_description"
+            android:background="@drawable/webview_instruction"
+            android:fontFamily="sans-serif"
+            android:padding="@dimen/sb_card_padding"
+            android:text="@string/update_webview"
+            android:textColor="@color/sb_on_surface"
+            android:textSize="@dimen/sb_body_size" />
+    </LinearLayout>
 </ScrollView>

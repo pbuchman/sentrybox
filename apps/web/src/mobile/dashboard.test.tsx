@@ -5,6 +5,7 @@ import {
   fireEvent,
   render,
   screen,
+  waitFor,
   within,
 } from "@testing-library/react";
 import { afterEach, expect, it, vi } from "vitest";
@@ -303,7 +304,13 @@ it("shows the stable loading layout before reporting verified totals on a quiet 
   expect(
     screen.getByRole("button", { name: "3 open issues All time" }),
   ).toBeTruthy();
-  expect(report).toHaveBeenCalledWith(3);
+  const daily = within(screen.getByRole("group", { name: "Last 24 hours" }));
+  expect(daily.getAllByRole("button")).toEqual([
+    daily.getByRole("button", { name: "0 New" }),
+    daily.getByRole("button", { name: "0 Reopened" }),
+    daily.getByRole("button", { name: "0 Events" }),
+  ]);
+  await waitFor(() => expect(report).toHaveBeenCalledWith(3));
 });
 
 it("shows a network error before loading any totals and retries", async () => {

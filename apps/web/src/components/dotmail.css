@@ -82,8 +82,9 @@
   background: var(--sys-color-scrim);
 }
 .dot-confirm h2 {
-  margin: 0 0 var(--space-group-gap);
+  margin: 0 0 var(--space-section-gap);
   font: var(--type-section-title);
+  letter-spacing: var(--sys-tracking-section);
   text-wrap: balance;
 }
 .dot-confirm label {
@@ -96,10 +97,10 @@
   width: 100%;
   min-width: 0;
   margin-top: var(--space-icon-label);
-  padding: var(--space-group-gap);
-  border-radius: var(--sys-shape-xs);
+  padding: var(--space-card-padding);
+  border-radius: var(--sys-shape-md);
   border: 1px solid var(--sys-color-outline);
-  background: var(--sys-color-surface);
+  background: var(--sys-color-panel);
   color: var(--sys-color-on-surface);
   font: var(--type-body);
   min-height: 5rem;

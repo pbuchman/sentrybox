@@ -259,7 +259,6 @@ export function FilterBar({
             <NativeButton
               key={value}
               type="button"
-              className={status === value ? "is-active" : undefined}
               aria-label={label}
               aria-pressed={status === value}
               onClick={() => update((next) => next.set("status", value))}

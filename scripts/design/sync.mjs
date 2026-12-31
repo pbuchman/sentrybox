@@ -152,31 +152,51 @@ export function androidResources(tokens, night) {
     return value.replace(/var\((--[\w-]+)\)/g, (_, ref) => resolve(ref));
   }
   function color(role) {
-    const match = /^light-dark\((#[\da-f]{6}),\s*(#[\da-f]{6})\)$/i.exec(
-      resolve("--sys-color-" + role),
-    );
+    const match =
+      /^light-dark\((#[\da-f]{3}(?:[\da-f]{3})?),\s*(#[\da-f]{3}(?:[\da-f]{3})?)\)$/i.exec(
+        resolve("--sys-color-" + role),
+      );
     if (!match) throw new Error("Expected an Android color pair for " + role);
-    return match[night ? 2 : 1];
+    const hex = match[night ? 2 : 1];
+    return hex.length === 4 ? hex.replace(/[\da-f]/gi, "$&$&") : hex;
   }
   const lines = [
     '<?xml version="1.0" encoding="utf-8"?>',
     "<!-- Generated from " + source + " by pnpm design:sync. -->",
     "<resources>",
-    '    <color name="sb_surface">' + color("surface") + "</color>",
-    '    <color name="sb_on_surface">' + color("on-surface") + "</color>",
+    ...[
+      "canvas",
+      "panel",
+      "on-surface",
+      "primary-container",
+      "on-primary-container",
+    ].map(
+      (role) =>
+        `    <color name="sb_${role.replaceAll("-", "_")}">${color(role)}</color>`,
+    ),
   ];
   if (!night) {
-    const padding = /^(\d+(?:\.\d+)?)px$/.exec(
-      resolve("--space-screen-padding"),
+    function dp(name, token) {
+      const length = /^(\d+(?:\.\d+)?)px$/.exec(resolve(token));
+      if (!length) throw new Error("Unsupported Android length " + token);
+      return `    <dimen name="sb_${name}">${length[1]}dp</dimen>`;
+    }
+    const title = /^(\d+(?:\.\d+)?)rem$/.exec(
+      resolve("--sys-size-title-large"),
     );
     const body = /^400 (\d+(?:\.\d+)?)rem\/(\d+(?:\.\d+)?)rem /.exec(
       resolve("--type-body"),
     );
-    if (!padding || !body)
+    if (!title || !body)
       throw new Error("Unsupported Android recovery dimensions");
     // Match the default web scale. Android applies its own density and font scale.
     lines.push(
-      '    <dimen name="sb_screen_padding">' + padding[1] + "dp</dimen>",
+      dp("screen_padding", "--space-screen-padding"),
+      dp("card_padding", "--space-card-padding"),
+      dp("title_description", "--space-title-description"),
+      dp("shape_sm", "--sys-shape-sm"),
+      dp("shape_xl", "--sys-shape-xl"),
+      '    <dimen name="sb_title_size">' + Number(title[1]) * 16 + "sp</dimen>",
       '    <dimen name="sb_body_size">' + Number(body[1]) * 16 + "sp</dimen>",
       '    <dimen name="sb_body_line_height">' +
         Number(body[2]) * 16 +

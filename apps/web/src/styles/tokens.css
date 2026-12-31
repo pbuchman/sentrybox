@@ -25,14 +25,8 @@
 
 /* Compact console aliases. System colors and type are shared with Android. */
 :root {
-  --canvas: light-dark(
-    var(--sys-color-surface-container-low),
-    var(--sys-color-surface)
-  );
-  --surface: light-dark(
-    var(--sys-color-surface-container-lowest),
-    var(--sys-color-surface-container)
-  );
+  --canvas: var(--sys-color-canvas);
+  --surface: var(--sys-color-panel);
   --surface-subtle: light-dark(
     var(--sys-color-surface-container),
     var(--sys-color-surface-container-high)

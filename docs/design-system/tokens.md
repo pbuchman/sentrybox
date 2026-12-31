@@ -24,7 +24,10 @@ Use component APIs when composing a screen. These values belong to the shared im
 | `--ref-shadow` | `rgb(3 23 20 / 16%)` |  |
 | `--sys-motion-fast` | `100ms` | `0ms` |
 | `--sys-motion-standard` | `200ms` | `0ms` |
+| `--sys-motion-selection` | `260ms` | `0ms` |
+| `--sys-motion-panel` | `350ms` | `0ms` |
 | `--sys-ease-standard` | `cubic-bezier(0.2, 0, 0, 1)` |  |
+| `--sys-ease-spring` | `cubic-bezier(0.2, 0.9, 0.28, 1.16)` |  |
 | `--sys-color-on-primary` | `light-dark(#fff, #00382f)` |  |
 | `--sys-color-primary-container` | `light-dark(#c9f1e7, #104d43)` |  |
 | `--sys-color-on-primary-container` | `light-dark(#004e43, #b6f2e5)` |  |
@@ -33,6 +36,8 @@ Use component APIs when composing a screen. These values belong to the shared im
 | `--sys-color-secondary-container` | `light-dark(#dcebe6, #324c47)` |  |
 | `--sys-color-on-secondary-container` | `light-dark(#213e38, #d7eee8)` |  |
 | `--sys-color-surface` | `light-dark(#f7faf9, #101514)` |  |
+| `--sys-color-canvas` | `light-dark(#eff5f2, #101514)` |  |
+| `--sys-color-panel` | `light-dark(#fff, #1e2825)` |  |
 | `--sys-color-surface-dim` | `light-dark(#d6deda, #101514)` |  |
 | `--sys-color-surface-container-lowest` | `light-dark(#fff, #0a0f0e)` |  |
 | `--sys-color-surface-container-low` | `light-dark(#f1f5f3, #181d1c)` |  |
@@ -101,11 +106,13 @@ Use component APIs when composing a screen. These values belong to the shared im
 | `--sys-weight-action` | `600` |  |
 | `--sys-weight-strong` | `650` |  |
 | `--sys-weight-bold` | `700` |  |
+| `--sys-weight-emphasis` | `800` |  |
 | `--sys-leading-tight` | `1.15` |  |
 | `--sys-leading-title` | `1.25` |  |
 | `--sys-leading-compact` | `1.35` |  |
 | `--sys-leading-body` | `1.5` |  |
 | `--sys-tracking-screen` | `-0.03125rem` |  |
+| `--sys-tracking-emphasis` | `-0.05rem` |  |
 | `--sys-tracking-section` | `-0.015625rem` |  |
 | `--sys-tracking-card` | `-0.0125rem` |  |
 | `--sys-tracking-label` | `0.04em` |  |
@@ -121,6 +128,9 @@ Use component APIs when composing a screen. These values belong to the shared im
 | `--sys-state-hover` | `inset 0 0 0 100vmax var(--sys-color-hover)` |  |
 | `--sys-size-section` | `1.125rem` |  |
 | `--type-screen-title` | `var(--sys-weight-bold) var(--sys-size-headline-small)/2rem var(--sys-font-interface)` |  |
+| `--type-dashboard-title` | `var(--sys-weight-emphasis) var(--sys-size-headline-medium)/2.25rem var(--sys-font-interface)` |  |
+| `--type-metric-primary` | `var(--sys-weight-emphasis) var(--sys-size-display-medium)/var(--sys-leading-tight) var(--sys-font-interface)` |  |
+| `--type-metric-secondary` | `var(--sys-weight-bold) var(--sys-size-headline-medium)/var(--sys-leading-title) var(--sys-font-interface)` |  |
 | `--type-section-title` | `var(--sys-weight-strong) var(--sys-size-section)/1.5rem var(--sys-font-interface)` |  |
 | `--type-card-title` | `var(--sys-weight-strong) var(--sys-size-title-medium)/1.375rem var(--sys-font-interface)` |  |
 | `--type-body` | `var(--sys-weight-regular) var(--sys-size-body-medium)/1.25rem var(--sys-font-interface)` |  |
@@ -139,6 +149,10 @@ Use component APIs when composing a screen. These values belong to the shared im
 | `--sys-shape-lg` | `16px` |  |
 | `--sys-shape-xl` | `28px` |  |
 | `--sys-shape-full` | `999px` |  |
+| `--sys-shape-group-start` | `var(--sys-shape-xl) var(--sys-shape-xs) var(--sys-shape-xs) var(--sys-shape-xl)` |  |
+| `--sys-shape-group-end` | `var(--sys-shape-xs) var(--sys-shape-xl) var(--sys-shape-xl) var(--sys-shape-xs)` |  |
+| `--sys-shape-group-top` | `var(--sys-shape-lg) var(--sys-shape-lg) var(--sys-shape-xs) var(--sys-shape-xs)` |  |
+| `--sys-shape-group-bottom` | `var(--sys-shape-xs) var(--sys-shape-xs) var(--sys-shape-lg) var(--sys-shape-lg)` |  |
 | `--sys-elevation-0` | `none` |  |
 | `--sys-elevation-1` | `0 1px 3px var(--ref-shadow)` |  |
 | `--sys-elevation-2` | `0 2px 6px var(--ref-shadow)` |  |

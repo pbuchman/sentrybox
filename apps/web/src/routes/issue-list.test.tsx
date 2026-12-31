@@ -225,6 +225,14 @@ describe("project-first issue list", () => {
   });
 
   it("persists the All status in the URL without sending it to the API", async () => {
+    function expectSelectedStatus(name: string) {
+      const group = screen.getByRole("group", { name: "Issue status" });
+      const selected = within(group).getByRole("button", { pressed: true });
+      expect(selected.getAttribute("aria-label")).toBe(name);
+      expect(group.querySelectorAll("svg")).toHaveLength(1);
+      expect(selected.querySelector('svg[aria-hidden="true"]')).not.toBeNull();
+    }
+
     window.history.replaceState(
       {},
       "",
@@ -235,21 +243,21 @@ describe("project-first issue list", () => {
     const view = render(<App api={{ ...base, operatorIssues }} />);
     await typeErrorLink(41);
 
+    expectSelectedStatus("Open");
     await userEvent.click(screen.getByRole("button", { name: "All" }));
 
     await waitFor(() =>
       expect(window.location.search).toBe("?project=intexuraos&status=all"),
     );
     expect(operatorIssues.mock.calls.at(-1)?.[0].has("status")).toBe(false);
+    expectSelectedStatus("All");
 
     view.unmount();
     const reloaded = createFixtureApi();
     const reloadedListIssues = vi.fn(reloaded.operatorIssues);
     render(<App api={{ ...reloaded, operatorIssues: reloadedListIssues }} />);
     await typeErrorLink(41);
-    expect(
-      screen.getByRole("button", { name: "All" }).getAttribute("aria-pressed"),
-    ).toBe("true");
+    expectSelectedStatus("All");
     expect(reloadedListIssues.mock.calls.at(-1)?.[0].has("status")).toBe(false);
   });
 

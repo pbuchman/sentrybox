@@ -44,9 +44,17 @@ export function NativeButton({ type = "button", ...props }: ActionProps) {
 
 export function IconButton({
   type = "button",
+  intent,
   ...props
-}: ControlProps & { "aria-label": string }) {
-  return <button type={type} className="ds-icon-button" {...props} />;
+}: ControlProps & { "aria-label": string; intent?: "refresh" }) {
+  return (
+    <button
+      type={type}
+      className="ds-icon-button"
+      data-intent={intent}
+      {...props}
+    />
+  );
 }
 export function Chip({
   selected,

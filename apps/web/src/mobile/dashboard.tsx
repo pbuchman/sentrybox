@@ -156,7 +156,7 @@ function Overview({
               All time <Glyph name="next" size={15} />
             </>
           ) : (
-            <SkeletonBar width={76} height={27} />
+            <SkeletonBar width={56} height={16} />
           )}
         </span>
       </NativeButton>

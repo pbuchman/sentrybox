@@ -103,6 +103,19 @@ it("tabs_and_scope_have_distinct_destinations", async () => {
   expect(document.activeElement).toBe(scope);
 });
 
+it("keeps a single current destination and stable navigation targets when switching tabs", async () => {
+  showShell();
+  await screen.findByRole("region", { name: "Event trend" });
+  const nav = within(screen.getByRole("navigation", { name: "Screens" }));
+  const targets = ["Issues", "Views", "Settings", "Dashboard"].map((name) =>
+    nav.getByRole("button", { name }),
+  );
+  for (const target of targets) {
+    fireEvent.click(target);
+    expect(nav.getByRole("button", { current: "page" })).toBe(target);
+  }
+});
+
 it("back_discards_set_and_restores_trigger", async () => {
   const { account, back } = showShell();
   const trigger = await screen.findByRole("button", {

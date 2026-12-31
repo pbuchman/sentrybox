@@ -10,7 +10,7 @@ dialog.sb-sheet {
   padding: 0 0 env(safe-area-inset-bottom);
   border: none;
   border-radius: var(--sys-shape-xl) var(--sys-shape-xl) 0 0;
-  background: var(--sys-color-surface);
+  background: var(--sb-panel);
   color: var(--sb-fg);
   margin: auto auto 0;
   text-align: left;
@@ -21,6 +21,17 @@ dialog.sb-sheet {
 .sb-sheet[open] {
   display: flex;
   flex-direction: column;
+}
+@media (prefers-reduced-motion: no-preference) {
+  .sb-sheet[open] {
+    animation: sb-sheet-enter var(--motion-panel-duration)
+      var(--motion-spatial-ease);
+  }
+}
+@keyframes sb-sheet-enter {
+  from {
+    transform: translateY(var(--space-section-gap));
+  }
 }
 .sb-sheet::backdrop {
   background: var(--sys-color-scrim);

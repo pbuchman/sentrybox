@@ -13,11 +13,34 @@ import { TemplateExamples } from "./template-examples.js";
 import {
   CollectionScreen,
   ConfirmationDialog,
+  DashboardMetric,
+  DashboardScreen,
   FormScreen,
   SettingsSwitch,
 } from "./templates.js";
 
 afterEach(cleanup);
+
+it("keeps a zero count and its time scope in reading order without creating a filter", () => {
+  render(
+    <DashboardScreen
+      title="Overview"
+      metrics={
+        <>
+          <DashboardMetric value={3} label="open · All time" />
+          <DashboardMetric value={0} label="reopened · Last 24 hours" />
+        </>
+      }
+    >
+      <p>Recent issues</p>
+    </DashboardScreen>,
+  );
+  const region = screen.getByRole("region", { name: "Overview" });
+  expect(region.textContent).toContain(
+    "3 open · All time0 reopened · Last 24 hours",
+  );
+  expect(within(region).queryByRole("button")).toBeNull();
+});
 
 it("labels each sample screen and presents its content once", async () => {
   const user = userEvent.setup();
