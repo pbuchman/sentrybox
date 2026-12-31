@@ -65,6 +65,31 @@ const projects = ["A", "B", "C"].map((slug, index) => ({
   name: "Project " + slug,
   enabled: true,
 }));
+it("keeps all three daily actions and exact counts when one needs a longer row", async () => {
+  render(
+    <DashboardScreen
+      scope={{ kind: "all" }}
+      projects={projects}
+      navigate={vi.fn()}
+      api={{
+        getDashboard: async () => ({
+          ...board,
+          rows: board.rows.map((row) => ({ ...row, events: 2222 })),
+          bins: [8888, ...Array(23).fill(0)],
+        }),
+        getSystemStatus: unavailableStatus,
+        ingestState: async () => "received",
+      }}
+    />,
+  );
+  const group = await screen.findByRole("group", { name: "Last 24 hours" });
+  expect(group.dataset.largeCount).toBe("true");
+  expect(within(group).getAllByRole("button")).toHaveLength(3);
+  expect(
+    within(group).getByRole("button", { name: "8888 Events" }),
+  ).toBeTruthy();
+});
+
 it("home_opens_exact_scope", async () => {
   const navigate = vi.fn();
   render(

@@ -4,7 +4,9 @@
   --motion-panel-duration: var(--sys-motion-standard);
   --motion-spatial-ease: var(--sys-ease-standard);
 }
-.sb-mobile {
+/* Native modal content can be portalled next to the client shell. */
+.sb-mobile,
+body:has(.sb-mobile) > dialog {
   --motion-selection-duration: var(--sys-motion-selection);
   --motion-panel-duration: var(--sys-motion-panel);
   --motion-spatial-ease: var(--sys-ease-spring);
@@ -71,7 +73,9 @@
 button:is(.ds-button, .ds-chip, .ds-icon-button) {
   --action-background: var(--sys-color-primary);
   --action-label: var(--sys-color-on-primary);
-  --action-shape: var(--sys-shape-full);
+  /* Animate the painted radius. Interpolating from 999px clips the spring. */
+  --action-pill: calc(var(--sys-control-regular) / 2);
+  --action-shape: var(--action-pill);
   --action-layer: transparent;
   box-sizing: border-box;
   display: inline-flex;
@@ -123,7 +127,7 @@ button.ds-button[data-variant="outlined"] {
   border-color: var(--sys-color-outline);
 }
 button.ds-chip {
-  --action-shape: var(--sys-shape-full);
+  --action-pill: calc(var(--sys-control-compact) / 2);
   --action-label: var(--sys-color-on-surface-variant);
   min-height: var(--sys-control-compact);
   padding: var(--sys-space-1) var(--sys-space-3);
@@ -151,7 +155,9 @@ button.ds-button[data-variant="tonal"] {
   --action-label: var(--sys-color-on-primary-container);
   border-color: transparent;
 }
-:is(.sb-mobile, .ds-touch) button:is(.ds-button, .ds-chip, .ds-icon-button) {
+:is(.sb-mobile, .ds-touch, body:has(.sb-mobile) > dialog)
+  button:is(.ds-button, .ds-chip, .ds-icon-button) {
+  --action-pill: calc(var(--sys-touch) / 2);
   min-width: var(--sys-touch);
   min-height: var(--sys-touch);
 }

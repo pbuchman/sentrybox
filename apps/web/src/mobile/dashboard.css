@@ -111,7 +111,7 @@
 }
 .sb-totals {
   display: grid;
-  grid-template-columns: repeat(3, minmax(0, 1fr));
+  grid-template-columns: minmax(0, 1fr);
   gap: var(--space-title-description);
 }
 .sb-mobile .sb-dashboard .sb-totals button {
@@ -127,20 +127,27 @@
   letter-spacing: var(--sys-tracking-section);
 }
 .sb-mobile .sb-dashboard .sb-totals button:first-child {
-  border-radius: var(--sys-shape-group-start);
+  border-radius: var(--sys-shape-group-top);
 }
 .sb-mobile .sb-dashboard .sb-totals button:last-child {
-  border-radius: var(--sys-shape-group-end);
+  border-radius: var(--sys-shape-group-bottom);
 }
-@container screen (max-width: 17rem) {
-  .sb-totals {
-    grid-template-columns: minmax(0, 1fr);
+/* Keep the three counts aligned. Reserve a full row for longer numbers. */
+@container screen (width > 17rem) {
+  .sb-totals:not([data-large-count]) {
+    grid-template-columns: repeat(3, minmax(0, 1fr));
   }
-  .sb-mobile .sb-dashboard .sb-totals button:first-child {
-    border-radius: var(--sys-shape-group-top);
+  .sb-mobile
+    .sb-dashboard
+    .sb-totals:not([data-large-count])
+    button:first-child {
+    border-radius: var(--sys-shape-group-start);
   }
-  .sb-mobile .sb-dashboard .sb-totals button:last-child {
-    border-radius: var(--sys-shape-group-bottom);
+  .sb-mobile
+    .sb-dashboard
+    .sb-totals:not([data-large-count])
+    button:last-child {
+    border-radius: var(--sys-shape-group-end);
   }
 }
 .sb-mobile .sb-totals b {

@@ -204,6 +204,8 @@ h3 {
 
 .project-avatar {
   display: inline-grid;
+  width: var(--sys-control-compact);
+  height: var(--sys-control-compact);
   flex: 0 0 auto;
   place-items: center;
   border-radius: var(--sys-shape-md);
@@ -2942,8 +2944,6 @@ kbd {
   border-radius: var(--sys-shape-full);
 }
 .project-link .project-avatar {
-  width: 32px;
-  height: 32px;
   font-size: var(--sys-size-label-small);
   letter-spacing: var(--sys-tracking-section);
 }

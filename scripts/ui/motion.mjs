@@ -51,6 +51,17 @@ async function measure(control, phase, mobile, reduced, interrupt = false) {
       if (interrupt) {
         for (const effect of effects) effect.pause();
         await Promise.all(effects.map((effect) => effect.ready));
+        if (mobile && !opening && !navigation && effects.length) {
+          // Sample the painted corner near the peak of the spring. An
+          // oversized pill can otherwise clamp to a square for most frames.
+          for (const effect of effects)
+            effect.currentTime = effect.effect.getTiming().duration * 0.64;
+          const radius = parseFloat(
+            getComputedStyle(target).borderTopLeftRadius,
+          );
+          if (!(radius > 0 && radius < target.offsetHeight / 2))
+            throw new Error("Clipped selection corner " + radius);
+        }
       }
       const timings = effects.map(({ effect }) => {
         const { duration, delay, iterations, easing } = effect.getTiming();
@@ -176,4 +187,27 @@ export async function motion({ page, mobile, origin, button, reducedMotion }) {
   await page.keyboard.press("Escape");
   await closed();
   assert.equal(await applied.count(), 1);
+  if (mobile) {
+    // This confirmation is rendered in a body portal outside the shell.
+    await page.goto(origin + "/test/mobile-ux/?scenario=V21-history");
+    await button(page, "Issues").click();
+    await page.getByRole("button", { name: /#319/ }).click();
+    const assign = button(page, "Assign to Dot");
+    await assign.click();
+    const dialog = page.getByRole("dialog", { name: /#319 to Dot by email/ });
+    const cancel = button(dialog, "No");
+    await cancel.waitFor();
+    assert.deepEqual(
+      await cancel.evaluate((el) => [
+        getComputedStyle(el.closest("dialog")).animationDuration,
+        getComputedStyle(el)
+          .getPropertyValue("--motion-selection-duration")
+          .trim(),
+      ]),
+      reduced ? ["0s", "0ms"] : ["0.35s", "260ms"],
+    );
+    await cancel.click();
+    await dialog.waitFor({ state: "hidden" });
+    assert.ok(await assign.evaluate((el) => el.matches(":focus")));
+  }
 }

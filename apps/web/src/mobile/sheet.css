@@ -23,7 +23,8 @@ dialog.sb-sheet {
   flex-direction: column;
 }
 @media (prefers-reduced-motion: no-preference) {
-  .sb-sheet[open] {
+  .sb-sheet[open],
+  .dot-confirm[open] {
     animation: sb-sheet-enter var(--motion-panel-duration)
       var(--motion-spatial-ease);
   }

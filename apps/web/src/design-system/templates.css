@@ -73,7 +73,6 @@
   margin-block-start: var(--space-title-description);
 }
 .ds-screen > [data-slot="content"],
-.ds-screen > [data-slot="metrics"],
 .ds-screen[data-screen="form"] > [data-slot="content"] > form,
 .ds-sheet-body,
 .ds-form-section {
@@ -84,10 +83,13 @@
   align-content: start;
 }
 .ds-screen > [data-slot="metrics"] {
-  grid-template-columns: repeat(auto-fit, minmax(min(100%, 10rem), 1fr));
+  display: flex;
+  flex-wrap: wrap;
   gap: var(--sys-space-1);
 }
 .ds-screen > [data-slot="metrics"] > * {
+  flex: 1 1 10rem;
+  min-inline-size: 0;
   padding: var(--space-card-padding);
   background: var(--sys-color-secondary-container);
   color: var(--sys-color-on-secondary-container);
@@ -96,7 +98,7 @@
   letter-spacing: var(--sys-tracking-card);
 }
 .ds-screen > [data-slot="metrics"] > :first-child {
-  grid-column: 1 / -1;
+  flex-basis: 100%;
   background: var(--sys-color-primary);
   color: var(--sys-color-on-primary);
   border-radius: var(--sys-shape-xl);

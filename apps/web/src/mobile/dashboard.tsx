@@ -161,7 +161,15 @@ function Overview({
         </span>
       </NativeButton>
       <div className="sb-period">Last 24 hours</div>
-      <div className="sb-totals" role="group" aria-label="Last 24 hours">
+      <div
+        className="sb-totals"
+        role="group"
+        aria-label="Last 24 hours"
+        data-large-count={
+          (total && dailyMetrics.some(([metric]) => total[metric] >= 1000)) ||
+          undefined
+        }
+      >
         {dailyMetrics.map(([metric, label]) => (
           <NativeButton
             key={metric}

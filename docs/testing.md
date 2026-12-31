@@ -143,7 +143,7 @@ gates. For local recordings use an empty `UI_OUTPUT` directory and set
 Check both themes and system motion preferences. The filter trigger and
 selection keep their target geometry. The interruption pass pauses the
 live effects before Escape. The old draft must disappear, focus must return
-and reopening must reflect only applied filters. Compare narrow Web against
+and reopening must reflect only applied filters. Check the separately mounted Dot confirmation on Android, including dismissal without sending. Compare narrow Web against
 Android to catch accidental viewport-based switching. Repeat with actual
 Android Back on the emulator.
 
