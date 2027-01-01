@@ -68,8 +68,18 @@ and [testing](docs/testing.md) to choose evidence.
 4. Report observed results, unverified claims and remaining gates separately.
    Preserve any final visual acceptance reserved by the owner.
 
-## Codex chat title
+## Codex thread titles and archiving
 
-On the first request of a new chat, use `set_thread_title` to set a concise
-Polish title in the format `[SentryBox] Kontekst • Temat` (maximum 65 characters).
-Preserve manually assigned titles.
+On the first request in every new thread, preserve any manually assigned
+title. Otherwise, you must use `set_thread_title` to set a concise Polish
+title in the format `[SentryBox] Kontekst • Temat`.
+The full title must fit within 65 characters.
+
+Before each final reply, check the entire thread. If all requested work is
+complete and verified and no decisions, gates or monitoring remain
+pending, you must end the reply with this exact suggestion:
+
+> ✅ Wszystkie zadania w tym wątku zostały zakończone i zweryfikowane. Możesz go zarchiwizować.
+
+Otherwise, omit the suggestion. Archive a thread only on the owner's
+explicit instruction.
